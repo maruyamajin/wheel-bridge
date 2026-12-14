@@ -9,6 +9,7 @@
 - Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
 - RPM LEDs on MOZA wheels follow the engine revs (start, full and flash points in the menu; needs MOZA Pit House closed).
 - Realistic centering style (now the default): no auto-centering at a standstill, weight from cornering, light when sliding, gentle caster return; classic spring and off still available.
+- Smoother speedometer: the needle glides between positions, smoothing is frame-rate independent, and the speed number no longer flickers.
 - Fix: the game's low-health heartbeat rumble no longer shakes the wheel (crashes still do); adjustable in Force feedback.
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 

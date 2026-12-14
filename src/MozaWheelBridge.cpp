@@ -2603,6 +2603,7 @@ struct HudLayer {
     enum Kind { kImage, kFrames, kText } kind = kImage;
     std::string value, visible, altWhen, format;
     bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
+    bool blend = true;                       // numbered frames: cross-fade the two nearest (smooth needles)
     std::wstring font, altFont;              // glyph-image fonts for text (folders), empty = ViceHook's text
     std::vector<std::string> names;          // frame or text names by index
     std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
@@ -2682,6 +2683,7 @@ void loadSkin(const std::wstring& name) {
         L.visible = utf8(skinString(ini, sec, L"Visible"));
         L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
         L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
+        L.blend = skinNumber(ini, sec, L"Blend", 1) != 0;
         if (const std::wstring f = skinString(ini, sec, L"Font"); !f.empty()) L.font = g_skin.dir + f + L"\\";
         if (const std::wstring f = skinString(ini, sec, L"AltFont"); !f.empty()) L.altFont = g_skin.dir + f + L"\\";
         L.names = splitNames(names);
@@ -2825,8 +2827,20 @@ void drawGlyphText(GlyphFont& f, const std::string& text, float x, float y, floa
     }
 }
 
+// Seconds from the high-resolution clock (GetTickCount64 steps in ~15 ms,
+// too coarse for smooth motion at high frame rates).
+double hudSeconds() {
+    static LARGE_INTEGER freq{};
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    return static_cast<double>(t.QuadPart) / static_cast<double>(freq.QuadPart);
+}
+
 struct HudState {
     double rpmFrac = 0, rpm = 0, redline = 0;
+    double kmh = 0;              // smoothed speed for display
+    int shownSpeed = 0;          // the number on screen (changes only by a clear step)
+    double lastDraw = 0;         // seconds (high-resolution clock)
     double nitro = 1.0;          // estimated nitro bar 0..1 (the game does not report it)
     uint64_t lastLog = 0, lastTick = 0;
     uint8_t* car = nullptr;
@@ -2837,7 +2851,7 @@ double hudValue(const std::string& v) {
     const Config& c = g_cfg;
     const HudState& h = g_hudState;
     const double kmh = g_speedMs.load() * 3.6;
-    if (v == "speed") return c.hud.mph ? kmh / 1.609344 : kmh;
+    if (v == "speed") return h.shownSpeed;
     if (v == "speed_kmh") return kmh;
     if (v == "speed_mph") return kmh / 1.609344;
     if (v == "rpm") return h.rpm;
@@ -2882,7 +2896,20 @@ void drawHud() {
     const double top = g_topRadS.load(), eng = g_engineRadS.load();
     const double frac = fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
     HudState& hs = g_hudState;
-    hs.rpmFrac += (frac - hs.rpmFrac) * 0.35;
+    // Time-based smoothing, so it looks the same at any frame rate: the
+    // needle follows the engine within ~70 ms; the speed number within
+    // ~150 ms and only changes once it is clearly on the next value.
+    {
+        const double t = hudSeconds();
+        const double dt = hs.lastDraw > 0 && t > hs.lastDraw ? std::min(t - hs.lastDraw, 0.1) : 0.0;
+        hs.lastDraw = t;
+        const double kNeedle = dt > 0 ? 1.0 - std::exp(-dt / 0.07) : 1.0;
+        hs.rpmFrac += (frac - hs.rpmFrac) * kNeedle;
+        const double kmhNow = g_speedMs.load() * 3.6;
+        hs.kmh += (kmhNow - hs.kmh) * (dt > 0 ? 1.0 - std::exp(-dt / 0.15) : 1.0);
+        const double shown = c.mph ? hs.kmh / 1.609344 : hs.kmh;
+        if (std::fabs(shown - hs.shownSpeed) >= 0.75 || shown < 0.5) hs.shownSpeed = static_cast<int>(std::lround(std::max(0.0, shown)));
+    }
     // Estimated nitro: drains while the nitro button is held, refills
     // otherwise; full again in another car.
     {
@@ -2937,7 +2964,23 @@ void drawHud() {
         int f = 0;
         if (L.kind == HudLayer::kFrames) {
             const double v = L.value.empty() ? 0.0 : hudValue(L.value);
-            f = std::clamp(static_cast<int>(std::lround(v * L.scale + L.offset)), 0, static_cast<int>(L.tex.size()) - 1);
+            const int last = static_cast<int>(L.tex.size()) - 1;
+            const double pos = std::clamp(v * L.scale + L.offset, 0.0, static_cast<double>(last));
+            if (L.blend && L.names.empty() && last > 0) {
+                // Between two frames: draw both, faded by how close each is,
+                // so a needle glides instead of stepping.
+                const int f0 = static_cast<int>(std::floor(pos)), f1 = std::min(f0 + 1, last);
+                const float t = static_cast<float>(pos - f0);
+                const float x = ox + L.x * kx, y = oy + L.y * ky, w = L.w * kx, h = L.h * ky;
+                if (t < 0.02f || f1 == f0) { if (L.tex[f0] >= 0) g_hudApi.image(L.tex[f0], x, y, w, h, alpha); }
+                else if (t > 0.98f) { if (L.tex[f1] >= 0) g_hudApi.image(L.tex[f1], x, y, w, h, alpha); }
+                else {
+                    if (L.tex[f0] >= 0) g_hudApi.image(L.tex[f0], x, y, w, h, alpha * (1.0f - t));
+                    if (L.tex[f1] >= 0) g_hudApi.image(L.tex[f1], x, y, w, h, alpha * t);
+                }
+                continue;
+            }
+            f = static_cast<int>(std::lround(pos));
         }
         if (f < 0 || f >= static_cast<int>(L.tex.size()) || L.tex[f] < 0) continue;
         g_hudApi.image(L.tex[f], ox + L.x * kx, oy + L.y * ky, L.w * kx, L.h * ky, alpha);
@@ -3470,7 +3513,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test12 starting (realistic centering, RPM LEDs, telemetry, speedometer).");
+    log(L"Wheel Bridge 0.2.0-test13 starting (smoother speedometer, realistic centering, RPM LEDs, telemetry).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
