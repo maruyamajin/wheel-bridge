@@ -232,6 +232,7 @@ g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook &&
 | `src/MozaHook.h` | Machine code for the gearbox function hook |
 | `config/MozaWheelBridge.ini` | Default settings shipped in the release |
 | `tests/` | Unit tests for the math and the hook |
+| `tools/input-probe/` | Standalone tool that shows a wheel's live axes and buttons |
 
 ## License
 
