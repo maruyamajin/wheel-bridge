@@ -1,3 +1,4 @@
+#include <cmath>
 // Host-side unit tests for MozaMapping.h. Build: g++ -std=c++17 -I.. test_mapping.cpp
 #include "MozaMapping.h"
 #include <cstdio>
@@ -10,6 +11,14 @@ int main() {
     using namespace moza;
     SteeringConfig s;
     CHECK(steeringToStick(32768, s) == 0);
+    {   // High-speed boost: base gain at rest, full boost at and above boostFullKmh.
+        SteeringConfig b; b.gain = 1.2; b.speedBoost = 0.5; b.boostFullKmh = 100;
+        CHECK(std::fabs(steeringGainAtSpeed(b, 0) - 1.2) < 1e-9);
+        CHECK(std::fabs(steeringGainAtSpeed(b, 100) - 1.8) < 1e-9);
+        CHECK(std::fabs(steeringGainAtSpeed(b, 200) - 1.8) < 1e-9);
+        CHECK(steeringGainAtSpeed(b, 30) > 1.2 && steeringGainAtSpeed(b, 30) < steeringGainAtSpeed(b, 60));
+        b.speedBoost = 0; CHECK(std::fabs(steeringGainAtSpeed(b, 150) - 1.2) < 1e-9);
+    }
     CHECK(steeringToStick(0, s) == -32767);
     CHECK(steeringToStick(65535, s) == 32767);
     CHECK(steeringToStick(-500, s) == -32767);   // out of range clamps

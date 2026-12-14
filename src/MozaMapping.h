@@ -22,7 +22,19 @@ struct SteeringConfig {
     double deadzoneComp = 0.0;  // 0..0.5, offsets the game's stick deadzone
     double innerDeadzone = 0.0; // 0..0.5, ignored wheel movement around center
     bool invert = false;
+    double speedBoost = 0.0;    // extra gain at speed: 0.5 = +50% at boostFullKmh
+    double boostFullKmh = 100;  // speed where the boost is complete
 };
+
+// Steering gain at a speed: the game cuts steering at speed, so the gain
+// rises smoothly from the base at a standstill to base * (1 + boost) at
+// boostFullKmh and stays there.
+inline double steeringGainAtSpeed(const SteeringConfig& c, double speedKmh) {
+    const double full = std::max(c.boostFullKmh, 1.0);
+    const double t = std::clamp(speedKmh / full, 0.0, 1.0);
+    const double s = t * t * (3.0 - 2.0 * t);
+    return c.gain * (1.0 + std::clamp(c.speedBoost, 0.0, 3.0) * s);
+}
 
 // Steering: 0..65535 wheel position -> -32768..32767 stick X.
 inline int16_t steeringToStick(long raw, const SteeringConfig& c) {
