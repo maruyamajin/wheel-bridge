@@ -78,6 +78,23 @@ constexpr uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 constexpr uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;      // degrees
 constexpr uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;  // (entity, relative): x,y in cell 0
 constexpr uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;    // (vehicle, on, instantly, disableAutoStart)
+// Car functions (ids from the ViceHook SDK for build 1.0.2.1).
+constexpr uint64_t kSetVehicleLights = 0x6AD351829D60F5F1ull;       // (vehicle, 0 game / 1 off / 2 on)
+constexpr uint64_t kSetVehicleFullbeam = 0x9408EC238C9C66B2ull;     // (vehicle, on)
+constexpr uint64_t kSetVehicleIndicatorLights = 0x1561A233A564614Aull;  // (vehicle, 0 right / 1 left, on)
+constexpr uint64_t kSetVehicleInteriorlight = 0x0A0EB658A09199B2ull;    // (vehicle, on)
+constexpr uint64_t kSetVehicleDoorOpen = 0x5B98DBEDAAF31C6Dull;     // (vehicle, door, loose, instantly)
+constexpr uint64_t kSetVehicleDoorShut = 0xE02F15F695C3DB46ull;     // (vehicle, door, instantly)
+constexpr uint64_t kIsVehicleDoorFullyOpen = 0xC3856EF8851E6EEBull; // (vehicle, door)
+constexpr uint64_t kRollDownWindows = 0x96BAA334B9DDFC73ull;        // (vehicle)
+constexpr uint64_t kRollUpWindow = 0xDA11EA31D6B94BA3ull;           // (vehicle, window)
+
+// Car functions a wheel button can trigger (script fiber).
+enum CarFn {
+    kFnHeadlights, kFnHighBeam, kFnFlash, kFnIndicatorLeft, kFnIndicatorRight, kFnHazards,
+    kFnInteriorLight, kFnDriverDoor, kFnPassengerDoor, kFnHood, kFnTrunk, kFnWindows, kFnEngine,
+    kCarFnCount
+};
 
 struct Entity {
     uint64_t a = 0, b = 0;
@@ -195,6 +212,8 @@ struct Config {
     moza::SteeringConfig steering;
     moza::PedalConfig throttle, brake;
     int buttonSource[kPadButtonCount];
+    int carButton[kCarFnCount];  // wheel button per car function, -1 = none
+    bool swapIndicators = false; // left and right indicator swapped
     bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
@@ -212,6 +231,7 @@ struct Live {
     FfbConfig ffb;
     GearConfig gear;
     int buttonSource[kPadButtonCount];
+    int carButton[kCarFnCount];
     bool povDpad = false;
 };
 
@@ -235,6 +255,8 @@ std::atomic<bool> g_stopWorker{false};
 // Gearbox state shared by the script, the wheel thread and the game's physics
 // threads (which run the hook).
 std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, installed)
+std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
+std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
@@ -466,6 +488,8 @@ void loadConfig() {
         const long v = iniLong(L"Buttons", kPadButtonNames[i], -1);
         c.buttonSource[i] = (v >= 0 && v < 128) ? static_cast<int>(v) : -1;
     }
+    for (int& b : c.carButton) b = -1;  // set from the button layout
+    c.swapIndicators = iniBool(L"CarFunctions", L"SwapIndicators", false);
     c.onlyWhenDriving = iniBool(L"Driving", L"OnlyWhenDriving", true);
     c.povDpad = iniBool(L"Buttons", L"WheelDpad", false);
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
@@ -1019,6 +1043,7 @@ void runWheel() {
         g_live.ffb = g_cfg.ffb;
         g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
+            std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
     }
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
@@ -1036,6 +1061,7 @@ void runWheel() {
             g_live.ffb = g_cfg.ffb;
             g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
+            std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
         }
         if (g_wheel && g_ffbAvailable && g_live.ffb.strength != appliedStrength) {
@@ -1179,6 +1205,17 @@ void runWheel() {
                 if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
                 if (hit(g_live.gear.downButton)) g_shiftReq.fetch_sub(1);
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
+                uint32_t fns = 0;
+                for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
+                if (fns) g_carFnPressed.fetch_or(fns);
+            }
+            {
+                uint32_t held = 0;
+                for (int f = 0; f < kCarFnCount; ++f) {
+                    const int b = g_live.carButton[f];
+                    if (driving && b >= 0 && b < 64 && ((bits >> b) & 1)) held |= 1u << f;
+                }
+                g_carFnHeld.store(held);
             }
             for (int a = 0; a < kAxisIdCount; ++a)
                 g_rawAxes[a].store(axisValue(pedalState, static_cast<AxisId>(a)), std::memory_order_relaxed);
@@ -1667,7 +1704,22 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Force feedback", "What the wheel pushes back with."},
     {"Gearbox & clutch", "Manual gearbox, clutch, neutral, reverse and stalling."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
+    {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, Enter, then press the button."},
     {"Button test", "Press wheel buttons to see their number and what they do."},
+    {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
+    {"High beam", "Turns the high beam on or off."},
+    {"Flash headlights", "High beam while the button is held: flash to pass."},
+    {"Left indicator", "Left turn signal on or off. Cancels the right one."},
+    {"Right indicator", "Right turn signal on or off. Cancels the left one."},
+    {"Hazard lights", "Both indicators flashing, on or off."},
+    {"Interior light", "Cabin light on or off."},
+    {"Driver door", "Opens or closes the driver's door."},
+    {"Passenger door", "Opens or closes the front passenger door."},
+    {"Hood", "Opens or closes the hood."},
+    {"Trunk", "Opens or closes the trunk."},
+    {"Windows", "Rolls all windows down, or back up."},
+    {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
+    {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
     {"Center dead zone", "Wheel movement around center that is ignored."},
@@ -1766,6 +1818,21 @@ void buildMenu() {
         btn("D-pad right - switch character", L"dpright", &c.buttonSource[14], L"Buttons"),
         tog("Wheel D-pad as D-pad", L"Buttons", L"WheelDpad", &c.povDpad),
         num("Button profile (per wheel)", L"Buttons", L"ActiveProfile", &g_buttonSlot, 1, 1, 3, 1, "", 0),
+        head("Car functions"),
+        btn("Headlights", L"CarHeadlights", &c.carButton[kFnHeadlights], L"Buttons"),
+        btn("High beam", L"CarHighBeam", &c.carButton[kFnHighBeam], L"Buttons"),
+        btn("Flash headlights", L"CarFlash", &c.carButton[kFnFlash], L"Buttons"),
+        btn("Left indicator", L"CarIndicatorLeft", &c.carButton[kFnIndicatorLeft], L"Buttons"),
+        btn("Right indicator", L"CarIndicatorRight", &c.carButton[kFnIndicatorRight], L"Buttons"),
+        btn("Hazard lights", L"CarHazards", &c.carButton[kFnHazards], L"Buttons"),
+        btn("Interior light", L"CarInteriorLight", &c.carButton[kFnInteriorLight], L"Buttons"),
+        btn("Driver door", L"CarDriverDoor", &c.carButton[kFnDriverDoor], L"Buttons"),
+        btn("Passenger door", L"CarPassengerDoor", &c.carButton[kFnPassengerDoor], L"Buttons"),
+        btn("Hood", L"CarHood", &c.carButton[kFnHood], L"Buttons"),
+        btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
+        btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
+        btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
+        tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
@@ -2282,7 +2349,105 @@ struct Natives {
         float f = 0; if (r) std::memcpy(&f, r, sizeof(f));
         return f;
     }
+    // Car functions: each needs its game function; a missing one is skipped.
+    bool has(uint64_t id) { return exists && exists(id); }
+    void vehicle(uint64_t id, const Entity& v, std::initializer_list<uint64_t> args) {
+        if (!has(id)) return;
+        init(id); push(v.a); push(v.b);
+        for (uint64_t c : args) push(c);
+        call();
+    }
+    bool doorOpen(const Entity& v, int door) {
+        if (!has(kIsVehicleDoorFullyOpen)) return false;
+        uint64_t* r = run(kIsVehicleDoorFullyOpen, {v.a, v.b, static_cast<uint64_t>(door)});
+        return r && (r[0] & 0xFF) != 0;
+    }
 };
+
+// Car functions from wheel buttons (script fiber). Toggles remember their
+// state per car; getting into another car starts again from the game's state.
+struct CarState {
+    Entity veh;
+    int lights = 0;               // 0 the game decides, 2 always on, 1 always off
+    bool highBeam = false, flashing = false;
+    bool left = false, right = false, hazards = false;
+    bool interior = false, windowsDown = false, engineOff = false;
+    bool doorOpen[6] = {};        // when the game cannot report a door
+};
+CarState g_car;
+extern Entity g_stalledVeh;
+
+const char* const kCarFnNames[kCarFnCount] = {
+    "Headlights", "High beam", "Flash headlights", "Left indicator", "Right indicator", "Hazard lights",
+    "Interior light", "Driver door", "Passenger door", "Hood", "Trunk", "Windows", "Engine on / off",
+};
+
+void carFunctions(Natives& n, const Entity& veh) {
+    CarState& c = g_car;
+    if (!(c.veh == veh)) { c = {}; c.veh = veh; }
+    const uint32_t pressed = g_carFnPressed.exchange(0);
+    const uint32_t held = g_carFnHeld.load();
+    auto on = [](bool b) -> uint64_t { return b ? 1u : 0u; };
+    auto press = [pressed](CarFn f) { return ((pressed >> f) & 1) != 0; };
+
+    if (press(kFnHeadlights)) {
+        c.lights = c.lights == 0 ? 2 : c.lights == 2 ? 1 : 0;
+        n.vehicle(kSetVehicleLights, veh, {static_cast<uint64_t>(c.lights)});
+        if (g_ui.notify) g_ui.notify(c.lights == 2 ? "Headlights on" : c.lights == 1 ? "Headlights off" : "Headlights auto");
+    }
+    if (press(kFnHighBeam)) {
+        c.highBeam = !c.highBeam;
+        if (c.highBeam && c.lights == 1) { c.lights = 2; n.vehicle(kSetVehicleLights, veh, {2}); }
+        n.vehicle(kSetVehicleFullbeam, veh, {on(c.highBeam)});
+    }
+    // Flash: high beam while the button is held.
+    const bool flash = ((held >> kFnFlash) & 1) != 0;
+    if (flash != c.flashing) {
+        c.flashing = flash;
+        if (flash && c.lights == 1) n.vehicle(kSetVehicleLights, veh, {2});
+        if (!flash && c.lights == 1) n.vehicle(kSetVehicleLights, veh, {1});
+        n.vehicle(kSetVehicleFullbeam, veh, {on(flash || c.highBeam)});
+    }
+    // Indicators: one side cancels the other; hazards light both.
+    const uint64_t leftId = g_cfg.swapIndicators ? 0 : 1, rightId = g_cfg.swapIndicators ? 1 : 0;
+    bool signals = false;
+    if (press(kFnIndicatorLeft)) { c.left = !c.left; if (c.left) c.right = false; c.hazards = false; signals = true; }
+    if (press(kFnIndicatorRight)) { c.right = !c.right; if (c.right) c.left = false; c.hazards = false; signals = true; }
+    if (press(kFnHazards)) { c.hazards = !c.hazards; c.left = c.right = false; signals = true; }
+    if (signals) {
+        n.vehicle(kSetVehicleIndicatorLights, veh, {leftId, on(c.left || c.hazards)});
+        n.vehicle(kSetVehicleIndicatorLights, veh, {rightId, on(c.right || c.hazards)});
+    }
+    if (press(kFnInteriorLight)) { c.interior = !c.interior; n.vehicle(kSetVehicleInteriorlight, veh, {on(c.interior)}); }
+    // Doors: 0 driver, 1 passenger, 4 hood, 5 trunk.
+    const struct { CarFn fn; int door; } doors[] = {
+        {kFnDriverDoor, 0}, {kFnPassengerDoor, 1}, {kFnHood, 4}, {kFnTrunk, 5}};
+    for (const auto& d : doors) {
+        if (!press(d.fn)) continue;
+        const bool open = n.has(kIsVehicleDoorFullyOpen) ? n.doorOpen(veh, d.door) : c.doorOpen[d.door];
+        if (open) n.vehicle(kSetVehicleDoorShut, veh, {static_cast<uint64_t>(d.door), 0});
+        else n.vehicle(kSetVehicleDoorOpen, veh, {static_cast<uint64_t>(d.door), 0, 0});
+        c.doorOpen[d.door] = !open;
+    }
+    if (press(kFnWindows)) {
+        c.windowsDown = !c.windowsDown;
+        if (c.windowsDown) n.vehicle(kRollDownWindows, veh, {});
+        else for (uint64_t w = 0; w < 4; ++w) n.vehicle(kRollUpWindow, veh, {w});
+    }
+    if (press(kFnEngine) && n.engineControl) {
+        if (g_stalled.load() || c.engineOff) {
+            n.engineOn(veh, true, false, false);
+            c.engineOff = false;
+            g_stalled.store(false);
+            g_stalledVeh = {};
+            if (g_ui.notify) g_ui.notify("Engine on");
+        } else {
+            n.engineOn(veh, false, false, true);
+            c.engineOff = true;
+            if (g_ui.notify) g_ui.notify("Engine off");
+        }
+    }
+}
 
 // Engine stall (script fiber; option, off by default). Stalls on a clutch
 // dump at a standstill, on stopping or lugging in gear with the clutch out;
@@ -2360,7 +2525,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.1.0-alpha starting.");
+    log(L"Wheel Bridge 0.2.0-test1 starting (car functions).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -2400,6 +2565,7 @@ void scriptMain() {
                         lastVeh = veh;
                     }
                     if (driving) stallLogic(natives, veh, speed);
+                    if (driving) carFunctions(natives, veh);
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
