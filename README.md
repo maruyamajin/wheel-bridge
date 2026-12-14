@@ -162,6 +162,13 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
+- **Custom speedometer HUD:** analog and digital styles inspired by classic street-racing games, km/h or mph, with a tachometer, shift light and gear indicator. All artwork is original.
+- **Advanced racing HUD** in the style of sim-racing games:
+  - pedal and steering input bars,
+  - g-force meter,
+  - lap and split timer,
+  - force feedback clipping meter.
+- **Car function buttons** mapped to the wheel: headlights and high beam, indicators, horn, doors, hood and trunk, engine on/off, radio, camera view and look back.
 - H-pattern shifter support
 - Testing and tuning on Logitech G29/G923 and other wheels
 - Brand-neutral file names with settings migration
