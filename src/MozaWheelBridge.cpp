@@ -2695,7 +2695,10 @@ void findSkins() {
     if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
-        if (GetFileAttributesW((skinsDir() + fd.cFileName + L"\\skin.ini").c_str()) != INVALID_FILE_ATTRIBUTES)
+        const std::wstring ini = skinsDir() + fd.cFileName + L"\\skin.ini";
+        // Hidden=1 in [Skin]: kept on disk (other skins may use its images) but not offered in the menu.
+        if (GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetPrivateProfileIntW(L"Skin", L"Hidden", 0, ini.c_str()) == 0)
             g_skinNames.push_back(fd.cFileName);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
