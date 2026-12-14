@@ -65,6 +65,8 @@ using VhDrawRect = void (*)(float x, float y, float w, float h, uint32_t rgba);
 using VhDrawText = void (*)(const char* utf8, float x, float y, float size, uint32_t rgba, int align);
 using BlockGameInput = void (*)(uint32_t what);
 using ShowNotification = void (*)(const char* utf8);
+using VhCreateTexture = int (*)(const char* utf8Path);   // -1 when the file is missing
+using VhDrawImage = void (*)(int texture, float x, float y, float w, float h, float opacity);
 using GetGameBase = void* (*)();
 constexpr uint32_t kBlockKeyboard = 1;  // VH_BLOCK_KEYBOARD
 
@@ -222,6 +224,17 @@ struct Config {
     bool logRawAxes = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
+    struct Hud {
+        bool enabled = true;
+        bool mph = false;
+        double size = 30;        // % of the screen height
+        double x = 86, y = 76;   // centre, % of the screen
+        double shiftAt = 92;     // shift light from this % of the redline
+        double opacity = 100;
+        double skinIndex = 0;    // menu choice among the skins found
+        std::wstring skin = L"default";
+        bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
+    } hud;
 };
 
 // The settings the in-game menu changes while driving. The script edits them
@@ -287,7 +300,10 @@ std::atomic<bool> g_brakeReverses{false};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
-std::atomic<bool> g_nitroHeld{false};     // the bridge pad's left stick (horn / nitro) is pressed
+std::atomic<bool> g_nitroHeld{false};
+std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from the gearbox update
+std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
+std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
 std::atomic<bool> g_menuOpenNow{false};   // the menu is open: wheel buttons don't shift
 std::atomic<uint64_t> g_ignoreButtons{0}; // buttons ignored until released (just assigned)
 // Gearbox diagnostics (logged once a second in manual mode).
@@ -532,6 +548,15 @@ void loadConfig() {
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
+    c.hud.enabled = iniBool(L"HUD", L"Enabled", true);
+    c.hud.mph = iniBool(L"HUD", L"Mph", false);
+    c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 30.0), 10.0, 70.0);
+    c.hud.x = std::clamp(iniDouble(L"HUD", L"X", 86.0), 0.0, 100.0);
+    c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 76.0), 0.0, 100.0);
+    c.hud.shiftAt = std::clamp(iniDouble(L"HUD", L"ShiftLightAt", 92.0), 50.0, 100.0);
+    c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
+    c.hud.skin = iniString(L"HUD", L"Skin", L"default");
+    c.hud.logRevs = iniBool(L"Debug", L"HudLog", false);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
@@ -1452,6 +1477,9 @@ void gearBefore(moza::hook::Regs* r) {
     if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
     const bool gameHolds = engaged != wanted || (top > 0 && engine >= 0.95f * top);
     if (!isPlayerGearbox(gb, throttle, gameHolds)) return;
+    g_engineRadS.store(engine, std::memory_order_relaxed);
+    g_topRadS.store(top, std::memory_order_relaxed);
+    g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
 
     if (!g_manualActive.load(std::memory_order_relaxed)) {
         g_gearShown.store(engaged == reverse ? 0 : (engaged >= first ? engaged - first + 1 : -1), std::memory_order_relaxed);
@@ -1642,6 +1670,13 @@ void updateGearMode(bool driving) {
         g_overRevLimit.store(g_cfg.gear.overRev / 100.0);
         g_brakeReverses.store(g_cfg.gear.brakeReverses);
     }
+    // The speedometer reads engine revs from the same hook; with manual off
+    // it only reads.
+    static bool hudHooked = false;
+    if (!hudHooked && driving && g_cfg.hud.enabled && !want) {
+        hudHooked = true;
+        if (!installGearHook()) log(L"Speedometer: no engine revs on this game build (speed and gear only).");
+    }
     if (want && !g_manualActive.load()) {
         if (installGearHook()) {
             g_held.store(-1);
@@ -1732,6 +1767,15 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Steering", "How the wheel turns into steering."},
     {"Force feedback", "What the wheel pushes back with."},
     {"Gearbox & clutch", "Manual gearbox, clutch, neutral, reverse and stalling."},
+    {"Speedometer", "Speed, revs, gear and shift light on screen while driving, with skins."},
+    {"Speedometer on", "Shows the speedometer while driving. It replaces the small gear display."},
+    {"Skin", "The look of the speedometer. Skins are folders in mods\\WheelBridge\\skins."},
+    {"Show mph", "Speed in miles per hour instead of km/h."},
+    {"Size", "Height of the speedometer, in % of the screen."},
+    {"Position left / right", "Where its centre sits across the screen."},
+    {"Position up / down", "Where its centre sits down the screen."},
+    {"Shift light at", "The shift light flashes from this % of the engine's redline."},
+    {"Opacity", "How solid the speedometer is drawn."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
     {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, Enter, then press the button."},
     {"Button test", "Press wheel buttons to see their number and what they do."},
@@ -1788,6 +1832,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Close without saving", "Discard changes and close the menu."},
 };
 
+extern std::vector<std::wstring> g_skinNames;
 void buildMenu() {
     Config& c = g_cfg;
     auto num = [](const char* label, const wchar_t* sec, const wchar_t* key, double* v, double scale,
@@ -1832,6 +1877,15 @@ void buildMenu() {
         tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
+        head("Speedometer"),
+        tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
+        num("Skin", L"HUD", L"SkinIndex", &c.hud.skinIndex, 1, 0, std::max(0.0, static_cast<double>(g_skinNames.size()) - 1), 1, "", 0),
+        tog("Show mph", L"HUD", L"Mph", &c.hud.mph),
+        num("Size", L"HUD", L"Size", &c.hud.size, 1, 10, 70, 2, "%", 0),
+        num("Position left / right", L"HUD", L"X", &c.hud.x, 1, 0, 100, 1, "%", 0),
+        num("Position up / down", L"HUD", L"Y", &c.hud.y, 1, 0, 100, 1, "%", 0),
+        num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
+        num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
         head("Button mapping"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
@@ -1967,6 +2021,11 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
     }
+    if (it.value == &g_cfg.hud.skinIndex) {
+        if (g_skinNames.empty()) return "No skins found";
+        const int i = std::clamp(static_cast<int>(g_cfg.hud.skinIndex), 0, static_cast<int>(g_skinNames.size()) - 1);
+        return narrow(g_skinNames[i].c_str());
+    }
     if (it.value == &g_buttonSlot) {
         std::snprintf(buf, sizeof(buf), "%s %d", narrow(g_wheelBrand).c_str(), static_cast<int>(g_buttonSlot));
         return buf;
@@ -2028,6 +2087,7 @@ void saveMenu() {
         WritePrivateProfileStringW(it.section, it.key, buf, ini.c_str());
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
+    WritePrivateProfileStringW(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
     log(L"Settings saved from the in-game menu.");
 }
 
@@ -2235,9 +2295,11 @@ void drawWheelStatus() {
     g_ui.text(line.c_str(), 0.5f, y + 0.009f, 0.019f, 0xFFFFFFFF, 1);
 }
 
+bool hudVisible();
 void drawGear() {
     const int gear = g_gearShown.load();
     if (!g_ui.ok || gear == -2 || !g_driving.load() || !g_cfg.gear.display) return;
+    if (hudVisible()) return;  // the speedometer shows the gear
     const bool manual = g_manualActive.load();
     const bool refused = GetTickCount64() - g_refusedAt.load() < 600;
     char text[16];
@@ -2247,6 +2309,283 @@ void drawGear() {
     if (g_stalled.load()) std::snprintf(text, sizeof(text), "STALL");
     g_ui.rect(0.905f, 0.86f, 0.075f, 0.055f, (refused || g_stalled.load()) ? 0xC02020D0 : 0x0E1116C0);
     g_ui.text(text, 0.9425f, 0.866f, 0.038f, g_clutchIn.load() ? 0xFFD040FF : 0xFFFFFFFF, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Speedometer HUD. A skin is a folder under WheelBridge\skins\ with a
+// skin.ini and its images. The ini names a canvas size and layers, drawn in
+// order:
+//   [Skin]    Name=, Width=400, Height=400
+//   [Layer1]  Image=dial.png                 a fixed image
+//             Frames=needle_%03d.png         one image per step of a value,
+//               Count=101 Value=rpm_frac Scale=100 Offset=0
+//             Frames=gear_%s.png Names=R,N,1,2,3  one image per name (index = value)
+//             Text=%.0f Value=speed          text (drawn by ViceHook)
+//               or Names=KM/H,MPH            text by index
+//             Size=48 Color=FFFFFFFF Align=center AltColor=FF4020FF AltWhen=shift
+//             X= Y= W= H=                    in canvas pixels (text: X,Y is the anchor)
+//             Visible=shift                  drawn only while that value is above 0.5
+// Values: speed, rpm, rpm_frac (0..1 of redline), redline, gear (R 0, N 1,
+// 1st 2 ...), shift (blinking), shift_on, nitro, mph, kmh, throttle, brake,
+// clutch, manual, stalled.
+using HudCreateTexture = VhCreateTexture;
+struct HudApi { VhCreateTexture create{}; VhDrawImage image{}; bool ok = false; } g_hudApi;
+
+std::string utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? n - 1 : 0, '\0');
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+struct HudLayer {
+    enum Kind { kImage, kFrames, kText } kind = kImage;
+    std::string value, visible, altWhen, format;
+    std::vector<std::string> names;          // frame or text names by index
+    std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
+    std::vector<int> tex;                    // -2 not loaded yet, -1 missing
+    double scale = 1.0, offset = 0.0;
+    float x = 0, y = 0, w = 0, h = 0, size = 32;
+    uint32_t color = 0xFFFFFFFF, altColor = 0xFF3020FF;
+    int align = 1;
+};
+struct HudSkin {
+    std::wstring name, dir;
+    float width = 400, height = 400;
+    std::vector<HudLayer> layers;
+    size_t loadCursor = 0;                   // textures are loaded a few per tick
+    bool loaded = false;
+};
+HudSkin g_skin;
+std::vector<std::wstring> g_skinNames;       // folders found under WheelBridge\skins
+
+std::wstring skinsDir() { return g_dir + L"WheelBridge\\skins\\"; }
+
+void findSkins() {
+    g_skinNames.clear();
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((skinsDir() + L"*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        if (GetFileAttributesW((skinsDir() + fd.cFileName + L"\\skin.ini").c_str()) != INVALID_FILE_ATTRIBUTES)
+            g_skinNames.push_back(fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(g_skinNames.begin(), g_skinNames.end());
+}
+
+std::wstring skinString(const std::wstring& ini, const std::wstring& sec, const wchar_t* key, const wchar_t* def = L"") {
+    wchar_t buf[1024];
+    GetPrivateProfileStringW(sec.c_str(), key, def, buf, 1024, ini.c_str());
+    return buf;
+}
+double skinNumber(const std::wstring& ini, const std::wstring& sec, const wchar_t* key, double def) {
+    const std::wstring v = skinString(ini, sec, key);
+    if (v.empty()) return def;
+    wchar_t* end = nullptr;
+    const double d = wcstod(v.c_str(), &end);
+    return end != v.c_str() ? d : def;
+}
+std::vector<std::string> splitNames(const std::wstring& v) {
+    std::vector<std::string> out;
+    std::string cur, all = utf8(v);
+    for (char ch : all) {
+        if (ch == ',') { out.push_back(cur); cur.clear(); }
+        else if (ch != ' ' || !cur.empty()) cur += ch;
+    }
+    if (!all.empty()) out.push_back(cur);
+    return out;
+}
+
+void loadSkin(const std::wstring& name) {
+    g_skin = {};
+    g_skin.name = name;
+    g_skin.dir = skinsDir() + name + L"\\";
+    const std::wstring ini = g_skin.dir + L"skin.ini";
+    if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        log(L"Speedometer: skin '" + name + L"' not found (" + ini + L").");
+        return;
+    }
+    g_skin.width = static_cast<float>(skinNumber(ini, L"Skin", L"Width", 400));
+    g_skin.height = static_cast<float>(skinNumber(ini, L"Skin", L"Height", 400));
+    for (int i = 1; i <= 64; ++i) {
+        const std::wstring sec = L"Layer" + std::to_wstring(i);
+        const std::wstring image = skinString(ini, sec, L"Image"), frames = skinString(ini, sec, L"Frames"),
+                           text = skinString(ini, sec, L"Text"), names = skinString(ini, sec, L"Names");
+        if (image.empty() && frames.empty() && text.empty() && names.empty()) continue;
+        HudLayer L;
+        L.value = utf8(skinString(ini, sec, L"Value"));
+        L.visible = utf8(skinString(ini, sec, L"Visible"));
+        L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
+        L.names = splitNames(names);
+        L.scale = skinNumber(ini, sec, L"Scale", 1.0);
+        L.offset = skinNumber(ini, sec, L"Offset", 0.0);
+        L.x = static_cast<float>(skinNumber(ini, sec, L"X", 0));
+        L.y = static_cast<float>(skinNumber(ini, sec, L"Y", 0));
+        L.w = static_cast<float>(skinNumber(ini, sec, L"W", g_skin.width));
+        L.h = static_cast<float>(skinNumber(ini, sec, L"H", g_skin.height));
+        L.size = static_cast<float>(skinNumber(ini, sec, L"Size", 32));
+        L.color = static_cast<uint32_t>(std::wcstoul(skinString(ini, sec, L"Color", L"FFFFFFFF").c_str(), nullptr, 16));
+        L.altColor = static_cast<uint32_t>(std::wcstoul(skinString(ini, sec, L"AltColor", L"FF3020FF").c_str(), nullptr, 16));
+        const std::wstring align = skinString(ini, sec, L"Align", L"center");
+        L.align = align == L"left" ? 0 : align == L"right" ? 2 : 1;
+        if (!image.empty()) {
+            L.kind = HudLayer::kImage;
+            L.paths.push_back(g_skin.dir + image);
+        } else if (!frames.empty()) {
+            L.kind = HudLayer::kFrames;
+            const std::string pattern = utf8(frames);
+            const int count = static_cast<int>(skinNumber(ini, sec, L"Count", static_cast<double>(L.names.size())));
+            for (int f = 0; f < std::clamp(count, 0, 2000); ++f) {
+                char file[512];
+                if (!L.names.empty() && f < static_cast<int>(L.names.size()))
+                    std::snprintf(file, sizeof(file), pattern.c_str(), L.names[f].c_str());
+                else
+                    std::snprintf(file, sizeof(file), pattern.c_str(), f);
+                wchar_t wfile[512];
+                MultiByteToWideChar(CP_UTF8, 0, file, -1, wfile, 512);
+                L.paths.push_back(g_skin.dir + wfile);
+            }
+        } else {
+            L.kind = HudLayer::kText;
+            L.format = utf8(text.empty() ? std::wstring(L"%.0f") : text);
+        }
+        L.tex.assign(L.paths.size(), -2);
+        g_skin.layers.push_back(std::move(L));
+    }
+    size_t images = 0;
+    for (const auto& L : g_skin.layers) images += L.paths.size();
+    log(fmt(L"Speedometer: skin '%ls', %d layer(s), %d image(s).", name.c_str(), static_cast<int>(g_skin.layers.size()),
+            static_cast<int>(images)));
+}
+
+// Loads up to n textures (a few per tick, so a big skin does not stall the game).
+void loadSkinTextures(int n) {
+    if (g_skin.loaded || !g_hudApi.ok) return;
+    size_t k = 0;
+    for (auto& L : g_skin.layers) {
+        for (size_t f = 0; f < L.tex.size(); ++f, ++k) {
+            if (k < g_skin.loadCursor) continue;
+            if (n-- <= 0) return;
+            L.tex[f] = g_hudApi.create(utf8(L.paths[f]).c_str());
+            if (L.tex[f] < 0 && f == 0) log(L"Speedometer: image missing: " + L.paths[f]);
+            ++g_skin.loadCursor;
+        }
+    }
+    g_skin.loaded = true;
+}
+
+// The game window's width / height (the overlay is 0..1 in both directions).
+float windowAspect() {
+    static float aspect = 16.0f / 9.0f;
+    static uint64_t checkedAt = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - checkedAt < 2000) return aspect;
+    checkedAt = now;
+    struct Find { DWORD pid; HWND best; LONG area; } f{GetCurrentProcessId(), nullptr, 0};
+    EnumWindows([](HWND w, LPARAM p) -> BOOL {
+        auto* f = reinterpret_cast<Find*>(p);
+        DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
+        RECT r{};
+        if (pid == f->pid && IsWindowVisible(w) && !GetWindow(w, GW_OWNER) && GetClientRect(w, &r)) {
+            const LONG area = (r.right - r.left) * (r.bottom - r.top);
+            if (area > f->area) { f->area = area; f->best = w; }
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&f));
+    RECT r{};
+    if (f.best && GetClientRect(f.best, &r) && r.bottom > r.top) aspect = float(r.right - r.left) / float(r.bottom - r.top);
+    return aspect;
+}
+
+struct HudState { double rpmFrac = 0, rpm = 0, redline = 0; uint64_t lastLog = 0; } g_hudState;
+
+double hudValue(const std::string& v) {
+    const Config& c = g_cfg;
+    const HudState& h = g_hudState;
+    const double kmh = g_speedMs.load() * 3.6;
+    if (v == "speed") return c.hud.mph ? kmh / 1.609344 : kmh;
+    if (v == "speed_kmh") return kmh;
+    if (v == "speed_mph") return kmh / 1.609344;
+    if (v == "rpm") return h.rpm;
+    if (v == "rpm_frac") return h.rpmFrac;
+    if (v == "redline") return h.redline;
+    if (v == "gear") {
+        const int g = g_gearShown.load();
+        return g == 0 ? 0 : g < 0 ? 1 : g + 1;
+    }
+    if (v == "shift_on") return h.rpmFrac >= c.hud.shiftAt / 100.0 ? 1 : 0;
+    if (v == "shift") return (h.rpmFrac >= c.hud.shiftAt / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
+    if (v == "nitro") return g_nitroHeld.load() ? 1 : 0;
+    if (v == "mph") return c.hud.mph ? 1 : 0;
+    if (v == "kmh") return c.hud.mph ? 0 : 1;
+    if (v == "throttle") return g_padThrottle.load();
+    if (v == "brake") return g_padBrake.load();
+    if (v == "clutch") return g_clutchPct.load() / 100.0;
+    if (v == "manual") return g_manualActive.load() ? 1 : 0;
+    if (v == "stalled") return g_stalled.load() ? 1 : 0;
+    return 0;
+}
+
+bool hudVisible() { return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty(); }
+
+void drawHud() {
+    if (!g_ui.ok || !g_hudApi.ok) return;
+    const Config::Hud& c = g_cfg.hud;
+    if (!g_skinNames.empty()) {
+        const int i = std::clamp(static_cast<int>(g_cfg.hud.skinIndex), 0, static_cast<int>(g_skinNames.size()) - 1);
+        if (g_cfg.hud.skin != g_skinNames[i]) { std::lock_guard<std::mutex> lock(g_cfgLock); g_cfg.hud.skin = g_skinNames[i]; }
+    }
+    if (g_skin.name != c.skin) loadSkin(c.skin);
+    if (!hudVisible()) return;
+    loadSkinTextures(24);
+    // Revs, smoothed (~60 ms); stale after 0.5 s (no gearbox data: speed only).
+    const uint64_t now = GetTickCount64();
+    const bool fresh = now - g_revsAt.load() < 500;
+    const double top = g_topRadS.load(), eng = g_engineRadS.load();
+    const double frac = fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
+    HudState& hs = g_hudState;
+    hs.rpmFrac += (frac - hs.rpmFrac) * 0.35;
+    hs.rpm = fresh ? eng * 60.0 / (2.0 * 3.14159265358979) : 0.0;
+    hs.redline = fresh ? top * 60.0 / (2.0 * 3.14159265358979) : 0.0;
+    if (g_cfg.hud.logRevs && now - hs.lastLog >= 1000) {
+        hs.lastLog = now;
+        log(fmt(L"HUD: %.0f km/h, engine %.1f rad/s (%.0f rpm), redline %.1f rad/s (%.0f rpm), %.0f%%, gear %d",
+                g_speedMs.load() * 3.6, eng, hs.rpm, top, hs.redline, frac * 100.0, g_gearShown.load()));
+    }
+    // Canvas -> screen: Size is the canvas height in % of the screen; X/Y its centre.
+    const float sh = static_cast<float>(c.size / 100.0);
+    const float sw = sh * (g_skin.width / g_skin.height) / windowAspect();
+    const float ox = static_cast<float>(c.x / 100.0) - sw / 2, oy = static_cast<float>(c.y / 100.0) - sh / 2;
+    const float kx = sw / g_skin.width, ky = sh / g_skin.height;
+    const float alpha = static_cast<float>(c.opacity / 100.0);
+    for (const HudLayer& L : g_skin.layers) {
+        if (!L.visible.empty() && hudValue(L.visible) <= 0.5) continue;
+        if (L.kind == HudLayer::kText) {
+            std::string text;
+            const double v = L.value.empty() ? 0.0 : hudValue(L.value);
+            if (!L.names.empty()) {
+                const int i = std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(L.names.size()) - 1);
+                text = L.names[i];
+            } else {
+                char buf[64]; std::snprintf(buf, sizeof(buf), L.format.c_str(), v * L.scale + L.offset); text = buf;
+            }
+            uint32_t color = (!L.altWhen.empty() && hudValue(L.altWhen) > 0.5) ? L.altColor : L.color;
+            const uint32_t a = static_cast<uint32_t>((color & 0xFF) * alpha);
+            color = (color & 0xFFFFFF00) | std::max<uint32_t>(a, 1);
+            g_ui.text(text.c_str(), ox + L.x * kx, oy + L.y * ky, L.size * ky, color, L.align);
+            continue;
+        }
+        int f = 0;
+        if (L.kind == HudLayer::kFrames) {
+            const double v = L.value.empty() ? 0.0 : hudValue(L.value);
+            f = std::clamp(static_cast<int>(std::lround(v * L.scale + L.offset)), 0, static_cast<int>(L.tex.size()) - 1);
+        }
+        if (f < 0 || f >= static_cast<int>(L.tex.size()) || L.tex[f] < 0) continue;
+        g_hudApi.image(L.tex[f], ox + L.x * kx, oy + L.y * ky, L.w * kx, L.h * ky, alpha);
+    }
 }
 
 void drawMenu() {
@@ -2325,6 +2664,14 @@ void loadUi() {
     g_ui.reg = proc<KeyboardHandlerRegister>(hook, "keyboardHandlerRegister");
     g_ui.unreg = proc<KeyboardHandlerRegister>(hook, "keyboardHandlerUnregister");
     g_ui.ok = g_ui.rect && g_ui.text && g_ui.reg;
+    g_hudApi.create = proc<VhCreateTexture>(hook, "createTexture");
+    g_hudApi.image = proc<VhDrawImage>(hook, "drawImage");
+    g_hudApi.ok = g_hudApi.create && g_hudApi.image;
+    if (!g_hudApi.ok) log(L"Speedometer unavailable: this ViceHook cannot draw images.");
+    findSkins();
+    for (size_t i = 0; i < g_skinNames.size(); ++i)
+        if (_wcsicmp(g_skinNames[i].c_str(), g_cfg.hud.skin.c_str()) == 0) g_cfg.hud.skinIndex = static_cast<double>(i);
+    log(fmt(L"Speedometer: %d skin(s) found in %ls.", static_cast<int>(g_skinNames.size()), skinsDir().c_str()));
     if (!g_ui.ok) { log(L"In-game menu unavailable in this ViceHook version."); return; }
     buildMenu();
     g_buttonSlot = std::clamp(static_cast<double>(iniLong(L"Buttons", L"ActiveProfile", 1)), 1.0, 3.0);
@@ -2650,7 +2997,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test5 starting (nitro scan build).");
+    log(L"Wheel Bridge 0.2.0-test6 starting (speedometer).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -2747,6 +3094,7 @@ void scriptMain() {
             rememberSaved();
         }
         updateGearMode(g_driving.load());
+        drawHud();
         drawGear();
         drawWheelStatus();
         drawMenu();
