@@ -193,7 +193,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-- **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.3.0), built as separate apps you can move, resize and turn on or off:
+- **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.2.0), built as separate apps you can move, resize and turn on or off:
   - pedal and steering input bars,
   - rev lights and shift indicator,
   - g-force meter,

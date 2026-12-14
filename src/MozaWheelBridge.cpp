@@ -3263,7 +3263,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.0-test1 starting (telemetry).");
+    log(L"Wheel Bridge 0.2.0-test9 starting (speedometer, telemetry).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();

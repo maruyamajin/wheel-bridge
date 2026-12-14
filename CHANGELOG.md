@@ -1,15 +1,12 @@
 # Changelog
 
-## 0.3.0 (unreleased)
-
-- Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
-
 ## 0.2.0 (unreleased)
 
 - Car functions on wheel buttons: headlights, high beam, flash to pass, indicators, hazard lights, interior light, doors, hood, trunk, windows, engine on/off.
 - First-person view on a wheel button (VODKA's F7).
 - High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
 - Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot, Fredoka font; size, position, units and first-person hiding in the menu.
+- Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 
 ## 0.1.0-alpha (2026-12-14)
