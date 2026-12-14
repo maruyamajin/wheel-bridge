@@ -501,8 +501,8 @@ void loadConfig() {
     c.steering.innerDeadzone = std::clamp(iniDouble(L"Steering", L"InnerDeadzone", 0.0) / 100.0, 0.0, 0.5);
     c.steering.deadzoneComp = std::clamp(iniDouble(L"Steering", L"GameDeadzoneCompensation", 0.0) / 100.0, 0.0, 0.5);
     c.steering.invert = iniBool(L"Steering", L"Invert", false);
-    c.steering.speedBoost = std::clamp(iniDouble(L"Steering", L"SpeedBoost", 100.0) / 100.0, 0.0, 1.5);
-    c.steering.boostFullKmh = std::clamp(iniDouble(L"Steering", L"BoostFullSpeedKmh", 100.0), 20.0, 250.0);
+    c.steering.speedBoost = std::clamp(iniDouble(L"Steering", L"SpeedBoost", 150.0) / 100.0, 0.0, 3.0);
+    c.steering.boostFullKmh = std::clamp(iniDouble(L"Steering", L"BoostFullSpeedKmh", 80.0), 20.0, 250.0);
     c.throttle = readPedal(L"Throttle");
     c.brake = readPedal(L"Brake");
     for (int i = 0; i < kPadButtonCount; ++i) {
@@ -1748,7 +1748,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
-    {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick at full boost."},
+    {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
     {"Boost complete at", "Speed where the high-speed boost is complete. It builds smoothly from a standstill."},
     {"Center dead zone", "Wheel movement around center that is ignored."},
     {"Wheel rotation (Pit House)", "Must match the rotation set in your wheel's software (Pit House, G HUB)."},
@@ -1801,7 +1801,7 @@ void buildMenu() {
         head("Steering"),
         num("Steering speed (gain)", L"Steering", L"Gain", &c.steering.gain, 1, 0.5, 3.0, 0.05, "x", 2),
         num("Small-turn boost", L"Steering", L"GameDeadzoneCompensation", &c.steering.deadzoneComp, 100, 0, 40, 1, "%", 0),
-        num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 150, 5, "%", 0),
+        num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 300, 10, "%", 0),
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
         num("Center dead zone", L"Steering", L"InnerDeadzone", &c.steering.innerDeadzone, 100, 0, 10, 0.5, "%", 1),
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
@@ -2557,7 +2557,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test3 starting (car functions, first-person view, high-speed steering boost).");
+    log(L"Wheel Bridge 0.2.0-test4 starting (car functions, first-person view, high-speed steering boost up to 300%).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
