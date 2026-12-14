@@ -284,7 +284,12 @@ SKIN_INI = """; Wheel Bridge "Racing dash" speedometer (original artwork, GPL-3.
 ; Made by tools/make-skins.py. Canvas 900 x 450; layers are drawn in order.
 ;
 ; Portrait: put your own picture in this folder as portrait.png (a PNG with a
-; transparent background looks best). It is drawn on the left, over the panel.
+; transparent background looks best). It is drawn on the left, over the panel,
+; and moves with the car (Animate portrait in the menu). Optional extras:
+;   portrait_dial.png     round picture inside the dial, see-through (Portrait opacity)
+;   portrait_blink.png    same picture with eyes closed: blinks every few seconds
+;   portrait_hit.png      shown for a moment after a crash
+;   portrait_excited.png  shown at the shift light or with nitro
 ; None is included.
 [Skin]
 Name=Racing dash
@@ -410,5 +415,21 @@ def racing_dash(out):
     for i in range(101):
         needle(os.path.join(out, "needle_%03d.png" % i), i / 100)
         nos(os.path.join(out, "nos_%03d.png" % i), i / 100)
-    with open(os.path.join(out, "skin.ini"), "w", newline="\r\n") as f:
-        f.write(SKIN_INI)
+    # Re-number the layers with the portrait slots added: one inside the dial
+    # (see-through, under the ticks) and the animated one on the left.
+    from racing_layouts import dial_portrait_layers, panel_top, side_portrait_layers, write_ini
+    import re
+    header, rest = SKIN_INI.split("\n[Layer1]\n", 1)
+    parts = re.split(r"\n\[Layer(\d+)\]\n", "\n[Layer1]\n" + rest)
+    layers = dict((int(parts[i]), parts[i + 1].strip("\n")) for i in range(1, len(parts), 2))
+    ordered = []
+    for n in sorted(layers):
+        body = layers[n]
+        if body.startswith("Image=portrait.png"):
+            ordered += side_portrait_layers(0, 132, 220, 314)
+        else:
+            ordered.append(body)
+        if n == 1:
+            ordered += dial_portrait_layers(CX, CY, R_FACE)
+    write_ini(out, header.rstrip("\n") + "\n", ordered)
+    panel_top(out, CX, CY, R_FACE)

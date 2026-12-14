@@ -245,6 +245,7 @@ struct Config {
         std::wstring skin = L"default";
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
+        bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
         double nitroBurn = 5;    // estimated nitro bar: seconds from full to empty
         double nitroRefill = 25; // and from empty back to full
     } hud;
@@ -610,6 +611,7 @@ void loadConfig() {
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
+    c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 5.0), 1.0, 30.0);
     c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 25.0), 1.0, 120.0);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
@@ -2006,6 +2008,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light at", "The shift light flashes from this % of the engine's redline."},
     {"Opacity", "How solid the speedometer is drawn."},
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
+    {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
     {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
     {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
@@ -2145,6 +2148,7 @@ void buildMenu() {
         num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
         num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
+        tog("Animate portrait", L"HUD", L"AnimatePortrait", &c.hud.animatePortrait),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
         head("RPM LEDs"),
@@ -2660,7 +2664,8 @@ struct HudLayer {
     std::string value, visible, altWhen, format;
     bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
     bool blend = true;                       // numbered frames: cross-fade the two nearest (smooth needles)
-    bool portrait = false;                   // the user's portrait.png: drawn at the portrait opacity
+    bool portrait = false;                   // SeeThrough=1: drawn at the portrait opacity setting
+    float bob = 0, hop = 0, shake = 0, pulse = 0;  // motion (canvas px / % size), see drawHud
     float opacity = 1.0f;                    // the layer's own opacity (Opacity= in skin.ini, 0..100)
     std::wstring font, altFont;              // glyph-image fonts for text (folders), empty = ViceHook's text
     std::vector<std::string> names;          // frame or text names by index
@@ -2743,11 +2748,11 @@ void loadSkin(const std::wstring& name) {
         L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
         L.blend = skinNumber(ini, sec, L"Blend", 1) != 0;
         L.opacity = static_cast<float>(std::clamp(skinNumber(ini, sec, L"Opacity", 100.0), 0.0, 100.0) / 100.0);
-        {
-            std::wstring lower = image;
-            for (auto& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
-            L.portrait = lower.size() >= 12 && lower.compare(lower.size() - 12, 12, L"portrait.png") == 0;
-        }
+        L.portrait = skinNumber(ini, sec, L"SeeThrough", 0) != 0;
+        L.bob = static_cast<float>(skinNumber(ini, sec, L"Bob", 0));
+        L.hop = static_cast<float>(skinNumber(ini, sec, L"Hop", 0));
+        L.shake = static_cast<float>(skinNumber(ini, sec, L"Shake", 0));
+        L.pulse = static_cast<float>(skinNumber(ini, sec, L"Pulse", 0));
         if (const std::wstring f = skinString(ini, sec, L"Font"); !f.empty()) L.font = g_skin.dir + f + L"\\";
         if (const std::wstring f = skinString(ini, sec, L"AltFont"); !f.empty()) L.altFont = g_skin.dir + f + L"\\";
         L.names = splitNames(names);
@@ -2908,6 +2913,12 @@ struct HudState {
     double nitro = 1.0;          // estimated nitro bar 0..1 (the game does not report it)
     uint64_t lastLog = 0, lastTick = 0;
     uint8_t* car = nullptr;
+    // Portrait animation.
+    double bobPhase = 0, nitroGlow = 0, time = 0;
+    double hopAt = -10, nextBlink = 0, blinkUntil = 0;
+    int lastGear = -99;
+    // Per-frame motion (canvas px, size factor).
+    float dx = 0, dy = 0, hopDy = 0, grow = 1, shakeY = 0;
 } g_hudState;
 
 double carLightValue(const std::string& v);  // dashboard lights, from the car functions (below)
@@ -2936,6 +2947,13 @@ double hudValue(const std::string& v) {
     if (v == "clutch") return g_clutchPct.load() / 100.0;
     if (v == "manual") return g_manualActive.load() ? 1 : 0;
     if (v == "stalled") return g_stalled.load() ? 1 : 0;
+    // Reaction slots for portrait pictures (e.g. portrait_blink.png).
+    if (v == "blink") return h.time < h.blinkUntil ? 1 : 0;
+    if (v == "hit") return GetTickCount64() - g_impactAt.load() < 900 ? 1 : 0;
+    if (v == "excited") return (g_nitroHeld.load() || h.rpmFrac >= c.hud.shiftAt / 100.0) ? 1 : 0;
+    if (v == "idle") return (g_speedMs.load() < 1.0 && !g_nitroHeld.load()) ? 1 : 0;
+    if (v == "calm") return (h.time >= h.blinkUntil && GetTickCount64() - g_impactAt.load() >= 900 &&
+                             !g_nitroHeld.load() && h.rpmFrac < c.hud.shiftAt / 100.0) ? 1 : 0;
     return carLightValue(v);
 }
 
@@ -2973,6 +2991,31 @@ void drawHud() {
         hs.kmh += (kmhNow - hs.kmh) * (dt > 0 ? 1.0 - std::exp(-dt / 0.15) : 1.0);
         const double shown = c.mph ? hs.kmh / 1.609344 : hs.kmh;
         if (std::fabs(shown - hs.shownSpeed) >= 0.75 || shown < 0.5) hs.shownSpeed = static_cast<int>(std::lround(std::max(0.0, shown)));
+        // Portrait animation: a slow breath when idle that turns into a
+        // bounce with the revs; a hop on each gear change; a shake after a
+        // hit; a pulse while nitro is held; a blink every few seconds.
+        hs.time = t;
+        hs.bobPhase += dt * 2.0 * 3.14159265 * (0.45 + 2.6 * hs.rpmFrac * hs.rpmFrac);
+        const float bobAmp = static_cast<float>(0.35 + 0.65 * std::min(1.0, hs.rpmFrac));
+        hs.dy = static_cast<float>(std::sin(hs.bobPhase)) * bobAmp;
+        const int gear = g_gearShown.load();
+        if (hs.lastGear != -99 && gear != hs.lastGear) hs.hopAt = t;
+        hs.lastGear = gear;
+        const double k = (t - hs.hopAt) / 0.32;
+        hs.hopDy = k >= 0 && k < 1 ? static_cast<float>(-std::sin(3.14159265 * k)) : 0.0f;
+        const double sinceHit = (GetTickCount64() - g_impactAt.load()) / 1000.0;
+        const double bump = sinceHit < 0.7 ? std::exp(-sinceHit / 0.18) : 0.0;
+        hs.dx = static_cast<float>(bump * std::sin(t * 61.0));
+        const double shakeY = bump * std::cos(t * 47.0);
+        hs.nitroGlow += ((g_nitroHeld.load() ? 1.0 : 0.0) - hs.nitroGlow) * (dt > 0 ? 1.0 - std::exp(-dt / 0.12) : 1.0);
+        hs.grow = static_cast<float>(1.0 + hs.nitroGlow * (0.7 + 0.3 * std::sin(t * 14.0)));
+        if (hs.nextBlink <= 0) hs.nextBlink = t + 2.0;
+        if (t >= hs.nextBlink) {
+            hs.blinkUntil = t + 0.13;
+            const double r = (std::rand() % 1000) / 1000.0;
+            hs.nextBlink = t + (r < 0.15 ? 0.25 : 2.4 + 3.2 * r);   // now and then a double blink
+        }
+        hs.shakeY = static_cast<float>(shakeY);
     }
     // Estimated nitro: drains while the nitro button is held, refills
     // otherwise; full again in another car.
@@ -3050,7 +3093,14 @@ void drawHud() {
         float a = alpha * L.opacity;
         if (L.portrait) a *= static_cast<float>(c.portraitOpacity / 100.0);
         if (a <= 0.01f) continue;
-        g_hudApi.image(L.tex[f], ox + L.x * kx, oy + L.y * ky, L.w * kx, L.h * ky, a);
+        float lx = L.x, ly = L.y, lw = L.w, lh = L.h;
+        if (c.animatePortrait && (L.bob || L.hop || L.shake || L.pulse)) {
+            const float g = 1.0f + (hs.grow - 1.0f) * L.pulse / 100.0f;
+            lx -= lw * (g - 1) / 2; ly -= lh * (g - 1) / 2; lw *= g; lh *= g;
+            lx += hs.dx * L.shake;
+            ly += hs.dy * L.bob + hs.hopDy * L.hop + hs.shakeY * L.shake;
+        }
+        g_hudApi.image(L.tex[f], ox + lx * kx, oy + ly * ky, lw * kx, lh * ky, a);
     }
 }
 

@@ -197,6 +197,46 @@ def dial_frames(canvas, dial, out):
     s.write_to_png(os.path.join(out, "shift.png"))
 
 
+# --- portrait helpers ---------------------------------------------------------
+# Your picture can sit in two places: beside the dial (portrait.png, solid,
+# animated) and inside the dial face (portrait_dial.png, see-through). For the
+# second, panel_top.png is the panel with the dial face cut out, drawn over
+# the picture so the ticks, numbers and boxes stay on top.
+MOTION = "Bob=3\nHop=12\nShake=7\nPulse=4"
+REACTIONS = (("blink", "blink"), ("hit", "hit"), ("excited", "excited"))
+
+
+def side_portrait_layers(x, y, w, h):
+    """The side portrait plus optional reaction pictures, all moving together."""
+    geo = "X=%d\nY=%d\nW=%d\nH=%d" % (x, y, w, h)
+    out = ["Image=portrait.png\nOptional=1\n%s\n%s" % (geo, MOTION)]
+    for name, value in REACTIONS:
+        out.append("; Optional reaction picture, shown while '%s'.\nImage=portrait_%s.png\nOptional=1\nVisible=%s\n%s\n%s"
+                   % (value, name, value, geo, MOTION))
+    return out
+
+
+def dial_portrait_layers(cx, cy, r):
+    """portrait_dial.png inside the face (round picture), then the panel again on top."""
+    return ["; Picture inside the dial face: a round (circle-cut) PNG. Portrait opacity in the menu.\n"
+            "Image=portrait_dial.png\nOptional=1\nSeeThrough=1\nX=%d\nY=%d\nW=%d\nH=%d" % (cx - r, cy - r, 2 * r, 2 * r),
+            "Image=panel_top.png"]
+
+
+def panel_top(out, cx, cy, r, face=(0.08, 0.085, 0.095)):
+    """Copy of panel.png with the plain dial face made transparent."""
+    from PIL import Image
+    import numpy as np
+    im = np.array(Image.open(os.path.join(out, "panel.png")).convert("RGBA")).astype(np.float32)
+    h, w = im.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    inside = (xx - cx) ** 2 + (yy - cy) ** 2 <= (r - 1) ** 2
+    d = np.sqrt(((im[:, :, :3] - np.array(face) * 255) ** 2).sum(axis=2))
+    a = np.clip((d - 22) / 50, 0, 1)
+    im[:, :, 3] = np.where(inside, im[:, :, 3] * a, im[:, :, 3])
+    Image.fromarray(im.astype(np.uint8)).save(os.path.join(out, "panel_top.png"))
+
+
 def common_layers(lights, rest):
     """skin.ini text for the lights, then the given layers; numbered later."""
     layers = []
@@ -214,7 +254,10 @@ def write_ini(out, header, layers):
 
 PORTRAIT_NOTE = """;
 ; Portrait: put your own picture in this folder as portrait.png (transparent
-; background looks best). None is included.
+; background looks best); it moves with the car (Animate portrait in the menu).
+; Optional extras: portrait_dial.png (round picture inside the dial,
+; see-through), portrait_blink.png (eyes closed: blinks), portrait_hit.png
+; (after a crash), portrait_excited.png (shift light or nitro). None is included.
 """
 
 
@@ -274,7 +317,7 @@ Height=450
 """
     layers = [
         "Image=panel.png",
-        "Image=portrait.png\nOptional=1\nX=0\nY=0\nW=295\nH=450",
+    ] + dial_portrait_layers(dial.cx, dial.cy, dial.r) + side_portrait_layers(0, 0, 295, 450) + [
         "Frames=nos_%03d.png\nCount=101\nValue=nitro_level\nScale=100",
         "Image=nos_active.png\nVisible=nitro",
     ] + common_layers(True, [
@@ -288,6 +331,7 @@ Height=450
         "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=624\nY=203\nSize=34\nColor=FFFFFFFF\nAlign=right",
     ])
     write_ini(out, header, layers)
+    panel_top(out, dial.cx, dial.cy, dial.r)
 
 
 # --- dash-round (900 x 600) -------------------------------------------------
@@ -340,9 +384,10 @@ Height=600
 """
     layers = [
         "Image=frame.png",
-        "Image=portrait.png\nOptional=1\nX=470\nY=90\nW=420\nH=420",
+    ] + side_portrait_layers(470, 90, 420, 420) + [
         "Image=frame_ring.png",
         "Image=panel.png",
+    ] + dial_portrait_layers(dial.cx, dial.cy, dial.r) + [
         "Frames=nos_%03d.png\nCount=101\nValue=nitro_level\nScale=100",
         "Image=nos_active.png\nVisible=nitro",
     ] + common_layers(True, [
@@ -356,3 +401,4 @@ Height=600
         "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=560\nY=492\nSize=30\nColor=FFFFFFFF\nAlign=right",
     ])
     write_ini(out, header, layers)
+    panel_top(out, dial.cx, dial.cy, dial.r)
