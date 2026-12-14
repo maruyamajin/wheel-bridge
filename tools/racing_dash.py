@@ -307,7 +307,7 @@ Image=portrait.png
 Optional=1
 X=0
 Y=40
-W=270
+W=287
 H=410
 
 [Layer5]
