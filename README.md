@@ -1,35 +1,181 @@
 # Wheel Bridge
 
-Wheel Bridge is an experimental input bridge for racing wheels and pedals. It connects DirectInput hardware to a game running through the VODKA runtime and ViceHook plugin loader.
+Wheel Bridge is an experimental input bridge for racing wheels and pedals. It connects DirectInput hardware to a game running through the VODKA runtime and the ViceHook plugin loader, and adds force feedback and an optional manual gearbox with clutch.
 
-The project aims to make steering, pedals, force feedback, and manual shifting available through one configurable plugin. Its design is intended for a range of DirectInput wheel hardware; support across different makes and models is still being validated. The current alpha has been tested on one wheel and pedal setup.
+> **Status: alpha (0.1.0-alpha).** Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
-## Current features
+## Contents
 
-- Steering, throttle, and brake input from a DirectInput wheel and pedals.
-- Configurable force feedback, including self-centering, cornering weight, slide response, road texture, and game rumble.
-- Optional sequential manual shifting with clutch support.
-- A controller menu for adjusting settings and mapping wheel buttons.
-- Per-wheel input calibration and button profiles.
+- [Features](#features)
+- [Supported hardware](#supported-hardware)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Using it](#using-it)
+- [Settings reference](#settings-reference)
+- [Known issues](#known-issues)
+- [Roadmap](#roadmap)
+- [Reporting issues](#reporting-issues)
+- [Building](#building)
+- [License](#license)
 
-## Compatibility and status
+## Features
 
-This is an early alpha for Windows x64. It requires VODKA 0.7.0 and ViceHook 0.3.2 or newer. Features that depend on the game build may stop working after game updates.
+### Steering and pedals
+- The wheel and pedals appear to the game as a **virtual gamepad** created inside VODKA's own SDL3. You don't need any extra driver or remapping software.
+- **Active only in a driver seat.** On foot or as a passenger the wheel does nothing, so the character doesn't turn or walk when you touch the wheel.
+- **Small wheel movements steer.** Deadzone compensation skips the game's built-in stick deadzone, so the first few degrees of wheel rotation already turn the car.
+- **Adjustable steering:** gain, deadzone compensation, inner deadzone, inversion and wheel rotation (degrees).
+- **Pedal calibration:** automatic rest and full-press detection, or fixed values per axis.
 
-The alpha has only been exercised on a single wheel setup. Other hardware compatibility is not yet confirmed. Force feedback is synthesized from available vehicle behavior rather than direct tire-force telemetry. Manual gearbox support is build-sensitive.
+### Force feedback
+Forces are built from what the car is doing:
+- **Speed-sensitive self-centering:** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
+- **Cornering weight:** the wheel gets heavier as cornering load builds.
+- **Grip loss:** the wheel goes lighter when the car slides.
+- **Road texture:** vibration over bumps, dirt and rough ground.
+- **Game rumble:** collisions and other game rumble are passed through to the wheel.
+- **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
+- **Safety:**
+  - Forces fade in over a second when you get in.
+  - Every effect expires by itself within 0.3 s if the game pauses, freezes or crashes.
+  - A runaway guard cuts forces if the wheel keeps accelerating away from center.
+
+### Manual gearbox (optional)
+- **Sequential shifting** on two wheel buttons, in the order R - N - 1 - 2 - 3 - ...
+- **Neutral** really disconnects the engine: the car coasts and the engine can rev freely.
+- **Clutch pedal:** pressing it disconnects drive, and shifting is possible at any clutch position. A *Detect clutch pedal* tool finds the clutch axis for you.
+- **The brake only brakes.** To reverse, shift to R and use the throttle. Optional *Brake reverses (stock)* mode brings back the original brake-to-reverse behaviour.
+- **Over-rev protection:** a downshift that would push the engine far past its redline is refused.
+- **Engine stall (optional, off by default):**
+  - The engine can stall if you dump the clutch, stop in gear, or lug the engine at very low revs.
+  - Restart by pressing the clutch and throttle.
+- **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
+- **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
+- **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
+
+### In-game settings menu
+- Open with **Page Up**. All changes apply immediately.
+- **Categories:** Steering, Force feedback, Gearbox & clutch, Button mapping, Button test.
+- **Explanations:** every item shows a short description of what it does.
+- **Button mapping:** select an action, then press the wheel button you want for it.
+- **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
+- **Button profiles:** several saved button layouts per wheel brand.
+- **Save, Undo, Save & close, Close without saving.**
+- Settings are stored in `MozaWheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
+
+### Reliability
+- **Automatic wheel detection** by USB ID, with a per-brand pedal layout.
+- **Hot-plugging:** the wheel can be connected or reconnected while the game runs.
+- **Pause handling:** releases the wheel and the virtual gamepad when the game stops ticking, for example on a pause or the loading screen, and recovers afterwards.
+- **Safe reloads:** works with ViceHook's Insert-key reload without stacking duplicate gamepads.
+
+## Supported hardware
+
+| Brand | Models | Status |
+|---|---|---|
+| MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
+| Logitech | G29, G920, G923, G27, G25, Driving Force GT | Detected, **untested** |
+| Thrustmaster | DirectInput wheels (vendor ID 044F) | Detected, **untested** |
+| Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
+
+Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
+
+## Requirements
+
+- Windows 10/11 x64
+- Game build **1.0.2.1** running under **VODKA 0.7.0**
+- **ViceHook 0.3.2** or newer in VODKA's `mods` folder
+- A DirectInput racing wheel and its own software (MOZA Pit House, Logitech G HUB, ...)
 
 ## Install
 
 1. Close the game.
-2. Copy the plugin and its configuration file from the release package into the VODKA `mods` folder.
-3. Enable the plugin in the VODKA launcher and start the game.
-4. Open the in-game settings menu to configure steering, pedals, force feedback, and shifting.
+2. Download `WheelBridge-0.1.0-alpha.zip` from [Releases](../../releases).
+3. Copy `MozaWheelBridge.asi` and `MozaWheelBridge.ini` into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
+4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
+5. Start the game with your feet off the pedals.
 
-See the release notes for the exact file names and setup steps for each version.
+**Wheel software settings:**
+- Set the wheel rotation to 900 degrees as a starting point.
+- Turn off the wheel software's own centering spring, so it doesn't fight the plugin's force feedback.
+- Keep its damping, friction and inertia low.
+
+**Updating:** replace only `MozaWheelBridge.asi`. Keep your existing `MozaWheelBridge.ini` so your settings and button mapping stay.
+
+## Using it
+
+| Key / control | Action |
+|---|---|
+| Page Up | Open or close the settings menu |
+| Up / Down | Move in the menu |
+| Enter | Open a category, run an action, or start mapping a button |
+| Left / Right | Change a value |
+| Backspace | Back to the categories |
+
+**Setting up the manual gearbox:**
+1. Button mapping: set **Shift up** and **Shift down** by pressing the wheel buttons you want.
+2. Gearbox & clutch: run **Detect clutch pedal** if you have a clutch.
+3. Gearbox & clutch: turn **Manual gearbox** on.
+4. **Save & close.**
+
+The first switch to manual patches one game function. The plugin checks the game code first and refuses on any build other than 1.0.2.1.
+
+**If the wheel pulls away from center instead of toward it,** get out of the car and set Force feedback > **Invert force direction**.
+
+## Settings reference
+
+The default values are a tested starting point. All of them can be changed in the menu.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Steering gain | 1.3 | How much the car steers for a given wheel angle |
+| Deadzone compensation | 24% | Skips the game's stick deadzone so small turns steer |
+| FFB strength | 100% | Overall force level |
+| Centering | 80% | Self-centering at full speed |
+| Centering at standstill | 30% | Self-centering when stopped |
+| Full force at | 60 km/h | Speed where centering reaches full strength |
+| Full force angle | 90° | Wheel angle where centering force reaches its maximum |
+| Stiffness | 55% | How quickly force builds off center |
+| Damper | 60% | Resistance to fast wheel movement |
+| Cornering weight | 50% | Share of centering that comes from cornering load |
+| Grip loss | 70% | How much lighter the wheel gets when sliding |
+| Road texture | 45% | Bump and surface vibration |
+| Rumble | 70% | Game rumble strength |
+| Manual gearbox | Off | Sequential manual with clutch |
+| Brake reverses (stock) | Off | Original brake-to-reverse behaviour in manual |
+| Engine stall | Off | Engine can stall in manual |
+| Gear display | On | Gear indicator at the bottom right |
+| Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
+
+## Known issues
+
+| Issue | Details |
+|---|---|
+| Only one wheel tested | Logitech, Thrustmaster and Fanatec wheels are detected and have pedal profiles, but haven't been tested yet. Reports are very welcome. |
+| Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
+| Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
+| Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
+| Menu uses Page Up | ViceHook can't take keys away from the game, so the menu uses Page Up (unused by the game). |
+| Menu layout | Save and Save & close aren't side by side yet. |
+| File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
+| Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
+
+## Roadmap
+
+- H-pattern shifter support
+- Testing and tuning on Logitech G29/G923 and other wheels
+- Brand-neutral file names with settings migration
+- Menu layout polish
+- Support for new game builds as they release
 
 ## Reporting issues
 
-Include your wheel model, what happened, and the plugin and ViceHook logs. Avoid sharing personal information in logs before posting them.
+[Open an issue](../../issues) and include:
+- your wheel and pedal model,
+- what you did and what happened,
+- `MozaWheelBridge.log` and `ViceHook.log` from the `mods` folder.
+
+For gearbox problems, set `GearboxLog=1` under `[Debug]` in the ini and reproduce the problem first. For pedal problems, set `LogRawAxes=1`. Check logs for personal information (such as folder names) before posting.
 
 ## Building
 
@@ -47,15 +193,23 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -static -stat
   src/MozaWheelBridge.cpp -o MozaWheelBridge.asi -ldinput8 -ldxguid -luser32
 ```
 
-Tests:
+Tests (the mapping math on any platform; the hook machine code on x86-64 Linux):
 
 ```sh
 g++ -std=c++17 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
 g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook && ./test_hook
 ```
 
-For gearbox bug reports, set `GearboxLog=1` under `[Debug]` in the ini first; for pedal problems, `LogRawAxes=1`.
+**Project layout:**
+
+| Path | Contents |
+|---|---|
+| `src/MozaWheelBridge.cpp` | The plugin: game script, wheel thread, force feedback, menu, gearbox hook |
+| `src/MozaMapping.h` | Steering, pedal, force feedback and gearbox math, with no Windows dependency |
+| `src/MozaHook.h` | Machine code for the gearbox function hook |
+| `config/MozaWheelBridge.ini` | Default settings shipped in the release |
+| `tests/` | Unit tests for the math and the hook |
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for license and third-party notices.
+GPL-3.0-or-later. See [LICENSE](LICENSE). Third-party credits and trademark notices are in [NOTICE.md](NOTICE.md).
