@@ -172,7 +172,14 @@ The default values are a tested starting point. All of them can be changed in th
   - force feedback meter showing clipping,
   - saved HUD layouts.
 - **Per-car profiles:** steering, force feedback and gearbox settings saved per vehicle model and loaded automatically when you get in, with a global default for cars that have no profile.
-- **Car function buttons** mapped to the wheel: headlights and high beam, indicators, horn, doors, hood and trunk, engine on/off, radio, camera view and look back.
+- **Car function buttons**, any of them mappable to a wheel button:
+  - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
+  - **Body:** each door, hood, trunk, windows up and down, convertible roof.
+  - **Driving aids:** cruise control, pit speed limiter, launch control.
+  - **Engine and car:** engine on/off, ignition, horn, siren and emergency lights on service vehicles, exit vehicle.
+  - **Audio:** radio on/off, next and previous station.
+  - **Camera:** change view, look left, look right, look back, cinematic camera.
+  - **Button combos:** a shift-style modifier button, so one wheel button can do two jobs.
 - H-pattern shifter support
 - Testing and tuning on Logitech G29/G923 and other wheels
 - Brand-neutral file names with settings migration
