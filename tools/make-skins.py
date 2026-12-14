@@ -233,12 +233,15 @@ def classic(out):
 
 
 from racing_dash import racing_dash  # noqa: E402  (the default skin)
+from racing_layouts import dash_center, dash_round  # noqa: E402
 
 
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "skins"
     classic(os.path.join(root, "classic"))
     racing_dash(os.path.join(root, "default"))
+    dash_center(os.path.join(root, "dash-center"))
+    dash_round(os.path.join(root, "dash-round"))
     print("skins written to", root)
 
 
