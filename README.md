@@ -35,7 +35,8 @@ Wheel Bridge aims to turn the game into a full driving experience: real controls
 
 ### Force feedback
 Forces are built from what the car is doing:
-- **Speed-sensitive self-centering:** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
+- **Realistic steering weight (default):** no pull at a standstill, so the wheel stays where you leave it; moving, the weight comes from cornering and goes light when sliding, with a gentle return when rolling straight. Classic spring and Off are also in the menu.
+- **Speed-sensitive self-centering (classic spring style):** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
 - **Cornering weight:** the wheel gets heavier as cornering load builds.
 - **Grip loss:** the wheel goes lighter when the car slides.
 - **Road texture:** vibration over bumps, dirt and rough ground.

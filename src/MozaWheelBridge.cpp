@@ -197,6 +197,8 @@ struct FfbConfig {
     double stiffness = 40;       // % spring coefficient: lower gives under the hands
     double roadTexture = 60;     // % vibration from the car bouncing over rough ground
     bool invert = false;         // flip the centering direction (wheels that report it reversed)
+    double style = 0;            // centering: 0 realistic (cornering weight, none at rest), 1 classic spring, 2 off
+    double caster = 15;          // realistic: % gentle return to center while rolling straight
     bool muteHurt = true;        // no game rumble while the player is hurt (the heartbeat), except after impacts
     double hurtBelow = 50;       // % of max health counted as hurt
 };
@@ -565,6 +567,8 @@ void loadConfig() {
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
     c.ffb.strength = pct(L"ForceFeedback", L"Strength", 80);
     c.ffb.centering = pct(L"ForceFeedback", L"Centering", 50);
+    c.ffb.style = std::clamp(iniDouble(L"ForceFeedback", L"CenteringStyle", 0.0), 0.0, 2.0);
+    c.ffb.caster = pct(L"ForceFeedback", L"RollingReturn", 15);
     c.ffb.standstill = pct(L"ForceFeedback", L"CenteringAtStandstill", 30);
     c.ffb.fullSpeedKmh = std::clamp(iniDouble(L"ForceFeedback", L"FullCenteringSpeedKmh", 60), 1.0, 400.0);
     c.ffb.fullForceAngle = std::clamp(iniDouble(L"ForceFeedback", L"FullForceAngle", 120), 5.0, 450.0);
@@ -801,6 +805,19 @@ bool createEffects() {
 double centeringScale() {
     const FfbConfig& f = g_live.ffb;
     const double speedKmh = g_speedMs.load(std::memory_order_relaxed) * 3.6;
+    const int style = static_cast<int>(f.style);
+    if (style == 2) return 0.0;                                  // off
+    if (style == 0) {
+        // Realistic: a real car's wheel has no pull at a standstill and stays
+        // where it is left. Moving, the weight comes from cornering (the
+        // tyres' aligning force) and goes light when they slide; a little
+        // caster returns it when rolling straight.
+        const double moving = moza::centeringFactor(speedKmh, f.fullSpeedKmh, 0.0);
+        const double caster = std::clamp(f.caster / 100.0, 0.0, 1.0);
+        if (!g_dynamics.load(std::memory_order_relaxed)) return moving * std::max(caster, 0.3);
+        const double load = std::clamp(static_cast<double>(g_load.load(std::memory_order_relaxed)), 0.0, 1.0);
+        return std::clamp(moving * (caster + (1.0 - caster) * load) * g_grip.load(std::memory_order_relaxed), 0.0, 1.0);
+    }
     const double base = moza::centeringFactor(speedKmh, f.fullSpeedKmh, f.standstill / 100.0);
     if (!g_dynamics.load(std::memory_order_relaxed)) return base;
     return moza::dynamicScale(base, g_load.load(std::memory_order_relaxed), f.cornering / 100.0,
@@ -1976,6 +1993,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"LEDs full at", "All LEDs are lit at this % of the redline: your shift point."},
     {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
     {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
+    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none."},
+    {"Return when rolling", "Realistic style: how much the wheel drifts back to center when rolling straight (caster). 0 = stays put."},
     {"Mute rumble when hurt", "The game rumbles a heartbeat when you are badly hurt. This keeps it off the wheel; crashes still rumble."},
     {"Hurt below", "Health (in % of full) below which the heartbeat rumble is kept off the wheel."},
     {"Telemetry", "Live pedal, steering, force feedback and g-force readouts, like a racing sim."},
@@ -2014,7 +2033,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Invert steering", "Swap left and right."},
     {"Force feedback on", "All forces on or off."},
     {"Overall strength", "Master strength of every force. Your wheel's own software scales it too."},
-    {"Centering", "How hard the wheel pulls back to straight."},
+    {"Centering", "Strongest pull. Realistic: the weight in hard corners. Classic spring: how hard it pulls back to straight."},
     {"Centering at standstill", "Part of the centering kept when stopped: lower = lighter parking."},
     {"Full centering at", "Speed where centering reaches full strength."},
     {"Full force at angle", "Wheel angle where centering is strongest. Lower = firmer around center."},
@@ -2069,7 +2088,9 @@ void buildMenu() {
         head("Force feedback"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
         num("Overall strength", L"ForceFeedback", L"Strength", &c.ffb.strength, 1, 0, 100, 5, "%", 0),
+        num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 2, 1, "", 0),
         num("Centering", L"ForceFeedback", L"Centering", &c.ffb.centering, 1, 0, 100, 5, "%", 0),
+        num("Return when rolling", L"ForceFeedback", L"RollingReturn", &c.ffb.caster, 1, 0, 100, 5, "%", 0),
         num("Centering at standstill", L"ForceFeedback", L"CenteringAtStandstill", &c.ffb.standstill, 1, 0, 100, 5, "%", 0),
         num("Full centering at", L"ForceFeedback", L"FullCenteringSpeedKmh", &c.ffb.fullSpeedKmh, 1, 10, 200, 5, " km/h", 0),
         num("Full force at angle", L"ForceFeedback", L"FullForceAngle", &c.ffb.fullForceAngle, 1, 20, 300, 5, " deg", 0),
@@ -2251,6 +2272,10 @@ std::string itemValue(const Item& it, bool learning) {
         if (b < 0 || GetTickCount64() - g_lastButtonAt.load() > 4000) return "Press any wheel button...";
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
+    }
+    if (it.value == &g_cfg.ffb.style) {
+        const int st = static_cast<int>(g_cfg.ffb.style);
+        return st == 1 ? "Classic spring" : st == 2 ? "Off" : "Realistic";
     }
     if (it.value == &g_cfg.leds.protocol) {
         const int p = static_cast<int>(g_cfg.leds.protocol);
@@ -3445,7 +3470,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test11 starting (speedometer, telemetry, RPM LEDs, no heartbeat rumble).");
+    log(L"Wheel Bridge 0.2.0-test12 starting (realistic centering, RPM LEDs, telemetry, speedometer).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
