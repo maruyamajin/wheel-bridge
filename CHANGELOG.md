@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- Car functions on wheel buttons: headlights, high beam, flash to pass, indicators, hazard lights, interior light, doors, hood, trunk, windows, engine on/off.
+- First-person view on a wheel button (VODKA's F7).
+- High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
+- Softer force feedback defaults are easier to reach: centering, stiffness and damper can be tuned live in the menu.
+
 ## 0.1.0-alpha (2026-12-14)
 
 First public pre-release. Tested on one wheel and pedal setup with game build 1.0.2.1, VODKA 0.7.0 and ViceHook 0.3.2.

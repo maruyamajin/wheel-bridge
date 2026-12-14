@@ -28,6 +28,7 @@ Wheel Bridge aims to turn the game into a full driving experience: real controls
 ### Steering and pedals
 - The wheel and pedals appear to the game as a **virtual gamepad** created inside VODKA's own SDL3. You don't need any extra driver or remapping software.
 - **Active only in a driver seat.** On foot or as a passenger the wheel does nothing, so the character doesn't turn or walk when you touch the wheel.
+- **High-speed steering boost:** steering gets quicker as speed rises (up to 300%, default +150% by 80 km/h), so lane changes and corners at speed need less wheel. Parking and slow corners stay the same.
 - **Small wheel movements steer.** Deadzone compensation skips the game's built-in stick deadzone, so the first few degrees of wheel rotation already turn the car.
 - **Adjustable steering:** gain, deadzone compensation, inner deadzone, inversion and wheel rotation (degrees).
 - **Pedal calibration:** automatic rest and full-press detection, or fixed values per axis.
@@ -58,9 +59,16 @@ Forces are built from what the car is doing:
 - **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
+### Car functions on wheel buttons
+- **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
+- **Body:** driver door, passenger door, hood, trunk, all windows down or up.
+- **Engine on / off:** also restarts the engine after a stall.
+- **First-person view:** switches VODKA's first-person camera, the same as F7.
+- The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
+
 ### In-game settings menu
 - Open with **Page Up**. All changes apply immediately.
-- **Categories:** Steering, Force feedback, Gearbox & clutch, Button mapping, Button test.
+- **Categories:** Steering, Force feedback, Gearbox & clutch, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
@@ -134,6 +142,8 @@ The default values are a tested starting point. All of them can be changed in th
 | Setting | Default | What it does |
 |---|---|---|
 | Steering gain | 1.3 | How much the car steers for a given wheel angle |
+| High-speed steering boost | 150% | Extra steering at speed, where the game cuts steering |
+| Boost complete at | 80 km/h | Speed where the boost reaches full strength |
 | Deadzone compensation | 24% | Skips the game's stick deadzone so small turns steer |
 | FFB strength | 100% | Overall force level |
 | Centering | 80% | Self-centering at full speed |
@@ -161,6 +171,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
 | Menu uses Page Up | ViceHook can't take keys away from the game, so the menu uses Page Up (unused by the game). |
+| Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
 | Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
@@ -177,7 +188,7 @@ The default values are a tested starting point. All of them can be changed in th
   - force feedback meter showing clipping,
   - saved HUD layouts.
 - **Per-car profiles:** steering, force feedback and gearbox settings saved per vehicle model and loaded automatically when you get in, with a global default for cars that have no profile.
-- **Car function buttons**, any of them mappable to a wheel button:
+- **More car function buttons** (lights, doors, windows, engine and first-person view are done in 0.2.0):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.
   - **Driving aids:** cruise control, pit speed limiter, launch control.
