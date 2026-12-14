@@ -2,10 +2,15 @@
 
 Wheel Bridge is an experimental input bridge for racing wheels and pedals. It connects DirectInput hardware to a game running through the VODKA runtime and the ViceHook plugin loader, and adds force feedback and an optional manual gearbox with clutch.
 
+## Vision
+
+Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
+
 > **Status: alpha (0.1.0-alpha).** Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
 ## Contents
 
+- [Vision](#vision)
 - [Features](#features)
 - [Supported hardware](#supported-hardware)
 - [Requirements](#requirements)
