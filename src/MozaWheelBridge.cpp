@@ -315,12 +315,13 @@ void tapKey(WORD vk, uint64_t now) {
         in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
         in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
         const UINT sent = SendInput(1, &in, sizeof(in));
-        if (!up) log(sent == 1 ? fmt(L"Key 0x%02X tapped (first-person view).", key)
-                               : fmt(L"Key 0x%02X: SendInput failed (error %lu).", key, GetLastError()));
+        if (!up) log(sent == 1 ? fmt(L"Key 0x%02X tapped (first-person view).", static_cast<unsigned>(key))
+                               : fmt(L"Key 0x%02X: SendInput failed (error %lu).", static_cast<unsigned>(key), GetLastError()));
     };
     if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
     if (vk) { send(vk, false); down = vk; downAt = now; }
 }
+std::atomic<unsigned> g_fpKey{VK_F7};      // key tapped for first-person view (VODKA: F7; [CarFunctions] FirstPersonKey)
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
@@ -1478,7 +1479,7 @@ void runWheel() {
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
-                if (fns & (1u << kFnFirstPerson)) { fns &= ~(1u << kFnFirstPerson); tapKey(VK_F7, now); }
+                if (fns & (1u << kFnFirstPerson)) { fns &= ~(1u << kFnFirstPerson); tapKey(static_cast<WORD>(g_fpKey.load()), now); }
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
             tapKey(0, now);  // releases a tapped key once VODKA has seen it
@@ -1954,9 +1955,10 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
+bool g_fpKeyLearning = false; // waiting for the first-person key
 
 // A key's name for the screen ("\\", "F8", "Page Up").
 std::string keyName(UINT vk) {
@@ -2089,6 +2091,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Undo changes (back to last save)", "Discard changes made since the last save."},
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
+    {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
     {"Close without saving", "Discard changes and close the menu."},
 };
 
@@ -2213,6 +2216,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
+        Item{ItemKind::Action, "Change first-person key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActFpKey},
     };
     for (Item& it : g_items)
         for (const auto& h : kHelp)
@@ -2431,6 +2435,9 @@ void runAction(int action) {
         case kActMenuKey:
             g_keyLearning = true;
             break;
+        case kActFpKey:
+            g_fpKeyLearning = true;
+            break;
         default: break;
     }
 }
@@ -2537,6 +2544,20 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
+    if (g_fpKeyLearning) {
+        g_fpKeyLearning = false;
+        if (key == VK_ESCAPE) { toast("First-person key not changed"); return; }
+        if (key == VK_UP || key == VK_DOWN || key == VK_LEFT || key == VK_RIGHT || key == VK_RETURN || key == VK_BACK ||
+            (g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102))) {
+            toast("That key is used by the menu; pick another");
+            return;
+        }
+        g_fpKey.store(key);
+        WritePrivateProfileStringW(L"CarFunctions", L"FirstPersonKey", std::to_wstring(key).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+        toast(("First-person key is now " + keyName(key)).c_str());
+        log(fmt(L"First-person key set to 0x%02X (%hs).", static_cast<unsigned>(key), keyName(key).c_str()));
+        return;
+    }
     if (g_keyLearning) {
         g_keyLearning = false;
         if (key == VK_ESCAPE) { toast("Menu key not changed"); return; }
@@ -3267,7 +3288,8 @@ void drawMenu() {
         : "Up/Down select   Left/Right change   Enter set button   Backspace back";
     std::string helpTop = "Up/Down select   Enter open / run   " + keyName(g_menuKey) + " save & close";
     if (g_keyLearning) helpTop = "Press the new menu key now (Esc cancels)";
-    g_ui.text(help ? help : helpTop.c_str(), x + 0.01f, y + row + 0.004f, 0.0145f, g_keyLearning ? 0xFFD060FF : 0x8890A0FF, 0);
+    if (g_fpKeyLearning) helpTop = "Press your first-person key now, e.g. Fn + = (Esc cancels)   now: " + keyName(g_fpKey.load());
+    g_ui.text(help ? help : helpTop.c_str(), x + 0.01f, y + row + 0.004f, 0.0145f, (g_keyLearning || g_fpKeyLearning) ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
     const char* about = g_items[g_menuSel].help;
     if (about) {
@@ -3318,6 +3340,10 @@ void loadUi() {
     rememberSaved();
     g_ui.reg(onKey);
     g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (g_dir + L"MozaWheelBridge.ini").c_str());
+    {
+        const UINT fp = GetPrivateProfileIntW(L"CarFunctions", L"FirstPersonKey", VK_F7, (g_dir + L"MozaWheelBridge.ini").c_str());
+        g_fpKey.store(fp > 0 && fp < 255 ? fp : VK_F7);
+    }
     {
         const std::string k = keyName(g_menuKey);
         log(L"In-game settings menu: " + std::wstring(k.begin(), k.end()) + L" key.");

@@ -64,7 +64,7 @@ Forces are built from what the car is doing:
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
 - **Body:** driver door, passenger door, hood, trunk, all windows down or up.
 - **Engine on / off:** also restarts the engine after a stall.
-- **First-person view:** switches VODKA's first-person camera, the same as F7.
+- **First-person view:** taps VODKA's first-person key (F7). If another mod does your first-person view, set its key with **Change first-person key** in the menu.
 - The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
 
 ### Speedometer HUD
