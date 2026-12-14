@@ -228,8 +228,8 @@ struct Config {
     struct Hud {
         bool enabled = true;
         bool mph = false;
-        double size = 30;        // % of the screen height
-        double x = 86, y = 76;   // centre, % of the screen
+        double size = 24;        // % of the screen height
+        double x = 79, y = 84;   // centre, % of the screen
         double shiftAt = 92;     // shift light from this % of the redline
         double opacity = 100;
         double skinIndex = 0;    // menu choice among the skins found
@@ -555,9 +555,9 @@ void loadConfig() {
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", true);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
-    c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 30.0), 10.0, 70.0);
-    c.hud.x = std::clamp(iniDouble(L"HUD", L"X", 86.0), 0.0, 100.0);
-    c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 76.0), 0.0, 100.0);
+    c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
+    c.hud.x = std::clamp(iniDouble(L"HUD", L"X", 79.0), 0.0, 100.0);
+    c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 84.0), 0.0, 100.0);
     c.hud.shiftAt = std::clamp(iniDouble(L"HUD", L"ShiftLightAt", 92.0), 50.0, 100.0);
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
     c.hud.skin = iniString(L"HUD", L"Skin", L"default");
