@@ -3576,7 +3576,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test15 starting (menu on \\, visible save message, HUDs off by default).");
+    log(L"Wheel Bridge 0.2.0 starting.");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();

@@ -1,0 +1,41 @@
+Wheel Bridge 0.2.0 - racing wheels for GTA VI under VODKA
+==========================================================
+
+Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
+Save your game before trying the manual gearbox.
+
+NEEDS
+- GTA VI build 1.0.2.1 under VODKA 0.7.0
+- ViceHook 0.3.2 or newer in VODKA's mods folder
+- A racing wheel (MOZA, Logitech G29/G920/G923, Thrustmaster, Fanatec)
+
+INSTALL
+1. Close the game.
+2. Copy into VODKA's mods folder (next to ViceHook.dll; launcher: Mods > Open folder):
+     MozaWheelBridge.asi
+     MozaWheelBridge.ini      (skip this one when updating, to keep your settings)
+     WheelBridge\            (speedometer skins and fonts)
+3. In the launcher's Mods page, make sure MozaWheelBridge.asi is on.
+4. Start the game with your feet off the pedals.
+
+WHEEL SOFTWARE (Pit House, G HUB, ...)
+- Rotation 900 degrees, its own centering spring off, damping/friction low.
+- MOZA: close Pit House while playing if you want the RPM LEDs on the wheel.
+
+IN THE GAME
+- \ (backslash): settings menu. Up/Down select, Enter open or run,
+  Left/Right change, Backspace back. "Change menu key" picks another key.
+- Steering feel: Force feedback > Centering style (Realistic by default:
+  no pull when parked, the wheel unwinds once rolling).
+- Speedometer and Telemetry: off by default, turn them on in the menu.
+- Manual gearbox: Button mapping > Shift up / Shift down, then
+  Gearbox & clutch > Manual gearbox On.
+- Car functions: lights, indicators, doors, windows, engine, first-person
+  view on wheel buttons (menu > Car functions).
+- Speedometer portrait: put your own picture as portrait.png in a skin's
+  folder under mods\WheelBridge\skins.
+
+PROBLEMS
+Send MozaWheelBridge.log and ViceHook.log from the mods folder.
+
+License: GPL-3.0-or-later (LICENSE). Credits: NOTICE.md.
