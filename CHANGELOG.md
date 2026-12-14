@@ -7,6 +7,7 @@
 - High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
 - Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot, Fredoka font; size, position, units and first-person hiding in the menu.
 - Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
+- RPM LEDs on MOZA wheels follow the engine revs (start, full and flash points in the menu; needs MOZA Pit House closed).
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 
 ## 0.1.0-alpha (2026-12-14)

@@ -24,6 +24,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <dinput.h>
+#include <setupapi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -240,6 +241,12 @@ struct Config {
         double nitroBurn = 5;    // estimated nitro bar: seconds from full to empty
         double nitroRefill = 25; // and from empty back to full
     } hud;
+    struct Leds {
+        bool enabled = true;
+        double from = 70, full = 94;   // % of the redline where the strip starts / is full
+        bool flash = true;             // flash past "full"
+        double protocol = 0;           // 0 both, 1 older firmware (base), 2 newer firmware (wheel)
+    } leds;
     struct Telemetry {
         bool enabled = false;
         bool inputs = true, gmeter = true, graph = true;
@@ -575,6 +582,11 @@ void loadConfig() {
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
     c.hud.skin = iniString(L"HUD", L"Skin", L"default");
     c.hud.logRevs = iniBool(L"Debug", L"HudLog", false);
+    c.leds.enabled = iniBool(L"RpmLeds", L"Enabled", true);
+    c.leds.from = std::clamp(iniDouble(L"RpmLeds", L"StartAt", 70.0), 0.0, 99.0);
+    c.leds.full = std::clamp(iniDouble(L"RpmLeds", L"FullAt", 94.0), 1.0, 100.0);
+    c.leds.flash = iniBool(L"RpmLeds", L"Flash", true);
+    c.leds.protocol = std::clamp(iniDouble(L"RpmLeds", L"Protocol", 0.0), 0.0, 2.0);
     c.tele.enabled = iniBool(L"Telemetry", L"Enabled", false);
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
@@ -1114,6 +1126,137 @@ void pumpMessages() {
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
 }
 
+// ---------------------------------------------------------------------------
+// RPM LEDs on MOZA wheels. The base is a USB serial (COM) port; a short
+// message lights the wheel's 10 shift LEDs. Two message forms exist
+// (older firmware: to the base, group 0x41 cmd fd de; newer firmware: to the
+// wheel, group 0x3f device 0x17 cmd 0x1a); both are sent unless one is chosen.
+// Facts from Monocoque (Spacefreak18, GPL-3.0) and Boxflat (Lawstorant,
+// GPL-3.0). Only one program can hold the port: if MOZA Pit House has it
+// open, the LEDs stay off (logged once). Wheel thread only.
+struct MozaLeds {
+    HANDLE port = INVALID_HANDLE_VALUE;
+    std::wstring name;
+    uint64_t lastTry = 0, lastSend = 0;
+    uint16_t lastMask = 0xFFFF;
+    bool loggedBusy = false, loggedNone = false;
+} g_leds;
+
+// The "Ports (COM & LPT)" device class.
+const GUID kPortsClass = {0x4d36e978, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
+
+std::wstring findMozaComPort() {
+    HDEVINFO set = SetupDiGetClassDevsW(&kPortsClass, nullptr, nullptr, DIGCF_PRESENT);
+    if (set == INVALID_HANDLE_VALUE) return {};
+    std::wstring found;
+    SP_DEVINFO_DATA info{}; info.cbSize = sizeof(info);
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &info) && found.empty(); ++i) {
+        wchar_t hw[1024] = {};
+        if (!SetupDiGetDeviceRegistryPropertyW(set, &info, SPDRP_HARDWAREID, nullptr, reinterpret_cast<BYTE*>(hw), sizeof(hw) - 4, nullptr)) continue;
+        std::wstring id = hw;
+        for (auto& ch : id) ch = static_cast<wchar_t>(towupper(ch));
+        if (id.find(L"VID_346E") == std::wstring::npos) continue;   // MOZA
+        HKEY key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (key == INVALID_HANDLE_VALUE) continue;
+        wchar_t portName[64] = {}; DWORD size = sizeof(portName) - 2, type = 0;
+        if (RegQueryValueExW(key, L"PortName", nullptr, &type, reinterpret_cast<BYTE*>(portName), &size) == ERROR_SUCCESS && type == REG_SZ)
+            found = portName;
+        RegCloseKey(key);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return found;
+}
+
+void ledsClose() {
+    if (g_leds.port != INVALID_HANDLE_VALUE) { CloseHandle(g_leds.port); g_leds.port = INVALID_HANDLE_VALUE; }
+    g_leds.lastMask = 0xFFFF;
+}
+
+bool ledsOpen(uint64_t now) {
+    if (g_leds.port != INVALID_HANDLE_VALUE) return true;
+    if (g_leds.lastTry && now - g_leds.lastTry < 5000) return false;
+    g_leds.lastTry = now;
+    const std::wstring name = findMozaComPort();
+    if (name.empty()) {
+        if (!g_leds.loggedNone) { g_leds.loggedNone = true; log(L"RPM LEDs: no MOZA serial port found (other brands: not supported yet)."); }
+        return false;
+    }
+    HANDLE h = CreateFileW((L"\\\\.\\" + name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        if (!g_leds.loggedBusy) {
+            g_leds.loggedBusy = true;
+            log(fmt(L"RPM LEDs: %ls is in use (error %lu). Close MOZA Pit House while playing to use the LEDs.", name.c_str(), GetLastError()));
+        }
+        return false;
+    }
+    DCB dcb{}; dcb.DCBlength = sizeof(dcb);
+    if (GetCommState(h, &dcb)) {
+        dcb.BaudRate = 115200; dcb.ByteSize = 8; dcb.Parity = NOPARITY; dcb.StopBits = ONESTOPBIT;
+        dcb.fDtrControl = DTR_CONTROL_ENABLE; dcb.fRtsControl = RTS_CONTROL_ENABLE;
+        SetCommState(h, &dcb);
+    }
+    COMMTIMEOUTS to{}; to.WriteTotalTimeoutConstant = 15; to.ReadIntervalTimeout = MAXDWORD;
+    SetCommTimeouts(h, &to);
+    g_leds.port = h; g_leds.name = name; g_leds.loggedBusy = false;
+    log(L"RPM LEDs: using " + name + L".");
+    return true;
+}
+
+bool ledsWrite(uint8_t* msg, size_t n) {
+    unsigned sum = 0x0d;                       // MOZA's checksum seed
+    for (size_t i = 0; i + 1 < n; ++i) sum += msg[i];
+    msg[n - 1] = static_cast<uint8_t>(sum & 0xFF);
+    DWORD written = 0;
+    if (!WriteFile(g_leds.port, msg, static_cast<DWORD>(n), &written, nullptr) || written != n) {
+        log(fmt(L"RPM LEDs: write failed (error %lu); trying again later.", GetLastError()));
+        ledsClose();
+        return false;
+    }
+    return true;
+}
+
+// mask: bit i = LED i+1 (10 LEDs).
+void ledsSend(uint16_t mask) {
+    const int proto = static_cast<int>(g_cfg.leds.protocol);
+    if (proto == 0 || proto == 1) {
+        uint8_t m[11] = {0x7e, 0x06, 0x41, 0x13, 0xfd, 0xde, 0, 0, 0, 0, 0};
+        m[9] = static_cast<uint8_t>(mask & 0xFF);
+        m[8] = static_cast<uint8_t>((mask >> 8) & 0x03);
+        if (!ledsWrite(m, sizeof(m))) return;
+    }
+    if (proto == 0 || proto == 2) {
+        uint8_t m[11] = {0x7e, 0x06, 0x3f, 0x17, 0x1a, 0, 0, 0, 0, 0, 0};
+        m[6] = static_cast<uint8_t>(mask & 0xFF);
+        m[7] = static_cast<uint8_t>((mask >> 8) & 0x03);
+        ledsWrite(m, sizeof(m));
+    }
+}
+
+void updateLeds(bool driving, uint64_t now) {
+    const Config::Leds& c = g_cfg.leds;
+    if (!c.enabled || !g_wheelConnected.load()) {
+        if (g_leds.port != INVALID_HANDLE_VALUE) { if (g_leds.lastMask) ledsSend(0); ledsClose(); }
+        return;
+    }
+    if (now - g_leds.lastSend < 33) return;               // 30 updates a second at most
+    uint16_t mask = 0;
+    const bool fresh = now - g_revsAt.load() < 500;
+    const double top = g_topRadS.load(), eng = g_engineRadS.load();
+    if (driving && fresh && top > 1.0) {
+        const double pct = eng / top * 100.0;
+        const double from = std::min(c.from, c.full - 1.0);
+        const int lit = pct < from ? 0 : static_cast<int>(std::clamp(std::ceil((pct - from) / (c.full - from) * 10.0), 0.0, 10.0));
+        mask = static_cast<uint16_t>((1u << lit) - 1u);
+        if (c.flash && pct >= c.full && (now / 90) % 2 == 1) mask = 0;   // flash at the shift point
+    }
+    if (mask == g_leds.lastMask && now - g_leds.lastSend < 500) return;
+    if (!mask && g_leds.lastMask == 0 && now - g_leds.lastSend < 2000) return;
+    if (!ledsOpen(now)) return;
+    ledsSend(mask);
+    g_leds.lastMask = mask;
+    g_leds.lastSend = now;
+}
+
 void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     {
@@ -1355,11 +1498,13 @@ void runWheel() {
             }
         }
 
+        updateLeds(driving, now);
         pumpMessages();
         // Wake on the wheel's next report, or after 20 ms at most.
         MsgWaitForMultipleObjects(1, &g_inputEvent, FALSE, g_wheel ? 20 : 100, QS_ALLINPUT);
     }
 
+    if (g_leds.port != INVALID_HANDLE_VALUE) { ledsSend(0); ledsClose(); }
     releaseDevices();
     destroyVirtualPad();
     if (g_di) { g_di->Release(); g_di = nullptr; }
@@ -1813,6 +1958,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
     {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
     {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
+    {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
+    {"RPM LEDs on", "Lights the wheel's RPM LEDs from the game's engine revs (MOZA wheels; needs Pit House closed)."},
+    {"LEDs start at", "The first LED lights at this % of the engine's redline."},
+    {"LEDs full at", "All LEDs are lit at this % of the redline: your shift point."},
+    {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
+    {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
     {"Telemetry", "Live pedal, steering, force feedback and g-force readouts, like a racing sim."},
     {"Telemetry on", "Shows the telemetry panel while driving."},
     {"Pedals and steering", "Bars for clutch (C), brake (B), throttle (T) and force feedback (F, red when clipping), and the wheel position."},
@@ -1935,6 +2086,12 @@ void buildMenu() {
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
+        head("RPM LEDs"),
+        tog("RPM LEDs on", L"RpmLeds", L"Enabled", &c.leds.enabled),
+        num("LEDs start at", L"RpmLeds", L"StartAt", &c.leds.from, 1, 0, 99, 1, "%", 0),
+        num("LEDs full at", L"RpmLeds", L"FullAt", &c.leds.full, 1, 1, 100, 1, "%", 0),
+        tog("Flash at the shift point", L"RpmLeds", L"Flash", &c.leds.flash),
+        num("LED message type", L"RpmLeds", L"Protocol", &c.leds.protocol, 1, 0, 2, 1, "", 0),
         head("Telemetry"),
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
@@ -2078,6 +2235,10 @@ std::string itemValue(const Item& it, bool learning) {
         if (b < 0 || GetTickCount64() - g_lastButtonAt.load() > 4000) return "Press any wheel button...";
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
+    }
+    if (it.value == &g_cfg.leds.protocol) {
+        const int p = static_cast<int>(g_cfg.leds.protocol);
+        return p == 1 ? "Older firmware" : p == 2 ? "Newer firmware" : "Both (auto)";
     }
     if (it.value == &g_cfg.hud.skinIndex) {
         if (g_skinNames.empty()) return "No skins found";
@@ -3263,7 +3424,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test9 starting (speedometer, telemetry).");
+    log(L"Wheel Bridge 0.2.0-test10 starting (speedometer, telemetry, RPM LEDs).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();

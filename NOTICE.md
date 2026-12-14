@@ -9,6 +9,7 @@ Wheel Bridge is licensed under the GNU General Public License, version 3 or late
 - **VODKA** ([github.com/skuza-oss/vodka](https://github.com/skuza-oss/vodka)): the layer this plugin runs in; its SDL3 gamepad input made the virtual gamepad approach possible.
 - **SDL** ([libsdl.org](https://libsdl.org), zlib license): the virtual joystick ABI declared in the source follows SDL 3.2's public headers. SDL itself is not included.
 
+- **Monocoque** by Spacefreak18 ([github.com/Spacefreak18/monocoque](https://github.com/Spacefreak18/monocoque), GPL-3.0) and **Boxflat** by Lawstorant ([github.com/Lawstorant/boxflat](https://github.com/Lawstorant/boxflat), GPL-3.0): the MOZA serial protocol facts used for the RPM LEDs (message layout, checksum, LED bits).
 - **Fredoka** font (The Fredoka Project Authors, SIL Open Font License 1.1, `tools/fonts/Fredoka-OFL.txt`): used for the speedometer skins' text and numbers. The skins contain images rendered from it; the font file is in `tools/fonts`.
 
 ## Trademarks

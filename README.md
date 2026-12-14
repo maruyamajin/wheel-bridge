@@ -74,6 +74,11 @@ Forces are built from what the car is doing:
 - **NOS bar is estimated:** the game does not report nitro, so the bar drains while nitro is held and refills over time (adjustable).
 - **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
 
+### RPM LEDs (MOZA)
+- The shift lights on a MOZA wheel follow the car's engine revs: they fill up from "LEDs start at" to "LEDs full at" (% of the redline) and flash at the shift point.
+- **Close MOZA Pit House while playing:** the LEDs talk to the wheel base over its USB serial port, which only one program can use at a time. Your wheel settings are stored in the base, so they stay.
+- If the LEDs do nothing, try Page Up > RPM LEDs > LED message type (older or newer firmware).
+
 ### Telemetry
 - **Pedals and steering:** bars for clutch, brake, throttle and force feedback (red when the force is clipping), plus the wheel position.
 - **G-meter:** where the car pushes you, with rings at 1 g and 2 g.
@@ -82,7 +87,7 @@ Forces are built from what the car is doing:
 
 ### In-game settings menu
 - Open with **Page Up**. All changes apply immediately.
-- **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, Telemetry, Button mapping, Car functions, Button test.
+- **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, RPM LEDs, Telemetry, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
@@ -185,6 +190,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
 | Menu uses Page Up | ViceHook can't take keys away from the game, so the menu uses Page Up (unused by the game). |
+| RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
@@ -238,7 +244,7 @@ Or cross-compile from Linux with MinGW-w64:
 
 ```sh
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -static -static-libgcc -static-libstdc++ -s \
-  src/MozaWheelBridge.cpp -o MozaWheelBridge.asi -ldinput8 -ldxguid -luser32
+  src/MozaWheelBridge.cpp -o MozaWheelBridge.asi -ldinput8 -ldxguid -luser32 -lsetupapi -ladvapi32
 ```
 
 Tests (the mapping math on any platform; the hook machine code on x86-64 Linux):
