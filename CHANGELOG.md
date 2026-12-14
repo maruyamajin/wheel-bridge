@@ -5,7 +5,6 @@
 Speedometer, telemetry, RPM LEDs, car functions and realistic steering feel. Tested on a MOZA R5 with game build 1.0.2.1, VODKA 0.7.0 and ViceHook 0.3.2; some features are new (see Known issues).
 
 - Car functions on wheel buttons: headlights, high beam, flash to pass, indicators, hazard lights, interior light, doors, hood, trunk, windows, engine on/off.
-- First-person view on a wheel button (VODKA's F7 by default; any key, e.g. another mod's, via "Change first-person key").
 - High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
 - Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, animated portrait slot (bobs with the revs, hops on gear changes, shakes on crashes, pulses with nitro; optional blink, hit and excited pictures), a see-through picture inside the dial (Portrait opacity), Fredoka font; size, position, units and first-person hiding in the menu.
 - Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
@@ -15,6 +14,9 @@ Speedometer, telemetry, RPM LEDs, car functions and realistic steering feel. Tes
 - Settings menu opens with the backslash key (was Page Up), changeable in the menu (Change menu key). Saving shows a green confirmation.
 - Speedometer and telemetry are off by default.
 - Fix: the game's low-health heartbeat rumble no longer shakes the wheel (crashes still do); adjustable in Force feedback.
+- Wheel buttons are saved as soon as you assign them in the menu.
+- Skins can be hidden from the menu (`Hidden=1` in a skin's `[Skin]` section).
+- Known issue: the first-person view button is not working at the moment and is turned off.
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 
 ## 0.1.0-alpha (2026-12-14)

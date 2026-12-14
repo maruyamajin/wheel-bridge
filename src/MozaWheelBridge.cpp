@@ -321,6 +321,7 @@ void tapKey(WORD vk, uint64_t now) {
     if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
     if (vk) { send(vk, false); down = vk; downAt = now; }
 }
+constexpr bool kFirstPersonEnabled = false;  // first-person button: not working yet (0.2.0)
 std::atomic<unsigned> g_fpKey{VK_F7};      // key tapped for first-person view (VODKA: F7; [CarFunctions] FirstPersonKey)
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
@@ -1479,7 +1480,7 @@ void runWheel() {
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
-                if (fns & (1u << kFnFirstPerson)) { fns &= ~(1u << kFnFirstPerson); tapKey(static_cast<WORD>(g_fpKey.load()), now); }
+                if (kFirstPersonEnabled && (fns & (1u << kFnFirstPerson))) { fns &= ~(1u << kFnFirstPerson); tapKey(static_cast<WORD>(g_fpKey.load()), now); }
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
             tapKey(0, now);  // releases a tapped key once VODKA has seen it
@@ -2207,7 +2208,8 @@ void buildMenu() {
         btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
         btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
         btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
-        btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
+        // First-person view: disabled in 0.2.0 (not working yet).
+        // btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
@@ -2216,7 +2218,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
-        Item{ItemKind::Action, "Change first-person key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActFpKey},
+        // Item{ItemKind::Action, "Change first-person key", ...}: disabled with the first-person button.
     };
     for (Item& it : g_items)
         for (const auto& h : kHelp)

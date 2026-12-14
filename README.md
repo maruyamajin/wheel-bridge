@@ -64,7 +64,6 @@ Forces are built from what the car is doing:
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
 - **Body:** driver door, passenger door, hood, trunk, all windows down or up.
 - **Engine on / off:** also restarts the engine after a stall.
-- **First-person view:** taps VODKA's first-person key (F7). If another mod does your first-person view, set its key with **Change first-person key** in the menu.
 - The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
 
 ### Speedometer HUD
@@ -194,6 +193,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Menu uses the menu key (`\`) | ViceHook can't take keys away from the game, so the menu uses the menu key (`\`) (unused by the game). |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
+| First-person view button | Not working at the moment, so it is turned off in 0.2.0. Use your first-person mod's own key for now. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
@@ -211,7 +211,7 @@ The default values are a tested starting point. All of them can be changed in th
   - force feedback meter showing clipping,
   - saved HUD layouts.
 - **Per-car profiles:** steering, force feedback and gearbox settings saved per vehicle model and loaded automatically when you get in, with a global default for cars that have no profile.
-- **More car function buttons** (lights, doors, windows, engine and first-person view are done in 0.2.0):
+- **More car function buttons** (lights, doors, windows and engine are done in 0.2.0; a first-person view button is disabled until it works):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.
   - **Driving aids:** cruise control, pit speed limiter, launch control.
