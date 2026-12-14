@@ -74,9 +74,15 @@ Forces are built from what the car is doing:
 - **NOS bar is estimated:** the game does not report nitro, so the bar drains while nitro is held and refills over time (adjustable).
 - **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
 
+### Telemetry
+- **Pedals and steering:** bars for clutch, brake, throttle and force feedback (red when the force is clipping), plus the wheel position.
+- **G-meter:** where the car pushes you, with rings at 1 g and 2 g.
+- **Graph:** the last 5 seconds of throttle, brake, steering and speed.
+- Turn each part on or off, and set size, position and opacity in Page Up > Telemetry.
+
 ### In-game settings menu
 - Open with **Page Up**. All changes apply immediately.
-- **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, Button mapping, Car functions, Button test.
+- **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, Telemetry, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
@@ -187,7 +193,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-- **Advanced racing HUD** in the style of sim-racing games, built as separate apps you can move, resize and turn on or off:
+- **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.3.0), built as separate apps you can move, resize and turn on or off:
   - pedal and steering input bars,
   - rev lights and shift indicator,
   - g-force meter,

@@ -240,6 +240,13 @@ struct Config {
         double nitroBurn = 5;    // estimated nitro bar: seconds from full to empty
         double nitroRefill = 25; // and from empty back to full
     } hud;
+    struct Telemetry {
+        bool enabled = false;
+        bool inputs = true, gmeter = true, graph = true;
+        double size = 16;        // panel height, % of the screen
+        double x = 1.5, y = 58;  // top-left corner, % of the screen
+        double opacity = 85;
+    } tele;
 };
 
 // The settings the in-game menu changes while driving. The script edits them
@@ -306,7 +313,12 @@ std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until re
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
-std::atomic<bool> g_firstPerson{false};   // the game's first-person vehicle camera is rendering
+std::atomic<bool> g_firstPerson{false};
+// Telemetry (written by the wheel thread and the script, read by the overlay).
+std::atomic<float> g_steerNorm{0.0f};     // wheel position, -1 full left .. 1 full right
+std::atomic<float> g_ffbPull{0.0f};       // centering pull now, 0..1 of full force
+std::atomic<bool> g_ffbClip{false};       // the pull is at its cap (wheel past the full-force angle)
+std::atomic<float> g_gLat{0.0f}, g_gLong{0.0f};  // felt g: right +, braking +   // the game's first-person vehicle camera is rendering
 std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from the gearbox update
 std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
 std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
@@ -563,6 +575,14 @@ void loadConfig() {
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
     c.hud.skin = iniString(L"HUD", L"Skin", L"default");
     c.hud.logRevs = iniBool(L"Debug", L"HudLog", false);
+    c.tele.enabled = iniBool(L"Telemetry", L"Enabled", false);
+    c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
+    c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
+    c.tele.graph = iniBool(L"Telemetry", L"Graph", true);
+    c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
+    c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
+    c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
+    c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 5.0), 1.0, 30.0);
     c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 25.0), 1.0, 120.0);
@@ -785,6 +805,8 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     smoothed += (target - smoothed) * (1.0 - std::exp(-dt / 30.0));
     smoothedAt = now;
     const long offset = static_cast<long>(std::lround(smoothed));
+    g_ffbPull.store(static_cast<float>(std::fabs(dir) * strength), std::memory_order_relaxed);
+    g_ffbClip.store(std::fabs(dir) >= 0.98 && strength > 0.05, std::memory_order_relaxed);
     if (!refresh && (now - g_constantSentAt < 4 || std::labs(offset - g_constantSent) < 30)) return std::fabs(dir) * strength;
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
@@ -1198,7 +1220,10 @@ void runWheel() {
             if (driving && g_pad) {
                 moza::SteeringConfig steer = g_live.steering;
                 steer.gain = moza::steeringGainAtSpeed(steer, g_speedMs.load() * 3.6);
-                g_sdl.setAxis(g_pad, kLeftX, moza::steeringToStick(axisValue(ws, g_cfg.steeringAxis), steer));
+                const long steerRaw = axisValue(ws, g_cfg.steeringAxis);
+                g_steerNorm.store(static_cast<float>(std::clamp((steerRaw - 32767.5) / 32767.5, -1.0, 1.0) *
+                                                     (g_live.steering.invert ? -1.0 : 1.0)), std::memory_order_relaxed);
+                g_sdl.setAxis(g_pad, kLeftX, moza::steeringToStick(steerRaw, steer));
                 const double throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis));
                 g_padThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
                 const double brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis));
@@ -1788,6 +1813,15 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
     {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
     {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
+    {"Telemetry", "Live pedal, steering, force feedback and g-force readouts, like a racing sim."},
+    {"Telemetry on", "Shows the telemetry panel while driving."},
+    {"Pedals and steering", "Bars for clutch (C), brake (B), throttle (T) and force feedback (F, red when clipping), and the wheel position."},
+    {"G-meter", "Where the car pushes you: the dot moves out in corners and forward under braking. Rings at 1 g and 2 g."},
+    {"Graph", "The last 5 seconds: throttle (green), brake (red), steering (white) and speed (cyan)."},
+    {"Telemetry size", "Height of the panel, in % of the screen."},
+    {"Telemetry left / right", "Where its left edge sits, in % of the screen."},
+    {"Telemetry up / down", "Where its top edge sits, in % of the screen."},
+    {"Telemetry opacity", "How solid the panel is drawn."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
     {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, Enter, then press the button."},
     {"Button test", "Press wheel buttons to see their number and what they do."},
@@ -1901,6 +1935,15 @@ void buildMenu() {
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
+        head("Telemetry"),
+        tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
+        tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
+        tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
+        tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
+        num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
+        num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
+        num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
+        num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
         head("Button mapping"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
@@ -2699,6 +2742,104 @@ void drawHud() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Telemetry panel (rectangles only): pedal and force feedback bars with a
+// steering bar, a g-meter, and a 5-second graph of throttle, brake, steering
+// and speed. Sections can be turned off; the rest close up.
+struct TeleSample { float thr, brk, steer, speed; };
+struct TeleState {
+    TeleSample hist[150] = {};
+    int head = 0, count = 0;
+    uint64_t lastSample = 0;
+} g_tele;
+
+void drawTelemetry() {
+    const Config::Telemetry& c = g_cfg.tele;
+    if (!g_ui.ok || !c.enabled || !g_driving.load()) return;
+    if (g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
+    const uint64_t now = GetTickCount64();
+    const float thr = std::clamp(g_padThrottle.load(), 0.0f, 1.0f), brk = std::clamp(g_padBrake.load(), 0.0f, 1.0f);
+    const float clu = std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f), steer = g_steerNorm.load();
+    const float ffb = std::clamp(g_ffbPull.load(), 0.0f, 1.0f);
+    const float kmh = g_speedMs.load() * 3.6f;
+    if (now - g_tele.lastSample >= 33) {     // 30 samples a second, 5 seconds
+        g_tele.lastSample = now;
+        g_tele.hist[g_tele.head] = {thr, brk, steer, kmh};
+        g_tele.head = (g_tele.head + 1) % 150;
+        g_tele.count = std::min(g_tele.count + 1, 150);
+    }
+    // Units: the panel is 100 units high; u / ux convert to screen fractions.
+    const float u = static_cast<float>(c.size / 100.0) / 100.0f, ux = u / windowAspect();
+    const float a = static_cast<float>(c.opacity / 100.0);
+    auto col = [a](uint32_t rgba) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>((rgba & 0xFF) * a); };
+    float x0 = static_cast<float>(c.x / 100.0);
+    const float y0 = static_cast<float>(c.y / 100.0);
+    auto R = [&](float x, float y, float w, float h, uint32_t rgba) { g_ui.rect(x0 + x * ux, y0 + y * u, w * ux, h * u, col(rgba)); };
+    GlyphFont* font = nullptr;
+    {
+        GlyphFont& f = glyphFont(skinsDir() + L"fonts\\fredoka-white\\");
+        if (f.ok && g_hudApi.ok) font = &f;
+    }
+    auto T = [&](const char* t, float x, float y, float size) {   // centred text
+        if (font) drawGlyphText(*font, t, x0 + x * ux, y0 + y * u, size * u, size * ux, 1, a);
+        else g_ui.text(t, x0 + x * ux, y0 + y * u, size * u, col(0xFFFFFFFF), 1);
+    };
+    const uint32_t bg = 0x0E1116C8, track = 0x2A2E36FF;
+    if (c.inputs) {
+        R(0, 0, 100, 100, bg);
+        struct Bar { const char* label; float v; uint32_t rgba; } bars[] = {
+            {"C", clu, 0x3D8BFFFF}, {"B", brk, 0xFF3A4AFF}, {"T", thr, 0x2EE66BFF},
+            {"F", ffb, g_ffbClip.load() ? 0xFF2E6BFF : 0xE8ECF2FF}};
+        for (int i = 0; i < 4; ++i) {
+            const float bx = 10 + i * 22.0f;
+            R(bx, 10, 14, 60, track);
+            const float h = 60 * bars[i].v;
+            R(bx, 70 - h, 14, h, bars[i].rgba);
+            T(bars[i].label, bx + 7, 71, 13);
+        }
+        // Steering: track, centre tick, position marker.
+        R(8, 88, 84, 5, track);
+        R(49.5f, 86, 1, 9, 0x8A90A0FF);
+        const float sx = 50 + 41 * std::clamp(steer, -1.0f, 1.0f);
+        R(std::min(50.0f, sx), 88, std::fabs(sx - 50), 5, 0x1AEBE6FF);
+        R(sx - 1.2f, 85, 2.4f, 11, 0xFFFFFFFF);
+        x0 += 104 * ux;
+    }
+    if (c.gmeter) {
+        R(0, 0, 100, 100, bg);
+        // Rings at 1 g and 2 g as dots, crosshair, then the dot.
+        for (int ring = 1; ring <= 2; ++ring)
+            for (int k = 0; k < 40; ++k) {
+                const float t = k / 40.0f * 6.2831853f, r = 20.0f * ring;
+                R(50 + r * std::cos(t) - 0.6f, 50 + r * std::sin(t) - 0.6f, 1.2f, 1.2f, 0x5A6070FF);
+            }
+        R(8, 49.6f, 84, 0.8f, 0x3A4050FF);
+        R(49.6f, 8, 0.8f, 84, 0x3A4050FF);
+        const float gx = std::clamp(g_gLat.load(), -2.2f, 2.2f), gy = std::clamp(g_gLong.load(), -2.2f, 2.2f);
+        const float dx = 50 + gx * 20, dy = 50 - gy * 20;   // braking pushes the dot forward (up)
+        R(dx - 4, dy - 4, 8, 8, 0x1AEBE6FF);
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%.1fg", std::sqrt(gx * gx + gy * gy));
+        T(buf, 50, 82, 14);
+        x0 += 104 * ux;
+    }
+    if (c.graph && g_tele.count > 1) {
+        const float W = 180;
+        R(0, 0, W, 100, bg);
+        R(6, 50, W - 12, 0.6f, 0x3A4050FF);
+        const int n = g_tele.count;
+        const float step = (W - 12) / 150.0f;
+        for (int i = 0; i < n; ++i) {
+            const TeleSample& sm = g_tele.hist[(g_tele.head - n + i + 300) % 150];
+            const float x = 6 + (150 - n + i) * step;
+            R(x, 92 - 84 * sm.thr, step + 0.3f, 1.8f, 0x2EE66BFF);
+            R(x, 92 - 84 * sm.brk, step + 0.3f, 1.8f, 0xFF3A4AFF);
+            R(x, 50 - 42 * std::clamp(sm.steer, -1.0f, 1.0f), step + 0.3f, 1.8f, 0xFFFFFFFF);
+            R(x, 92 - 84 * std::clamp(sm.speed / 300.0f, 0.0f, 1.0f), step + 0.3f, 1.8f, 0x1AEBE6FF);
+        }
+    }
+}
+
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
@@ -3122,7 +3263,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test8 starting (speedometer: skins, glyph fonts, nitro bar, warning lights).");
+    log(L"Wheel Bridge 0.3.0-test1 starting (telemetry).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -3190,6 +3331,19 @@ void scriptMain() {
                                 lastVz = vz; haveVz = true;
                             }
                         }
+                        // Felt g for telemetry: sideways from yaw rate x speed (a left
+                        // turn pushes you right), lengthways from the change in speed.
+                        if (lastHeadingAt && now > lastHeadingAt) {
+                            static double lastSpeed = 0, gLong = 0;
+                            const double dt = (now - lastHeadingAt) / 1000.0;
+                            if (dt > 0 && dt < 0.5) {
+                                const double accel = (speed - lastSpeed) / dt;
+                                gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
+                                g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
+                            }
+                            lastSpeed = speed;
+                            g_gLat.store(static_cast<float>(std::clamp(yawRate * 3.14159265358979 / 180.0 * speed / 9.81, -3.0, 3.0)));
+                        }
                         lastHeading = h;
                         lastHeadingAt = now;
                         g_load.store(static_cast<float>(moza::corneringLoad(yawRate, speed)));
@@ -3225,6 +3379,7 @@ void scriptMain() {
         }
         updateGearMode(g_driving.load());
         drawHud();
+        drawTelemetry();
         drawGear();
         drawWheelStatus();
         drawMenu();
