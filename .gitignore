@@ -9,3 +9,6 @@
 *.asi
 *.log
 *.zip
+
+# Your own portrait for a skin (not shared)
+skins/*/portrait.png

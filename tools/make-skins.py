@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Draws Wheel Bridge's default speedometer skin (original artwork, GPL-3.0-or-later).
+"""Draws Wheel Bridge's speedometer skins (original artwork, GPL-3.0-or-later).
 
     pip install cairocffi
-    python tools/make-default-skin.py skins/default
+    python tools/make-skins.py skins
 
-Writes dial.png, rev_000.png ... rev_100.png (the rev arc, one frame per
-percent of the redline), shift.png, nitro.png and skin.ini. The canvas is
-400 x 400; ViceHook scales it to the size set in the menu.
+Writes skins/default (racing dash: tachometer with needle, gear, speed,
+NOS bar and an optional portrait slot) and skins/classic (round dial with a
+rev arc). ViceHook scales each canvas to the size set in the menu.
 """
 import math
 import os
@@ -161,7 +161,7 @@ SKIN_INI = """; Wheel Bridge default speedometer (original artwork, GPL-3.0-or-l
 ; Made by tools/make-default-skin.py. Layers are drawn in order; positions
 ; are in pixels of the 400 x 400 canvas.
 [Skin]
-Name=Default
+Name=Classic
 Width=400
 Height=400
 
@@ -221,8 +221,7 @@ Color=FF6A1AFF
 """
 
 
-def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "skins/default"
+def classic(out):
     os.makedirs(out, exist_ok=True)
     dial(os.path.join(out, "dial.png"))
     for i in range(101):
@@ -231,7 +230,16 @@ def main():
     nitro(os.path.join(out, "nitro.png"))
     with open(os.path.join(out, "skin.ini"), "w", newline="\r\n") as f:
         f.write(SKIN_INI)
-    print("default skin written to", out)
+
+
+from racing_dash import racing_dash  # noqa: E402  (the default skin)
+
+
+def main():
+    root = sys.argv[1] if len(sys.argv) > 1 else "skins"
+    classic(os.path.join(root, "classic"))
+    racing_dash(os.path.join(root, "default"))
+    print("skins written to", root)
 
 
 if __name__ == "__main__":

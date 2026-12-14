@@ -90,6 +90,7 @@ constexpr uint64_t kSetVehicleDoorShut = 0xE02F15F695C3DB46ull;     // (vehicle,
 constexpr uint64_t kIsVehicleDoorFullyOpen = 0xC3856EF8851E6EEBull; // (vehicle, door)
 constexpr uint64_t kRollDownWindows = 0x96BAA334B9DDFC73ull;        // (vehicle)
 constexpr uint64_t kRollUpWindow = 0xDA11EA31D6B94BA3ull;           // (vehicle, window)
+constexpr uint64_t kIsFirstPersonVehicleCam = 0x7A1B32DF74B52D9Aull; // IS_CINEMATIC_FIRST_PERSON_VEHICLE_INTERIOR_CAM_RENDERING
 
 // Car functions a wheel button can trigger (script fiber).
 enum CarFn {
@@ -234,6 +235,9 @@ struct Config {
         double skinIndex = 0;    // menu choice among the skins found
         std::wstring skin = L"default";
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
+        bool hideFirstPerson = false;   // hidden while the first-person camera is on
+        double nitroBurn = 5;    // estimated nitro bar: seconds from full to empty
+        double nitroRefill = 25; // and from empty back to full
     } hud;
 };
 
@@ -301,6 +305,7 @@ std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until re
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
+std::atomic<bool> g_firstPerson{false};   // the game's first-person vehicle camera is rendering
 std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from the gearbox update
 std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
 std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
@@ -557,6 +562,9 @@ void loadConfig() {
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
     c.hud.skin = iniString(L"HUD", L"Skin", L"default");
     c.hud.logRevs = iniBool(L"Debug", L"HudLog", false);
+    c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
+    c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 5.0), 1.0, 30.0);
+    c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 25.0), 1.0, 120.0);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
@@ -1776,6 +1784,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Position up / down", "Where its centre sits down the screen."},
     {"Shift light at", "The shift light flashes from this % of the engine's redline."},
     {"Opacity", "How solid the speedometer is drawn."},
+    {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
+    {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
+    {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
     {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, Enter, then press the button."},
     {"Button test", "Press wheel buttons to see their number and what they do."},
@@ -1886,6 +1897,9 @@ void buildMenu() {
         num("Position up / down", L"HUD", L"Y", &c.hud.y, 1, 0, 100, 1, "%", 0),
         num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
         num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
+        num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
+        num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
         head("Button mapping"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
@@ -2342,6 +2356,7 @@ std::string utf8(const std::wstring& w) {
 struct HudLayer {
     enum Kind { kImage, kFrames, kText } kind = kImage;
     std::string value, visible, altWhen, format;
+    bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
     std::vector<std::string> names;          // frame or text names by index
     std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
     std::vector<int> tex;                    // -2 not loaded yet, -1 missing
@@ -2419,6 +2434,7 @@ void loadSkin(const std::wstring& name) {
         L.value = utf8(skinString(ini, sec, L"Value"));
         L.visible = utf8(skinString(ini, sec, L"Visible"));
         L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
+        L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
         L.names = splitNames(names);
         L.scale = skinNumber(ini, sec, L"Scale", 1.0);
         L.offset = skinNumber(ini, sec, L"Offset", 0.0);
@@ -2470,7 +2486,7 @@ void loadSkinTextures(int n) {
             if (k < g_skin.loadCursor) continue;
             if (n-- <= 0) return;
             L.tex[f] = g_hudApi.create(utf8(L.paths[f]).c_str());
-            if (L.tex[f] < 0 && f == 0) log(L"Speedometer: image missing: " + L.paths[f]);
+            if (L.tex[f] < 0 && f == 0 && !L.optional) log(L"Speedometer: image missing: " + L.paths[f]);
             ++g_skin.loadCursor;
         }
     }
@@ -2500,8 +2516,14 @@ float windowAspect() {
     return aspect;
 }
 
-struct HudState { double rpmFrac = 0, rpm = 0, redline = 0; uint64_t lastLog = 0; } g_hudState;
+struct HudState {
+    double rpmFrac = 0, rpm = 0, redline = 0;
+    double nitro = 1.0;          // estimated nitro bar 0..1 (the game does not report it)
+    uint64_t lastLog = 0, lastTick = 0;
+    uint8_t* car = nullptr;
+} g_hudState;
 
+double carLightValue(const std::string& v);  // dashboard lights, from the car functions (below)
 double hudValue(const std::string& v) {
     const Config& c = g_cfg;
     const HudState& h = g_hudState;
@@ -2519,6 +2541,7 @@ double hudValue(const std::string& v) {
     if (v == "shift_on") return h.rpmFrac >= c.hud.shiftAt / 100.0 ? 1 : 0;
     if (v == "shift") return (h.rpmFrac >= c.hud.shiftAt / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
     if (v == "nitro") return g_nitroHeld.load() ? 1 : 0;
+    if (v == "nitro_level") return h.nitro;
     if (v == "mph") return c.hud.mph ? 1 : 0;
     if (v == "kmh") return c.hud.mph ? 0 : 1;
     if (v == "throttle") return g_padThrottle.load();
@@ -2526,10 +2549,13 @@ double hudValue(const std::string& v) {
     if (v == "clutch") return g_clutchPct.load() / 100.0;
     if (v == "manual") return g_manualActive.load() ? 1 : 0;
     if (v == "stalled") return g_stalled.load() ? 1 : 0;
-    return 0;
+    return carLightValue(v);
 }
 
-bool hudVisible() { return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty(); }
+bool hudVisible() {
+    return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty() &&
+           !(g_cfg.hud.hideFirstPerson && g_firstPerson.load());
+}
 
 void drawHud() {
     if (!g_ui.ok || !g_hudApi.ok) return;
@@ -2548,6 +2574,17 @@ void drawHud() {
     const double frac = fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
     HudState& hs = g_hudState;
     hs.rpmFrac += (frac - hs.rpmFrac) * 0.35;
+    // Estimated nitro: drains while the nitro button is held, refills
+    // otherwise; full again in another car.
+    {
+        const double dt = hs.lastTick && now > hs.lastTick ? std::min((now - hs.lastTick) / 1000.0, 0.2) : 0.0;
+        hs.lastTick = now;
+        uint8_t* car = g_playerGbPub.load();
+        if (car && car != hs.car) { hs.car = car; hs.nitro = 1.0; }
+        if (g_nitroHeld.load()) hs.nitro -= dt / c.nitroBurn;
+        else hs.nitro += dt / c.nitroRefill;
+        hs.nitro = std::clamp(hs.nitro, 0.0, 1.0);
+    }
     hs.rpm = fresh ? eng * 60.0 / (2.0 * 3.14159265358979) : 0.0;
     hs.redline = fresh ? top * 60.0 / (2.0 * 3.14159265358979) : 0.0;
     if (g_cfg.hud.logRevs && now - hs.lastLog >= 1000) {
@@ -2764,6 +2801,20 @@ const char* const kCarFnNames[kCarFnCount] = {
     "Interior light", "Driver door", "Passenger door", "Hood", "Trunk", "Windows", "Engine on / off",
     "First-person view",
 };
+
+// Dashboard lights: what the wheel buttons switched (the game does not
+// report its own light state). Indicators blink at about 1.5 Hz.
+double carLightValue(const std::string& v) {
+    const CarState& c = g_car;
+    const bool blink = (GetTickCount64() / 330) % 2 == 0;
+    if (v == "indicator_left") return ((c.left || c.hazards) && blink) ? 1 : 0;
+    if (v == "indicator_right") return ((c.right || c.hazards) && blink) ? 1 : 0;
+    if (v == "headlights") return (c.lights == 2 || c.highBeam || c.flashing) ? 1 : 0;
+    if (v == "high_beam") return (c.highBeam || c.flashing) ? 1 : 0;
+    if (v == "engine_off") return (c.engineOff || g_stalled.load()) ? 1 : 0;
+    if (v == "hazards") return c.hazards ? 1 : 0;
+    return 0;
+}
 
 void carFunctions(Natives& n, const Entity& veh) {
     CarState& c = g_car;
@@ -2997,7 +3048,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test6 starting (speedometer).");
+    log(L"Wheel Bridge 0.2.0-test7 starting (speedometer: racing dash skin, nitro bar, warning lights, first-person hide).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -3038,6 +3089,11 @@ void scriptMain() {
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
+                    if (driving && natives.has(kIsFirstPersonVehicleCam)) {
+                        uint64_t* r = natives.run(kIsFirstPersonVehicleCam, {});
+                        const bool fp = r && (r[0] & 0xFF) != 0;
+                        if (fp != g_firstPerson.exchange(fp)) log(fp ? L"Camera: first person." : L"Camera: third person.");
+                    }
                     if (driving && g_cfg.nitroScan) {
                         static uint64_t lastScan = 0;
                         const uint64_t t = GetTickCount64();
