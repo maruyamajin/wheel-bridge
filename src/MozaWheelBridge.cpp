@@ -92,6 +92,8 @@ constexpr uint64_t kSetVehicleDoorShut = 0xE02F15F695C3DB46ull;     // (vehicle,
 constexpr uint64_t kIsVehicleDoorFullyOpen = 0xC3856EF8851E6EEBull; // (vehicle, door)
 constexpr uint64_t kRollDownWindows = 0x96BAA334B9DDFC73ull;        // (vehicle)
 constexpr uint64_t kRollUpWindow = 0xDA11EA31D6B94BA3ull;           // (vehicle, window)
+constexpr uint64_t kGetEntityHealth = 0x158C3F087DC97878ull;   // (entity) -> int
+constexpr uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9ull;   // (ped) -> int
 constexpr uint64_t kIsFirstPersonVehicleCam = 0x7A1B32DF74B52D9Aull; // IS_CINEMATIC_FIRST_PERSON_VEHICLE_INTERIOR_CAM_RENDERING
 
 // Car functions a wheel button can trigger (script fiber).
@@ -195,6 +197,8 @@ struct FfbConfig {
     double stiffness = 40;       // % spring coefficient: lower gives under the hands
     double roadTexture = 60;     // % vibration from the car bouncing over rough ground
     bool invert = false;         // flip the centering direction (wheels that report it reversed)
+    bool muteHurt = true;        // no game rumble while the player is hurt (the heartbeat), except after impacts
+    double hurtBelow = 50;       // % of max health counted as hurt
 };
 
 struct GearConfig {
@@ -325,7 +329,9 @@ std::atomic<bool> g_firstPerson{false};
 std::atomic<float> g_steerNorm{0.0f};     // wheel position, -1 full left .. 1 full right
 std::atomic<float> g_ffbPull{0.0f};       // centering pull now, 0..1 of full force
 std::atomic<bool> g_ffbClip{false};       // the pull is at its cap (wheel past the full-force angle)
-std::atomic<float> g_gLat{0.0f}, g_gLong{0.0f};  // felt g: right +, braking +   // the game's first-person vehicle camera is rendering
+std::atomic<float> g_gLat{0.0f}, g_gLong{0.0f};  // felt g: right +, braking +
+std::atomic<bool> g_hurt{false};          // player health below the "hurt" line (game rumbles a heartbeat)
+std::atomic<uint64_t> g_impactAt{0};      // last hard hit or bump (game rumble is real then)   // the game's first-person vehicle camera is rendering
 std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from the gearbox update
 std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
 std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
@@ -564,6 +570,8 @@ void loadConfig() {
     c.ffb.fullForceAngle = std::clamp(iniDouble(L"ForceFeedback", L"FullForceAngle", 120), 5.0, 450.0);
     c.ffb.damper = pct(L"ForceFeedback", L"Damper", 50);
     c.ffb.rumble = pct(L"ForceFeedback", L"Rumble", 60);
+    c.ffb.muteHurt = iniBool(L"ForceFeedback", L"MuteRumbleWhenHurt", true);
+    c.ffb.hurtBelow = std::clamp(iniDouble(L"ForceFeedback", L"HurtBelow", 50.0), 5.0, 100.0);
     c.ffb.invert = iniBool(L"ForceFeedback", L"Invert", false);
     c.ffb.cornering = pct(L"ForceFeedback", L"CorneringWeight", 50);
     c.ffb.gripLoss = pct(L"ForceFeedback", L"GripLoss", 70);
@@ -853,7 +861,11 @@ void updateForces() {
         const uint32_t r = g_rumble.load(std::memory_order_relaxed);
         const uint16_t low = static_cast<uint16_t>(r >> 16), high = static_cast<uint16_t>(r & 0xFFFF);
         DIPERIODIC wave{};
-        const long fromRumble = moza::ffbMagnitude(f.rumble, moza::rumbleStrength(low, high));
+        // While hurt the game rumbles a heartbeat: pass game rumble only
+        // within 0.6 s of a hit or over rough ground.
+        const bool physical = GetTickCount64() - g_impactAt.load() < 600 || g_rough.load(std::memory_order_relaxed) > 0.3f;
+        const bool mute = f.muteHurt && g_hurt.load() && !physical;
+        const long fromRumble = mute ? 0 : moza::ffbMagnitude(f.rumble, moza::rumbleStrength(low, high));
         const long fromRoad = moza::ffbMagnitude(f.roadTexture, g_rough.load(std::memory_order_relaxed));
         wave.dwMagnitude = static_cast<DWORD>(std::max(fromRumble, fromRoad));
         // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: 30 Hz.
@@ -1964,6 +1976,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"LEDs full at", "All LEDs are lit at this % of the redline: your shift point."},
     {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
     {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
+    {"Mute rumble when hurt", "The game rumbles a heartbeat when you are badly hurt. This keeps it off the wheel; crashes still rumble."},
+    {"Hurt below", "Health (in % of full) below which the heartbeat rumble is kept off the wheel."},
     {"Telemetry", "Live pedal, steering, force feedback and g-force readouts, like a racing sim."},
     {"Telemetry on", "Shows the telemetry panel while driving."},
     {"Pedals and steering", "Bars for clutch (C), brake (B), throttle (T) and force feedback (F, red when clipping), and the wheel position."},
@@ -2065,6 +2079,8 @@ void buildMenu() {
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
         num("Road texture", L"ForceFeedback", L"RoadTexture", &c.ffb.roadTexture, 1, 0, 100, 5, "%", 0),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
+        tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
+        num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head("Gearbox & clutch"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
@@ -3109,6 +3125,11 @@ struct Natives {
         return call();
     }
     Entity playerPed() { uint64_t* r = run(kPlayerPedId, {}); return r ? Entity{r[0], r[1]} : Entity{}; }
+    int intOf(uint64_t id, const Entity& e) {
+        if (!(exists && exists(id))) return -1;
+        uint64_t* r = run(id, {e.a, e.b});
+        return r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+    }
     bool flag(uint64_t id, const Entity& e) { uint64_t* r = run(id, {e.a, e.b}); return r && (r[0] & 0xFF) != 0; }
     Entity vehicleUsing(const Entity& ped) {
         uint64_t* r = run(kGetVehiclePedIsUsing, {ped.a, ped.b, 0});
@@ -3424,7 +3445,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test10 starting (speedometer, telemetry, RPM LEDs).");
+    log(L"Wheel Bridge 0.2.0-test11 starting (speedometer, telemetry, RPM LEDs, no heartbeat rumble).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -3465,6 +3486,22 @@ void scriptMain() {
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
+                    // Hurt: the game rumbles a heartbeat on the gamepad, which
+                    // the wheel should not feel. Checked twice a second.
+                    {
+                        static uint64_t lastHealth = 0;
+                        static bool loggedHealth = false;
+                        const uint64_t t = GetTickCount64();
+                        if (driving && t - lastHealth >= 500) {
+                            lastHealth = t;
+                            const int hp = natives.intOf(kGetEntityHealth, ped), maxHp = natives.intOf(kGetPedMaxHealth, ped);
+                            if (!loggedHealth && hp >= 0 && maxHp > 0) { loggedHealth = true; log(fmt(L"Health: %d of %d.", hp, maxHp)); }
+                            const bool hurt = hp >= 0 && maxHp > 0 && hp < maxHp * g_cfg.ffb.hurtBelow / 100.0;
+                            if (hurt != g_hurt.exchange(hurt))
+                                log(hurt ? fmt(L"Hurt (health %d of %d): game rumble muted on the wheel except impacts.", hp, maxHp)
+                                         : std::wstring(L"Health back up: game rumble on the wheel again."));
+                        }
+                    }
                     if (driving && natives.has(kIsFirstPersonVehicleCam)) {
                         uint64_t* r = natives.run(kIsFirstPersonVehicleCam, {});
                         const bool fp = r && (r[0] & 0xFF) != 0;
@@ -3499,6 +3536,8 @@ void scriptMain() {
                             const double dt = (now - lastHeadingAt) / 1000.0;
                             if (dt > 0 && dt < 0.5) {
                                 const double accel = (speed - lastSpeed) / dt;
+                                // A hit: speed lost faster than any brakes manage (about 2.5 g).
+                                if (accel < -25.0) g_impactAt.store(now);
                                 gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
                                 g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
                             }
