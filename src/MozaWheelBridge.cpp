@@ -303,6 +303,8 @@ std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
 // A key tap for VODKA's own hotkeys (F7 first-person view). VODKA polls the
 // keyboard, so the key is held for 120 ms and then released; vk 0 only
 // releases a key that is due. Wheel thread only.
+void log(const std::wstring& message);
+std::wstring fmt(const wchar_t* format, ...);
 void tapKey(WORD vk, uint64_t now) {
     static WORD down = 0;
     static uint64_t downAt = 0;
@@ -312,7 +314,9 @@ void tapKey(WORD vk, uint64_t now) {
         in.ki.wVk = key;
         in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
         in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-        SendInput(1, &in, sizeof(in));
+        const UINT sent = SendInput(1, &in, sizeof(in));
+        if (!up) log(sent == 1 ? fmt(L"Key 0x%02X tapped (first-person view).", key)
+                               : fmt(L"Key 0x%02X: SendInput failed (error %lu).", key, GetLastError()));
     };
     if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
     if (vk) { send(vk, false); down = vk; downAt = now; }
@@ -2406,6 +2410,7 @@ void toast(const char* text) {
 }
 
 void runAction(int action) {
+    log(fmt(L"Menu action %d.", action));
     switch (action) {
         case kActSave:
             saveMenu(); rememberSaved(); g_menuDirty = false;
@@ -2453,6 +2458,9 @@ void changeItem(int dir) {
     } else if (it.kind == ItemKind::Button) {
         *it.button = -1;
         g_learning = -1;
+        saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
+        log(fmt(L"%hs: button cleared (saved).", it.label));
+        return;
     } else if (it.kind == ItemKind::Number) {
         const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
         double shown = *it.value * it.scale + dir * it.step * (fast ? 5 : 1);
@@ -2479,8 +2487,12 @@ void learnButton() {
         *g_items[g_learning].button = b;
     }
     g_ignoreButtons.fetch_or(1ull << b);  // this press does nothing else
+    // Button layouts are saved straight away, so a mapping is never lost to
+    // a reload or a menu closed without saving.
+    saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
+    log(fmt(L"Wheel button %d assigned to %hs (saved).", b, g_items[g_learning].label));
+    toast("Button saved");
     g_learning = -1;
-    g_menuDirty = true;
 }
 
 // The rows on screen: the category headers, or the open category's items.
