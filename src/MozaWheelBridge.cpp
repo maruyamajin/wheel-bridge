@@ -221,6 +221,7 @@ struct Config {
     FfbConfig ffb;
     bool logRawAxes = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
+    bool nitroScan = false;      // research: look for the nitro amount near the gearbox
 };
 
 // The settings the in-game menu changes while driving. The script edits them
@@ -286,6 +287,7 @@ std::atomic<bool> g_brakeReverses{false};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
+std::atomic<bool> g_nitroHeld{false};     // the bridge pad's left stick (horn / nitro) is pressed
 std::atomic<bool> g_menuOpenNow{false};   // the menu is open: wheel buttons don't shift
 std::atomic<uint64_t> g_ignoreButtons{0}; // buttons ignored until released (just assigned)
 // Gearbox diagnostics (logged once a second in manual mode).
@@ -529,6 +531,7 @@ void loadConfig() {
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
+    c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
@@ -1201,6 +1204,7 @@ void runWheel() {
                     bool down = src >= 0 && (ws.rgbButtons[src] & 0x80) != 0;
                     if (b >= 11) down = down || pov[b - 11];  // dpup, dpdown, dpleft, dpright
                     if (b == 0) down = down || handbrake;     // A: handbrake
+                    if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
                     g_sdl.setButton(g_pad, b, down);
                 }
                 g_padNeutral = false;
@@ -2535,6 +2539,95 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     lastClutch = clutch;
 }
 
+// ---------------------------------------------------------------------------
+// Nitro research ([Debug] NitroScan=1). GTA VI has no native for the nitro
+// amount, so this watches the memory around the player's gearbox (most
+// likely inside the vehicle object) for a float that falls while nitro is
+// held and does not fall otherwise. Each nitro use logs the best candidates
+// by offset from the gearbox; the same offset across uses, cars and restarts
+// is the nitro amount. Read-only: it never writes game memory.
+struct NitroScan {
+    static constexpr int kSpan = 0x6000;                 // bytes each side of the gearbox
+    static constexpr int kCount = 2 * kSpan / 4;         // floats in the window
+    uint8_t* gb = nullptr;
+    std::vector<uint8_t> readable;                       // per 4 KiB page of the window
+    std::vector<float> prev, atPress;
+    std::vector<uint16_t> hits, falseHits;               // fell while held / fell while not held
+    bool held = false, havePrev = false;
+    uint64_t pressedAt = 0, releasedAt = 0;
+    int uses = 0;
+    std::vector<float> atRelease;
+
+    uint8_t* base() const { return gb - kSpan; }
+    bool pageOk(uint8_t* page) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+        const DWORD p = mbi.Protect & 0xFF;
+        return !(mbi.Protect & PAGE_GUARD) && (p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+                                               p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE);
+    }
+    void reset(uint8_t* g) {
+        gb = g; havePrev = held = false; uses = 0;
+        hits.assign(kCount, 0); falseHits.assign(kCount, 0);
+        readable.assign(2 * kSpan / 4096 + 2, 0);
+        uint8_t* first = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095));
+        for (size_t i = 0; i < readable.size(); ++i) readable[i] = pageOk(first + i * 4096) ? 1 : 0;
+        log(fmt(L"Nitro scan: watching %d KiB around the gearbox at %p.", 2 * kSpan / 1024, static_cast<void*>(g)));
+    }
+    bool snap(std::vector<float>& out) {
+        out.assign(kCount, NAN);
+        const uintptr_t first = reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095);
+        // Pages are checked on every read: memory of a car that is gone is never touched.
+        for (size_t i = 0; i < readable.size(); ++i) readable[i] = pageOk(reinterpret_cast<uint8_t*>(first + i * 4096)) ? 1 : 0;
+        for (int i = 0; i < kCount; ++i) {
+            uint8_t* a = base() + i * 4;
+            if (!readable[(reinterpret_cast<uintptr_t>(a) - first) / 4096]) continue;
+            float f; std::memcpy(&f, a, 4);
+            if (std::isfinite(f) && std::fabs(f) < 1e6f) out[i] = f;
+        }
+        return true;
+    }
+    void report() {
+        struct Cand { int i; int score; };
+        std::vector<Cand> c;
+        for (int i = 0; i < kCount; ++i)
+            if (hits[i] && atPress.size() == size_t(kCount))
+                c.push_back({i, hits[i] * 4 - falseHits[i] * 3});
+        std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        log(fmt(L"Nitro scan: use %d, held %.1f s, %d candidate(s):", uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
+        for (size_t k = 0; k < c.size() && k < 15; ++k) {
+            const int i = c[k].i;
+            const long off = static_cast<long>(i * 4) - kSpan;
+            log(fmt(L"  gearbox%+#06lx: %.3f -> %.3f, fell in %d/%d uses, fell %d time(s) without nitro",
+                    off, atPress[i], atRelease[i], hits[i], uses, falseHits[i]));
+        }
+    }
+    void tick(uint8_t* g, bool nitro, uint64_t now) {
+        if (!g) { gb = nullptr; return; }
+        if (g != gb) reset(g);
+        std::vector<float> cur; snap(cur);
+        if (nitro && !held) { held = true; pressedAt = now; atPress = cur; }
+        else if (!nitro && held) {
+            held = false; releasedAt = now; atRelease = cur;
+            if (now - pressedAt < 300) { prev.swap(cur); return; }  // a horn tap, not nitro
+            ++uses;
+            for (int i = 0; i < kCount; ++i) {
+                    const float a = atPress[i], b = cur[i];
+                    if (std::isfinite(a) && std::isfinite(b) && a > 0.0f && b < a * 0.97f && b >= -0.001f) ++hits[i];
+            }
+            report();
+        }
+        // Not holding nitro, and not in the 3 s after: a value that falls now is not the nitro.
+        if (!held && havePrev && now - releasedAt > 3000)
+            for (int i = 0; i < kCount; ++i) {
+                const float a = prev[i], b = cur[i];
+                if (std::isfinite(a) && std::isfinite(b) && b < a * 0.97f && falseHits[i] < 60000) ++falseHits[i];
+            }
+        prev.swap(cur); havePrev = true;
+    }
+};
+NitroScan g_nitroScan;
+
 Natives loadNatives() {
     Natives n;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -2557,7 +2650,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test4 starting (car functions, first-person view, high-speed steering boost up to 300%).");
+    log(L"Wheel Bridge 0.2.0-test5 starting (nitro scan build).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -2598,6 +2691,11 @@ void scriptMain() {
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
+                    if (driving && g_cfg.nitroScan) {
+                        static uint64_t lastScan = 0;
+                        const uint64_t t = GetTickCount64();
+                        if (t - lastScan >= 100) { lastScan = t; g_nitroScan.tick(g_playerGbPub.load(), g_nitroHeld.load(), t); }
+                    }
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
