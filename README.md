@@ -201,6 +201,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
+- **First-run setup guide:** the first time the menu opens, a skippable step-by-step guide with recommended values: confirm the wheel (and warn if MOZA Pit House blocks the LEDs), measure rotation and steering direction, find the pedals by pressing them, test the force feedback direction automatically, pick a feel preset (Realistic / Arcade / Drift), choose the gearbox and map shift buttons, set up the speedometer and telemetry, then review and save. Can be run again from the menu, with "Reset to recommended" and per-brand starting values.
 - **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.2.0), built as separate apps you can move, resize and turn on or off:
   - pedal and steering input bars,
   - rev lights and shift indicator,
