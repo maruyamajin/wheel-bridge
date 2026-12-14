@@ -10,6 +10,8 @@
 - RPM LEDs on MOZA wheels follow the engine revs (start, full and flash points in the menu; needs MOZA Pit House closed).
 - Realistic centering style (now the default): no auto-centering at a standstill, the wheel unwinds to center once rolling (caster, full by about 20 km/h), weight from cornering, light when sliding; classic spring and off still available.
 - Smoother speedometer: the needle glides between positions, smoothing is frame-rate independent, and the speed number no longer flickers.
+- Settings menu opens with the backslash key (was Page Up), changeable in the menu (Change menu key). Saving shows a green confirmation.
+- Speedometer and telemetry are off by default.
 - Fix: the game's low-health heartbeat rumble no longer shakes the wheel (crashes still do); adjustable in Force feedback.
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 

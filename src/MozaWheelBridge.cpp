@@ -234,7 +234,7 @@ struct Config {
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     struct Hud {
-        bool enabled = true;
+        bool enabled = false;
         bool mph = false;
         double size = 24;        // % of the screen height
         double x = 79, y = 84;   // centre, % of the screen
@@ -585,7 +585,7 @@ void loadConfig() {
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
-    c.hud.enabled = iniBool(L"HUD", L"Enabled", true);
+    c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
     c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
     c.hud.x = std::clamp(iniDouble(L"HUD", L"X", 79.0), 0.0, 100.0);
@@ -1935,7 +1935,7 @@ void updateGearMode(bool driving) {
 }
 
 // ---------------------------------------------------------------------------
-// In-game settings menu (Page Up). Drawn with ViceHook's overlay from the
+// In-game settings menu (\ key). Drawn with ViceHook's overlay from the
 // script fiber; keys arrive on the same thread through ViceHook's keyboard
 // handler. Changes apply live and are written to the ini when it closes.
 struct Ui {
@@ -1946,7 +1946,21 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey };
+UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
+bool g_keyLearning = false;  // waiting for the new menu key
+
+// A key's name for the screen ("\\", "F8", "Page Up").
+std::string keyName(UINT vk) {
+    if (vk == 0) return "\\";
+    LONG scan = static_cast<LONG>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)) << 16;
+    if (vk == VK_PRIOR || vk == VK_NEXT || vk == VK_END || vk == VK_HOME || vk == VK_INSERT || vk == VK_DELETE) scan |= 1 << 24;
+    wchar_t name[64] = {};
+    if (!GetKeyNameTextW(scan, name, 64) || !name[0]) { char b[32]; std::snprintf(b, sizeof(b), "key %u", vk); return b; }
+    std::string out;
+    for (const wchar_t* p = name; *p; ++p) out += (*p < 128) ? static_cast<char>(*p) : '?';
+    return out;
+}
 struct Item {
     ItemKind kind;
     const char* label;
@@ -2063,7 +2077,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
     {"Save", "Save all settings and keep the menu open."},
     {"Undo changes (back to last save)", "Discard changes made since the last save."},
-    {"Save & close", "Save all settings and close the menu (Page Up does the same)."},
+    {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
+    {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Close without saving", "Discard changes and close the menu."},
 };
 
@@ -2185,6 +2200,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Undo changes (back to last save)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
+        Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
     for (Item& it : g_items)
         for (const auto& h : kHelp)
@@ -2371,22 +2387,36 @@ void undoToSaved() {
     g_loadedButtonSection = buttonSection();
 }
 
+// A short message shown at the top of the screen (ViceHook's own
+// notifications do not show in this game).
+std::string g_toast;
+uint64_t g_toastAt = 0;
+void toast(const char* text) {
+    g_toast = text;
+    g_toastAt = GetTickCount64();
+    if (g_ui.notify) g_ui.notify(text);
+}
+
 void runAction(int action) {
     switch (action) {
         case kActSave:
             saveMenu(); rememberSaved(); g_menuDirty = false;
-            if (g_ui.notify) g_ui.notify("Wheel settings saved");
+            toast("Wheel settings saved");
             break;
         case kActUndo:
             undoToSaved(); g_menuDirty = false;
-            if (g_ui.notify) g_ui.notify("Changes undone");
+            toast("Changes undone");
             break;
         case kActSaveClose:
             saveMenu(); rememberSaved(); g_menuDirty = false; g_menuOpen = false;
-            if (g_ui.notify) g_ui.notify("Wheel settings saved");
+            toast("Wheel settings saved");
             break;
         case kActDiscardClose:
             undoToSaved(); g_menuDirty = false; g_menuOpen = false;
+            toast("Closed without saving");
+            break;
+        case kActMenuKey:
+            g_keyLearning = true;
             break;
         default: break;
     }
@@ -2484,13 +2514,30 @@ void closeCategory() {
 
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
     if (isUpNow || isWithAlt) return;
-    if (key == VK_PRIOR) {  // Page Up
+    // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
+    // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
+    // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
+    if (g_keyLearning) {
+        g_keyLearning = false;
+        if (key == VK_ESCAPE) { toast("Menu key not changed"); return; }
+        if (key == VK_UP || key == VK_DOWN || key == VK_LEFT || key == VK_RIGHT || key == VK_RETURN || key == VK_BACK) {
+            toast("That key is used inside the menu; pick another");
+            return;
+        }
+        g_menuKey = (key == VK_OEM_5 || key == VK_OEM_102) ? 0 : key;
+        WritePrivateProfileStringW(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+        toast(("Menu key is now " + keyName(g_menuKey)).c_str());
+        log(L"Menu key set to " + std::wstring(keyName(g_menuKey).begin(), keyName(g_menuKey).end()) + L".");
+        return;
+    }
+    const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
+    if (menuKey) {
         g_menuOpen = !g_menuOpen;
         if (!g_menuOpen && g_menuDirty) {
             saveMenu();
             rememberSaved();
             g_menuDirty = false;
-            if (g_ui.notify) g_ui.notify("Wheel settings saved");
+            toast("Wheel settings saved");
         }
         return;
     }
@@ -2526,7 +2573,7 @@ std::string buttonRole(int b) {
     for (const Item& it : g_items)
         if (it.kind == ItemKind::Button && it.section && std::wcscmp(it.section, L"Buttons") == 0 && *it.button == b)
             return it.label;
-    return "not assigned (Page Up to assign)";
+    return "not assigned (menu > Button mapping)";
 }
 
 std::string narrow(const wchar_t* w) {
@@ -3094,6 +3141,11 @@ void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
     else g_clutchLearn.phase = 0;
+    if (g_ui.ok && !g_toast.empty() && GetTickCount64() - g_toastAt < 2500) {
+        const float tw = 0.006f * static_cast<float>(g_toast.size()) + 0.03f;
+        g_ui.rect(0.5f - tw / 2, 0.04f, tw, 0.04f, 0x1E8C4EF0);
+        g_ui.text(g_toast.c_str(), 0.5f, 0.048f, 0.022f, 0xFFFFFFFF, 1);
+    }
     if (!g_menuOpen || !g_ui.ok) return;
     if (g_ui.block) g_ui.block(kBlockKeyboard);
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
@@ -3131,9 +3183,11 @@ void drawMenu() {
                   g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
     g_ui.text(live, x + 0.01f, y + 0.006f, 0.016f, 0xB0B8C0FF, 0);
     const char* help = g_category < 0
-        ? "Up/Down select   Enter open / run   PgUp save & close"
+        ? nullptr
         : "Up/Down select   Left/Right change   Enter set button   Backspace back";
-    g_ui.text(help, x + 0.01f, y + row + 0.004f, 0.0145f, 0x8890A0FF, 0);
+    std::string helpTop = "Up/Down select   Enter open / run   " + keyName(g_menuKey) + " save & close";
+    if (g_keyLearning) helpTop = "Press the new menu key now (Esc cancels)";
+    g_ui.text(help ? help : helpTop.c_str(), x + 0.01f, y + row + 0.004f, 0.0145f, g_keyLearning ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
     const char* about = g_items[g_menuSel].help;
     if (about) {
@@ -3183,7 +3237,11 @@ void loadUi() {
     }
     rememberSaved();
     g_ui.reg(onKey);
-    log(L"In-game settings menu: Page Up.");
+    g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (g_dir + L"MozaWheelBridge.ini").c_str());
+    {
+        const std::string k = keyName(g_menuKey);
+        log(L"In-game settings menu: " + std::wstring(k.begin(), k.end()) + L" key.");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3518,7 +3576,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test14 starting (realistic centering with caster return, smoother speedometer, RPM LEDs, telemetry).");
+    log(L"Wheel Bridge 0.2.0-test15 starting (menu on \\, visible save message, HUDs off by default).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();

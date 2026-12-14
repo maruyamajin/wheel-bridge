@@ -71,6 +71,7 @@ Forces are built from what the car is doing:
 - **Skins:** Racing dash (default), Dash center, Dash round and Classic, switchable in the menu. Each shows speed, a rev needle, gear (pink at the shift point), a flashing shift light, AUTO/MANUAL, a NOS bar and warning lights (indicators, headlights, high beam, engine off).
 - **Portrait slot:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder). None is included.
 - **Cute font:** skin text uses Fredoka, drawn from letter images, so a skin can use any font.
+- **Off by default:** turn it on in the menu under Speedometer.
 - **Settings:** km/h or mph, size, position, opacity, shift light point, hide in first person.
 - **NOS bar is estimated:** the game does not report nitro, so the bar drains while nitro is held and refills over time (adjustable).
 - **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
@@ -78,22 +79,22 @@ Forces are built from what the car is doing:
 ### RPM LEDs (MOZA)
 - The shift lights on a MOZA wheel follow the car's engine revs: they fill up from "LEDs start at" to "LEDs full at" (% of the redline) and flash at the shift point.
 - **Close MOZA Pit House while playing:** the LEDs talk to the wheel base over its USB serial port, which only one program can use at a time. Your wheel settings are stored in the base, so they stay.
-- If the LEDs do nothing, try Page Up > RPM LEDs > LED message type (older or newer firmware).
+- If the LEDs do nothing, try Menu (`\`) > RPM LEDs > LED message type (older or newer firmware).
 
 ### Telemetry
 - **Pedals and steering:** bars for clutch, brake, throttle and force feedback (red when the force is clipping), plus the wheel position.
 - **G-meter:** where the car pushes you, with rings at 1 g and 2 g.
 - **Graph:** the last 5 seconds of throttle, brake, steering and speed.
-- Turn each part on or off, and set size, position and opacity in Page Up > Telemetry.
+- Off by default. Turn it and each part on or off, and set size, position and opacity in Menu (`\`) > Telemetry.
 
 ### In-game settings menu
-- Open with **Page Up**. All changes apply immediately.
+- Open with the **`\`** (backslash) key; change it in the menu with **Change menu key**. All changes apply immediately.
 - **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, RPM LEDs, Telemetry, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
 - **Button profiles:** several saved button layouts per wheel brand.
-- **Save, Undo, Save & close, Close without saving.**
+- **Save, Undo, Save & close, Close without saving.** A green message at the top confirms saving.
 - Settings are stored in `MozaWheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
 
 ### Reliability
@@ -139,7 +140,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 
 | Key / control | Action |
 |---|---|
-| Page Up | Open or close the settings menu |
+| `\` (backslash) | Open or close the settings menu (changeable: menu > Change menu key) |
 | Up / Down | Move in the menu |
 | Enter | Open a category, run an action, or start mapping a button |
 | Left / Right | Change a value |
@@ -190,7 +191,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
-| Menu uses Page Up | ViceHook can't take keys away from the game, so the menu uses Page Up (unused by the game). |
+| Menu uses the menu key (`\`) | ViceHook can't take keys away from the game, so the menu uses the menu key (`\`) (unused by the game). |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
