@@ -1838,7 +1838,7 @@ void buildMenu() {
         btn("Y - exit vehicle", L"y", &c.buttonSource[3], L"Buttons"),
         btn("LB - holster / trunk menu", L"leftshoulder", &c.buttonSource[9], L"Buttons"),
         btn("RB - handbrake alt / drive-by", L"rightshoulder", &c.buttonSource[10], L"Buttons"),
-        btn("Left stick - horn", L"leftstick", &c.buttonSource[7], L"Buttons"),
+        btn("Left stick - horn / nitro", L"leftstick", &c.buttonSource[7], L"Buttons"),
         btn("Right stick - look behind", L"rightstick", &c.buttonSource[8], L"Buttons"),
         btn("Back / View - camera", L"back", &c.buttonSource[4], L"Buttons"),
         btn("Start / Menu - pause", L"start", &c.buttonSource[6], L"Buttons"),
