@@ -1,0 +1,266 @@
+// Pure input-mapping math for the MOZA wheel bridge.
+// No Windows or SDL dependencies, so it can be unit-tested on any platform.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace moza {
+
+// DirectInput axes are normalized by the plugin to this range.
+constexpr long kAxisMin = 0;
+constexpr long kAxisMax = 65535;
+constexpr long kAxisCenter = 32768;
+
+// SDL virtual axis values.
+constexpr int16_t kStickNeutral = 0;
+constexpr int16_t kTriggerReleased = -32768;  // maps to SDL trigger 0
+
+struct SteeringConfig {
+    double gain = 1.0;          // >1 reaches full lock with less wheel rotation
+    double deadzoneComp = 0.0;  // 0..0.5, offsets the game's stick deadzone
+    double innerDeadzone = 0.0; // 0..0.5, ignored wheel movement around center
+    bool invert = false;
+};
+
+// Steering: 0..65535 wheel position -> -32768..32767 stick X.
+inline int16_t steeringToStick(long raw, const SteeringConfig& c) {
+    double x = (static_cast<double>(std::clamp(raw, kAxisMin, kAxisMax)) - kAxisCenter) / 32767.0;
+    x = std::clamp(x, -1.0, 1.0);
+    if (c.invert) x = -x;
+    x = std::clamp(x * c.gain, -1.0, 1.0);
+    const double mag = std::fabs(x);
+    const double inner = std::clamp(c.innerDeadzone, 0.0, 0.5);
+    if (mag <= inner) return kStickNeutral;
+    double scaled = (mag - inner) / (1.0 - inner);
+    const double comp = std::clamp(c.deadzoneComp, 0.0, 0.5);
+    scaled = comp + (1.0 - comp) * scaled;
+    const double out = std::copysign(std::clamp(scaled, 0.0, 1.0), x) * 32767.0;
+    return static_cast<int16_t>(std::lround(out));
+}
+
+// A pedal's calibration. rest/full may be in either order (inverted pedals).
+// rest < 0 or full < 0 means "auto": learned from the device at startup.
+struct PedalConfig {
+    long rest = -1;
+    long full = -1;
+    double deadzone = 0.03;  // fraction of travel ignored at rest
+};
+
+// Auto calibration only accepts a resting value near either end of the range,
+// so a pedal held half-way at startup is never taken as "rest".
+constexpr long kAutoRestTolerance = 6554;  // 10% of the range
+
+inline bool autoRestCandidate(long raw) {
+    return raw <= kAxisMin + kAutoRestTolerance || raw >= kAxisMax - kAutoRestTolerance;
+}
+
+// Resolves an auto calibration from a resting sample. Returns false if the
+// sample is not near either end of the range.
+inline bool resolveAutoCalibration(long restSample, long& rest, long& full) {
+    if (!autoRestCandidate(restSample)) return false;
+    if (restSample <= kAxisCenter) { rest = kAxisMin; full = kAxisMax; }
+    else { rest = kAxisMax; full = kAxisMin; }
+    return true;
+}
+
+// Pedal: raw value -> 0..1 pressure, with rest/full in either order.
+inline double pedalPressure(long raw, long rest, long full, double deadzone) {
+    if (rest == full) return 0.0;
+    double p = (static_cast<double>(raw) - rest) / (static_cast<double>(full) - rest);
+    p = std::clamp(p, 0.0, 1.0);
+    const double dz = std::clamp(deadzone, 0.0, 0.5);
+    if (p <= dz) return 0.0;
+    return std::clamp((p - dz) / (1.0 - dz), 0.0, 1.0);
+}
+
+// 0..1 pressure -> SDL virtual axis. A full-range joystick axis bound to a
+// gamepad trigger is mapped by SDL from -32768..32767 to trigger 0..32767.
+inline int16_t pressureToTrigger(double p) {
+    p = std::clamp(p, 0.0, 1.0);
+    return static_cast<int16_t>(std::lround(-32768.0 + p * 65535.0));
+}
+
+// Force feedback: centering spring strength (0..1) for a vehicle speed.
+// At a standstill the wheel keeps `standstill` of the full strength; it grows
+// linearly to 1 at `fullSpeed` (same unit as `speed`) and stays there.
+inline double centeringFactor(double speed, double fullSpeed, double standstill) {
+    standstill = std::clamp(standstill, 0.0, 1.0);
+    if (!(fullSpeed > 0.0)) return 1.0;
+    const double t = std::clamp(std::fabs(speed) / fullSpeed, 0.0, 1.0);
+    return standstill + (1.0 - standstill) * t;
+}
+
+// Force feedback: self-centering force for a wheel position, -1..1, always
+// pointing back toward center (negative for a wheel turned right). `raw` is
+// the 0..65535 steering axis, `rotationDeg` the wheel's full lock-to-lock
+// rotation, and the force reaches full strength at `fullAngleDeg` from
+// center. Builds smoothly from center, like a car's self-aligning torque,
+// instead of a spring spread over the whole rotation.
+inline double centeringForce(long raw, double rotationDeg, double fullAngleDeg) {
+    const double norm = std::clamp((static_cast<double>(raw) - kAxisCenter) / 32767.0, -1.0, 1.0);
+    const double angle = norm * rotationDeg / 2.0;
+    if (!(fullAngleDeg > 0.0)) return 0.0;
+    const double x = std::clamp(std::fabs(angle) / fullAngleDeg, 0.0, 1.0);
+    // Half linear, half smoothstep: gentle around center (no hard edge to
+    // bounce off), firm further out, flat at full force.
+    const double shaped = 0.5 * x + 0.5 * x * x * (3.0 - 2.0 * x);
+    return angle > 0 ? -shaped : (angle < 0 ? shaped : 0.0);
+}
+
+// Force feedback through the wheel's own spring: the spring's center point
+// (DirectInput condition offset, -10000..10000 over the axis) that gives a
+// pull of `strength` (0..1 of full force, with coefficient 10000) toward
+// center, for a centering direction `dir` (-1..1, from centeringForce). The
+// device decides which way "toward the offset" is, on the same axis it
+// reports, so the force cannot come out reversed.
+// `stiffness` (0.05..1) is the spring coefficient as a fraction of maximum:
+// a softer spring needs its center point further away for the same pull,
+// and lets the wheel give a little under the hands instead of feeling locked.
+inline long springOffset(long raw, double dir, double strength, double stiffness = 1.0) {
+    const double pos = std::clamp((static_cast<double>(raw) - kAxisCenter) / 32767.0, -1.0, 1.0) * 10000.0;
+    const double k = std::clamp(stiffness, 0.05, 1.0);
+    const double offset = pos + std::clamp(dir, -1.0, 1.0) * std::clamp(strength, 0.0, 1.0) * 10000.0 / k;
+    return static_cast<long>(std::lround(std::clamp(offset, -10000.0, 10000.0)));
+}
+
+// Percent (0..100) times a 0..1 factor -> DirectInput magnitude 0..10000.
+inline long ffbMagnitude(double percent, double factor) {
+    const double v = std::clamp(percent, 0.0, 100.0) * 100.0 * std::clamp(factor, 0.0, 1.0);
+    return static_cast<long>(std::lround(v));
+}
+
+// Game rumble motors (0..65535 each) -> 0..1 vibration strength. Square
+// root: the light rumble the game sends on rough ground is still felt.
+inline double rumbleStrength(uint16_t low, uint16_t high) {
+    return std::sqrt(std::max(low, high) / 65535.0);
+}
+
+// Road texture 0..1 from how much the car's vertical velocity changes per
+// game tick (m/s, smoothed): `full` m/s of change is full strength.
+inline double roadRoughness(double verticalChange, double full = 0.35) {
+    if (!(full > 0.0)) return 0.0;
+    return std::clamp(std::fabs(verticalChange) / full, 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Vehicle dynamics for force feedback (Assetto Corsa-style weight).
+
+// Heading difference in degrees, wrapped to -180..180.
+inline double headingDelta(double fromDeg, double toDeg) {
+    double d = std::fmod(toDeg - fromDeg, 360.0);
+    if (d > 180.0) d -= 360.0;
+    if (d < -180.0) d += 360.0;
+    return d;
+}
+
+// Cornering load 0..1: lateral acceleration (yaw rate x speed) relative to
+// `refAccel` m/s^2 (about 0.8 g for a road car at its limit).
+inline double corneringLoad(double yawRateDegS, double speedMs, double refAccel = 8.0) {
+    if (!(refAccel > 0.0)) return 0.0;
+    const double a = std::fabs(yawRateDegS * 3.14159265358979 / 180.0 * speedMs);
+    return std::clamp(a / refAccel, 0.0, 1.0);
+}
+
+// Slip angle in degrees from the car's own-axis velocity (x sideways,
+// y forward). Below 3 m/s there is no meaningful slip.
+inline double slipAngleDeg(double vx, double vy) {
+    if (std::hypot(vx, vy) < 3.0) return 0.0;
+    return std::atan2(std::fabs(vx), std::fabs(vy)) * 180.0 / 3.14159265358979;
+}
+
+// Grip factor 0..1: 1 while the car tracks, falling by `loss` (0..1) as the
+// slip angle grows from 6 to 16 degrees: the wheel goes light in a slide.
+inline double gripFactor(double slipDeg, double loss) {
+    const double t = std::clamp((slipDeg - 6.0) / 10.0, 0.0, 1.0);
+    return 1.0 - std::clamp(loss, 0.0, 1.0) * t;
+}
+
+// Final centering scale 0..1: the speed-based weight, of which `cornering`
+// (0..1) only comes with cornering load, times grip.
+inline double dynamicScale(double speedFactor, double load, double cornering, double grip) {
+    cornering = std::clamp(cornering, 0.0, 1.0);
+    return std::clamp(speedFactor * ((1.0 - cornering) + cornering * std::clamp(load, 0.0, 1.0)) * grip, 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// Manual gearbox (the game's own gearbox, told which gear to hold).
+
+// Engine speed after a shift: revs scale with the gear ratio.
+inline double revsAfterShift(double engineRadS, double ratioEngaged, double ratioNew) {
+    if (ratioEngaged == 0.0) return engineRadS;
+    return engineRadS * std::fabs(ratioNew / ratioEngaged);
+}
+
+// A downshift that would take the engine past `limit` x its top speed is refused.
+inline bool overRevs(double engineRadS, double ratioEngaged, double ratioNew, double topRadS, double limit) {
+    if (!(topRadS > 0.0)) return false;
+    return revsAfterShift(engineRadS, ratioEngaged, ratioNew) > topRadS * limit;
+}
+
+// The gear held after one shift step, kept between the first forward gear and
+// the highest gear the game allows now (mission caps win).
+inline int stepGear(int held, int dir, int firstForward, int highestAllowed) {
+    const int hi = std::max(firstForward, highestAllowed);
+    return std::clamp(held + (dir > 0 ? 1 : -1), firstForward, hi);
+}
+
+// The gear limits written for a held gear: both = held, so the brake only
+// brakes. With `brakeReverses` (stock behavior) 1st keeps the game's own
+// lowest gear (reverse), so holding the brake when stopped backs up.
+inline void heldLimits(int held, int firstForward, int gameLowest, bool brakeReverses, int& lo, int& hi) {
+    hi = held;
+    lo = (brakeReverses && held == firstForward) ? gameLowest : held;
+}
+
+// Sequential shifting R <-> N <-> 1 <-> 2 ... `held` is a gear index;
+// held == reverseIndex is R. Without a reverse gear (reverseIndex < 0),
+// down from N stays N.
+struct SeqState { int held; bool neutral; };
+inline bool inReverse(const SeqState& s, int reverseIndex) { return !s.neutral && reverseIndex >= 0 && s.held == reverseIndex; }
+inline SeqState seqShift(SeqState s, int dir, int firstForward, int highestAllowed, int reverseIndex = -1) {
+    const bool rev = inReverse(s, reverseIndex);
+    if (dir < 0) {
+        if (rev) return s;
+        if (s.neutral) return reverseIndex >= 0 ? SeqState{reverseIndex, false} : s;
+        if (s.held <= firstForward) return {firstForward, true};
+        return {stepGear(s.held, -1, firstForward, highestAllowed), false};
+    }
+    if (rev) return {firstForward, true};
+    if (s.neutral) return {firstForward, false};
+    return {stepGear(s.held, +1, firstForward, highestAllowed), false};
+}
+
+// Engine stall checks (all off unless the stall option is on).
+// Clutch dumped: released from the bite point to nearly out in under 0.3 s,
+// almost stopped, with little throttle.
+inline bool clutchDumpStalls(double clutchDropMs, double speedMs, double throttle) {
+    return clutchDropMs >= 0 && clutchDropMs < 300 && std::fabs(speedMs) < 1.5 && throttle < 0.25;
+}
+// Lugging: too slow for the gear (1st: stopped) with the clutch out and
+// little throttle. gear: 1 = 1st.
+inline bool lugStalls(int gear, double speedMs, double throttle) {
+    if (gear < 1) return false;
+    const double minKmh = gear == 1 ? 2.0 : 6.0 * (gear - 1);
+    return std::fabs(speedMs) * 3.6 < minKmh && throttle < 0.15;
+}
+
+// Stopped with the brake held and no throttle: drop to 1st so the game backs
+// up as stock (it only reverses from 1st).
+inline bool dropToFirstForReverse(double speedMs, double brake, double throttle) {
+    return std::fabs(speedMs) < 0.8 && brake > 0.3 && throttle < 0.05;
+}
+
+// Finding the player's gearbox by its throttle: evidence for one sample.
+// `pad` is the throttle we send (0..1), `game` the throttle the gearbox got.
+// Returns +2 strong agreement, +1 weak, 0 nothing to learn, -3 disagreement.
+inline int throttleEvidence(double pad, double game, bool gameHoldsThrottle) {
+    const bool partial = pad > 0.15 && pad < 0.85;
+    const bool agree = std::fabs(pad - game) < 0.12;
+    if (partial) return agree ? 2 : (gameHoldsThrottle ? 0 : -3);
+    if (agree) return 1;
+    return gameHoldsThrottle ? 0 : -1;
+}
+
+}  // namespace moza

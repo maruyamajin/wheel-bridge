@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.20)
+project(WheelBridge VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Wheel Bridge must be built for Windows x64.")
+endif()
+
+add_library(MozaWheelBridge SHARED src/MozaWheelBridge.cpp src/MozaMapping.h src/MozaHook.h)
+target_compile_features(MozaWheelBridge PRIVATE cxx_std_17)
+target_compile_definitions(MozaWheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(MozaWheelBridge PRIVATE dinput8 dxguid user32)
+set_target_properties(MozaWheelBridge PROPERTIES PREFIX "" SUFFIX ".asi")
+if(MSVC)
+  set_property(TARGET MozaWheelBridge PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+else()
+  target_link_options(MozaWheelBridge PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
+
+add_executable(test_mapping tests/test_mapping.cpp)
+target_include_directories(test_mapping PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(test_mapping PRIVATE cxx_std_17)

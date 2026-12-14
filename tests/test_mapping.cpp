@@ -1,0 +1,151 @@
+// Host-side unit tests for MozaMapping.h. Build: g++ -std=c++17 -I.. test_mapping.cpp
+#include "MozaMapping.h"
+#include <cstdio>
+#include <cstdlib>
+
+static int failures = 0;
+#define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+
+int main() {
+    using namespace moza;
+    SteeringConfig s;
+    CHECK(steeringToStick(32768, s) == 0);
+    CHECK(steeringToStick(0, s) == -32767);
+    CHECK(steeringToStick(65535, s) == 32767);
+    CHECK(steeringToStick(-500, s) == -32767);   // out of range clamps
+    CHECK(steeringToStick(99999, s) == 32767);
+    s.invert = true;
+    CHECK(steeringToStick(0, s) == 32767);
+    s = {}; s.gain = 2.0;
+    CHECK(steeringToStick(32768 + 16384, s) > 32700);  // half rotation -> full lock
+    s = {}; s.deadzoneComp = 0.2;
+    CHECK(steeringToStick(32768, s) == 0);              // center stays zero
+    CHECK(steeringToStick(32769, s) >= 6553);           // tiny turn jumps past game deadzone
+    s = {}; s.innerDeadzone = 0.05;
+    CHECK(steeringToStick(32768 + 1000, s) == 0);
+
+    long rest = -1, full = -1;
+    CHECK(resolveAutoCalibration(0, rest, full) && rest == 0 && full == 65535);
+    CHECK(resolveAutoCalibration(65535, rest, full) && rest == 65535 && full == 0);
+    CHECK(!resolveAutoCalibration(32768, rest, full));  // half-pressed: rejected
+
+    CHECK(pedalPressure(0, 0, 65535, 0.03) == 0.0);
+    CHECK(pedalPressure(65535, 0, 65535, 0.03) == 1.0);
+    CHECK(pedalPressure(65535, 65535, 0, 0.03) == 0.0);  // inverted pedal at rest
+    CHECK(pedalPressure(0, 65535, 0, 0.03) == 1.0);      // inverted pedal fully pressed
+    CHECK(pedalPressure(1000, 0, 65535, 0.03) == 0.0);   // inside deadzone
+    CHECK(pedalPressure(100, 100, 100, 0.0) == 0.0);     // degenerate calibration
+
+    CHECK(pressureToTrigger(0.0) == -32768);
+    CHECK(pressureToTrigger(1.0) == 32767);
+    CHECK(pressureToTrigger(5.0) == 32767);
+
+    CHECK(centeringFactor(0.0, 25.0, 0.25) == 0.25);
+    CHECK(centeringFactor(25.0, 25.0, 0.25) == 1.0);
+    CHECK(centeringFactor(100.0, 25.0, 0.25) == 1.0);
+    CHECK(std::fabs(centeringFactor(12.5, 25.0, 0.0) - 0.5) < 1e-9);
+    CHECK(centeringFactor(-25.0, 25.0, 0.25) == 1.0);       // reversing counts too
+    CHECK(centeringFactor(10.0, 0.0, 0.25) == 1.0);         // degenerate config
+    CHECK(ffbMagnitude(40.0, 1.0) == 4000);
+    CHECK(ffbMagnitude(150.0, 1.0) == 10000);               // clamped
+    CHECK(ffbMagnitude(50.0, -1.0) == 0);
+    CHECK(rumbleStrength(0, 0) == 0.0);
+    CHECK(rumbleStrength(65535, 100) == 1.0);
+
+    // 900 deg wheel: raw 32768 + 32767*(45/450) is 45 deg right of center.
+    const long right45 = 32768 + 3277, left45 = 32768 - 3277;
+    CHECK(centeringForce(32768, 900, 45) == 0.0);
+    CHECK(centeringForce(right45, 900, 45) < -0.99);          // full force, back to the left
+    CHECK(centeringForce(left45, 900, 45) > 0.99);            // full force, back to the right
+    CHECK(centeringForce(65535, 900, 45) == -1.0);            // saturates
+    CHECK(centeringForce(32768 + 328, 900, 45) < -0.05);      // 4.5 deg: ~6.4 %, gentle near center
+    CHECK(centeringForce(32768 + 328, 900, 45) > -0.08);
+    CHECK(std::fabs(centeringForce(32768 + 1638, 900, 45) + 0.5) < 0.01); // half way: half force
+    CHECK(centeringForce(40000, 900, 0) == 0.0);              // degenerate config
+
+    // The spring center always sits on the center side of the wheel.
+    CHECK(springOffset(32768, 0.0, 0.5) == 0);
+    {
+        const long raw = 32768 + 3277;                        // 45 deg right
+        const double dir = centeringForce(raw, 900, 45);      // -1: back to the left
+        const long off = springOffset(raw, dir, 0.3);
+        const long pos = static_cast<long>(std::lround(3277 / 32767.0 * 10000.0));
+        CHECK(off < pos);                                     // pulls left
+        CHECK(std::labs((pos - off) - 3000) <= 2);            // 30 % of full force
+    }
+    {
+        const long raw = 32768 - 3277;                        // 45 deg left
+        const long off = springOffset(raw, centeringForce(raw, 900, 45), 0.3);
+        CHECK(off > -1000);                                   // pulls right
+    }
+    CHECK(springOffset(0, 1.0, 1.0) == 0);                    // full left lock, full pull -> axis center
+    CHECK(springOffset(65535, -0.5, 1.0) == 5000);            // clamped inside the axis
+
+    CHECK(headingDelta(350, 10) == 20.0);
+    CHECK(headingDelta(10, 350) == -20.0);
+    CHECK(corneringLoad(0, 30) == 0.0);
+    CHECK(std::fabs(corneringLoad(15.28, 30) - 1.0) < 0.01);   // 8 m/s^2 at 108 km/h
+    CHECK(corneringLoad(100, 30) == 1.0);
+    CHECK(slipAngleDeg(1, 1) == 0.0);                          // too slow
+    CHECK(std::fabs(slipAngleDeg(5, 28.36) - 10.0) < 0.05);
+    CHECK(gripFactor(3, 0.7) == 1.0);
+    CHECK(std::fabs(gripFactor(16, 0.7) - 0.3) < 1e-9);
+    CHECK(std::fabs(dynamicScale(1.0, 0.0, 0.5, 1.0) - 0.5) < 1e-9);   // straight: half weight
+    CHECK(std::fabs(dynamicScale(1.0, 1.0, 0.5, 1.0) - 1.0) < 1e-9);   // hard corner: full
+    CHECK(std::fabs(dynamicScale(1.0, 1.0, 0.5, 0.3) - 0.3) < 1e-9);   // sliding: light
+
+    CHECK(std::fabs(rumbleStrength(16384, 0) - 0.5) < 0.01);  // a quarter of the motor feels like half
+    CHECK(roadRoughness(0.0) == 0.0);
+    CHECK(roadRoughness(0.35) == 1.0);
+    CHECK(std::fabs(roadRoughness(-0.175) - 0.5) < 1e-9);
+
+    {
+        // Softer spring: same pull, center point twice as far.
+        const long raw = 32768 + 3277;
+        const long pos = static_cast<long>(std::lround(3277 / 32767.0 * 10000.0));
+        const long off = springOffset(raw, -1.0, 0.2, 0.5);
+        CHECK(std::labs((pos - off) - 4000) <= 2);
+    }
+
+    // Gearbox: 7 indices, reverse 0, first 1, top 6.
+    CHECK(stepGear(1, +1, 1, 6) == 2);
+    CHECK(stepGear(6, +1, 1, 6) == 6);                        // top stays top
+    CHECK(stepGear(1, -1, 1, 6) == 1);                        // no shifting into reverse
+    CHECK(stepGear(3, +1, 1, 3) == 3);                        // mission cap at 3rd wins
+    CHECK(std::fabs(revsAfterShift(400, 1.0, 1.5) - 600) < 1e-9);
+    CHECK(overRevs(500, 1.0, 1.5, 628.3, 1.15));              // 750 > 722: refused
+    CHECK(!overRevs(400, 1.0, 1.5, 628.3, 1.15));             // 600: fine
+    CHECK(!overRevs(400, 1.0, 1.5, 0.0, 1.15));               // unknown top: allowed
+    { int lo, hi; heldLimits(1, 1, 0, true, lo, hi); CHECK(lo == 0 && hi == 1); }   // stock: brake reverses
+    { int lo, hi; heldLimits(1, 1, 0, false, lo, hi); CHECK(lo == 1 && hi == 1); }  // brake only brakes
+    { int lo, hi; heldLimits(4, 1, 0, true, lo, hi); CHECK(lo == 4 && hi == 4); }
+    { int lo, hi; heldLimits(0, 1, 0, false, lo, hi); CHECK(lo == 0 && hi == 0); }  // R
+    { auto st = seqShift({1, true}, -1, 1, 6, 0); CHECK(!st.neutral && st.held == 0); }  // N -> R
+    { auto st = seqShift({0, false}, -1, 1, 6, 0); CHECK(!st.neutral && st.held == 0); } // R stays R
+    { auto st = seqShift({0, false}, +1, 1, 6, 0); CHECK(st.neutral); }                  // R -> N
+    { auto st = seqShift({1, true}, -1, 1, 6, -1); CHECK(st.neutral); }                  // no reverse gear
+    CHECK(clutchDumpStalls(120, 0.2, 0.0));
+    CHECK(!clutchDumpStalls(800, 0.2, 0.0));     // eased out
+    CHECK(!clutchDumpStalls(120, 0.2, 0.5));     // enough throttle
+    CHECK(lugStalls(3, 2.0, 0.0));               // 3rd at 7 km/h
+    CHECK(!lugStalls(3, 5.0, 0.0));              // 3rd at 18 km/h
+    CHECK(lugStalls(1, 0.1, 0.0));               // stopped in 1st, clutch out
+    CHECK(!lugStalls(1, 0.1, 0.4));
+    CHECK(throttleEvidence(0.5, 0.48, false) == 2);
+    CHECK(throttleEvidence(0.5, 0.0, false) == -3);
+    CHECK(throttleEvidence(0.5, 0.0, true) == 0);             // game cut the throttle (shift)
+    CHECK(throttleEvidence(0.0, 0.0, false) == 1);
+    CHECK(throttleEvidence(1.0, 0.2, false) == -1);
+
+    { auto st = seqShift({1, false}, -1, 1, 6); CHECK(st.neutral && st.held == 1); }     // 1st -> N
+    { auto st = seqShift({1, true}, -1, 1, 6); CHECK(st.neutral); }                      // N stays N going down
+    { auto st = seqShift({1, true}, +1, 1, 6); CHECK(!st.neutral && st.held == 1); }     // N -> 1st
+    { auto st = seqShift({3, false}, +1, 1, 6); CHECK(!st.neutral && st.held == 4); }
+    { auto st = seqShift({3, false}, -1, 1, 6); CHECK(!st.neutral && st.held == 2); }
+    CHECK(dropToFirstForReverse(0.2, 0.8, 0.0));
+    CHECK(!dropToFirstForReverse(5.0, 0.8, 0.0));    // still rolling
+    CHECK(!dropToFirstForReverse(0.2, 0.8, 0.3));    // throttle on
+
+    if (failures == 0) std::puts("all mapping tests passed");
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

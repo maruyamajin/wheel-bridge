@@ -1,0 +1,14 @@
+# Notices
+
+Wheel Bridge is licensed under the GNU General Public License, version 3 or later (see LICENSE).
+
+## Credits
+
+- **Manual 6** by jackonick ([github.com/jackonick/Manual-6](https://github.com/jackonick/Manual-6), GPL-3.0-or-later): the facts about GTA VI build 1.0.2.1's gearbox used by the manual gearbox (function address, arguments, gearbox fields, drive states, native ids) come from its SPEC.md, and the entry-hook and return-stub approach follows its design. No game code is included; only addresses and offsets.
+- **ViceHook** ([github.com/0x000NULL/vicehook](https://github.com/0x000NULL/vicehook), MIT): the plugin API (scripts, natives, overlay drawing, keyboard) and native ids from its SDK headers.
+- **VODKA** ([github.com/skuza-oss/vodka](https://github.com/skuza-oss/vodka)): the layer this plugin runs in; its SDL3 gamepad input made the virtual gamepad approach possible.
+- **SDL** ([libsdl.org](https://libsdl.org), zlib license): the virtual joystick ABI declared in the source follows SDL 3.2's public headers. SDL itself is not included.
+
+## Trademarks
+
+GTA, Grand Theft Auto and Rockstar Games are trademarks of Take-Two Interactive Software. MOZA, Logitech, Thrustmaster, Fanatec and the product names mentioned are trademarks of their owners. This project is not affiliated with or endorsed by any of them.

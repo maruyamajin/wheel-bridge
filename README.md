@@ -31,6 +31,31 @@ See the release notes for the exact file names and setup steps for each version.
 
 Include your wheel model, what happened, and the plugin and ViceHook logs. Avoid sharing personal information in logs before posting them.
 
+## Building
+
+Windows with CMake (MSVC or MinGW):
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release
+```
+
+Or cross-compile from Linux with MinGW-w64:
+
+```sh
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -static -static-libgcc -static-libstdc++ -s \
+  src/MozaWheelBridge.cpp -o MozaWheelBridge.asi -ldinput8 -ldxguid -luser32
+```
+
+Tests:
+
+```sh
+g++ -std=c++17 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
+g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook && ./test_hook
+```
+
+For gearbox bug reports, set `GearboxLog=1` under `[Debug]` in the ini first; for pedal problems, `LogRawAxes=1`.
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for license and third-party notices.

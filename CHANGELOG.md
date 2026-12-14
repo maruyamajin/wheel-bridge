@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0-alpha (2026-12-14)
+
+First public pre-release. Tested on one wheel and pedal setup with game build 1.0.2.1, VODKA 0.7.0 and ViceHook 0.3.2.
+
+- Steering and pedals as a virtual SDL3 gamepad inside VODKA; active only in a driver seat.
+- Automatic wheel detection (MOZA, Logitech, Thrustmaster, Fanatec) with per-brand pedal profiles and hot-plugging.
+- Force feedback: speed-sensitive self-centering through the wheel's own spring, cornering weight, lighter when sliding, road texture, game rumble; fade-in on entry, self-expiring forces, runaway guard.
+- Manual gearbox: sequential R - N - 1 - 2 ..., clutch, neutral, brake-only braking with pedal translation for reverse, refused over-revving downshifts, optional stall, optional stock brake-reverse, gear display.
+- In-game menu on Page Up with live settings, descriptions, button mapping and test pages, clutch detection, button profiles per wheel, save and undo.
