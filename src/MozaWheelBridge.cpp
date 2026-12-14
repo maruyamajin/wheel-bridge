@@ -93,6 +93,7 @@ constexpr uint64_t kRollUpWindow = 0xDA11EA31D6B94BA3ull;           // (vehicle,
 enum CarFn {
     kFnHeadlights, kFnHighBeam, kFnFlash, kFnIndicatorLeft, kFnIndicatorRight, kFnHazards,
     kFnInteriorLight, kFnDriverDoor, kFnPassengerDoor, kFnHood, kFnTrunk, kFnWindows, kFnEngine,
+    kFnFirstPerson,  // VODKA's first-person view: a tap of F7 (wheel thread)
     kCarFnCount
 };
 
@@ -257,6 +258,24 @@ std::atomic<bool> g_stopWorker{false};
 std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, installed)
 std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
 std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
+
+// A key tap for VODKA's own hotkeys (F7 first-person view). VODKA polls the
+// keyboard, so the key is held for 120 ms and then released; vk 0 only
+// releases a key that is due. Wheel thread only.
+void tapKey(WORD vk, uint64_t now) {
+    static WORD down = 0;
+    static uint64_t downAt = 0;
+    auto send = [](WORD key, bool up) {
+        INPUT in{};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = key;
+        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
+        in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        SendInput(1, &in, sizeof(in));
+    };
+    if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
+    if (vk) { send(vk, false); down = vk; downAt = now; }
+}
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
@@ -1207,8 +1226,10 @@ void runWheel() {
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
+                if (fns & (1u << kFnFirstPerson)) { fns &= ~(1u << kFnFirstPerson); tapKey(VK_F7, now); }
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
+            tapKey(0, now);  // releases a tapped key once VODKA has seen it
             {
                 uint32_t held = 0;
                 for (int f = 0; f < kCarFnCount; ++f) {
@@ -1719,6 +1740,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Trunk", "Opens or closes the trunk."},
     {"Windows", "Rolls all windows down, or back up."},
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
+    {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
@@ -1832,6 +1854,7 @@ void buildMenu() {
         btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
         btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
         btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
+        btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
@@ -2380,6 +2403,7 @@ extern Entity g_stalledVeh;
 const char* const kCarFnNames[kCarFnCount] = {
     "Headlights", "High beam", "Flash headlights", "Left indicator", "Right indicator", "Hazard lights",
     "Interior light", "Driver door", "Passenger door", "Hood", "Trunk", "Windows", "Engine on / off",
+    "First-person view",
 };
 
 void carFunctions(Natives& n, const Entity& veh) {
@@ -2525,7 +2549,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test1 starting (car functions).");
+    log(L"Wheel Bridge 0.2.0-test2 starting (car functions, first-person view).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
