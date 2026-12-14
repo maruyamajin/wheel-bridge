@@ -8,7 +8,7 @@
 - Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot, Fredoka font; size, position, units and first-person hiding in the menu.
 - Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
 - RPM LEDs on MOZA wheels follow the engine revs (start, full and flash points in the menu; needs MOZA Pit House closed).
-- Realistic centering style (now the default): no auto-centering at a standstill, weight from cornering, light when sliding, gentle caster return; classic spring and off still available.
+- Realistic centering style (now the default): no auto-centering at a standstill, the wheel unwinds to center once rolling (caster, full by about 20 km/h), weight from cornering, light when sliding; classic spring and off still available.
 - Smoother speedometer: the needle glides between positions, smoothing is frame-rate independent, and the speed number no longer flickers.
 - Fix: the game's low-health heartbeat rumble no longer shakes the wheel (crashes still do); adjustable in Force feedback.
 - Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
