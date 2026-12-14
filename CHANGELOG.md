@@ -5,6 +5,8 @@
 - Car functions on wheel buttons: headlights, high beam, flash to pass, indicators, hazard lights, interior light, doors, hood, trunk, windows, engine on/off.
 - First-person view on a wheel button (VODKA's F7).
 - High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
+- Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot, Fredoka font; size, position, units and first-person hiding in the menu.
+- Nitro research scanner ([Debug] NitroScan=1, read-only) for finding the game's nitro value.
 
 ## 0.1.0-alpha (2026-12-14)
 

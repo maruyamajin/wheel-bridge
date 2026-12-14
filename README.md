@@ -66,9 +66,17 @@ Forces are built from what the car is doing:
 - **First-person view:** switches VODKA's first-person camera, the same as F7.
 - The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
 
+### Speedometer HUD
+- **Skins:** Racing dash (default), Dash center, Dash round and Classic, switchable in the menu. Each shows speed, a rev needle, gear (pink at the shift point), a flashing shift light, AUTO/MANUAL, a NOS bar and warning lights (indicators, headlights, high beam, engine off).
+- **Portrait slot:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder). None is included.
+- **Cute font:** skin text uses Fredoka, drawn from letter images, so a skin can use any font.
+- **Settings:** km/h or mph, size, position, opacity, shift light point, hide in first person.
+- **NOS bar is estimated:** the game does not report nitro, so the bar drains while nitro is held and refills over time (adjustable).
+- **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
+
 ### In-game settings menu
 - Open with **Page Up**. All changes apply immediately.
-- **Categories:** Steering, Force feedback, Gearbox & clutch, Button mapping, Car functions, Button test.
+- **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
@@ -104,7 +112,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 
 1. Close the game.
 2. Download `WheelBridge-0.1.0-alpha.zip` from [Releases](../../releases).
-3. Copy `MozaWheelBridge.asi` and `MozaWheelBridge.ini` into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
+3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
 4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.
 
@@ -171,6 +179,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
 | Menu uses Page Up | ViceHook can't take keys away from the game, so the menu uses Page Up (unused by the game). |
+| NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
@@ -178,7 +187,6 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-- **Custom speedometer HUD:** analog and digital styles inspired by classic street-racing games, km/h or mph, with a tachometer, shift light and gear indicator. All artwork is original.
 - **Advanced racing HUD** in the style of sim-racing games, built as separate apps you can move, resize and turn on or off:
   - pedal and steering input bars,
   - rev lights and shift indicator,
