@@ -43,8 +43,11 @@ def poly(c, pts):
     c.close_path()
 
 
-def text(c, t, x, y, size, rgb, align="center", italic=True, alpha=1.0):
-    c.select_font_face("Sans", cairo.FONT_SLANT_ITALIC if italic else cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+FONT = "Fredoka"                    # tools/fonts, registered with fontconfig
+
+
+def text(c, t, x, y, size, rgb, align="center", italic=False, alpha=1.0):
+    c.select_font_face(FONT, cairo.FONT_SLANT_ITALIC if italic else cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     c.set_font_size(size)
     xb, yb, w, h, _, _ = c.text_extents(t)
     dx = {"left": 0, "center": -w / 2, "right": -w}[align]
@@ -313,6 +316,7 @@ H=314
 [Layer5]
 ; Title: change the text to anything you like.
 Text=WHEEL BRIDGE
+Font=..\\fonts\\fredoka-white
 X=342
 Y=300
 Size=32
@@ -355,9 +359,11 @@ Visible=engine_off
 ; Gear: R, N, 1 ...
 Names=R,N,1,2,3,4,5,6,7,8,9,10
 Value=gear
+Font=..\\fonts\\fredoka-white
+AltFont=..\\fonts\\fredoka-pink
 X=810
-Y=266
-Size=56
+Y=259
+Size=73
 Color=FFFFFFFF
 AltColor=FF2E6BFF
 AltWhen=shift_on
@@ -365,26 +371,29 @@ AltWhen=shift_on
 [Layer10]
 Names=AUTO,MANUAL
 Value=manual
+Font=..\\fonts\\fredoka-cyan
 X=655
-Y=286
-Size=18
+Y=284
+Size=23
 Color=1AEBE6FF
 
 [Layer11]
 ; Speed
 Text=%.0f
 Value=speed
+Font=..\\fonts\\fredoka-white
 X=720
-Y=346
-Size=84
+Y=335
+Size=109
 Color=FFFFFFFF
 
 [Layer12]
 Names=km/h,mph
 Value=mph
+Font=..\\fonts\\fredoka-white
 X=862
-Y=402
-Size=26
+Y=399
+Size=34
 Color=FFFFFFFF
 Align=right
 """

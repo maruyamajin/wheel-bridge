@@ -281,11 +281,11 @@ Height=450
         "Frames=needle_%03d.png\nCount=101\nValue=rpm_frac\nScale=100",
         "Image=hub.png",
         "Image=shift.png\nVisible=shift",
-        "; Title: change the text to anything you like.\nText=WHEEL BRIDGE\nX=476\nY=330\nSize=30\nColor=FFFFFFFF",
-        "; Gear\nNames=R,N,1,2,3,4,5,6,7,8,9,10\nValue=gear\nX=366\nY=140\nSize=66\nColor=FFFFFFFF\nAltColor=FF2E6BFF\nAltWhen=shift_on",
-        "Names=AUTO,MANUAL\nValue=manual\nX=800\nY=330\nSize=16\nColor=1AEBE6FF",
-        "; Speed\nText=%.0f\nValue=speed\nX=520\nY=112\nSize=100\nColor=FFFFFFFF",
-        "Names=km/h,mph\nValue=mph\nX=624\nY=206\nSize=26\nColor=FFFFFFFF\nAlign=right",
+        "; Title: change the text to anything you like.\nText=WHEEL BRIDGE\nFont=..\\fonts\\fredoka-white\nX=476\nY=330\nSize=30\nColor=FFFFFFFF",
+        "; Gear\nNames=R,N,1,2,3,4,5,6,7,8,9,10\nValue=gear\nFont=..\\fonts\\fredoka-white\nAltFont=..\\fonts\\fredoka-pink\nX=366\nY=131\nSize=86\nColor=FFFFFFFF\nAltColor=FF2E6BFF\nAltWhen=shift_on",
+        "Names=AUTO,MANUAL\nValue=manual\nFont=..\\fonts\\fredoka-cyan\nX=800\nY=328\nSize=21\nColor=1AEBE6FF",
+        "; Speed\nText=%.0f\nValue=speed\nFont=..\\fonts\\fredoka-white\nX=520\nY=99\nSize=130\nColor=FFFFFFFF",
+        "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=624\nY=203\nSize=34\nColor=FFFFFFFF\nAlign=right",
     ])
     write_ini(out, header, layers)
 
@@ -349,10 +349,10 @@ Height=600
         "Frames=needle_%03d.png\nCount=101\nValue=rpm_frac\nScale=100",
         "Image=hub.png",
         "Image=shift.png\nVisible=shift",
-        "; Title: change the text to anything you like.\nText=WHEEL BRIDGE\nX=712\nY=530\nSize=30\nColor=FFFFFFFF",
-        "; Gear\nNames=R,N,1,2,3,4,5,6,7,8,9,10\nValue=gear\nX=170\nY=458\nSize=66\nColor=FFFFFFFF\nAltColor=FF2E6BFF\nAltWhen=shift_on",
-        "Names=AUTO,MANUAL\nValue=manual\nX=300\nY=326\nSize=20\nColor=1AEBE6FF",
-        "; Speed\nText=%.0f\nValue=speed\nX=392\nY=446\nSize=92\nColor=FFFFFFFF",
-        "Names=km/h,mph\nValue=mph\nX=566\nY=500\nSize=26\nColor=FFFFFFFF\nAlign=right",
+        "; Title: change the text to anything you like.\nText=WHEEL BRIDGE\nFont=..\\fonts\\fredoka-white\nX=712\nY=530\nSize=30\nColor=FFFFFFFF",
+        "; Gear\nNames=R,N,1,2,3,4,5,6,7,8,9,10\nValue=gear\nFont=..\\fonts\\fredoka-white\nAltFont=..\\fonts\\fredoka-pink\nX=170\nY=449\nSize=86\nColor=FFFFFFFF\nAltColor=FF2E6BFF\nAltWhen=shift_on",
+        "Names=AUTO,MANUAL\nValue=manual\nFont=..\\fonts\\fredoka-cyan\nX=300\nY=323\nSize=26\nColor=1AEBE6FF",
+        "; Speed\nText=%.0f\nValue=speed\nFont=..\\fonts\\fredoka-white\nX=392\nY=434\nSize=120\nColor=FFFFFFFF",
+        "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=560\nY=492\nSize=30\nColor=FFFFFFFF\nAlign=right",
     ])
     write_ini(out, header, layers)

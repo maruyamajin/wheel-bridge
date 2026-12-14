@@ -9,6 +9,8 @@ Wheel Bridge is licensed under the GNU General Public License, version 3 or late
 - **VODKA** ([github.com/skuza-oss/vodka](https://github.com/skuza-oss/vodka)): the layer this plugin runs in; its SDL3 gamepad input made the virtual gamepad approach possible.
 - **SDL** ([libsdl.org](https://libsdl.org), zlib license): the virtual joystick ABI declared in the source follows SDL 3.2's public headers. SDL itself is not included.
 
+- **Fredoka** font (The Fredoka Project Authors, SIL Open Font License 1.1, `tools/fonts/Fredoka-OFL.txt`): used for the speedometer skins' text and numbers. The skins contain images rendered from it; the font file is in `tools/fonts`.
+
 ## Trademarks
 
 GTA, Grand Theft Auto and Rockstar Games are trademarks of Take-Two Interactive Software. MOZA, Logitech, Thrustmaster, Fanatec and the product names mentioned are trademarks of their owners. This project is not affiliated with or endorsed by any of them.

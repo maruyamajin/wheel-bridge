@@ -34,6 +34,7 @@
 #include <cstring>
 #include <cwctype>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -2357,6 +2358,7 @@ struct HudLayer {
     enum Kind { kImage, kFrames, kText } kind = kImage;
     std::string value, visible, altWhen, format;
     bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
+    std::wstring font, altFont;              // glyph-image fonts for text (folders), empty = ViceHook's text
     std::vector<std::string> names;          // frame or text names by index
     std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
     std::vector<int> tex;                    // -2 not loaded yet, -1 missing
@@ -2435,6 +2437,8 @@ void loadSkin(const std::wstring& name) {
         L.visible = utf8(skinString(ini, sec, L"Visible"));
         L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
         L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
+        if (const std::wstring f = skinString(ini, sec, L"Font"); !f.empty()) L.font = g_skin.dir + f + L"\\";
+        if (const std::wstring f = skinString(ini, sec, L"AltFont"); !f.empty()) L.altFont = g_skin.dir + f + L"\\";
         L.names = splitNames(names);
         L.scale = skinNumber(ini, sec, L"Scale", 1.0);
         L.offset = skinNumber(ini, sec, L"Offset", 0.0);
@@ -2514,6 +2518,66 @@ float windowAspect() {
     RECT r{};
     if (f.best && GetClientRect(f.best, &r) && r.bottom > r.top) aspect = float(r.right - r.left) / float(r.bottom - r.top);
     return aspect;
+}
+
+// A glyph-image font: a folder with font.ini ([Widths] hex code = width /
+// height) and one PNG per character, named by its hex code (0041.png). The
+// images are all one line high; text is drawn as a row of them, so a skin
+// can use any font (ViceHook's drawText has only its own).
+struct GlyphFont {
+    std::map<uint32_t, float> width;         // advance / line height
+    std::map<uint32_t, int> tex;             // -2 not loaded, -1 missing
+    bool ok = false;
+};
+std::map<std::wstring, GlyphFont> g_fonts;
+
+GlyphFont& glyphFont(const std::wstring& dir) {
+    auto it = g_fonts.find(dir);
+    if (it != g_fonts.end()) return it->second;
+    GlyphFont& f = g_fonts[dir];
+    const std::wstring ini = dir + L"font.ini";
+    std::vector<wchar_t> keys(16384);
+    const DWORD n = GetPrivateProfileStringW(L"Widths", nullptr, L"", keys.data(), static_cast<DWORD>(keys.size()), ini.c_str());
+    for (const wchar_t* k = keys.data(); k < keys.data() + n && *k; k += wcslen(k) + 1) {
+        const uint32_t code = static_cast<uint32_t>(std::wcstoul(k, nullptr, 16));
+        f.width[code] = static_cast<float>(skinNumber(ini, L"Widths", k, 0.5));
+        f.tex[code] = -2;
+    }
+    f.ok = !f.width.empty();
+    if (!f.ok) log(L"Speedometer: font missing or empty: " + ini);
+    return f;
+}
+
+// Draws text with a glyph font; size is the line height. align 0 left, 1 centre, 2 right.
+void drawGlyphText(GlyphFont& f, const std::string& text, float x, float y, float size, float sizeX, int align, float alpha) {
+    // UTF-8 to code points.
+    std::vector<uint32_t> cps;
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char c = text[i];
+        uint32_t cp = c; int extra = 0;
+        if (c >= 0xF0) { cp = c & 0x07; extra = 3; } else if (c >= 0xE0) { cp = c & 0x0F; extra = 2; } else if (c >= 0xC0) { cp = c & 0x1F; extra = 1; }
+        ++i;
+        for (int k = 0; k < extra && i < text.size(); ++k, ++i) cp = (cp << 6) | (text[i] & 0x3F);
+        cps.push_back(cp);
+    }
+    float total = 0;
+    for (uint32_t cp : cps) { auto w = f.width.find(cp); total += (w != f.width.end() ? w->second : 0.3f) * sizeX; }
+    float pen = align == 0 ? x : align == 2 ? x - total : x - total / 2;
+    for (uint32_t cp : cps) {
+        auto w = f.width.find(cp);
+        const float adv = (w != f.width.end() ? w->second : 0.3f) * sizeX;
+        if (w != f.width.end()) {
+            int& t = f.tex[cp];
+            if (t == -2) {
+                wchar_t name[16]; swprintf_s(name, L"%04X.png", cp);
+                std::wstring dir;
+                for (const auto& kv : g_fonts) if (&kv.second == &f) dir = kv.first;
+                t = GetFileAttributesW((dir + name).c_str()) != INVALID_FILE_ATTRIBUTES ? g_hudApi.create(utf8(dir + name).c_str()) : -1;
+            }
+            if (t >= 0) g_hudApi.image(t, pen, y, adv, size, alpha);
+        }
+        pen += adv;
+    }
 }
 
 struct HudState {
@@ -2609,7 +2673,17 @@ void drawHud() {
             } else {
                 char buf[64]; std::snprintf(buf, sizeof(buf), L.format.c_str(), v * L.scale + L.offset); text = buf;
             }
-            uint32_t color = (!L.altWhen.empty() && hudValue(L.altWhen) > 0.5) ? L.altColor : L.color;
+            const bool alt = !L.altWhen.empty() && hudValue(L.altWhen) > 0.5;
+            const std::wstring& fontDir = (alt && !L.altFont.empty()) ? L.altFont : L.font;
+            if (!fontDir.empty()) {
+                GlyphFont& gf = glyphFont(fontDir);
+                if (gf.ok) {
+                    // Size is the line height in canvas pixels; widths scale with the canvas x scale.
+                    drawGlyphText(gf, text, ox + L.x * kx, oy + L.y * ky, L.size * ky, L.size * kx, L.align, alpha);
+                    continue;
+                }
+            }
+            uint32_t color = alt ? L.altColor : L.color;
             const uint32_t a = static_cast<uint32_t>((color & 0xFF) * alpha);
             color = (color & 0xFFFFFF00) | std::max<uint32_t>(a, 1);
             g_ui.text(text.c_str(), ox + L.x * kx, oy + L.y * ky, L.size * ky, color, L.align);
@@ -3048,7 +3122,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0-test7 starting (speedometer: racing dash skin, nitro bar, warning lights, first-person hide).");
+    log(L"Wheel Bridge 0.2.0-test8 starting (speedometer: skins, glyph fonts, nitro bar, warning lights).");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
