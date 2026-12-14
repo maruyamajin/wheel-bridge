@@ -7,7 +7,7 @@ Speedometer, telemetry, RPM LEDs, car functions and realistic steering feel. Tes
 - Car functions on wheel buttons: headlights, high beam, flash to pass, indicators, hazard lights, interior light, doors, hood, trunk, windows, engine on/off.
 - First-person view on a wheel button (VODKA's F7).
 - High-speed steering boost: steering gets quicker with speed (adjustable up to 300%).
-- Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot, Fredoka font; size, position, units and first-person hiding in the menu.
+- Speedometer HUD with skins (Racing dash, Dash center, Dash round, Classic): rev needle, speed, gear, shift light, estimated NOS bar, warning lights, portrait slot with adjustable see-through (Portrait opacity), Fredoka font; size, position, units and first-person hiding in the menu.
 - Telemetry panel: clutch, brake, throttle and force feedback bars (force feedback turns red when clipping), steering bar, g-meter, and a 5-second graph of throttle, brake, steering and speed. Size, position, opacity and each part in the menu.
 - RPM LEDs on MOZA wheels follow the engine revs (start, full and flash points in the menu; needs MOZA Pit House closed).
 - Realistic centering style (now the default): no auto-centering at a standstill, the wheel unwinds to center once rolling (caster, full by about 20 km/h), weight from cornering, light when sliding; classic spring and off still available.

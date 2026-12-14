@@ -240,6 +240,7 @@ struct Config {
         double x = 79, y = 84;   // centre, % of the screen
         double shiftAt = 92;     // shift light from this % of the redline
         double opacity = 100;
+        double portraitOpacity = 60;  // % for a skin's portrait.png (see-through)
         double skinIndex = 0;    // menu choice among the skins found
         std::wstring skin = L"default";
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
@@ -592,6 +593,7 @@ void loadConfig() {
     c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 84.0), 0.0, 100.0);
     c.hud.shiftAt = std::clamp(iniDouble(L"HUD", L"ShiftLightAt", 92.0), 50.0, 100.0);
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
+    c.hud.portraitOpacity = std::clamp(iniDouble(L"HUD", L"PortraitOpacity", 60.0), 0.0, 100.0);
     c.hud.skin = iniString(L"HUD", L"Skin", L"default");
     c.hud.logRevs = iniBool(L"Debug", L"HudLog", false);
     c.leds.enabled = iniBool(L"RpmLeds", L"Enabled", true);
@@ -2003,6 +2005,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Position up / down", "Where its centre sits down the screen."},
     {"Shift light at", "The shift light flashes from this % of the engine's redline."},
     {"Opacity", "How solid the speedometer is drawn."},
+    {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
     {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
     {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
@@ -2140,6 +2143,7 @@ void buildMenu() {
         num("Position up / down", L"HUD", L"Y", &c.hud.y, 1, 0, 100, 1, "%", 0),
         num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
         num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
@@ -2656,6 +2660,8 @@ struct HudLayer {
     std::string value, visible, altWhen, format;
     bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
     bool blend = true;                       // numbered frames: cross-fade the two nearest (smooth needles)
+    bool portrait = false;                   // the user's portrait.png: drawn at the portrait opacity
+    float opacity = 1.0f;                    // the layer's own opacity (Opacity= in skin.ini, 0..100)
     std::wstring font, altFont;              // glyph-image fonts for text (folders), empty = ViceHook's text
     std::vector<std::string> names;          // frame or text names by index
     std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
@@ -2736,6 +2742,12 @@ void loadSkin(const std::wstring& name) {
         L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
         L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
         L.blend = skinNumber(ini, sec, L"Blend", 1) != 0;
+        L.opacity = static_cast<float>(std::clamp(skinNumber(ini, sec, L"Opacity", 100.0), 0.0, 100.0) / 100.0);
+        {
+            std::wstring lower = image;
+            for (auto& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
+            L.portrait = lower.size() >= 12 && lower.compare(lower.size() - 12, 12, L"portrait.png") == 0;
+        }
         if (const std::wstring f = skinString(ini, sec, L"Font"); !f.empty()) L.font = g_skin.dir + f + L"\\";
         if (const std::wstring f = skinString(ini, sec, L"AltFont"); !f.empty()) L.altFont = g_skin.dir + f + L"\\";
         L.names = splitNames(names);
@@ -3035,7 +3047,10 @@ void drawHud() {
             f = static_cast<int>(std::lround(pos));
         }
         if (f < 0 || f >= static_cast<int>(L.tex.size()) || L.tex[f] < 0) continue;
-        g_hudApi.image(L.tex[f], ox + L.x * kx, oy + L.y * ky, L.w * kx, L.h * ky, alpha);
+        float a = alpha * L.opacity;
+        if (L.portrait) a *= static_cast<float>(c.portraitOpacity / 100.0);
+        if (a <= 0.01f) continue;
+        g_hudApi.image(L.tex[f], ox + L.x * kx, oy + L.y * ky, L.w * kx, L.h * ky, a);
     }
 }
 

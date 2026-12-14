@@ -69,7 +69,7 @@ Forces are built from what the car is doing:
 
 ### Speedometer HUD
 - **Skins:** Racing dash (default), Dash center, Dash round and Classic, switchable in the menu. Each shows speed, a rev needle, gear (pink at the shift point), a flashing shift light, AUTO/MANUAL, a NOS bar and warning lights (indicators, headlights, high beam, engine off).
-- **Portrait slot:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder). None is included.
+- **Portrait slot:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder), see-through by default (Portrait opacity). None is included.
 - **Cute font:** skin text uses Fredoka, drawn from letter images, so a skin can use any font.
 - **Off by default:** turn it on in the menu under Speedometer.
 - **Settings:** km/h or mph, size, position, opacity, shift light point, hide in first person.
