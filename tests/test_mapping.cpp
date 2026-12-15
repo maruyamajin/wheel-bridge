@@ -211,6 +211,10 @@ int main() {
         CHECK(wheelForSteer(80.0, 40.0, 1.0) == 1.0);
     }
 
+    CHECK(impactKick(800.0) == 0.0);                       // hard cornering: no kick
+    CHECK(std::fabs(impactKick(3750.0) - 0.5) < 1e-9);
+    CHECK(impactKick(-9000.0) == 1.0);                     // either direction
+
     if (failures == 0) std::puts("all mapping tests passed");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

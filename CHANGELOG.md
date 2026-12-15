@@ -7,6 +7,7 @@ Driving feel and per-car feel, starting with the Elegy and the Futo.
 - Per-car feel: each car model can have its own steering and force feedback on top of your settings (% of your own values), set in the menu under "This car" and loaded automatically when you get in.
 - Built-in Elegy profile (every '90 Annis Elegy), tuned after the R32 Skyline GT-R: heavier hydraulic steering and nose, firm unwinding, more road feel, smooth straight-six hum, AWD pull under power in a slide, 1.0 g grip limit with drop-off, notchy shift kicks, shift point at 95%, optional real 936 degree steering lock.
 - Built-in Futo profile ('85 Karin Futo), a drift setup tuned after the AE86: light quick rack with road feel, low damping, strong counter-steer pull, little speed boost, 0.85 g grip, buzzy four, stiff solid-axle chassis, short shift kicks, shift point at 96%.
+- Impact kick: a hit that shoves the nose sideways yanks the wheel that way for a moment (Impact kick in Force feedback).
 - Counter-steer: in a slide the wheel pulls toward opposite lock (where the front wheels line up with the travel) instead of only going light. The game's directions are learned from your driving first and saved under [Learned].
 - Tyre limit: steering weight peaks just before the front grip limit and drops off past it (Front grip limit, Front grip drop-off).
 - Engine vibration through the rim, following revs and throttle, with a rev-limiter bounce; character by cylinder count.

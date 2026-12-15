@@ -298,6 +298,13 @@ inline double wheelForSteer(double steerDeg, double lockDeg, double gain, double
     return std::copysign(std::clamp(f, 0.0, 1.0), steerDeg);
 }
 
+// A hit that shoves the car's nose sideways makes its yaw rate jump: 0..1
+// from that yaw acceleration (deg/s^2). Hard cornering stays well below
+// 1,500; a solid side or corner hit gives several thousand.
+inline double impactKick(double yawAccelDegS2) {
+    return std::clamp((std::fabs(yawAccelDegS2) - 1500.0) / 4500.0, 0.0, 1.0);
+}
+
 // Final centering scale 0..1: the speed-based weight, of which `cornering`
 // (0..1) only comes with cornering load, times grip.
 inline double dynamicScale(double speedFactor, double load, double cornering, double grip) {

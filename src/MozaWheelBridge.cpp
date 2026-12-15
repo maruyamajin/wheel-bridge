@@ -216,6 +216,7 @@ struct FfbConfig {
     bool airLight = true;        // the wheel goes light while the car is in the air
     double selfSteer = 35;       // % pull toward opposite lock in a slide (front tyres aligning with the travel)
     double frontLock = 40;       // degrees: the front wheels' full lock in the game (for the counter-steer angle)
+    double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
 };
 
 // A car's own feel, on top of your settings. Strength-like values are % of
@@ -359,6 +360,9 @@ std::atomic<float> g_rough{0.0f};        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
+// Impact kick: 0..1 strength, signed by the steering direction the nose was shoved (right +).
+std::atomic<float> g_kickEvent{0.0f};
+std::atomic<uint64_t> g_kickAt{0};
 // One-shot thumps for the wheel thread: 0 bump, 1 landing, 2 gear-shift kick.
 std::atomic<float> g_joltEvent{0.0f};
 std::atomic<int> g_joltKind{0};
@@ -680,6 +684,7 @@ void loadConfig() {
     c.ffb.airLight = iniBool(L"ForceFeedback", L"LightWhenAirborne", true);
     c.ffb.selfSteer = pct(L"ForceFeedback", L"CounterSteer", 35);
     c.ffb.frontLock = std::clamp(iniDouble(L"ForceFeedback", L"FrontWheelLock", 40.0), 20.0, 70.0);
+    c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
@@ -966,7 +971,20 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     }
     double dir = moza::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle);
     if (f.invert) dir = -dir;
-    const double strength = f.centering / 100.0 * centeringScale() * std::clamp(fade, 0.0, 1.0);
+    double strength = f.centering / 100.0 * centeringScale() * std::clamp(fade, 0.0, 1.0);
+    const bool clipping = std::fabs(dir) >= 0.98 && strength > 0.05;
+    // Impact kick: a hit that shoves the nose sideways yanks the rim the same
+    // way for a moment (fading over about 0.1 s), on top of the centering.
+    const uint64_t kickAge = now - g_kickAt.load(std::memory_order_relaxed);
+    if (kickAge < 350 && f.impactKick > 0.0) {
+        double kick = std::min(0.7, f.impactKick / 100.0 * std::fabs(g_kickEvent.load())) *
+                      std::exp(-static_cast<double>(kickAge) / 90.0) * std::clamp(fade, 0.0, 1.0);
+        if ((g_kickEvent.load() < 0.0) != g_live.steering.invert) kick = -kick;   // steering right -> axis direction
+        if (f.invert) kick = -kick;                                               // same device rule as centering
+        const double force = std::clamp(dir * strength + kick, -1.0, 1.0);
+        dir = force >= 0.0 ? 1.0 : -1.0;
+        strength = std::fabs(force);
+    }
     // Low-pass the spring's center point (30 ms) so it glides instead of
     // stepping; steps feel like grain and feed oscillation.
     static double smoothed = 0.0;
@@ -977,7 +995,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     smoothedAt = now;
     const long offset = static_cast<long>(std::lround(smoothed));
     g_ffbPull.store(static_cast<float>(std::fabs(dir) * strength), std::memory_order_relaxed);
-    g_ffbClip.store(std::fabs(dir) >= 0.98 && strength > 0.05, std::memory_order_relaxed);
+    g_ffbClip.store(clipping, std::memory_order_relaxed);
     if (!refresh && (now - g_constantSentAt < 4 || std::labs(offset - g_constantSent) < 30)) return std::fabs(dir) * strength;
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
@@ -2271,6 +2289,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Light when airborne", "The wheel goes light while the car is in the air (no load on the front tyres)."},
     {"Counter-steer pull", "In a slide the wheel spins toward opposite lock by itself, like a real car's front tyres. 0% = it just goes light."},
     {"Front wheel lock", "How far the game's front wheels turn at full lock (degrees). Used for the counter-steer angle."},
+    {"Impact kick", "A hit that shoves the car's nose sideways yanks the wheel that way for a moment, before the counter-steer takes over."},
     {"Counter-steer", "This car's pull toward opposite lock in a slide. Drift cars: high."},
     {"Wheel lock", "How far this car's front wheels turn at full lock in the game (degrees)."},
     {"Own feel for this car", "Use this car's own feel. The values below are % of your normal settings (100% = the same)."},
@@ -2360,6 +2379,7 @@ void buildMenu() {
         tog("Light when airborne", L"ForceFeedback", L"LightWhenAirborne", &c.ffb.airLight),
         num("Counter-steer pull", L"ForceFeedback", L"CounterSteer", &c.ffb.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
+        num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
@@ -4159,6 +4179,35 @@ void scriptMain() {
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
+                        // Impact kick: a hit shoves the nose sideways and the yaw rate
+                        // jumps. Timed with the high-resolution clock (the tick count
+                        // moves in 16 ms steps, far too coarse for this).
+                        {
+                            static double kickHeading = 0.0, kickTime = 0.0, kickRate = 0.0;
+                            static bool kickHave = false;
+                            const double tq = hudSeconds();
+                            if (kickHave && std::isfinite(h) && tq - kickTime > 0.002 && tq - kickTime < 0.2) {
+                                const double dtq = tq - kickTime;
+                                const double r = moza::headingDelta(kickHeading, h) / dtq;
+                                const double acc = (r - kickRate) / dtq;
+                                kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
+                                const double ev = moza::impactKick(acc);
+                                static uint64_t lastKick = 0;
+                                if (ev > 0.0 && yawSign && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
+                                    lastKick = now;
+                                    const bool right = acc * yawSign > 0.0;   // the nose shoved right
+                                    g_kickEvent.store(static_cast<float>(right ? ev : -ev));
+                                    g_kickAt.store(GetTickCount64());
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2).", ev, right ? L"right" : L"left", std::fabs(acc)));
+                                }
+                            } else {
+                                kickRate = 0.0;
+                            }
+                            kickHeading = h;
+                            kickTime = tq;
+                            kickHave = std::isfinite(h);
+                        }
                         if (lastHeadingAt && now > lastHeadingAt && now - lastHeadingAt < 500 && std::isfinite(h)) {
                             const double dt = (now - lastHeadingAt) / 1000.0;
                             const double rate = moza::headingDelta(lastHeading, h) / dt;
