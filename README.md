@@ -204,7 +204,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
-| Menu uses the menu key (`\`) | ViceHook can't take keys away from the game, so the menu uses the menu key (`\`) (unused by the game). |
+| Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
 | First-person view button | Not working at the moment, so it is turned off in 0.2.0. Use your first-person mod's own key for now. |

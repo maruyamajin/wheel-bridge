@@ -16,6 +16,7 @@ Driving feel for every car, and driving feel presets: Elegy and Futo.
 - Light when airborne: the wheel goes light while the car is in the air.
 - Surface feel: road texture buzzes fast on fine grain and thuds slower on rough ground.
 - Fix: the RPM LEDs now get engine revs with the speedometer off (they needed the speedometer or the manual gearbox on).
+- Newer ViceHooks used when present (nothing changes on 0.3.2): on 0.7+ the menu's keys are kept from the game while it is open; on builds with the reload handler (newer than 0.9.1) a car stalled by the manual gearbox gets its engine back before Insert reloads Wheel Bridge; the log names the ViceHook build.
 - [Debug] FeelLog=1 logs bumps, landings, shift kicks and peak sideways g, for tuning.
 
 ## 0.2.0 (2026-12-15)

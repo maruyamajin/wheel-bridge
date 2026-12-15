@@ -71,6 +71,11 @@ using VhCreateTexture = int (*)(const char* utf8Path);   // -1 when the file is 
 using VhDrawImage = void (*)(int texture, float x, float y, float w, float h, float opacity);
 using GetGameBase = void* (*)();
 constexpr uint32_t kBlockKeyboard = 1;  // VH_BLOCK_KEYBOARD
+using BlockGameKey = void (*)(int vk);                       // ViceHook 0.7+
+using GetHookBuild = int (*)(char* out, int cap);            // ViceHook 0.9.1+
+using GetHookVersion = uint32_t (*)();
+using UnloadHandlerRegister = void (*)(HMODULE module, void (*handler)());   // newer than 0.9.1
+BlockGameKey g_blockKey{};
 
 // GTA VI 1.0.2.1 native ids (ViceHook sdk/inc/natives.h). Entities are two cells.
 constexpr uint64_t kPlayerPedId = 0x6471F11FF69D8A77ull;
@@ -3688,6 +3693,12 @@ void drawMenu() {
     }
     if (!g_menuOpen || !g_ui.ok) return;
     if (g_ui.block) g_ui.block(kBlockKeyboard);
+    if (g_blockKey) {
+        // Our own keys, one by one (works under the compatibility layers on newer ViceHooks).
+        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_OEM_5, VK_OEM_102})
+            g_blockKey(vk);
+        if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
+    }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
     const float top = 0.12f;
     const std::vector<int> rows = visibleItems();
@@ -3756,6 +3767,20 @@ void loadUi() {
     g_ui.rect = proc<VhDrawRect>(hook, "drawRect");
     g_ui.text = proc<VhDrawText>(hook, "drawText");
     g_ui.block = proc<BlockGameInput>(hook, "blockGameInput");
+    // Newer ViceHooks (0.7+): keep single keys from the game. Absent on 0.3.2; nothing changes there.
+    g_blockKey = proc<BlockGameKey>(hook, "blockGameKey");
+    {
+        // Name the ViceHook in the log (getHookBuild is 0.9.1+, getHookVersion older).
+        char build[96] = "";
+        auto hookBuild = proc<GetHookBuild>(hook, "getHookBuild");
+        auto hookVersion = proc<GetHookVersion>(hook, "getHookVersion");
+        if (hookBuild && hookBuild(build, sizeof(build)) > 0) log(fmt(L"ViceHook %hs.", build));
+        else if (hookVersion) {
+            const uint32_t v = hookVersion();
+            log(fmt(L"ViceHook %u.%u.%u.", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF));
+        }
+        if (g_blockKey) log(L"ViceHook can keep the menu's keys from the game.");
+    }
     g_ui.notify = proc<ShowNotification>(hook, "showNotification");
     g_uiNotify = g_ui.notify;
     g_ui.reg = proc<KeyboardHandlerRegister>(hook, "keyboardHandlerRegister");
@@ -3791,6 +3816,9 @@ void loadUi() {
 
 // ---------------------------------------------------------------------------
 // Script fiber: game state through natives, heartbeat, wheel thread upkeep.
+struct Natives;
+Natives* g_natives{};      // the script thread's natives (for the reload handler)
+Entity g_reloadVeh{};      // the player's car, for the reload handler
 struct Natives {
     NativeInit init{}; NativePush push{}; NativeCall call{}; NativeExists exists{};
     bool ok = false;
@@ -4120,6 +4148,16 @@ Natives loadNatives() {
 
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
+// Just before a reload unloads Wheel Bridge (newer ViceHooks only): give back
+// an engine the manual gearbox stalled, since the reloaded plugin would not
+// know it switched it off. Runs on the script thread; must not wait.
+void onPluginUnload() {
+    if (g_stalled.load() && g_natives && g_reloadVeh.valid()) {
+        g_natives->engineOn(g_reloadVeh, true, false, false);
+        g_stalled.store(false);
+    }
+}
+
 void scriptMain() {
     log(L"Wheel Bridge 0.3.0-dev starting.");
     loadConfig();
@@ -4127,6 +4165,13 @@ void scriptMain() {
     rememberSaved();
     loadUi();
     Natives natives = loadNatives();
+    g_natives = &natives;
+    if (HMODULE hook = GetModuleHandleW(L"ViceHook.dll")) {
+        if (auto reg = proc<UnloadHandlerRegister>(hook, "unloadHandlerRegister")) {
+            reg(g_module, onPluginUnload);
+            log(L"ViceHook will let Wheel Bridge tidy up before a reload.");
+        }
+    }
     if (!natives.ok && g_cfg.onlyWhenDriving) {
         log(L"Cannot ask the game whether you are driving; the wheel will stay active everywhere.");
         g_cfg.onlyWhenDriving = false;
@@ -4166,6 +4211,7 @@ void scriptMain() {
                     }
                     speed = natives.speed(veh);
                     static Entity lastVeh;
+                    g_reloadVeh = veh;
                     if (!(veh == lastVeh)) {
                         // Another car: find its gearbox again.
                         if (lastVeh.valid() && g_playerGbPub.load()) forgetPlayerGearbox();
