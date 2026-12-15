@@ -95,6 +95,9 @@ constexpr uint64_t kRollUpWindow = 0xDA11EA31D6B94BA3ull;           // (vehicle,
 constexpr uint64_t kGetEntityHealth = 0x158C3F087DC97878ull;   // (entity) -> int
 constexpr uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9ull;   // (ped) -> int
 constexpr uint64_t kIsFirstPersonVehicleCam = 0x7A1B32DF74B52D9Aull; // IS_CINEMATIC_FIRST_PERSON_VEHICLE_INTERIOR_CAM_RENDERING
+constexpr uint64_t kGetEntityModel = 0x6DEF2C9A2589560Cull;          // GET_ENTITY_MODEL (entity): 64-bit model key
+constexpr uint64_t kIsEntityInAir = 0xB68DFF497791C813ull;           // IS_ENTITY_IN_AIR (entity)
+constexpr uint64_t kModelElegy = 0xD3A19CECE719C563ull;              // "elegy": every '90 Annis Elegy
 
 // Car functions a wheel button can trigger (script fiber).
 enum CarFn {
@@ -201,7 +204,34 @@ struct FfbConfig {
     double caster = 55;          // realistic: % of the centering that returns the wheel once rolling (caster)
     bool muteHurt = true;        // no game rumble while the player is hurt (the heartbeat), except after impacts
     double hurtBelow = 50;       // % of max health counted as hurt
+    // Driving feel.
+    double gripLimit = 1.2;      // g: lateral grip where the front tyres reach their limit
+    double gripDrop = 25;        // % the weight drops off past that limit (the front washing wide)
+    double awdPull = 0;          // % of the slide lightness taken back under throttle (driven front wheels)
+    double engineVib = 25;       // % engine vibration: hum with the revs, limiter bounce
+    double cylinders = 4;        // engine layout for the vibration (6 = smooth inline-6, 8 = lumpy V8)
+    double jolts = 60;           // % thump from bumps, kerbs and landings
+    double shiftKick = 30;       // % kick through the rim on a gear change
+    bool airLight = true;        // the wheel goes light while the car is in the air
 };
+
+// A car's own feel, on top of your settings. Strength-like values are % of
+// your own setting (100 = the same), so your taste stays the base and the
+// car adds its character; the rest describe the car itself.
+struct CarProfile {
+    bool known = false;          // a car's model was read
+    bool enabled = false;        // its own feel applies
+    bool builtIn = false;        // Wheel Bridge ships a profile for it
+    std::wstring name;
+    double force = 100, weight = 100, caster = 100, damper = 100, stiffness = 100, texture = 100;
+    double steerSpeed = 100, speedBoost = 100, engineVib = 100, jolts = 100, shiftKick = 100;
+    double gripLimit = 1.2, gripDrop = 25, awdPull = 0, cylinders = 4, shiftAt = 92;
+    bool realLock = false;       // steering lock as in the real car (wheel turns lock to lock)
+    double lockDeg = 900;
+};
+wchar_t g_carSection[40] = L"";                 // [Car.<model key>] of the current car; empty on foot
+char g_carHeader[64] = "This car (get in a car)";
+uint64_t g_carModel = 0;
 
 struct GearConfig {
     bool manual = false;         // manual gearbox on (saved as the start mode)
@@ -233,6 +263,8 @@ struct Config {
     bool logRawAxes = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
+    bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
+    CarProfile car;              // the current car's own feel
     struct Hud {
         bool enabled = false;
         bool mph = false;
@@ -284,6 +316,32 @@ ScriptWait g_wait{};
 std::wstring g_dir, g_logPath;
 Config g_cfg;
 std::mutex g_cfgLock;
+
+// The feel that applies in the current car: your settings, with the car's
+// profile on top when it has one.
+void applyCar(const Config& c, FfbConfig& f, moza::SteeringConfig& s, double rotation) {
+    const CarProfile& p = c.car;
+    if (!(p.known && p.enabled)) return;
+    auto rel = [](double v, double pctOf, double lo, double hi) { return std::clamp(v * pctOf / 100.0, lo, hi); };
+    f.strength = rel(f.strength, p.force, 0, 100);
+    f.centering = rel(f.centering, p.weight, 0, 100);
+    f.caster = rel(f.caster, p.caster, 0, 100);
+    f.damper = rel(f.damper, p.damper, 0, 100);
+    f.stiffness = rel(f.stiffness, p.stiffness, 5, 100);
+    f.roadTexture = rel(f.roadTexture, p.texture, 0, 100);
+    f.engineVib = rel(f.engineVib, p.engineVib, 0, 100);
+    f.jolts = rel(f.jolts, p.jolts, 0, 100);
+    f.shiftKick = rel(f.shiftKick, p.shiftKick, 0, 100);
+    f.gripLimit = p.gripLimit;
+    f.gripDrop = p.gripDrop;
+    f.awdPull = p.awdPull;
+    f.cylinders = p.cylinders;
+    s.gain = s.gain * p.steerSpeed / 100.0;
+    s.speedBoost = s.speedBoost * p.speedBoost / 100.0;
+    // Real lock: full lock where the real car has it (never past the wheel's own end).
+    if (p.realLock && p.lockDeg > 0) s.gain = std::max(1.0, rotation / p.lockDeg);
+}
+double shiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
 Live g_live;  // wheel thread only
 std::atomic<uint64_t> g_heartbeat{0};    // GetTickCount64 of the last script tick
 std::atomic<bool> g_driving{false};      // the player sits in a driver seat
@@ -292,6 +350,20 @@ std::atomic<uint32_t> g_rumble{0};       // game rumble: low << 16 | high
 std::atomic<float> g_load{1.0f};         // cornering load 0..1 (1 when unknown)
 std::atomic<float> g_grip{1.0f};         // grip 0..1 (1 when unknown)
 std::atomic<float> g_rough{0.0f};        // road roughness 0..1
+std::atomic<bool> g_airborne{false};      // the player's car is in the air
+// One-shot thumps for the wheel thread: 0 bump, 1 landing, 2 gear-shift kick.
+std::atomic<float> g_joltEvent{0.0f};
+std::atomic<int> g_joltKind{0};
+std::atomic<unsigned> g_joltSeq{0};
+void requestJolt(float event, int kind, bool always = false) {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (!always && now - last < 150) return;   // one thump at a time
+    last = now;
+    g_joltEvent.store(event);
+    g_joltKind.store(kind);
+    g_joltSeq.fetch_add(1);
+}
 std::atomic<bool> g_dynamics{false};     // load and grip come from the game
 std::atomic<bool> g_stopWorker{false};
 // Gearbox state shared by the script, the wheel thread and the game's physics
@@ -390,6 +462,8 @@ uint64_t g_constantSentAt = 0;
 bool g_centeringDisabled = false;    // the runaway guard tripped
 IDirectInputEffect* g_damper{};
 IDirectInputEffect* g_vibration{};
+IDirectInputEffect* g_engine{};      // engine hum
+IDirectInputEffect* g_jolt{};        // bumps, landings, shift kicks (one-shot)
 bool g_ffbRunning = false;
 bool g_ffbAvailable = false;
 
@@ -589,10 +663,18 @@ void loadConfig() {
     c.ffb.gripLoss = pct(L"ForceFeedback", L"GripLoss", 70);
     c.ffb.roadTexture = pct(L"ForceFeedback", L"RoadTexture", 60);
     c.ffb.stiffness = std::clamp(iniDouble(L"ForceFeedback", L"Stiffness", 40), 5.0, 100.0);
+    c.ffb.gripLimit = std::clamp(iniDouble(L"ForceFeedback", L"GripLimitG", 1.2), 0.5, 2.0);
+    c.ffb.gripDrop = pct(L"ForceFeedback", L"GripDropOff", 25);
+    c.ffb.engineVib = pct(L"ForceFeedback", L"EngineVibration", 25);
+    c.ffb.cylinders = std::clamp(std::round(iniDouble(L"ForceFeedback", L"EngineCylinders", 4.0)), 1.0, 12.0);
+    c.ffb.jolts = pct(L"ForceFeedback", L"BumpsAndLandings", 60);
+    c.ffb.shiftKick = pct(L"ForceFeedback", L"ShiftKick", 30);
+    c.ffb.airLight = iniBool(L"ForceFeedback", L"LightWhenAirborne", true);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
+    c.feelLog = iniBool(L"Debug", L"FeelLog", false);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
     c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
@@ -776,7 +858,7 @@ DIEFFECT makeEffect(DWORD* axis, LONG* direction, void* params, DWORD paramsSize
 
 void releaseEffects() {
     if (g_wheel && g_ffbAvailable) g_wheel->SendForceFeedbackCommand(DISFFC_STOPALL);
-    for (IDirectInputEffect** e : {&g_spring, &g_constant, &g_damper, &g_vibration})
+    for (IDirectInputEffect** e : {&g_spring, &g_constant, &g_damper, &g_vibration, &g_engine, &g_jolt})
         if (*e) { (*e)->Stop(); (*e)->Release(); *e = nullptr; }
     g_constantSent = 0;
     g_ffbRunning = false;
@@ -784,7 +866,7 @@ void releaseEffects() {
 
 void stopForces() {
     if (!g_ffbRunning) return;
-    for (IDirectInputEffect* e : {g_spring, g_constant, g_damper, g_vibration}) if (e) e->Stop();
+    for (IDirectInputEffect* e : {g_spring, g_constant, g_damper, g_vibration, g_engine, g_jolt}) if (e) e->Stop();
     g_constantSent = 0;
     g_ffbRunning = false;
 }
@@ -807,12 +889,16 @@ bool createEffects() {
     DIEFFECT v = makeEffect(&axis, &direction, &wave, sizeof(wave));
     hr = g_wheel->CreateEffect(GUID_Sine, &v, &g_vibration, nullptr);
     if (FAILED(hr)) { log(L"Force feedback: vibration unavailable, " + hresult(hr) + L"."); g_vibration = nullptr; }
+    hr = g_wheel->CreateEffect(GUID_Sine, &v, &g_engine, nullptr);
+    if (FAILED(hr)) { log(L"Force feedback: engine vibration unavailable, " + hresult(hr) + L"."); g_engine = nullptr; }
+    hr = g_wheel->CreateEffect(GUID_Sine, &v, &g_jolt, nullptr);
+    if (FAILED(hr)) { log(L"Force feedback: bumps and landings unavailable, " + hresult(hr) + L"."); g_jolt = nullptr; }
     if (!g_constant && !g_spring && !g_damper && !g_vibration) { g_ffbAvailable = false; return false; }
     log(L"Force feedback effects ready.");
     return true;
 }
 
-double centeringScale() {
+double centeringScaleBase() {
     const FfbConfig& f = g_live.ffb;
     const double speedKmh = g_speedMs.load(std::memory_order_relaxed) * 3.6;
     const int style = static_cast<int>(f.style);
@@ -837,6 +923,19 @@ double centeringScale() {
     if (!g_dynamics.load(std::memory_order_relaxed)) return base;
     return moza::dynamicScale(base, g_load.load(std::memory_order_relaxed), f.cornering / 100.0,
                               g_grip.load(std::memory_order_relaxed));
+}
+
+// With the car in the air the front tyres carry no load: the wheel goes
+// light (85 % less weight), easing in and out over about 60 ms.
+double centeringScale() {
+    static double air = 0.0;
+    static uint64_t at = 0;
+    const uint64_t now = GetTickCount64();
+    const double dt = at ? static_cast<double>(now - at) : 1000.0;
+    at = now;
+    const double target = (g_live.ffb.airLight && g_airborne.load(std::memory_order_relaxed)) ? 1.0 : 0.0;
+    air += (target - air) * (1.0 - std::exp(-dt / 60.0));
+    return centeringScaleBase() * (1.0 - 0.85 * air);
 }
 
 // Self-centering from the wheel angle, at up to 250 Hz. `refresh` restarts
@@ -898,15 +997,66 @@ void updateForces() {
         const bool physical = GetTickCount64() - g_impactAt.load() < 600 || g_rough.load(std::memory_order_relaxed) > 0.3f;
         const bool mute = f.muteHurt && g_hurt.load() && !physical;
         const long fromRumble = mute ? 0 : moza::ffbMagnitude(f.rumble, moza::rumbleStrength(low, high));
-        const long fromRoad = moza::ffbMagnitude(f.roadTexture, g_rough.load(std::memory_order_relaxed));
+        // No road under the tyres in the air.
+        const double rough = g_airborne.load(std::memory_order_relaxed) ? 0.0 : g_rough.load(std::memory_order_relaxed);
+        const long fromRoad = moza::ffbMagnitude(f.roadTexture, rough);
         wave.dwMagnitude = static_cast<DWORD>(std::max(fromRumble, fromRoad));
-        // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: 30 Hz.
-        wave.dwPeriod = fromRoad > fromRumble ? 33000 : ((low >= high) ? 50000 : 25000);
+        // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: fine
+        // grain buzzes at 45 Hz, rough ground thuds down to 18 Hz.
+        wave.dwPeriod = fromRoad > fromRumble ? static_cast<DWORD>(1e6 / moza::surfaceHz(rough))
+                                              : ((low >= high) ? 50000 : 25000);
         DIEFFECT e = makeEffect(&axis, &direction, &wave, sizeof(wave));
         if (wave.dwMagnitude > 0) g_vibration->SetParameters(&e, flags);
         else g_vibration->Stop();
     }
+    if (g_engine) {
+        // Engine hum: the firing pulses of the engine, from the game's own
+        // engine speed (the gearbox hook), stronger with throttle.
+        const uint64_t t = GetTickCount64();
+        const double top = g_topRadS.load(), eng = g_engineRadS.load();
+        moza::EngineBuzz b;
+        if (t - g_revsAt.load() < 500 && top > 1.0 && f.engineVib > 0.0 && !g_stalled.load())
+            b = moza::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
+                                 g_padThrottle.load(std::memory_order_relaxed), eng > top * 0.03);
+        const long mag = moza::ffbMagnitude(f.engineVib, b.magnitude);
+        if (mag > 0 && b.hz > 0.0) {
+            DIPERIODIC hum{};
+            hum.dwMagnitude = static_cast<DWORD>(mag);
+            hum.dwPeriod = static_cast<DWORD>(1e6 / b.hz);
+            DIEFFECT e = makeEffect(&axis, &direction, &hum, sizeof(hum));
+            g_engine->SetParameters(&e, flags);
+        } else {
+            g_engine->Stop();
+        }
+    }
     g_ffbRunning = true;
+}
+
+// One-shot thump: bumps, landings and gear-shift kicks. A sine burst with
+// its own short duration and fade, so it never waits for the 100 ms update.
+void fireJolt(double event, int kind) {
+    if (!g_jolt) return;
+    const FfbConfig& f = g_live.ffb;
+    const long mag = moza::ffbMagnitude(kind == 2 ? f.shiftKick : f.jolts, std::clamp(event, 0.0, 1.0));
+    if (mag <= 0) return;
+    const double hz = kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0);
+    const DWORD ms = kind == 2 ? 110 : (kind == 1 ? 280 : 170);
+    DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
+    LONG direction = 0;
+    DIPERIODIC w{};
+    w.dwMagnitude = static_cast<DWORD>(mag);
+    w.dwPeriod = static_cast<DWORD>(1e6 / hz);
+    w.dwPhase = (std::rand() % 2) ? 18000 : 0;   // either way first
+    DIENVELOPE env{};
+    env.dwSize = sizeof(env);
+    env.dwAttackLevel = static_cast<DWORD>(mag);
+    env.dwFadeLevel = 0;
+    env.dwFadeTime = ms * 700;                    // fades out over the last 70 %
+    DIEFFECT e = makeEffect(&axis, &direction, &w, sizeof(w));
+    e.dwDuration = ms * 1000;
+    e.lpEnvelope = &env;
+    g_jolt->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_ENVELOPE | DIEP_START);
+    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump"), event));
 }
 
 // ---------------------------------------------------------------------------
@@ -1288,10 +1438,12 @@ void updateLeds(bool driving, uint64_t now) {
     const double top = g_topRadS.load(), eng = g_engineRadS.load();
     if (driving && fresh && top > 1.0) {
         const double pct = eng / top * 100.0;
-        const double from = std::min(c.from, c.full - 1.0);
-        const int lit = pct < from ? 0 : static_cast<int>(std::clamp(std::ceil((pct - from) / (c.full - from) * 10.0), 0.0, 10.0));
+        // A car profile sets its own shift point.
+        const double full = (g_cfg.car.known && g_cfg.car.enabled) ? g_cfg.car.shiftAt : c.full;
+        const double from = std::min(c.from, full - 1.0);
+        const int lit = pct < from ? 0 : static_cast<int>(std::clamp(std::ceil((pct - from) / (full - from) * 10.0), 0.0, 10.0));
         mask = static_cast<uint16_t>((1u << lit) - 1u);
-        if (c.flash && pct >= c.full && (now / 90) % 2 == 1) mask = 0;   // flash at the shift point
+        if (c.flash && pct >= full && (now / 90) % 2 == 1) mask = 0;   // flash at the shift point
     }
     if (mask == g_leds.lastMask && now - g_leds.lastSend < 500) return;
     if (!mask && g_leds.lastMask == 0 && now - g_leds.lastSend < 2000) return;
@@ -1308,6 +1460,7 @@ void runWheel() {
         g_live.steering = g_cfg.steering;
         g_live.wheelRotation = g_cfg.wheelRotation;
         g_live.ffb = g_cfg.ffb;
+        applyCar(g_cfg, g_live.ffb, g_live.steering, g_cfg.wheelRotation);
         g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
@@ -1316,6 +1469,8 @@ void runWheel() {
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0;
+    unsigned joltSeen = g_joltSeq.load();
+    int kickGear = -2;
     int sdlAttempts = 0;
     log(L"Wheel thread started.");
 
@@ -1326,6 +1481,7 @@ void runWheel() {
             g_live.steering = g_cfg.steering;
             g_live.wheelRotation = g_cfg.wheelRotation;
             g_live.ffb = g_cfg.ffb;
+            applyCar(g_cfg, g_live.ffb, g_live.steering, g_cfg.wheelRotation);
             g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
@@ -1523,6 +1679,13 @@ void runWheel() {
                     // left off center is never yanked.
                     const double fade = std::min(1.0, (now - drivingSince) / 1000.0);
                     const double pull = updateCentering(steer, now, refresh, fade);
+                    // Bumps and landings from the script side; a kick on every gear change.
+                    const unsigned seq = g_joltSeq.load();
+                    if (seq != joltSeen) { joltSeen = seq; if (fade >= 1.0) fireJolt(g_joltEvent.load(), g_joltKind.load()); }
+                    const int gear = g_gearShown.load();
+                    if (kickGear != -2 && gear >= 0 && gear != kickGear && g_speedMs.load() > 1.5f && fade >= 1.0)  // a gear engages
+                        fireJolt(0.55 + 0.45 * g_padThrottle.load(std::memory_order_relaxed), 2);
+                    kickGear = gear;
                     // Runaway guard: a wheel pinned at full lock for 3 s
                     // while centering pulls noticeably means the force is
                     // not doing what it should: switch centering off.
@@ -1538,6 +1701,8 @@ void runWheel() {
                 } else {
                     stopForces();
                     pinnedSince = 0;
+                    joltSeen = g_joltSeq.load();
+                    kickGear = -2;
                 }
             }
         }
@@ -1896,9 +2061,10 @@ void updateGearMode(bool driving) {
     // The speedometer reads engine revs from the same hook; with manual off
     // it only reads.
     static bool hudHooked = false;
-    if (!hudHooked && driving && g_cfg.hud.enabled && !want) {
+    // The RPM LEDs and the engine vibration need the revs too.
+    if (!hudHooked && driving && (g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.ffb.engineVib > 0.0) && !want) {
         hudHooked = true;
-        if (!installGearHook()) log(L"Speedometer: no engine revs on this game build (speed and gear only).");
+        if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs or engine vibration).");
     }
     if (want && !g_manualActive.load()) {
         if (installGearHook()) {
@@ -2074,6 +2240,32 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Cornering weight", "How much of the weight only comes in corners. Higher = light straights, heavy corners."},
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
     {"Road texture", "Vibration from bumps, dirt, gravel and kerbs."},
+    {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
+    {"Front grip drop-off", "How much lighter the wheel gets past the grip limit, the warning before the front washes wide."},
+    {"Engine vibration", "Engine hum through the rim: follows the revs and throttle, with a bounce on the rev limiter."},
+    {"Engine cylinders", "Engine type for the hum: 6 is a smooth inline-6, 8 a lumpy V8, 4 a four-cylinder."},
+    {"Bumps & landings", "A thump from kerbs, potholes and crests, and a hit when the car lands after a jump."},
+    {"Gear shift kick", "A short kick through the rim on every gear change, stronger under throttle."},
+    {"Light when airborne", "The wheel goes light while the car is in the air (no load on the front tyres)."},
+    {"Own feel for this car", "Use this car's own feel. The values below are % of your normal settings (100% = the same)."},
+    {"Force", "This car's overall force, % of your normal strength."},
+    {"Weight", "This car's steering weight, % of your normal centering."},
+    {"Return to center", "How strongly this car's wheel unwinds when rolling, % of your normal."},
+    {"Damping", "This car's steering damping, % of your normal damper."},
+    {"Stiffness", "This car's spring stiffness, % of your normal."},
+    {"Texture", "How much road this car's chassis passes to the wheel, % of your normal."},
+    {"Steering ratio", "How quick this car steers, % of your normal steering speed."},
+    {"Speed boost", "This car's high-speed steering boost, % of your normal."},
+    {"Real steering lock", "Full lock where the real car has it (Steering lock below), instead of your steering speed."},
+    {"Steering lock", "The real car's steering wheel rotation, lock to lock."},
+    {"Grip limit", "Sideways grip (g) where this car's front tyres reach their limit."},
+    {"Grip drop-off", "How much lighter this car's wheel gets past its grip limit."},
+    {"AWD pull", "All-wheel drive: under throttle in a slide the front wheels pull straight and the wheel keeps its weight."},
+    {"Engine hum", "This car's engine vibration, % of your normal."},
+    {"Cylinders", "This car's engine type: 6 is a smooth inline-6, 8 a lumpy V8."},
+    {"Bumps", "This car's thumps from bumps and landings, % of your normal (stiff suspension: more)."},
+    {"Shift kick", "This car's kick on gear changes, % of your normal."},
+    {"Shift light", "This car's shift point: speedometer shift light and RPM LEDs, % of the redline."},
     {"Game rumble", "The game's controller rumble (crashes, impacts) as vibration."},
     {"Invert force direction", "Only if the wheel pulls AWAY from center."},
     {"Manual gearbox", "R - N - 1 - 2 ... with your shift buttons. Off = the game shifts."},
@@ -2133,10 +2325,37 @@ void buildMenu() {
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
         num("Road texture", L"ForceFeedback", L"RoadTexture", &c.ffb.roadTexture, 1, 0, 100, 5, "%", 0),
+        num("Front grip limit", L"ForceFeedback", L"GripLimitG", &c.ffb.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
+        num("Front grip drop-off", L"ForceFeedback", L"GripDropOff", &c.ffb.gripDrop, 1, 0, 100, 5, "%", 0),
+        num("Engine vibration", L"ForceFeedback", L"EngineVibration", &c.ffb.engineVib, 1, 0, 100, 5, "%", 0),
+        num("Engine cylinders", L"ForceFeedback", L"EngineCylinders", &c.ffb.cylinders, 1, 1, 12, 1, "", 0),
+        num("Bumps & landings", L"ForceFeedback", L"BumpsAndLandings", &c.ffb.jolts, 1, 0, 100, 5, "%", 0),
+        num("Gear shift kick", L"ForceFeedback", L"ShiftKick", &c.ffb.shiftKick, 1, 0, 100, 5, "%", 0),
+        tog("Light when airborne", L"ForceFeedback", L"LightWhenAirborne", &c.ffb.airLight),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
+        head(g_carHeader),
+        tog("Own feel for this car", g_carSection, L"Enabled", &c.car.enabled),
+        num("Force", g_carSection, L"Force", &c.car.force, 1, 0, 200, 5, "%", 0),
+        num("Weight", g_carSection, L"Weight", &c.car.weight, 1, 0, 200, 5, "%", 0),
+        num("Return to center", g_carSection, L"Caster", &c.car.caster, 1, 0, 200, 5, "%", 0),
+        num("Damping", g_carSection, L"Damper", &c.car.damper, 1, 0, 200, 5, "%", 0),
+        num("Stiffness", g_carSection, L"Stiffness", &c.car.stiffness, 1, 25, 200, 5, "%", 0),
+        num("Texture", g_carSection, L"Texture", &c.car.texture, 1, 0, 200, 5, "%", 0),
+        num("Steering ratio", g_carSection, L"SteeringSpeed", &c.car.steerSpeed, 1, 25, 200, 5, "%", 0),
+        num("Speed boost", g_carSection, L"SpeedBoost", &c.car.speedBoost, 1, 0, 200, 5, "%", 0),
+        tog("Real steering lock", g_carSection, L"RealSteeringLock", &c.car.realLock),
+        num("Steering lock", g_carSection, L"SteeringLock", &c.car.lockDeg, 1, 180, 1800, 10, " deg", 0),
+        num("Grip limit", g_carSection, L"GripLimitG", &c.car.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
+        num("Grip drop-off", g_carSection, L"GripDropOff", &c.car.gripDrop, 1, 0, 100, 5, "%", 0),
+        num("AWD pull", g_carSection, L"AwdPull", &c.car.awdPull, 1, 0, 100, 5, "%", 0),
+        num("Engine hum", g_carSection, L"EngineVibration", &c.car.engineVib, 1, 0, 200, 5, "%", 0),
+        num("Cylinders", g_carSection, L"EngineCylinders", &c.car.cylinders, 1, 1, 12, 1, "", 0),
+        num("Bumps", g_carSection, L"BumpsAndLandings", &c.car.jolts, 1, 0, 200, 5, "%", 0),
+        num("Shift kick", g_carSection, L"ShiftKick", &c.car.shiftKick, 1, 0, 200, 5, "%", 0),
+        num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
         head("Gearbox & clutch"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
@@ -2376,10 +2595,69 @@ void loadButtonLayout(const std::wstring& section) {
     log(L"Button layout " + section + (exists ? L" loaded." : legacy ? L" taken from the original settings." : L" is new (empty)."));
 }
 
+// Built-in car profiles. The Elegy ('90 Annis Elegy, every variant): the
+// game's Skyline GT-R (R32) - 1,450 kg, AWD, 5 gears. Real car: RB26DETT
+// twin-turbo inline-6 revving to 8,000 rpm (peak power at 6,800), ATTESA
+// E-TS all-wheel drive (rear-biased, up to 50 % to the front when the rear
+// slips), hydraulic power steering with 2.6 turns lock to lock (936 deg),
+// firm multi-link suspension and a nose-heavy iron-block six.
+CarProfile builtInProfile(uint64_t model) {
+    CarProfile p;
+    p.gripLimit = g_cfg.ffb.gripLimit;
+    p.gripDrop = g_cfg.ffb.gripDrop;
+    p.cylinders = g_cfg.ffb.cylinders;
+    p.shiftAt = g_cfg.hud.shiftAt;
+    p.lockDeg = g_cfg.wheelRotation;
+    if (model == kModelElegy) {
+        p.builtIn = p.enabled = true;
+        p.name = L"Elegy";
+        p.force = 100;        // weighting "just right" (period road tests)
+        p.weight = 112;       // hydraulic rack and a heavy six over the nose
+        p.caster = 115;       // unwinds firmly out of corners
+        p.damper = 90;        // crisp hydraulic response, not syrupy
+        p.stiffness = 100;
+        p.texture = 120;      // firm 90s multi-link: you feel the road
+        p.steerSpeed = 100;
+        p.speedBoost = 100;
+        p.realLock = false;   // your own steering speed by default
+        p.lockDeg = 936;      // 2.6 turns lock to lock
+        p.gripLimit = 1.0;    // 90s 16-inch tyres
+        p.gripDrop = 45;      // nose-heavy: goes light before it pushes wide
+        p.awdPull = 60;       // ATTESA E-TS pulls the nose straight under power
+        p.engineVib = 100;
+        p.cylinders = 6;      // RB26: smooth straight-six
+        p.jolts = 110;        // stiff chassis
+        p.shiftKick = 125;    // notchy 5-speed, firm mounts
+        p.shiftAt = 95;       // revs out: shift late
+    }
+    return p;
+}
+
+bool sameProfile(const CarProfile& a, const CarProfile& b) {
+    return a.enabled == b.enabled && a.force == b.force && a.weight == b.weight && a.caster == b.caster &&
+           a.damper == b.damper && a.stiffness == b.stiffness && a.texture == b.texture &&
+           a.steerSpeed == b.steerSpeed && a.speedBoost == b.speedBoost && a.engineVib == b.engineVib &&
+           a.jolts == b.jolts && a.shiftKick == b.shiftKick && a.gripLimit == b.gripLimit &&
+           a.gripDrop == b.gripDrop && a.awdPull == b.awdPull && a.cylinders == b.cylinders &&
+           a.shiftAt == b.shiftAt && a.realLock == b.realLock && a.lockDeg == b.lockDeg;
+}
+
+// A car's section is written once it differs from what it would be without
+// one (so an untouched built-in profile keeps getting Wheel Bridge's updates).
+bool carProfileWorthSaving() {
+    if (!g_carSection[0] || !g_cfg.car.known) return false;
+    wchar_t probe[8] = L"";
+    GetPrivateProfileStringW(g_carSection, L"Enabled", L"", probe, 8, (g_dir + L"MozaWheelBridge.ini").c_str());
+    return probe[0] || !sameProfile(g_cfg.car, builtInProfile(g_carModel));
+}
+
 void saveMenu() {
     const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const bool saveCar = carProfileWorthSaving();
     for (const Item& it : g_items) {
         if (it.kind == ItemKind::Header || it.kind == ItemKind::Action || isLayoutItem(it)) continue;
+        if (!it.section || !it.section[0]) continue;
+        if (it.section == g_carSection && !saveCar) continue;
         wchar_t buf[64];
         if (it.kind == ItemKind::Toggle) swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
         else swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
@@ -2387,6 +2665,7 @@ void saveMenu() {
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
     WritePrivateProfileStringW(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
+    if (saveCar && !g_cfg.car.name.empty()) WritePrivateProfileStringW(g_carSection, L"Name", g_cfg.car.name.c_str(), ini.c_str());
     log(L"Settings saved from the in-game menu.");
 }
 
@@ -2403,6 +2682,53 @@ void undoToSaved() {
     g_cfg = g_savedCfg;
     g_buttonSlot = g_savedSlot;
     g_loadedButtonSection = buttonSection();
+}
+
+// Entering a car: its built-in profile, with a saved [Car.<model key>]
+// section on top.
+void selectCar(uint64_t model) {
+    CarProfile p = builtInProfile(model);
+    p.known = model != 0;
+    wchar_t sec[40] = L"";
+    if (model) swprintf_s(sec, L"Car.%016llX", static_cast<unsigned long long>(model));
+    if (model) {
+        auto rd = [&](const wchar_t* key, double& v, double lo, double hi) { v = std::clamp(iniDouble(sec, key, v), lo, hi); };
+        p.enabled = iniBool(sec, L"Enabled", p.enabled);
+        p.name = iniString(sec, L"Name", p.name.c_str());
+        rd(L"Force", p.force, 0, 200);
+        rd(L"Weight", p.weight, 0, 200);
+        rd(L"Caster", p.caster, 0, 200);
+        rd(L"Damper", p.damper, 0, 200);
+        rd(L"Stiffness", p.stiffness, 25, 200);
+        rd(L"Texture", p.texture, 0, 200);
+        rd(L"SteeringSpeed", p.steerSpeed, 25, 200);
+        rd(L"SpeedBoost", p.speedBoost, 0, 200);
+        p.realLock = iniBool(sec, L"RealSteeringLock", p.realLock);
+        rd(L"SteeringLock", p.lockDeg, 180, 1800);
+        rd(L"GripLimitG", p.gripLimit, 0.5, 2.0);
+        rd(L"GripDropOff", p.gripDrop, 0, 100);
+        rd(L"AwdPull", p.awdPull, 0, 100);
+        rd(L"EngineVibration", p.engineVib, 0, 200);
+        rd(L"EngineCylinders", p.cylinders, 1, 12);
+        rd(L"BumpsAndLandings", p.jolts, 0, 200);
+        rd(L"ShiftKick", p.shiftKick, 0, 200);
+        rd(L"ShiftLightAt", p.shiftAt, 50, 100);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        wcsncpy_s(g_carSection, sec, _TRUNCATE);
+        g_carModel = model;
+        g_cfg.car = p;
+        g_savedCfg.car = p;   // Undo stays with this car
+    }
+    std::string shown;
+    for (wchar_t ch : p.name) shown += (ch < 128) ? static_cast<char>(ch) : '?';
+    if (shown.empty() && model) { char hex[24]; std::snprintf(hex, sizeof(hex), "model %08X", static_cast<unsigned>(model >> 32)); shown = hex; }
+    std::snprintf(g_carHeader, sizeof(g_carHeader), model ? "This car: %s" : "This car (get in a car)", shown.c_str());
+    if (model)
+        log(fmt(L"Car: model %016llX%ls.", static_cast<unsigned long long>(model),
+                p.enabled ? (L" - " + (p.name.empty() ? std::wstring(L"own") : p.name) + L" feel").c_str()
+                          : L" - your normal feel"));
 }
 
 // A short message shown at the top of the screen (ViceHook's own
@@ -2974,8 +3300,8 @@ double hudValue(const std::string& v) {
         const int g = g_gearShown.load();
         return g == 0 ? 0 : g < 0 ? 1 : g + 1;
     }
-    if (v == "shift_on") return h.rpmFrac >= c.hud.shiftAt / 100.0 ? 1 : 0;
-    if (v == "shift") return (h.rpmFrac >= c.hud.shiftAt / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
+    if (v == "shift_on") return h.rpmFrac >= shiftPoint(c) / 100.0 ? 1 : 0;
+    if (v == "shift") return (h.rpmFrac >= shiftPoint(c) / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
     if (v == "nitro") return g_nitroHeld.load() ? 1 : 0;
     if (v == "nitro_level") return h.nitro;
     if (v == "mph") return c.hud.mph ? 1 : 0;
@@ -2988,10 +3314,10 @@ double hudValue(const std::string& v) {
     // Reaction slots for portrait pictures (e.g. portrait_blink.png).
     if (v == "blink") return h.time < h.blinkUntil ? 1 : 0;
     if (v == "hit") return GetTickCount64() - g_impactAt.load() < 900 ? 1 : 0;
-    if (v == "excited") return (g_nitroHeld.load() || h.rpmFrac >= c.hud.shiftAt / 100.0) ? 1 : 0;
+    if (v == "excited") return (g_nitroHeld.load() || h.rpmFrac >= shiftPoint(c) / 100.0) ? 1 : 0;
     if (v == "idle") return (g_speedMs.load() < 1.0 && !g_nitroHeld.load()) ? 1 : 0;
     if (v == "calm") return (h.time >= h.blinkUntil && GetTickCount64() - g_impactAt.load() >= 900 &&
-                             !g_nitroHeld.load() && h.rpmFrac < c.hud.shiftAt / 100.0) ? 1 : 0;
+                             !g_nitroHeld.load() && h.rpmFrac < shiftPoint(c) / 100.0) ? 1 : 0;
     return carLightValue(v);
 }
 
@@ -3684,7 +4010,7 @@ Natives loadNatives() {
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.2.0 starting.");
+    log(L"Wheel Bridge 0.3.0-dev starting.");
     loadConfig();
     loadUi();
     Natives natives = loadNatives();
@@ -3722,6 +4048,12 @@ void scriptMain() {
                         // Another car: find its gearbox again.
                         if (lastVeh.valid() && g_playerGbPub.load()) forgetPlayerGearbox();
                         lastVeh = veh;
+                        uint64_t model = 0;
+                        if (natives.has(kGetEntityModel)) {
+                            uint64_t* r = natives.run(kGetEntityModel, {veh.a, veh.b});
+                            if (r) model = r[0];
+                        }
+                        selectCar(model);
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
@@ -3765,6 +4097,11 @@ void scriptMain() {
                                 // Bounce: how much vertical velocity changes per
                                 // tick, smoothed over ~0.25 s.
                                 if (haveVz) bounce += (std::fabs(vz - lastVz) - bounce) * (1.0 - std::exp(-dt / 0.25));
+                                // A kerb, pothole or crest: a spike of vertical acceleration.
+                                if (haveVz && dt > 0.004 && !g_airborne.load()) {
+                                    const double j = moza::bumpJolt((vz - lastVz) / dt);
+                                    if (j > 0.12) requestJolt(static_cast<float>(j), 0);
+                                }
                                 lastVz = vz; haveVz = true;
                             }
                         }
@@ -3785,8 +4122,51 @@ void scriptMain() {
                         }
                         lastHeading = h;
                         lastHeadingAt = now;
-                        g_load.store(static_cast<float>(moza::corneringLoad(yawRate, speed)));
-                        g_grip.store(static_cast<float>(moza::gripFactor(slip, g_cfg.ffb.gripLoss / 100.0)));
+                        // In the air, and the landing that follows.
+                        {
+                            static bool wasAir = false;
+                            static uint64_t airSince = 0;
+                            static float fall = 0.0f;
+                            const bool air = natives.has(kIsEntityInAir) && natives.flag(kIsEntityInAir, veh);
+                            if (air) {
+                                if (!wasAir) { airSince = now; fall = 0.0f; }
+                                fall = std::min(fall, lastVz);
+                            } else if (wasAir) {
+                                const double j = moza::landingJolt(fall, (now - airSince) / 1000.0);
+                                if (j > 0.0) requestJolt(static_cast<float>(j), 1, true);
+                            }
+                            wasAir = air;
+                            // Over 5 s "in the air" is not a jump: ignore it rather than leave the wheel light.
+                            const bool longAir = air && now - airSince > 5000;
+                            static bool loggedLongAir = false;
+                            if (longAir && !loggedLongAir) {
+                                loggedLongAir = true;
+                                log(L"Feel: the car reads as in the air for over 5 s; airborne lightness ignored until it lands.");
+                            }
+                            g_airborne.store(air && !longAir && now - airSince > 120);
+                        }
+                        // The feel of this car: your settings with its profile on top.
+                        FfbConfig fx;
+                        {
+                            std::lock_guard<std::mutex> lock(g_cfgLock);
+                            fx = g_cfg.ffb;
+                            moza::SteeringConfig unused;
+                            applyCar(g_cfg, fx, unused, g_cfg.wheelRotation);
+                        }
+                        const double latG = yawRate * 3.14159265358979 / 180.0 * speed / 9.81;
+                        g_load.store(static_cast<float>(moza::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
+                        g_grip.store(static_cast<float>(moza::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
+                                                                            g_padThrottle.load(std::memory_order_relaxed))));
+                        if (g_cfg.feelLog) {
+                            static double peak = 0.0;
+                            static uint64_t peakAt = 0;
+                            peak = std::max(peak, std::fabs(latG));
+                            if (now - peakAt > 10000) {
+                                if (peak > 0.05) log(fmt(L"Feel: peak sideways %.2f g in the last 10 s (grip limit %.2f g).", peak, fx.gripLimit));
+                                peak = 0.0;
+                                peakAt = now;
+                            }
+                        }
                         g_rough.store(static_cast<float>(moza::roadRoughness(bounce)));
                     }
                 }
@@ -3799,6 +4179,7 @@ void scriptMain() {
             }
             if (!driving) {
                 lastHeadingAt = 0; yawRate = slip = bounce = 0.0; haveVz = false;
+                g_airborne.store(false);
                 g_load.store(0.0f); g_grip.store(1.0f); g_rough.store(0.0f);
             }
             g_driving.store(driving);

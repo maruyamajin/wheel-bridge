@@ -39,7 +39,12 @@ Forces are built from what the car is doing:
 - **Speed-sensitive self-centering (classic spring style):** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
 - **Cornering weight:** the wheel gets heavier as cornering load builds.
 - **Grip loss:** the wheel goes lighter when the car slides.
-- **Road texture:** vibration over bumps, dirt and rough ground.
+- **Road texture:** vibration over bumps, dirt and rough ground. Fine grain buzzes fast; rough ground thuds slower.
+- **Tyre limit:** the weight builds with cornering, peaks just before the front tyres' grip limit, then drops off: the wheel goes light as a warning before the front washes wide (Front grip limit, Front grip drop-off).
+- **Engine vibration:** a hum through the rim that follows the revs and throttle, with a bounce on the rev limiter. Its character follows the engine (cylinders): a smooth inline-6, a lumpy V8.
+- **Bumps and landings:** a thump over kerbs, potholes and crests, and a hit when the car lands after a jump, sized to how hard it came down.
+- **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
+- **Light when airborne:** the wheel goes light while the car is in the air.
 - **Game rumble:** collisions and other game rumble are passed through to the wheel.
 - **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
 - **Safety:**
@@ -59,6 +64,12 @@ Forces are built from what the car is doing:
 - **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
 - **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
+
+### Per-car feel
+- **Each car its own feel:** steering weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, engine hum and cylinders, bumps, shift kick and shift point, loaded automatically when you get in. Set them in the menu under **This car** while you sit in it.
+- **On top of your settings:** strength-like values are % of your own settings (100% = the same), so your taste stays the base and each car adds its character.
+- **Real steering lock (optional):** full lock where the real car has it, instead of your steering speed.
+- **Built in: the Elegy.** Every '90 Annis Elegy (Lucia's, Pixel, Yago's, Chameleon, Drifter) gets a profile tuned after the R32 Skyline GT-R it is based on: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth RB26 straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit on period tyres with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
 
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
@@ -210,7 +221,7 @@ The default values are a tested starting point. All of them can be changed in th
   - live telemetry graphs (speed, throttle, brake, steering),
   - force feedback meter showing clipping,
   - saved HUD layouts.
-- **Per-car profiles:** steering, force feedback and gearbox settings saved per vehicle model and loaded automatically when you get in, with a global default for cars that have no profile.
+- **More built-in car profiles** (per-car feel and the Elegy are done): more cars tuned after their real counterparts, and gearbox settings per car.
 - **More car function buttons** (lights, doors, windows and engine are done in 0.2.0; a first-person view button is disabled until it works):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.

@@ -155,6 +155,43 @@ int main() {
     CHECK(!dropToFirstForReverse(5.0, 0.8, 0.0));    // still rolling
     CHECK(!dropToFirstForReverse(0.2, 0.8, 0.3));    // throttle on
 
+    {   // Tyre limit: weight peaks before the limit, then drops off.
+        CHECK(alignLoad(0.0, 1.0, 0.4) == 0.0);
+        CHECK(std::fabs(alignLoad(0.4, 1.0, 0.4) - 0.5) < 1e-9);
+        CHECK(std::fabs(alignLoad(0.8, 1.0, 0.4) - 1.0) < 1e-9);
+        CHECK(alignLoad(1.05, 1.0, 0.4) < 1.0 && alignLoad(1.05, 1.0, 0.4) > alignLoad(1.3, 1.0, 0.4));
+        CHECK(std::fabs(alignLoad(1.3, 1.0, 0.4) - 0.6) < 1e-9);
+        CHECK(std::fabs(alignLoad(2.0, 1.0, 0.0) - 1.0) < 1e-9);      // no drop-off: stays full
+        CHECK(std::fabs(alignLoad(-0.8, 1.0, 0.4) - 1.0) < 1e-9);     // either direction
+    }
+    {   // AWD: throttle in a slide takes back part of the lightness.
+        CHECK(std::fabs(awdGripFactor(16, 0.7, 0.0, 1.0) - 0.3) < 1e-9);
+        CHECK(std::fabs(awdGripFactor(16, 0.7, 1.0, 0.0) - 0.3) < 1e-9);   // off throttle: none
+        CHECK(std::fabs(awdGripFactor(16, 0.7, 0.5, 1.0) - 0.65) < 1e-9);
+        CHECK(std::fabs(awdGripFactor(3, 0.7, 0.5, 1.0) - 1.0) < 1e-9);    // not sliding
+    }
+    {   // Engine: off is silent, idle shakes, the limiter bounces, an I6 is smoother than a V8.
+        CHECK(engineBuzz(0, 0, 6, 0, true).magnitude == 0.0);
+        CHECK(engineBuzz(3000, 0.4, 6, 0.5, false).magnitude == 0.0);
+        const EngineBuzz idle = engineBuzz(900, 0.12, 6, 0.0, true);
+        CHECK(idle.magnitude > 0.0 && std::fabs(idle.hz - 45.0) < 1e-9);
+        CHECK(engineBuzz(7000, 0.9, 6, 1.0, true).hz == 90.0);
+        CHECK(engineBuzz(8000, 0.99, 6, 1.0, true).hz == 15.0);
+        CHECK(engineBuzz(4000, 0.5, 6, 0.5, true).magnitude < engineBuzz(4000, 0.5, 8, 0.5, true).magnitude);
+        CHECK(engineBuzz(4000, 0.5, 4, 1.0, true).magnitude > engineBuzz(4000, 0.5, 4, 0.0, true).magnitude);
+        CHECK(engineBuzz(9000, 1.1, 2, 1.0, true).magnitude <= 1.0);
+    }
+    {   // Landings, bumps, surfaces.
+        CHECK(landingJolt(5.0, 0.1) == 0.0);
+        CHECK(std::fabs(landingJolt(1.0, 0.3) - 0.15) < 1e-9);
+        CHECK(std::fabs(landingJolt(1.0, 0.8) - 0.35) < 1e-9);
+        CHECK(std::fabs(landingJolt(-8.0, 1.0) - 1.0) < 1e-9);
+        CHECK(bumpJolt(30.0) == 0.0);
+        CHECK(std::fabs(bumpJolt(150.0) - 1.0) < 1e-9);
+        CHECK(bumpJolt(-100.0) > 0.4);
+        CHECK(surfaceHz(0.1) == 45.0 && surfaceHz(1.0) == 18.0 && surfaceHz(0.5) < 45.0);
+    }
+
     if (failures == 0) std::puts("all mapping tests passed");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

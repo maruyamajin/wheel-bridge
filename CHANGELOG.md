@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (0.3.0)
+
+Driving feel and per-car feel, starting with the Elegy.
+
+- Per-car feel: each car model can have its own steering and force feedback on top of your settings (% of your own values), set in the menu under "This car" and loaded automatically when you get in.
+- Built-in Elegy profile (every '90 Annis Elegy), tuned after the R32 Skyline GT-R: heavier hydraulic steering and nose, firm unwinding, more road feel, smooth straight-six hum, AWD pull under power in a slide, 1.0 g grip limit with drop-off, notchy shift kicks, shift point at 95%, optional real 936 degree steering lock.
+- Tyre limit: steering weight peaks just before the front grip limit and drops off past it (Front grip limit, Front grip drop-off).
+- Engine vibration through the rim, following revs and throttle, with a rev-limiter bounce; character by cylinder count.
+- Bumps and landings: a thump over kerbs, potholes and crests, and a hit sized to the landing after a jump.
+- Gear shift kick when a gear engages.
+- Light when airborne: the wheel goes light while the car is in the air.
+- Surface feel: road texture buzzes fast on fine grain and thuds slower on rough ground.
+- Fix: the RPM LEDs now get engine revs with the speedometer off (they needed the speedometer or the manual gearbox on).
+- [Debug] FeelLog=1 logs bumps, landings, shift kicks and peak sideways g, for tuning.
+
 ## 0.2.0 (2026-12-15)
 
 Speedometer, telemetry, RPM LEDs, car functions and realistic steering feel. Tested on a MOZA R5 with game build 1.0.2.1, VODKA 0.7.0 and ViceHook 0.3.2; some features are new (see Known issues).
