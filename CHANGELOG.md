@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1-beta (2026-12-16, pre-release)
+
+- Fix: the car's turning was under-read (often to a fraction of the real rate at high frame rates), so the cornering weight was too light and counter-steer and the impact kick never learned the game's directions. The turn rate is now measured on the game's physics steps with a high-resolution clock.
+- Counter-steer learns from ordinary steering (from about 13 degrees of wheel turn), not only big turns. With [Debug] FeelLog=1 the log shows its progress.
+- Engine vibration is off by default (it buzzed all the time); turn it on in Force feedback if you want it.
+- Note: corners now carry the weight they were meant to. If the wheel feels heavier than before, lower Cornering weight or Centering a little.
+
 ## 0.3.0-beta (2026-12-16, pre-release)
 
 Driving feel for every car, and driving feel presets: Elegy and Futo.

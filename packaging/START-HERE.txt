@@ -1,4 +1,4 @@
-Wheel Bridge 0.3.0-beta - racing wheels for GTA VI under VODKA
+Wheel Bridge 0.3.1-beta - racing wheels for GTA VI under VODKA
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.

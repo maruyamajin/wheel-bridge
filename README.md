@@ -6,7 +6,7 @@ Wheel Bridge is an experimental input bridge for racing wheels and pedals. It co
 
 Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
 
-> **Status: 0.3.0-beta (pre-release).** The new driving feel has not been tested in game yet; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
+> **Status: 0.3.1-beta (pre-release).** The new driving feel has not been tested in game yet; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
 ## Contents
 
@@ -41,7 +41,7 @@ Forces are built from what the car is doing:
 - **Grip loss:** the wheel goes lighter when the car slides.
 - **Road texture:** vibration over bumps, dirt and rough ground. Fine grain buzzes fast; rough ground thuds slower.
 - **Tyre limit:** the weight builds with cornering, peaks just before the front tyres' grip limit, then drops off: the wheel goes light as a warning before the front washes wide (Front grip limit, Front grip drop-off).
-- **Engine vibration:** a hum through the rim that follows the revs and throttle, with a bounce on the rev limiter. Its character follows the engine (cylinders): a smooth inline-6, a lumpy V8.
+- **Engine vibration** (off by default): a hum through the rim that follows the revs and throttle, with a bounce on the rev limiter. Its character follows the engine (cylinders): a smooth inline-6, a lumpy V8.
 - **Bumps and landings:** a thump over kerbs, potholes and crests, and a hit when the car lands after a jump, sized to how hard it came down.
 - **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
 - **Light when airborne:** the wheel goes light while the car is in the air.
@@ -137,7 +137,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 ## Install
 
 1. Close the game.
-2. Download `WheelBridge-0.3.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
+2. Download `WheelBridge-0.3.1-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
 3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
 4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.

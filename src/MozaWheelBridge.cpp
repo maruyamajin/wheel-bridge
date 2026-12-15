@@ -214,7 +214,7 @@ struct FfbConfig {
     double gripLimit = 1.2;      // g: lateral grip where the front tyres reach their limit
     double gripDrop = 25;        // % the weight drops off past that limit (the front washing wide)
     double awdPull = 0;          // % of the slide lightness taken back under throttle (driven front wheels)
-    double engineVib = 25;       // % engine vibration: hum with the revs, limiter bounce
+    double engineVib = 0;        // % engine vibration: hum with the revs, limiter bounce (off by default)
     double cylinders = 4;        // engine layout for the vibration (6 = smooth inline-6, 8 = lumpy V8)
     double jolts = 60;           // % thump from bumps, kerbs and landings
     double shiftKick = 30;       // % kick through the rim on a gear change
@@ -685,7 +685,7 @@ void loadConfig() {
     c.ffb.stiffness = std::clamp(iniDouble(L"ForceFeedback", L"Stiffness", 40), 5.0, 100.0);
     c.ffb.gripLimit = std::clamp(iniDouble(L"ForceFeedback", L"GripLimitG", 1.2), 0.5, 2.0);
     c.ffb.gripDrop = pct(L"ForceFeedback", L"GripDropOff", 25);
-    c.ffb.engineVib = pct(L"ForceFeedback", L"EngineVibration", 25);
+    c.ffb.engineVib = pct(L"ForceFeedback", L"EngineVibration", 0);
     c.ffb.cylinders = std::clamp(std::round(iniDouble(L"ForceFeedback", L"EngineCylinders", 4.0)), 1.0, 12.0);
     c.ffb.jolts = pct(L"ForceFeedback", L"BumpsAndLandings", 60);
     c.ffb.shiftKick = pct(L"ForceFeedback", L"ShiftKick", 30);
@@ -4159,7 +4159,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.0-beta starting.");
+    log(L"Wheel Bridge 0.3.1-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -4180,8 +4180,8 @@ void scriptMain() {
     g_dynamics.store(natives.ok && natives.dynamics);
     // Yaw rate from heading changes between ticks, smoothed (150 ms).
     float lastHeading = 0.0f;
-    uint64_t lastHeadingAt = 0;
     double yawRate = 0.0, slip = 0.0, bounce = 0.0;
+    double lastHeadingT = 0.0;   // high-resolution time of the last physics reading
     // Counter-steer directions, learned from your own driving and saved:
     // yawSign +1 = the game's yaw rate is positive turning right; sideSign
     // +1 = its sideways speed is positive to the right. 0 = not known yet.
@@ -4263,7 +4263,10 @@ void scriptMain() {
                             static double kickHeading = 0.0, kickTime = 0.0, kickRate = 0.0;
                             static bool kickHave = false;
                             const double tq = hudSeconds();
-                            if (kickHave && std::isfinite(h) && tq - kickTime > 0.002 && tq - kickTime < 0.2) {
+                            // Only when the physics has moved: frames in between read
+                            // "not turning" and would fake a jump at the next step.
+                            const bool sample = std::isfinite(h) && (!kickHave || h != kickHeading || tq - kickTime > 0.05);
+                            if (sample && kickHave && tq - kickTime > 0.002 && tq - kickTime < 0.2) {
                                 const double dtq = tq - kickTime;
                                 const double r = moza::headingDelta(kickHeading, h) / dtq;
                                 const double acc = (r - kickRate) / dtq;
@@ -4278,15 +4281,24 @@ void scriptMain() {
                                     if (g_cfg.feelLog)
                                         log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2).", ev, right ? L"right" : L"left", std::fabs(acc)));
                                 }
-                            } else {
+                            } else if (sample) {
                                 kickRate = 0.0;
                             }
-                            kickHeading = h;
-                            kickTime = tq;
-                            kickHave = std::isfinite(h);
+                            if (sample) {
+                                kickHeading = h;
+                                kickTime = tq;
+                                kickHave = true;
+                            }
                         }
-                        if (lastHeadingAt && now > lastHeadingAt && now - lastHeadingAt < 500 && std::isfinite(h)) {
-                            const double dt = (now - lastHeadingAt) / 1000.0;
+                        // A reading only when the game's physics has moved (the heading
+                        // changed), or every 50 ms, timed with the high-resolution clock.
+                        // (The tick count moves in 16 ms steps; frames between physics
+                        // steps lost the turn in between and read the car as barely
+                        // rotating.)
+                        const double tq = hudSeconds();
+                        const bool fresh = std::isfinite(h) && (h != lastHeading || tq - lastHeadingT > 0.05);
+                        if (fresh && lastHeadingT > 0.0 && tq - lastHeadingT < 0.5) {
+                            const double dt = tq - lastHeadingT;
                             const double rate = moza::headingDelta(lastHeading, h) / dt;
                             const double a = 1.0 - std::exp(-dt / 0.15);
                             yawRate += (rate - yawRate) * a;
@@ -4295,16 +4307,25 @@ void scriptMain() {
                                 slip += (moza::slipAngleDeg(vx, vy) - slip) * a;
                                 // Bounce: how much vertical velocity changes per
                                 // tick, smoothed over ~0.25 s.
-                                if (haveVz) bounce += (std::fabs(vz - lastVz) - bounce) * (1.0 - std::exp(-dt / 0.25));
+                                // (as the change over one 60 Hz step, whatever the step was)
+                                if (haveVz) bounce += (std::fabs(vz - lastVz) * std::min(1.0, 0.0167 / dt) - bounce) * (1.0 - std::exp(-dt / 0.25));
                                 // Learn the game's directions from ordinary driving before
                                 // the wheel is ever pulled by them: in a clean corner the car
                                 // rotates the way you steer; in a slide it travels to the
                                 // outside of its rotation.
                                 {
                                     const double steerNow = g_steerNorm.load(std::memory_order_relaxed);
-                                    if (speed > 8.0 && slip < 4.0 && std::fabs(steerNow) > 0.15 && std::fabs(yawRate) > 5.0)
+                                    if (speed > 6.0 && slip < 4.0 && std::fabs(steerNow) > 0.03 && std::fabs(yawRate) > 3.0)
                                         yawEvidence = std::clamp(yawEvidence + (((steerNow > 0) == (yawRate > 0)) ? dt : -dt), -6.0, 6.0);
                                     const int yawNow = yawEvidence >= 2.0 ? 1 : (yawEvidence <= -2.0 ? -1 : 0);
+                                    if (g_cfg.feelLog && !yawSign) {
+                                        static uint64_t learnLogAt = 0;
+                                        if (now - learnLogAt > 5000) {
+                                            learnLogAt = now;
+                                            log(fmt(L"Feel: learning turn direction (%.1f of 2.0 s; yaw %.0f deg/s, wheel %.2f, slip %.0f deg).",
+                                                    std::fabs(yawEvidence), yawRate, steerNow, slip));
+                                        }
+                                    }
                                     if (yawNow && yawNow != yawSign) {
                                         yawSign = yawNow;
                                         WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (g_dir + L"MozaWheelBridge.ini").c_str());
@@ -4336,9 +4357,9 @@ void scriptMain() {
                         }
                         // Felt g for telemetry: sideways from yaw rate x speed (a left
                         // turn pushes you right), lengthways from the change in speed.
-                        if (lastHeadingAt && now > lastHeadingAt) {
+                        if (fresh && lastHeadingT > 0.0) {
                             static double lastSpeed = 0, gLong = 0;
-                            const double dt = (now - lastHeadingAt) / 1000.0;
+                            const double dt = tq - lastHeadingT;
                             if (dt > 0 && dt < 0.5) {
                                 const double accel = (speed - lastSpeed) / dt;
                                 // A hit: speed lost faster than any brakes manage (about 2.5 g).
@@ -4349,8 +4370,10 @@ void scriptMain() {
                             lastSpeed = speed;
                             g_gLat.store(static_cast<float>(std::clamp(yawRate * 3.14159265358979 / 180.0 * speed / 9.81, -3.0, 3.0)));
                         }
-                        lastHeading = h;
-                        lastHeadingAt = now;
+                        if (fresh) {
+                            lastHeading = h;
+                            lastHeadingT = tq;
+                        }
                         // In the air, and the landing that follows.
                         {
                             static bool wasAir = false;
@@ -4422,7 +4445,7 @@ void scriptMain() {
                 g_stalledVeh = {};
             }
             if (!driving) {
-                lastHeadingAt = 0; yawRate = slip = bounce = 0.0; haveVz = false;
+                lastHeadingT = 0.0; yawRate = slip = bounce = 0.0; haveVz = false;
                 g_airborne.store(false);
                 csTarget = 0.0;
                 g_csAmount.store(0.0f);
