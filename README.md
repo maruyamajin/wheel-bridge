@@ -6,7 +6,7 @@ Wheel Bridge is an experimental input bridge for racing wheels and pedals. It co
 
 Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
 
-> **Status: 0.2.0.** Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
+> **Status: 0.3.0-beta (pre-release).** The new driving feel has not been tested in game yet; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
 ## Contents
 
@@ -137,7 +137,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 ## Install
 
 1. Close the game.
-2. Download `WheelBridge-0.2.0.zip` from [Releases](../../releases).
+2. Download `WheelBridge-0.3.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
 3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
 4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.
@@ -207,7 +207,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
-| First-person view button | Not working at the moment, so it is turned off in 0.2.0. Use your first-person mod's own key for now. |
+| First-person view button | Not working at the moment, so it is turned off for now. Use your first-person mod's own key for now. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
