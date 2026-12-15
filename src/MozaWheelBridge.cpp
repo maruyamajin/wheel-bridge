@@ -1037,7 +1037,8 @@ void updateForces() {
 void fireJolt(double event, int kind) {
     if (!g_jolt) return;
     const FfbConfig& f = g_live.ffb;
-    const long mag = moza::ffbMagnitude(kind == 2 ? f.shiftKick : f.jolts, std::clamp(event, 0.0, 1.0));
+    // Capped at half force: a direct-drive wheel shakes hard enough at that.
+    const long mag = std::min(moza::ffbMagnitude(kind == 2 ? f.shiftKick : f.jolts, std::clamp(event, 0.0, 1.0)), DI_FFNOMINALMAX / 2L);
     if (mag <= 0) return;
     const double hz = kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0);
     const DWORD ms = kind == 2 ? 110 : (kind == 1 ? 280 : 170);
