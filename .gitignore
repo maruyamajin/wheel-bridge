@@ -12,3 +12,4 @@
 
 # Your own portrait for a skin (not shared)
 skins/*/portrait.png
+__pycache__/
