@@ -4159,7 +4159,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.0-dev starting.");
+    log(L"Wheel Bridge 0.3.0-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();

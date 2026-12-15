@@ -1,7 +1,8 @@
-Wheel Bridge 0.2.0 - racing wheels for GTA VI under VODKA
-==========================================================
+Wheel Bridge 0.3.0-beta - racing wheels for GTA VI under VODKA
+===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
+BETA: the 0.3 driving feel is new; please report how it feels.
 Save your game before trying the manual gearbox.
 
 NEEDS
@@ -30,8 +31,16 @@ IN THE GAME
 - Speedometer and Telemetry: off by default, turn them on in the menu.
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
-- Car functions: lights, indicators, doors, windows, engine, first-person
-  view on wheel buttons (menu > Car functions).
+- Car functions: lights, indicators, doors, windows and engine on wheel
+  buttons (menu > Car functions). The first-person button is off for now.
+- Driving feel (every car, Force feedback menu): tyre limit, engine hum,
+  bumps and landings, gear shift kick, counter-steer in slides, impact
+  kick. Too much of something? Turn that one down, 0% switches it off.
+- Driving feel preset (menu): Off, Elegy (grippy AWD) or Futo (light RWD
+  drift car), for any car. The values under it customise the preset.
+- Counter-steer starts after a little driving: a few clean corners and a
+  few slides teach Wheel Bridge the game's directions (once; it is saved).
+- Drifting: map a wheel button to "A - handbrake" (Button mapping).
 - Speedometer portrait: put your own picture as portrait.png in a skin's
   folder under mods\WheelBridge\skins.
 
