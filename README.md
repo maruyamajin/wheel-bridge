@@ -45,6 +45,7 @@ Forces are built from what the car is doing:
 - **Bumps and landings:** a thump over kerbs, potholes and crests, and a hit when the car lands after a jump, sized to how hard it came down.
 - **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
 - **Light when airborne:** the wheel goes light while the car is in the air.
+- **Counter-steer:** in a slide the front tyres still grip and turn the steering toward where the car is travelling, so the wheel spins toward opposite lock by itself, the way drifters feel it, instead of just going light. Wheel Bridge first learns the game's directions from a little ordinary driving and some sliding, then saves them.
 - **Game rumble:** collisions and other game rumble are passed through to the wheel.
 - **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
 - **Safety:**
@@ -66,10 +67,11 @@ Forces are built from what the car is doing:
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
 ### Per-car feel
-- **Each car its own feel:** steering weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, engine hum and cylinders, bumps, shift kick and shift point, loaded automatically when you get in. Set them in the menu under **This car** while you sit in it.
+- **Each car its own feel:** steering weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick and shift point, loaded automatically when you get in. Set them in the menu under **This car** while you sit in it.
 - **On top of your settings:** strength-like values are % of your own settings (100% = the same), so your taste stays the base and each car adds its character.
 - **Real steering lock (optional):** full lock where the real car has it, instead of your steering speed.
 - **Built in: the Elegy.** Every '90 Annis Elegy (Lucia's, Pixel, Yago's, Chameleon, Drifter) gets a profile tuned after the R32 Skyline GT-R it is based on: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth RB26 straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit on period tyres with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
+- **Built in: the Futo.** The '85 Karin Futo gets a drift profile tuned after the AE86 it is based on: a light, quick, unassisted-style rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, almost no high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
 
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.

@@ -264,6 +264,40 @@ inline double surfaceHz(double rough) {
     return 45.0 - 27.0 * t;
 }
 
+// ---------------------------------------------------------------------------
+// Counter-steer. In a slide the front tyres still grip, and their aligning
+// torque turns the steering toward where the front axle is travelling: the
+// wheel spins into opposite lock by itself, the way drifters feel it.
+
+// Front-wheel angle (degrees, right positive) that points the front wheels
+// along the front axle's travel, from the car's own-axis velocity (vxRight:
+// m/s to the right; vyFwd: m/s forward), its yaw rate (rad/s, positive
+// rotating right) and the distance from the centre of mass to the front
+// axle (m). Slow or going backwards there is no target.
+inline double counterSteerDeg(double vxRight, double vyFwd, double yawRightRadS, double frontAxleM = 1.2) {
+    if (vyFwd < 2.0 || std::hypot(vxRight, vyFwd) < 3.0) return 0.0;
+    return std::atan2(vxRight + yawRightRadS * frontAxleM, vyFwd) * 180.0 / 3.14159265358979;
+}
+
+// How far into a slide the car is, 0..1: nothing up to 6 degrees of body
+// slip, fully from 16 degrees (smoothstep in between).
+inline double slideAmount(double slipDeg) {
+    const double t = std::clamp((std::fabs(slipDeg) - 6.0) / 10.0, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The wheel position (fraction of half the rotation, right positive) that
+// steers the front wheels `steerDeg`, with full lock at `lockDeg`, through
+// the current steering mapping (gain at this speed, inner deadzone).
+inline double wheelForSteer(double steerDeg, double lockDeg, double gain, double innerDeadzone = 0.0) {
+    if (!(lockDeg > 1.0) || !(gain > 0.01)) return 0.0;
+    const double s = std::clamp(std::fabs(steerDeg) / lockDeg, 0.0, 1.0);
+    if (s <= 0.0) return 0.0;
+    const double inner = std::clamp(innerDeadzone, 0.0, 0.5);
+    const double f = (s * (1.0 - inner) + inner) / gain;
+    return std::copysign(std::clamp(f, 0.0, 1.0), steerDeg);
+}
+
 // Final centering scale 0..1: the speed-based weight, of which `cornering`
 // (0..1) only comes with cornering load, times grip.
 inline double dynamicScale(double speedFactor, double load, double cornering, double grip) {

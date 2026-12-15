@@ -192,6 +192,25 @@ int main() {
         CHECK(surfaceHz(0.1) == 45.0 && surfaceHz(1.0) == 18.0 && surfaceHz(0.5) < 45.0);
     }
 
+    {   // Counter-steer target: straight is centre; a left-hand drift (rotating left,
+        // travelling right of the nose) asks for right lock; a right-hand drift for left.
+        CHECK(counterSteerDeg(0.0, 20.0, 0.0) == 0.0);
+        const double leftDrift = counterSteerDeg(7.5, 13.0, -0.6, 1.2);
+        CHECK(leftDrift > 20.0 && leftDrift < 35.0);
+        CHECK(counterSteerDeg(-7.5, 13.0, 0.6, 1.2) < -20.0);
+        CHECK(counterSteerDeg(0.0, 20.0, 0.3, 1.2) > 0.5 && counterSteerDeg(0.0, 20.0, 0.3, 1.2) < 2.0);  // clean right turn: a little right
+        CHECK(counterSteerDeg(5.0, -10.0, 0.0) == 0.0);   // reversing: none
+        CHECK(counterSteerDeg(0.5, 1.0, 0.0) == 0.0);     // crawling: none
+        CHECK(slideAmount(5.0) == 0.0 && slideAmount(16.0) == 1.0 && std::fabs(slideAmount(11.0) - 0.5) < 1e-9);
+        CHECK(slideAmount(-30.0) == 1.0);
+        CHECK(std::fabs(wheelForSteer(20.0, 40.0, 2.0) - 0.25) < 1e-9);
+        CHECK(std::fabs(wheelForSteer(-20.0, 40.0, 2.0) + 0.25) < 1e-9);
+        CHECK(wheelForSteer(40.0, 40.0, 0.5) == 1.0);                         // never past the wheel's end
+        CHECK(std::fabs(wheelForSteer(20.0, 40.0, 1.0, 0.1) - 0.55) < 1e-9);  // inner deadzone
+        CHECK(wheelForSteer(0.0, 40.0, 1.0, 0.1) == 0.0);
+        CHECK(wheelForSteer(80.0, 40.0, 1.0) == 1.0);
+    }
+
     if (failures == 0) std::puts("all mapping tests passed");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
