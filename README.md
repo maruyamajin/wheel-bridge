@@ -67,12 +67,12 @@ Forces are built from what the car is doing:
 - **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
-### Per-car feel
-- **Each car its own feel:** steering weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick and shift point, loaded automatically when you get in. Set them in the menu under **This car** while you sit in it.
-- **On top of your settings:** strength-like values are % of your own settings (100% = the same), so your taste stays the base and each car adds its character.
-- **Real steering lock (optional):** full lock where the real car has it, instead of your steering speed.
-- **Built in: the Elegy.** Every '90 Annis Elegy (Lucia's, Pixel, Yago's, Chameleon, Drifter) gets a profile tuned after the R32 Skyline GT-R it is based on: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth RB26 straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit on period tyres with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
-- **Built in: the Futo.** The '85 Karin Futo gets a drift profile tuned after the AE86 it is based on: a light, quick, unassisted-style rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, almost no high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
+### Driving feel presets
+- **All the driving feel works in every car:** tyre limit, engine hum, bumps and landings, shift kick, counter-steer, impact kick and the rest.
+- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy** or **Futo**. It applies to whatever you drive.
+- **Customisable:** the values under the preset (weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick, shift point, real steering lock) change the chosen preset and are saved with it. Strength-like values are % of your own settings (100% = the same), so your taste stays the base.
+- **Elegy:** a grippy all-wheel-drive sports car feel, tuned after the R32 Skyline GT-R: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
+- **Futo:** a light rear-wheel-drive drift feel, tuned after the AE86: a light, quick rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, little high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
 
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
@@ -224,7 +224,7 @@ The default values are a tested starting point. All of them can be changed in th
   - live telemetry graphs (speed, throttle, brake, steering),
   - force feedback meter showing clipping,
   - saved HUD layouts.
-- **More built-in car profiles** (per-car feel and the Elegy are done): more cars tuned after their real counterparts, and gearbox settings per car.
+- **More driving feel presets** (Elegy and Futo are done), and optionally a preset remembered per car.
 - **More car function buttons** (lights, doors, windows and engine are done in 0.2.0; a first-person view button is disabled until it works):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.

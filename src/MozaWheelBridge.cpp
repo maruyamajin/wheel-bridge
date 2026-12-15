@@ -234,8 +234,10 @@ struct CarProfile {
     bool realLock = false;       // steering lock as in the real car (wheel turns lock to lock)
     double lockDeg = 900;
 };
-wchar_t g_carSection[40] = L"";                 // [Car.<model key>] of the current car; empty on foot
-char g_carHeader[64] = "This car (get in a car)";
+wchar_t g_carSection[40] = L"";                 // [Preset.<name>] of the chosen preset; empty when off
+char g_carHeader[64] = "Driving feel preset";
+const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo"};
+constexpr int kPresetCount = 3;   // driving feel presets (0 = off)
 uint64_t g_carModel = 0;
 
 struct GearConfig {
@@ -269,7 +271,8 @@ struct Config {
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
-    CarProfile car;              // the current car's own feel
+    CarProfile car;              // the chosen driving feel preset, applied to every car
+    double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo
     struct Hud {
         bool enabled = false;
         bool mph = false;
@@ -690,6 +693,7 @@ void loadConfig() {
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
+    c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, 2.0);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
     c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
@@ -2290,27 +2294,27 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Counter-steer pull", "In a slide the wheel spins toward opposite lock by itself, like a real car's front tyres. 0% = it just goes light."},
     {"Front wheel lock", "How far the game's front wheels turn at full lock (degrees). Used for the counter-steer angle."},
     {"Impact kick", "A hit that shoves the car's nose sideways yanks the wheel that way for a moment, before the counter-steer takes over."},
-    {"Counter-steer", "This car's pull toward opposite lock in a slide. Drift cars: high."},
-    {"Wheel lock", "How far this car's front wheels turn at full lock in the game (degrees)."},
-    {"Own feel for this car", "Use this car's own feel. The values below are % of your normal settings (100% = the same)."},
-    {"Force", "This car's overall force, % of your normal strength."},
-    {"Weight", "This car's steering weight, % of your normal centering."},
-    {"Return to center", "How strongly this car's wheel unwinds when rolling, % of your normal."},
-    {"Damping", "This car's steering damping, % of your normal damper."},
-    {"Stiffness", "This car's spring stiffness, % of your normal."},
-    {"Texture", "How much road this car's chassis passes to the wheel, % of your normal."},
-    {"Steering ratio", "How quick this car steers, % of your normal steering speed."},
-    {"Speed boost", "This car's high-speed steering boost, % of your normal."},
+    {"Counter-steer", "The preset's pull toward opposite lock in a slide. Drift cars: high."},
+    {"Wheel lock", "How far the preset's front wheels turn at full lock in the game (degrees)."},
+    {"Preset", "A driving feel for every car. Off: your settings as they are. Elegy: grippy all-wheel-drive sports car (R32 GT-R). Futo: light rear-wheel-drive drift car (AE86). The values below customise the preset, as % of your settings."},
+    {"Force", "The preset's overall force, % of your normal strength."},
+    {"Weight", "The preset's steering weight, % of your normal centering."},
+    {"Return to center", "How strongly the preset's wheel unwinds when rolling, % of your normal."},
+    {"Damping", "The preset's steering damping, % of your normal damper."},
+    {"Stiffness", "The preset's spring stiffness, % of your normal."},
+    {"Texture", "How much road the preset's chassis passes to the wheel, % of your normal."},
+    {"Steering ratio", "How quick the preset steers, % of your normal steering speed."},
+    {"Speed boost", "The preset's high-speed steering boost, % of your normal."},
     {"Real steering lock", "Full lock where the real car has it (Steering lock below), instead of your steering speed."},
     {"Steering lock", "The real car's steering wheel rotation, lock to lock."},
-    {"Grip limit", "Sideways grip (g) where this car's front tyres reach their limit."},
-    {"Grip drop-off", "How much lighter this car's wheel gets past its grip limit."},
+    {"Grip limit", "Sideways grip (g) where the preset's front tyres reach their limit."},
+    {"Grip drop-off", "How much lighter the preset's wheel gets past its grip limit."},
     {"AWD pull", "All-wheel drive: under throttle in a slide the front wheels pull straight and the wheel keeps its weight."},
-    {"Engine hum", "This car's engine vibration, % of your normal."},
-    {"Cylinders", "This car's engine type: 6 is a smooth inline-6, 8 a lumpy V8."},
-    {"Bumps", "This car's thumps from bumps and landings, % of your normal (stiff suspension: more)."},
-    {"Shift kick", "This car's kick on gear changes, % of your normal."},
-    {"Shift light", "This car's shift point: speedometer shift light and RPM LEDs, % of the redline."},
+    {"Engine hum", "The preset's engine vibration, % of your normal."},
+    {"Cylinders", "The preset's engine type: 6 is a smooth inline-6, 8 a lumpy V8."},
+    {"Bumps", "The preset's thumps from bumps and landings, % of your normal (stiff suspension: more)."},
+    {"Shift kick", "The preset's kick on gear changes, % of your normal."},
+    {"Shift light", "The preset's shift point: speedometer shift light and RPM LEDs, % of the redline."},
     {"Game rumble", "The game's controller rumble (crashes, impacts) as vibration."},
     {"Invert force direction", "Only if the wheel pulls AWAY from center."},
     {"Manual gearbox", "R - N - 1 - 2 ... with your shift buttons. Off = the game shifts."},
@@ -2385,7 +2389,7 @@ void buildMenu() {
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head(g_carHeader),
-        tog("Own feel for this car", g_carSection, L"Enabled", &c.car.enabled),
+        num("Preset", L"Feel", L"Preset", &c.feelPreset, 1, 0, kPresetCount - 1, 1, "", 0),
         num("Force", g_carSection, L"Force", &c.car.force, 1, 0, 200, 5, "%", 0),
         num("Weight", g_carSection, L"Weight", &c.car.weight, 1, 0, 200, 5, "%", 0),
         num("Return to center", g_carSection, L"Caster", &c.car.caster, 1, 0, 200, 5, "%", 0),
@@ -2581,6 +2585,10 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
     }
+    if (it.value == &g_cfg.feelPreset) {
+        const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
+        return i == 1 ? "Elegy (grip, AWD)" : (i == 2 ? "Futo (drift, RWD)" : "Off (your settings)");
+    }
     if (it.value == &g_cfg.ffb.style) {
         const int st = static_cast<int>(g_cfg.ffb.style);
         return st == 1 ? "Classic spring" : st == 2 ? "Off" : "Realistic";
@@ -2651,7 +2659,8 @@ void loadButtonLayout(const std::wstring& section) {
 // E-TS all-wheel drive (rear-biased, up to 50 % to the front when the rear
 // slips), hydraulic power steering with 2.6 turns lock to lock (936 deg),
 // firm multi-link suspension and a nose-heavy iron-block six.
-CarProfile builtInProfile(uint64_t model) {
+CarProfile presetDefaults(int preset) {
+    const uint64_t model = preset == 1 ? kModelElegy : (preset == 2 ? kModelFuto : 0);
     CarProfile p;
     p.gripLimit = g_cfg.ffb.gripLimit;
     p.gripDrop = g_cfg.ffb.gripDrop;
@@ -2730,7 +2739,20 @@ bool carProfileWorthSaving() {
     if (!g_carSection[0] || !g_cfg.car.known) return false;
     wchar_t probe[8] = L"";
     GetPrivateProfileStringW(g_carSection, L"Enabled", L"", probe, 8, (g_dir + L"MozaWheelBridge.ini").c_str());
-    return probe[0] || !sameProfile(g_cfg.car, builtInProfile(g_carModel));
+    return probe[0] || !sameProfile(g_cfg.car, presetDefaults(static_cast<int>(g_cfg.feelPreset)));
+}
+
+// Writes the chosen preset's values (once they differ from its built-in ones).
+void savePresetValues() {
+    if (!carProfileWorthSaving()) return;
+    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    for (const Item& it : g_items) {
+        if (it.section != g_carSection || it.kind != ItemKind::Number || !it.value) continue;
+        wchar_t buf[64];
+        swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
+        WritePrivateProfileStringW(it.section, it.key, buf, ini.c_str());
+    }
+    WritePrivateProfileStringW(g_carSection, L"RealSteeringLock", g_cfg.car.realLock ? L"1" : L"0", ini.c_str());
 }
 
 void saveMenu() {
@@ -2747,7 +2769,6 @@ void saveMenu() {
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
     WritePrivateProfileStringW(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
-    if (saveCar && !g_cfg.car.name.empty()) WritePrivateProfileStringW(g_carSection, L"Name", g_cfg.car.name.c_str(), ini.c_str());
     log(L"Settings saved from the in-game menu.");
 }
 
@@ -2764,20 +2785,24 @@ void undoToSaved() {
     g_cfg = g_savedCfg;
     g_buttonSlot = g_savedSlot;
     g_loadedButtonSection = buttonSection();
+    const int preset = static_cast<int>(g_cfg.feelPreset);
+    if (preset > 0) swprintf_s(g_carSection, L"Preset.%ls", kPresetNames[preset]);
+    else g_carSection[0] = L'\0';
+    std::snprintf(g_carHeader, sizeof(g_carHeader), "Driving feel preset: %ls", kPresetNames[preset]);
 }
 
-// Entering a car: its built-in profile, with a saved [Car.<model key>]
-// section on top.
-void selectCar(uint64_t model) {
-    CarProfile p = builtInProfile(model);
-    p.known = model != 0;
+// A driving feel preset for every car: its built-in values, with your
+// customised ones from [Preset.<name>] on top.
+void selectPreset(int preset) {
+    preset = std::clamp(preset, 0, kPresetCount - 1);
+    CarProfile p = presetDefaults(preset);
+    p.known = p.enabled = preset > 0;
     wchar_t sec[40] = L"";
-    if (model) swprintf_s(sec, L"Car.%016llX", static_cast<unsigned long long>(model));
-    if (model) {
+    if (preset) swprintf_s(sec, L"Preset.%ls", kPresetNames[preset]);
+    if (preset) {
         auto rd = [&](const wchar_t* key, double& v, double lo, double hi) { v = std::clamp(iniDouble(sec, key, v), lo, hi); };
-        p.enabled = iniBool(sec, L"Enabled", p.enabled);
-        p.name = iniString(sec, L"Name", p.name.c_str());
-        rd(L"Force", p.force, 0, 200);
+        p.name = kPresetNames[preset];
+        rd(L"Force", p.force, 0, 200);   // values you customised
         rd(L"Weight", p.weight, 0, 200);
         rd(L"Caster", p.caster, 0, 200);
         rd(L"Damper", p.damper, 0, 200);
@@ -2801,18 +2826,11 @@ void selectCar(uint64_t model) {
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         wcsncpy_s(g_carSection, sec, _TRUNCATE);
-        g_carModel = model;
+        g_cfg.feelPreset = preset;
         g_cfg.car = p;
-        g_savedCfg.car = p;   // Undo stays with this car
     }
-    std::string shown;
-    for (wchar_t ch : p.name) shown += (ch < 128) ? static_cast<char>(ch) : '?';
-    if (shown.empty() && model) { char hex[24]; std::snprintf(hex, sizeof(hex), "model %08X", static_cast<unsigned>(model >> 32)); shown = hex; }
-    std::snprintf(g_carHeader, sizeof(g_carHeader), model ? "This car: %s" : "This car (get in a car)", shown.c_str());
-    if (model)
-        log(fmt(L"Car: model %016llX%ls.", static_cast<unsigned long long>(model),
-                p.enabled ? (L" - " + (p.name.empty() ? std::wstring(L"own") : p.name) + L" feel").c_str()
-                          : L" - your normal feel"));
+    std::snprintf(g_carHeader, sizeof(g_carHeader), "Driving feel preset: %ls", kPresetNames[preset]);
+    log(fmt(L"Driving feel preset: %ls.", kPresetNames[preset]));
 }
 
 // A short message shown at the top of the screen (ViceHook's own
@@ -2860,6 +2878,15 @@ void changeItem(int dir) {
     if (it.kind == ItemKind::Info) return;
     if (it.kind == ItemKind::ClutchDetect) { if (dir > 0) startClutchDetect(); return; }
     if (it.kind == ItemKind::Button && dir > 0) { g_learning = g_menuSel; g_learnBaseline = g_buttonsDown.load(); return; }
+    if (it.value == &g_cfg.feelPreset) {
+        // Another preset: keep your changes to this one, then load the other.
+        const int next = std::clamp(static_cast<int>(g_cfg.feelPreset) + dir, 0, kPresetCount - 1);
+        if (next == static_cast<int>(g_cfg.feelPreset)) return;
+        savePresetValues();
+        selectPreset(next);
+        g_menuDirty = true;
+        return;
+    }
     if (it.value == &g_buttonSlot) {
         // Switching layouts keeps the current one: save it, then load the other.
         const double next = std::clamp(g_buttonSlot + dir, 1.0, 3.0);
@@ -4096,6 +4123,8 @@ void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 void scriptMain() {
     log(L"Wheel Bridge 0.3.0-dev starting.");
     loadConfig();
+    selectPreset(static_cast<int>(g_cfg.feelPreset));
+    rememberSaved();
     loadUi();
     Natives natives = loadNatives();
     if (!natives.ok && g_cfg.onlyWhenDriving) {
@@ -4146,7 +4175,9 @@ void scriptMain() {
                             uint64_t* r = natives.run(kGetEntityModel, {veh.a, veh.b});
                             if (r) model = r[0];
                         }
-                        selectCar(model);
+                        g_carModel = model;
+                        log(fmt(L"Car: model %016llX%ls.", static_cast<unsigned long long>(model),
+                                model == kModelElegy ? L" (Elegy)" : (model == kModelFuto ? L" (Futo)" : L"")));
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
@@ -4297,7 +4328,7 @@ void scriptMain() {
                             }
                             g_airborne.store(air && !longAir && now - airSince > 120);
                         }
-                        // The feel of this car: your settings with its profile on top.
+                        // The feel now: your settings with the driving feel preset on top.
                         FfbConfig fx;
                         {
                             std::lock_guard<std::mutex> lock(g_cfgLock);
