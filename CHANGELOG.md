@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0-beta (2026-12-16, pre-release)
+
+Driving feel for every car, and driving feel presets: Elegy and Futo.
+
+- Not yet tested in game: please report how the new driving feel feels.
+- Driving feel presets for any car (menu: Driving feel preset): Off, Elegy or Futo, each customisable and saved with your changes; strength-like values are % of your own settings.
+- Elegy preset: a grippy AWD feel tuned after the R32 Skyline GT-R: heavier hydraulic steering and nose, firm unwinding, more road feel, smooth straight-six hum, AWD pull under power in a slide, 1.0 g grip limit with drop-off, notchy shift kicks, shift point at 95%, optional real 936 degree steering lock.
+- Futo preset: a drift feel tuned after the AE86: light quick rack with road feel, low damping, strong counter-steer pull, little speed boost, 0.85 g grip, buzzy four, stiff solid-axle chassis, short shift kicks, shift point at 96%.
+- Impact kick: a hit that shoves the nose sideways yanks the wheel that way for a moment (Impact kick in Force feedback).
+- Counter-steer: in a slide the wheel pulls toward opposite lock (where the front wheels line up with the travel) instead of only going light. The game's directions are learned from your driving first and saved under [Learned].
+- Tyre limit: steering weight peaks just before the front grip limit and drops off past it (Front grip limit, Front grip drop-off).
+- Engine vibration through the rim, following revs and throttle, with a rev-limiter bounce; character by cylinder count.
+- Bumps and landings: a thump over kerbs, potholes and crests, and a hit sized to the landing after a jump.
+- Gear shift kick when a gear engages.
+- Light when airborne: the wheel goes light while the car is in the air.
+- Surface feel: road texture buzzes fast on fine grain and thuds slower on rough ground.
+- Fix: the RPM LEDs now get engine revs with the speedometer off (they needed the speedometer or the manual gearbox on).
+- Newer ViceHooks used when present (nothing changes on 0.3.2): on 0.7+ the menu's keys are kept from the game while it is open; on builds with the reload handler (newer than 0.9.1) a car stalled by the manual gearbox gets its engine back before Insert reloads Wheel Bridge; the log names the ViceHook build.
+- [Debug] FeelLog=1 logs bumps, landings, shift kicks and peak sideways g, for tuning.
+
 ## 0.2.0 (2026-12-15)
 
 Speedometer, telemetry, RPM LEDs, car functions and realistic steering feel. Tested on a MOZA R5 with game build 1.0.2.1, VODKA 0.7.0 and ViceHook 0.3.2; some features are new (see Known issues).

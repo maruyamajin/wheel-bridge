@@ -39,7 +39,14 @@ Forces are built from what the car is doing:
 - **Speed-sensitive self-centering (classic spring style):** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
 - **Cornering weight:** the wheel gets heavier as cornering load builds.
 - **Grip loss:** the wheel goes lighter when the car slides.
-- **Road texture:** vibration over bumps, dirt and rough ground.
+- **Road texture:** vibration over bumps, dirt and rough ground. Fine grain buzzes fast; rough ground thuds slower.
+- **Tyre limit:** the weight builds with cornering, peaks just before the front tyres' grip limit, then drops off: the wheel goes light as a warning before the front washes wide (Front grip limit, Front grip drop-off).
+- **Engine vibration:** a hum through the rim that follows the revs and throttle, with a bounce on the rev limiter. Its character follows the engine (cylinders): a smooth inline-6, a lumpy V8.
+- **Bumps and landings:** a thump over kerbs, potholes and crests, and a hit when the car lands after a jump, sized to how hard it came down.
+- **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
+- **Light when airborne:** the wheel goes light while the car is in the air.
+- **Impact kick:** a hit that shoves the car's nose sideways yanks the wheel the same way for a moment (the front tyres are pushed that way), then the counter-steer takes over as the car rotates.
+- **Counter-steer:** in a slide the front tyres still grip and turn the steering toward where the car is travelling, so the wheel spins toward opposite lock by itself, the way drifters feel it, instead of just going light. Wheel Bridge first learns the game's directions from a little ordinary driving and some sliding, then saves them.
 - **Game rumble:** collisions and other game rumble are passed through to the wheel.
 - **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
 - **Safety:**
@@ -59,6 +66,13 @@ Forces are built from what the car is doing:
 - **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
 - **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
+
+### Driving feel presets
+- **All the driving feel works in every car:** tyre limit, engine hum, bumps and landings, shift kick, counter-steer, impact kick and the rest.
+- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy** or **Futo**. It applies to whatever you drive.
+- **Customisable:** the values under the preset (weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick, shift point, real steering lock) change the chosen preset and are saved with it. Strength-like values are % of your own settings (100% = the same), so your taste stays the base.
+- **Elegy:** a grippy all-wheel-drive sports car feel, tuned after the R32 Skyline GT-R: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
+- **Futo:** a light rear-wheel-drive drift feel, tuned after the AE86: a light, quick rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, little high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
 
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
@@ -190,7 +204,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
-| Menu uses the menu key (`\`) | ViceHook can't take keys away from the game, so the menu uses the menu key (`\`) (unused by the game). |
+| Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
 | First-person view button | Not working at the moment, so it is turned off in 0.2.0. Use your first-person mod's own key for now. |
@@ -210,7 +224,7 @@ The default values are a tested starting point. All of them can be changed in th
   - live telemetry graphs (speed, throttle, brake, steering),
   - force feedback meter showing clipping,
   - saved HUD layouts.
-- **Per-car profiles:** steering, force feedback and gearbox settings saved per vehicle model and loaded automatically when you get in, with a global default for cars that have no profile.
+- **More driving feel presets** (Elegy and Futo are done), and optionally a preset remembered per car.
 - **More car function buttons** (lights, doors, windows and engine are done in 0.2.0; a first-person view button is disabled until it works):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.

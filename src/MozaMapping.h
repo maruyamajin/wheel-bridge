@@ -189,6 +189,122 @@ inline double gripFactor(double slipDeg, double loss) {
     return 1.0 - std::clamp(loss, 0.0, 1.0) * t;
 }
 
+// ---------------------------------------------------------------------------
+// Driving feel: tyre limit, AWD, engine, bumps and surfaces.
+
+// Steering weight from cornering, 0..1, with the front tyres' limit: the
+// aligning torque builds with lateral g, peaks a little before the grip
+// limit (80 %), then drops off by `dropOff` (0..1) by 130 % of the limit.
+// That drop is the cue a real wheel gives just before the front washes wide.
+inline double alignLoad(double latG, double gripLimitG, double dropOff) {
+    if (!(gripLimitG > 0.05)) return 0.0;
+    const double x = std::fabs(latG) / gripLimitG;
+    const double rise = std::clamp(x / 0.8, 0.0, 1.0);
+    const double over = std::clamp((x - 0.8) / 0.5, 0.0, 1.0);
+    return std::clamp(rise * (1.0 - std::clamp(dropOff, 0.0, 1.0) * over), 0.0, 1.0);
+}
+
+// Grip factor for an all-wheel-drive car: under throttle the driven front
+// wheels pull the car straight in a slide, so part (`awdPull` 0..1, times
+// throttle 0..1) of the lightness from sliding is taken back.
+inline double awdGripFactor(double slipDeg, double loss, double awdPull, double throttle) {
+    const double take = std::clamp(awdPull, 0.0, 1.0) * std::clamp(throttle, 0.0, 1.0);
+    return gripFactor(slipDeg, std::clamp(loss, 0.0, 1.0) * (1.0 - take));
+}
+
+// Engine vibration felt through the wheel: strength 0..1 and frequency (Hz).
+struct EngineBuzz { double magnitude = 0.0; double hz = 0.0; };
+
+// How much an engine layout shakes: an inline-6 or a V12 is smooth, a big V8
+// or a twin lumpy.
+inline double engineCharacter(int cylinders) {
+    if (cylinders <= 1) return 1.4;
+    if (cylinders == 2) return 1.3;
+    if (cylinders == 3) return 1.2;
+    if (cylinders == 4) return 1.0;
+    if (cylinders <= 6) return 0.75;
+    if (cylinders <= 8) return 1.15;
+    return 0.5;
+}
+
+// From the engine speed (rpm), its fraction of the redline (0..1), the
+// cylinder count and throttle (0..1). The firing frequency of a four-stroke
+// (rpm / 60 x cylinders / 2), kept to 20..90 Hz where a wheel can show it;
+// a little extra shake at idle, and a 15 Hz bounce on the rev limiter.
+inline EngineBuzz engineBuzz(double rpm, double rpmFrac, int cylinders, double throttle, bool running) {
+    EngineBuzz b;
+    if (!running || !(rpm > 100.0)) return b;
+    const double frac = std::clamp(rpmFrac, 0.0, 1.2);
+    const double fire = rpm / 60.0 * std::max(1, cylinders) / 2.0;
+    b.hz = std::clamp(fire, 20.0, 90.0);
+    double m = (0.45 + 0.55 * std::clamp(throttle, 0.0, 1.0)) * (0.6 + 0.4 * std::min(frac, 1.0));
+    if (frac < 0.25) m += 0.15;
+    if (frac >= 0.985) { b.hz = 15.0; m *= 1.8; }
+    b.magnitude = std::clamp(m * engineCharacter(cylinders), 0.0, 1.0);
+    return b;
+}
+
+// Landing after air time, 0..1, from the falling speed at touchdown (m/s).
+// Short hops do nothing; a real jump always gives at least a firm thump.
+inline double landingJolt(double fallSpeedMs, double airSeconds) {
+    if (airSeconds < 0.15) return 0.0;
+    const double floor = airSeconds > 0.5 ? 0.35 : 0.15;
+    return std::clamp((std::fabs(fallSpeedMs) - 1.0) / 7.0, floor, 1.0);
+}
+
+// A bump (kerb, pothole, crest), 0..1, from a spike of vertical
+// acceleration (m/s^2) beyond what smooth driving gives.
+inline double bumpJolt(double verticalAccel) {
+    return std::clamp((std::fabs(verticalAccel) - 45.0) / 105.0, 0.0, 1.0);
+}
+
+// Road texture frequency (Hz): fine grain buzzes fast, rough ground thuds.
+inline double surfaceHz(double rough) {
+    const double t = std::clamp((rough - 0.2) / 0.6, 0.0, 1.0);
+    return 45.0 - 27.0 * t;
+}
+
+// ---------------------------------------------------------------------------
+// Counter-steer. In a slide the front tyres still grip, and their aligning
+// torque turns the steering toward where the front axle is travelling: the
+// wheel spins into opposite lock by itself, the way drifters feel it.
+
+// Front-wheel angle (degrees, right positive) that points the front wheels
+// along the front axle's travel, from the car's own-axis velocity (vxRight:
+// m/s to the right; vyFwd: m/s forward), its yaw rate (rad/s, positive
+// rotating right) and the distance from the centre of mass to the front
+// axle (m). Slow or going backwards there is no target.
+inline double counterSteerDeg(double vxRight, double vyFwd, double yawRightRadS, double frontAxleM = 1.2) {
+    if (vyFwd < 2.0 || std::hypot(vxRight, vyFwd) < 3.0) return 0.0;
+    return std::atan2(vxRight + yawRightRadS * frontAxleM, vyFwd) * 180.0 / 3.14159265358979;
+}
+
+// How far into a slide the car is, 0..1: nothing up to 6 degrees of body
+// slip, fully from 16 degrees (smoothstep in between).
+inline double slideAmount(double slipDeg) {
+    const double t = std::clamp((std::fabs(slipDeg) - 6.0) / 10.0, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The wheel position (fraction of half the rotation, right positive) that
+// steers the front wheels `steerDeg`, with full lock at `lockDeg`, through
+// the current steering mapping (gain at this speed, inner deadzone).
+inline double wheelForSteer(double steerDeg, double lockDeg, double gain, double innerDeadzone = 0.0) {
+    if (!(lockDeg > 1.0) || !(gain > 0.01)) return 0.0;
+    const double s = std::clamp(std::fabs(steerDeg) / lockDeg, 0.0, 1.0);
+    if (s <= 0.0) return 0.0;
+    const double inner = std::clamp(innerDeadzone, 0.0, 0.5);
+    const double f = (s * (1.0 - inner) + inner) / gain;
+    return std::copysign(std::clamp(f, 0.0, 1.0), steerDeg);
+}
+
+// A hit that shoves the car's nose sideways makes its yaw rate jump: 0..1
+// from that yaw acceleration (deg/s^2). Hard cornering stays well below
+// 1,500; a solid side or corner hit gives several thousand.
+inline double impactKick(double yawAccelDegS2) {
+    return std::clamp((std::fabs(yawAccelDegS2) - 1500.0) / 4500.0, 0.0, 1.0);
+}
+
 // Final centering scale 0..1: the speed-based weight, of which `cornering`
 // (0..1) only comes with cornering load, times grip.
 inline double dynamicScale(double speedFactor, double load, double cornering, double grip) {
