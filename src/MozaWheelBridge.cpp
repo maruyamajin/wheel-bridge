@@ -2209,15 +2209,15 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // limiter, neutral, clutch, traction) must not lose it mid-drive.
     // Found at 8 (was 10): a partial throttle matching ours four times over (a
     // parked or AI car does not follow our pedal like that).
-    if (!g_playerGb && c->score >= 8) foundPlayerGearbox(gb, L"from the throttle");
-    // The only car updating at all for 1.5 s, mostly agreeing: it is yours
+    if (!g_playerGb && c->score >= 6) foundPlayerGearbox(gb, L"from the throttle");
+    // The only car updating at all for 0.75 s, mostly agreeing: it is yours
     // (your own car always updates while you sit in it; this finds it with
     // the pedal at rest, or while the engine is off or starting, when the
     // game's throttle does not follow yours yet).
-    if (!g_playerGb && c->updates >= 60 && nowMs - c->firstAt >= 1500 && c->agree >= 3 * c->disagree) {
+    if (!g_playerGb && c->updates >= 30 && nowMs - c->firstAt >= 750 && c->agree >= 3 * c->disagree) {
         bool alone = true;
         for (const GbCandidate& k : g_cands)
-            if (&k != c && k.gb && nowMs - k.seenAt < 3000) { alone = false; break; }
+            if (&k != c && k.gb && nowMs - k.seenAt < 1500) { alone = false; break; }
         if (alone) foundPlayerGearbox(gb, L"(the only car updating)");
     }
     const bool mine = g_playerGb == gb;
@@ -2542,7 +2542,7 @@ void updateGearMode(bool driving) {
             int used = 0; const GbCandidate* best = nullptr;
             for (const GbCandidate& k : g_cands) if (k.gb) { ++used; if (!best || k.score > best->score) best = &k; }
             if (best)
-                log(fmt(L"Gearbox: still looking after %.0f s: %d cars watched; best score %d of 8 "
+                log(fmt(L"Gearbox: still looking after %.0f s: %d cars watched; best score %d of 6 "
                         L"(agreed %d, disagreed %d; its throttle %.2f, ours %.2f).",
                         (now - since) / 1000.0, used, best->score, best->agree, best->disagree,
                         best->lastGame, g_padThrottle.load()));
