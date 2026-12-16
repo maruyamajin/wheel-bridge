@@ -2403,7 +2403,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey, kActGuide };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 bool g_fpKeyLearning = false; // waiting for the first-person key
@@ -2584,6 +2584,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Undo changes (since menu opened)", "Put everything back as it was when you opened the menu."},
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
+    {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
     {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
     {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
@@ -2754,6 +2755,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
+        Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
         // Item{ItemKind::Action, "Change first-person key", ...}: disabled with the first-person button.
     };
@@ -3114,6 +3116,86 @@ void toast(const char* text) {
     if (g_ui.notify) g_ui.notify(text);
 }
 
+// ---------------------------------------------------------------------------
+// First-run setup guide: the settings that matter most, one step at a time,
+// shown the first time the menu opens (again from the menu: Setup guide).
+struct GuideStep {
+    const char* title;
+    const char* lines[3];
+    const char* item;   // the menu setting this step adjusts (Left / Right), or none
+    int live;           // 0 none, 1 wheel position, 2 pedals, 3 shifter
+};
+const GuideStep kGuide[] = {
+    {"Welcome to Wheel Bridge", {"A one-minute setup for your wheel and pedals.",
+        "Each step changes one setting; everything saves by itself.",
+        "Skip with Esc. Run it again any time: menu > Setup guide."}, nullptr, 0},
+    {"Wheel software", {"In your wheel's own software (MOZA Pit House, G HUB...):",
+        "rotation 900 degrees, its own centering spring OFF.",
+        "Set the same rotation here. Turn the wheel to check."}, "Wheel rotation (Pit House)", 1},
+    {"Steering speed", {"How quickly the car steers for how far you turn.",
+        "1.0x: full lock at the end of the wheel. Higher: quicker.",
+        "Turn the wheel: the bar shows where the car's lock is."}, "Steering speed (gain)", 1},
+    {"Force feedback", {"How hard the wheel pushes back. 70-100% suits most wheels.",
+        "Too strong or rattly? Lower it here or later in",
+        "Force feedback, where every effect has its own setting."}, "Overall strength", 0},
+    {"Driving feel", {"A feel preset for every car (customise it later in the menu).",
+        "Off: your settings as they are.   Elegy: grippy all-wheel drive.",
+        "Futo: light rear-wheel drive, made for drifting."}, "Preset", 0},
+    {"Pedals", {"Press each pedal all the way down: its bar should fill.",
+        "A bar that does not move, or starts full: see START-HERE.txt.",
+        ""}, nullptr, 2},
+    {"Gears", {"Manual: you shift (paddles, or a shifter mapped in menu > Shifter).",
+        "Paddles: menu > Gearbox & clutch > Shift up / Shift down.",
+        "Automatic: leave this off."}, "Manual gearbox", 3},
+    {"Speedometer", {"A racing speedometer with skins, shift light and warning lights.",
+        "Skins, size and position: menu > Speedometer.",
+        ""}, "Speedometer on", 0},
+    {"All set!", {"\\ opens the menu any time. Settings save by themselves.",
+        "Problems? Send MozaWheelBridge.log from the mods folder.",
+        "Enter: close."}, nullptr, 0},
+};
+constexpr int kGuideSteps = static_cast<int>(sizeof(kGuide) / sizeof(kGuide[0]));
+int g_guideStep = -1;   // -1: not showing
+
+int itemIndex(const char* label) {
+    if (!label) return -1;
+    for (int i = 0; i < static_cast<int>(g_items.size()); ++i)
+        if (std::strcmp(g_items[i].label, label) == 0) return i;
+    return -1;
+}
+
+void startGuide() {
+    rememberSaved();
+    g_guideStep = 0;
+    g_menuOpen = true;
+}
+
+void endGuide(const char* message) {
+    g_guideStep = -1;
+    g_menuOpen = false;
+    WritePrivateProfileStringW(L"Menu", L"GuideDone", L"1", (g_dir + L"MozaWheelBridge.ini").c_str());
+    toast(message);
+}
+
+void changeItem(int dir);
+// Keys while the guide shows: Enter next, Backspace back, Left / Right change, Esc skip.
+void guideKey(DWORD key) {
+    if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
+    if (key == VK_RETURN) {
+        if (++g_guideStep >= kGuideSteps) endGuide("All set");
+        return;
+    }
+    if (key == VK_BACK) { if (g_guideStep > 0) --g_guideStep; return; }
+    if (key == VK_LEFT || key == VK_RIGHT) {
+        const int i = itemIndex(kGuide[g_guideStep].item);
+        if (i < 0) return;
+        const int keep = g_menuSel;
+        g_menuSel = i;
+        changeItem(key == VK_RIGHT ? 1 : -1);
+        g_menuSel = keep;
+    }
+}
+
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
     switch (action) {
@@ -3138,6 +3220,9 @@ void runAction(int action) {
             break;
         case kActFpKey:
             g_fpKeyLearning = true;
+            break;
+        case kActGuide:
+            startGuide();
             break;
         default: break;
     }
@@ -3297,6 +3382,9 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
         return;
     }
     const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
+    if (menuKey && g_guideStep >= 0) { endGuide("Setup guide closed (menu > Setup guide)"); return; }
+    if (menuKey && !g_menuOpen && !iniBool(L"Menu", L"GuideDone", false)) { startGuide(); return; }   // first time
+    if (g_guideStep >= 0) { guideKey(key); return; }
     if (menuKey) {
         g_menuOpen = !g_menuOpen;
         if (g_menuOpen) rememberSaved();   // Undo returns to how things were when the menu opened
@@ -4005,6 +4093,63 @@ void drawTelemetry() {
     }
 }
 
+std::string itemValue(const Item& it, bool learning);
+void drawGuide() {
+    const int step = std::clamp(g_guideStep, 0, kGuideSteps - 1);
+    const GuideStep& gs = kGuide[step];
+    const float w = 0.48f, x = 0.5f - w / 2, top = 0.22f, h = 0.40f;
+    g_ui.rect(x, top, w, h, 0x0E1116F0);
+    g_ui.rect(x, top, w, 0.045f, 0xD9502AFF);
+    g_ui.text(gs.title, x + 0.014f, top + 0.010f, 0.024f, 0xFFFFFFFF, 0);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Setup  %d / %d", step + 1, kGuideSteps);
+    g_ui.text(buf, x + w - 0.014f, top + 0.013f, 0.017f, 0xFFE2D0FF, 2);
+    float y = top + 0.065f;
+    for (const char* line : gs.lines) {
+        if (line && *line) g_ui.text(line, x + 0.018f, y, 0.019f, 0xE8ECF2FF, 0);
+        y += 0.032f;
+    }
+    y += 0.008f;
+    // The setting this step changes.
+    const int idx = itemIndex(gs.item);
+    if (idx >= 0) {
+        g_ui.rect(x + 0.018f, y, w - 0.036f, 0.045f, 0x1F242DFF);
+        g_ui.text(g_items[idx].label, x + 0.03f, y + 0.012f, 0.019f, 0xFFFFFFFF, 0);
+        const std::string v = "<  " + itemValue(g_items[idx], false) + "  >";
+        g_ui.text(v.c_str(), x + w - 0.03f, y + 0.011f, 0.021f, 0x1AEBE6FF, 2);
+        y += 0.06f;
+    }
+    // Live readouts.
+    if (gs.live == 1) {
+        const float steer = std::clamp(g_steerNorm.load(), -1.0f, 1.0f);
+        const float bx = x + 0.03f, bw = w - 0.06f;
+        g_ui.rect(bx, y + 0.012f, bw, 0.012f, 0x2A2E36FF);
+        g_ui.rect(bx + bw / 2 - 0.001f, y + 0.006f, 0.002f, 0.024f, 0x8A90A0FF);
+        const float mx = bx + bw / 2 + bw / 2 * steer;
+        g_ui.rect(mx - 0.003f, y + 0.003f, 0.006f, 0.03f, 0x1AEBE6FF);
+        std::snprintf(buf, sizeof(buf), "%+.0f deg", steer * g_cfg.wheelRotation / 2.0);
+        g_ui.text(buf, x + w / 2, y + 0.038f, 0.017f, 0xC8CCD4FF, 1);
+    } else if (gs.live == 2) {
+        const float vals[3] = {std::clamp(g_padThrottle.load(), 0.0f, 1.0f), std::clamp(g_padBrake.load(), 0.0f, 1.0f),
+                               std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f)};
+        const char* names[3] = {"Throttle", "Brake", "Clutch"};
+        const uint32_t colors[3] = {0x2EE66BFF, 0xFF3A4AFF, 0x3D8BFFFF};
+        for (int i = 0; i < 3; ++i) {
+            const float by = y + i * 0.03f;
+            g_ui.text(names[i], x + 0.03f, by, 0.017f, 0xE8ECF2FF, 0);
+            g_ui.rect(x + 0.12f, by + 0.004f, w - 0.16f, 0.014f, 0x2A2E36FF);
+            g_ui.rect(x + 0.12f, by + 0.004f, (w - 0.16f) * vals[i], 0.014f, colors[i]);
+        }
+    } else if (gs.live == 3) {
+        const bool shifter = g_shifter && g_shifterName[0];
+        const std::string line = shifter ? "Shifter found: " + narrow(g_shifterName) + "  (map it: menu > Shifter)"
+                                         : std::string("No shifter connected (plug it in any time).");
+        g_ui.text(line.c_str(), x + 0.03f, y, 0.017f, shifter ? 0x2EE66BFF : 0xC8CCD4FF, 0);
+    }
+    g_ui.text("Enter: next     Backspace: back     Left / Right: change     Esc: skip",
+              x + w / 2, top + h - 0.035f, 0.016f, 0x9AA0AAFF, 1);
+}
+
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
@@ -4022,6 +4167,7 @@ void drawMenu() {
             g_blockKey(vk);
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
     }
+    if (g_guideStep >= 0) { drawGuide(); return; }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
     const float top = 0.12f;
     const std::vector<int> rows = visibleItems();
@@ -4482,7 +4628,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.2-dev (shifter, autosave) starting.");
+    log(L"Wheel Bridge 0.4.0-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();

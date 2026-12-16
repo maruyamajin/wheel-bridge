@@ -1,4 +1,4 @@
-Wheel Bridge 0.3.1-beta - racing wheels for GTA VI under VODKA
+Wheel Bridge 0.4.0-beta - racing wheels for GTA VI under VODKA
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
@@ -24,11 +24,14 @@ WHEEL SOFTWARE (Pit House, G HUB, ...)
 - MOZA: close Pit House while playing if you want the RPM LEDs on the wheel.
 
 IN THE GAME
+- The first time you press \ a short setup guide opens (Esc skips it;
+  menu > Setup guide runs it again).
 - \ (backslash): settings menu. Up/Down select, Enter open or run,
   Left/Right change, Backspace back. "Change menu key" picks another key.
 - Steering feel: Force feedback > Centering style (Realistic by default:
   no pull when parked, the wheel unwinds once rolling).
 - Speedometer and Telemetry: off by default, turn them on in the menu.
+  Telemetry has a drift meter (angle and score).
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
 - Car functions: lights, indicators, doors, windows and engine on wheel

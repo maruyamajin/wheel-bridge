@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta (2026-12-16, pre-release)
+
+- First-run setup guide: the first time the menu opens, a few steps set the wheel rotation, steering speed, force feedback, driving feel preset, pedals (live bars), gears and speedometer. Skip with Esc; run it again from the menu (Setup guide).
+- Clutch to shift (Shifter menu, optional): H-pattern gears go in only with the clutch pressed; without it the gear grinds (a buzz through the wheel) and stays out.
+- A downshift that would over-rev buzzes the wheel while it waits in neutral for the revs to drop.
+- Drift meter on the telemetry panel: slide angle, a drift score with a multiplier for holding the slide (up to x5), banked when the slide ends, lost in a crash; best score of the session.
 
 - Shifter support: a separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift) is found next to the wheel; its buttons work in every mapping (numbers 64 and up).
 - H-pattern gearbox: map gears 1-7 and reverse (menu: Shifter) and the gear follows the stick, neutral when nothing is engaged; over-revving downshifts wait in neutral, reverse only near a stop. Sequential mode hands back to Shift up / Shift down.
