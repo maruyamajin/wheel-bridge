@@ -2579,6 +2579,8 @@ bool installGearHook() {
     return true;
 }
 
+void toast(const char* text);
+
 // Script fiber, every tick: toggles, mode changes.
 void updateGearMode(bool driving) {
     if (g_toggleReq.exchange(0) & 1) {
@@ -2610,7 +2612,7 @@ void updateGearMode(bool driving) {
         } else {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             g_cfg.gear.manual = false;
-            if (g_uiNotify) g_uiNotify("Manual gearbox unavailable (see WheelBridge.log)");
+            toast("Manual gearbox unavailable (see WheelBridge.log)");
         }
     } else if (!want && g_manualActive.load()) {
         g_manualActive.store(false);
@@ -3442,7 +3444,6 @@ uint64_t g_toastAt = 0;
 void toast(const char* text) {
     g_toast = text;
     g_toastAt = GetTickCount64();
-    if (g_ui.notify) g_ui.notify(text);
 }
 
 // ---------------------------------------------------------------------------
@@ -5433,7 +5434,7 @@ void carFunctions(Natives& n, const Entity& veh) {
                     c.engineOff = true;
                     n.engineOn(veh, false, true, true);
                     log(L"Got in: engine off until the Engine button.");
-                    if (g_ui.notify) g_ui.notify("Press your Engine button to start");
+                    toast("Press your Engine button to start");
                 }
             }
             // Off (button, stall, or getting in): kept off, whatever is pressed.
@@ -6130,8 +6131,7 @@ void scriptMain() {
             else if (t - dirtySince > 800) {
                 saveMenu();
                 g_menuDirty = false;
-                dirtySince = 0;
-                toast("Saved");
+                dirtySince = 0;   // saved quietly
             }
         }
         drawMenu();

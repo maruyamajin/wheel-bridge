@@ -25,6 +25,8 @@
   light goes off with them.
 - No more on-screen messages for car buttons (engine, headlights, high beam)
   or the gearbox toggle: the car and the speedometer show it.
+- No more ViceHook pop-ups at the bottom left (such as "Saved"): settings save
+  quietly, and the few remaining messages show only in Wheel Bridge's own style.
 - New driving feel preset **City**: a light, easy kei car (after the Daihatsu
   Mira Tocot) with a manual gearbox; choosing it turns the manual gearbox on.
 - High beam stays on: the game used to switch it off after a second (it now
