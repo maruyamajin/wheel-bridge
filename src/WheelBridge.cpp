@@ -1477,6 +1477,23 @@ constexpr uint64_t kHeartbeatLiveMs = 1500;   // older: neutral, no forces
 constexpr uint64_t kHeartbeatReleaseMs = 3000; // older: wheel released
 constexpr uint64_t kHeartbeatExitMs = 7000;   // older: close everything and end
 
+// Reloads (Insert): ViceHook 0.3.2 never unloads the old copy (its gearbox
+// hook pins it), so its wheel thread would hold the wheel, the gamepad and
+// the LED port for seconds. Each copy takes a number from a counter shared
+// in the process; a copy whose number is no longer the newest steps aside
+// at once and lets everything go.
+volatile LONG* g_generationShared = nullptr;
+LONG g_myGeneration = 0;
+void takeGeneration() {
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\WheelBridge.Generation.%lu", GetCurrentProcessId());
+    HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LONG), name);
+    if (!m) return;
+    g_generationShared = static_cast<volatile LONG*>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(LONG)));
+    if (g_generationShared) g_myGeneration = InterlockedIncrement(g_generationShared);   // the mapping stays open for good
+}
+bool supersededByReload() { return g_generationShared && *g_generationShared != g_myGeneration; }
+
 void pumpMessages() {
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
@@ -1667,7 +1684,8 @@ void runWheel() {
         }
         const uint64_t now = GetTickCount64();
         const uint64_t age = now - g_heartbeat.load();
-        if (age > kHeartbeatExitMs) { log(L"No game ticks for 5 s; wheel thread closing."); break; }
+        if (supersededByReload()) { log(L"A reloaded copy took over: this copy lets the wheel go and ends."); break; }
+        if (age > kHeartbeatExitMs) { log(L"No game ticks for 7 s; wheel thread closing."); break; }
         const bool live = age <= kHeartbeatLiveMs;
         const bool driving = live && (!g_cfg.onlyWhenDriving || g_driving.load()) && !g_wheelPaused.load();
         if (age > kHeartbeatReleaseMs) {
@@ -3691,7 +3709,7 @@ void closeCategory() {
 }
 
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL isUpNow) {
-    if (isUpNow || isWithAlt) return;
+    if (isUpNow || isWithAlt || supersededByReload()) return;   // a reloaded copy has the keys
     g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
@@ -5134,6 +5152,7 @@ struct CarState {
     int lights = 0;               // 0 the game decides, 2 always on, 1 always off
     bool highBeam = false, flashing = false;
     bool left = false, right = false, hazards = false;
+    float signalPeak = 0;         // furthest the wheel turned toward the signalled side
     bool interior = false, windowsDown = false, engineOff = false;
     bool doorOpen[6] = {};        // when the game cannot report a door
 };
@@ -5197,6 +5216,20 @@ void carFunctions(Natives& n, const Entity& veh) {
     if (press(kFnIndicatorLeft)) { c.left = !c.left; if (c.left) c.right = false; c.hazards = false; signals = true; }
     if (press(kFnIndicatorRight)) { c.right = !c.right; if (c.right) c.left = false; c.hazards = false; signals = true; }
     if (press(kFnHazards)) { c.hazards = !c.hazards; c.left = c.right = false; signals = true; }
+    // Self-cancelling, as the game does it: once the wheel has turned toward
+    // the signalled side (about 70 degrees on a 900-degree wheel) and comes
+    // back near the middle, the signal goes off - on the car and on the
+    // speedometer, which used to stay lit.
+    if (signals) c.signalPeak = 0;
+    if ((c.left || c.right) && !c.hazards) {
+        const float toward = (c.left ? -1.0f : 1.0f) * g_steerNorm.load();
+        c.signalPeak = std::max(c.signalPeak, toward);
+        if (c.signalPeak >= 0.15f && std::fabs(g_steerNorm.load()) < 0.04f) {
+            c.left = c.right = false;
+            c.signalPeak = 0;
+            signals = true;
+        }
+    }
     if (signals) {
         n.vehicle(kSetVehicleIndicatorLights, veh, {leftId, on(c.left || c.hazards)});
         n.vehicle(kSetVehicleIndicatorLights, veh, {rightId, on(c.right || c.hazards)});
@@ -5462,7 +5495,8 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.6.0-beta starting.");
+    takeGeneration();
+    log(fmt(L"Wheel Bridge 0.6.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -5502,6 +5536,8 @@ void scriptMain() {
     float lastVz = 0.0f;
     bool haveVz = false;
     for (;;) {
+        // A reloaded copy runs now: this one does nothing more.
+        if (supersededByReload()) { waitMs(500); continue; }
         if (natives.ok) {
             const Entity ped = natives.playerPed();
             bool driving = false;
