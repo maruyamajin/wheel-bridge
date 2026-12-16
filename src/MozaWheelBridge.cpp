@@ -302,7 +302,7 @@ struct Config {
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
         bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
         double nitroBurn = 3;    // estimated nitro bar: seconds from full to empty
-        double nitroRefill = 25; // and from empty back to full
+        double nitroRefill = 30; // and from empty back to full
     } hud;
     struct Leds {
         bool enabled = true;
@@ -769,7 +769,7 @@ void loadConfig(Config& c = g_cfg) {
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 3.0), 1.0, 30.0);
-    c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 25.0), 1.0, 120.0);
+    c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 30.0), 1.0, 120.0);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
