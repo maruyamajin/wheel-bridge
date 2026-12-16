@@ -2051,12 +2051,34 @@ std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
 
 std::atomic<uint64_t> g_playerSeenAt{0};
+// The gearbox of the car the player just stepped out of: getting back into
+// the same car takes it at once instead of finding it again from scratch.
+std::atomic<uint8_t*> g_lastCarGb{nullptr};
+std::atomic<uint64_t> g_lookingSince{0};   // when the search for this car's gearbox began
+std::atomic<const wchar_t*> g_foundHow{nullptr};
+std::atomic<uint64_t> g_foundAfterMs{0};
+void foundPlayerGearbox(uint8_t* gb, const wchar_t* how) {
+    g_playerGb = gb;
+    g_playerGbPub.store(gb);
+    g_playerSeenAt.store(GetTickCount64());
+    // Logged later by the wheel thread: this runs on the game's own thread.
+    const uint64_t since = g_lookingSince.exchange(0);
+    g_foundAfterMs.store(since ? GetTickCount64() - since : 0);
+    g_foundHow.store(how);
+}
 bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     if (gb == g_playerGbPub.load(std::memory_order_relaxed)) {
         g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
         return true;
     }
     if (g_playerGbPub.load(std::memory_order_relaxed)) return false;  // already found another
+    if (gb == g_lastCarGb.load(std::memory_order_relaxed)) {
+        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+        if (!g_playerGb) foundPlayerGearbox(gb, L"again (same car)");
+        const bool mine = g_playerGb == gb;
+        g_candLock.clear(std::memory_order_release);
+        return mine;
+    }
     const double pad = g_padThrottle.load(std::memory_order_relaxed);
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
     GbCandidate* c = nullptr;
@@ -2081,18 +2103,26 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
         else c->lastPad = static_cast<float>(pad);
     }
     c->score = std::clamp(c->score + evidence, -10, 40);
+    if (g_lookingSince.load(std::memory_order_relaxed) == 0) g_lookingSince.store(GetTickCount64());
     // Once found, the player's gearbox stays until the player leaves or
     // changes car (forgetPlayerGearbox): the game's own throttle cuts (rev
     // limiter, neutral, clutch, traction) must not lose it mid-drive.
-    if (!g_playerGb && c->score >= 10) { g_playerGb = gb; g_playerGbPub.store(gb); g_playerSeenAt.store(GetTickCount64()); }
+    // Found at 8 (was 10): a partial throttle matching ours four times over (a
+    // parked or AI car does not follow our pedal like that).
+    if (!g_playerGb && c->score >= 8) foundPlayerGearbox(gb, L"from the throttle");
     const bool mine = g_playerGb == gb;
     if (c->score <= -8 && !mine) *c = {nullptr, 0, -1.0f};
     g_candLock.clear(std::memory_order_release);
     return mine;
 }
 
-void forgetPlayerGearbox() {
+// keepForSameCar: the player only stepped out; remember the gearbox for
+// getting back in. A different car, or a gearbox that stopped updating,
+// forgets it for good.
+void forgetPlayerGearbox(bool keepForSameCar = false) {
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    g_lastCarGb.store(keepForSameCar ? g_playerGb : nullptr);
+    g_lookingSince.store(0);
     for (GbCandidate& k : g_cands) k = {nullptr, 0, -1.0f};
     g_playerGb = nullptr;
     g_playerGbPub.store(nullptr);
@@ -2385,6 +2415,8 @@ void updateGearMode(bool driving) {
                 g_dgDriveIn.load(), g_dgDriveOut.load(), g_clutchRaw.load(), g_clutchPct.load(),
                 g_clutchIn.load() ? L"IN" : L"out", g_padThrottle.load() * 100.0, g_speedMs.load() * 3.6));
     }
+    if (const wchar_t* how = g_foundHow.exchange(nullptr))
+        log(fmt(L"Gearbox: found the car's gearbox %ls (%.1f s after the first try).", how, g_foundAfterMs.load() / 1000.0));
     if (driving && g_playerGbPub.load() && now - g_playerSeenAt.load() > 2000) {
         log(L"Gearbox: the car's gearbox stopped updating; looking for the car again.");
         forgetPlayerGearbox();
@@ -2394,7 +2426,7 @@ void updateGearMode(bool driving) {
         g_neutral.store(false);
         g_shiftReq.store(0);
         g_gearShown.store(-2);
-        if (g_playerGbPub.load()) forgetPlayerGearbox();
+        if (g_playerGbPub.load()) forgetPlayerGearbox(true);
     }
 }
 
@@ -4901,7 +4933,7 @@ void scriptMain() {
                     g_reloadVeh = veh;
                     if (!(veh == lastVeh)) {
                         // Another car: find its gearbox again.
-                        if (lastVeh.valid() && g_playerGbPub.load()) forgetPlayerGearbox();
+                        if (lastVeh.valid()) forgetPlayerGearbox();   // also drops the remembered one
                         lastVeh = veh;
                         uint64_t model = 0;
                         if (natives.has(kGetEntityModel)) {

@@ -11,6 +11,9 @@
 - Speedometer fades in and out (~0.2 s) instead of popping on and off.
 - Nitro bar slides down smoothly when it reads empty.
 - New skin values: `nitro_firing`, `nitro_empty`.
+- Faster response after getting into a car: getting back into the same car
+  takes its gearbox at once (manual gearbox, clutch and revs work right away),
+  and a new car's gearbox is found sooner. The log notes how long it took.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.
