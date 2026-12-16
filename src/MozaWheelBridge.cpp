@@ -2545,12 +2545,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Manual / auto gearbox", "Wheel button that switches manual and automatic."},
     {"Wheel D-pad as D-pad", "The wheel's own D-pad acts as the controller D-pad."},
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
-    {"Save", "Save all settings and keep the menu open."},
-    {"Undo changes (back to last save)", "Discard changes made since the last save."},
+    {"Save", "Settings save by themselves a moment after each change; this saves right away."},
+    {"Undo changes (since menu opened)", "Put everything back as it was when you opened the menu."},
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
-    {"Close without saving", "Discard changes and close the menu."},
+    {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
 
 extern std::vector<std::wstring> g_skinNames;
@@ -2714,7 +2714,7 @@ void buildMenu() {
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
-        Item{ItemKind::Action, "Undo changes (back to last save)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
+        Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
@@ -3085,7 +3085,7 @@ void runAction(int action) {
             toast("Wheel settings saved");
             break;
         case kActUndo:
-            undoToSaved(); g_menuDirty = false;
+            undoToSaved(); saveMenu(); g_menuDirty = false;
             toast("Changes undone");
             break;
         case kActSaveClose:
@@ -3093,8 +3093,8 @@ void runAction(int action) {
             toast("Wheel settings saved");
             break;
         case kActDiscardClose:
-            undoToSaved(); g_menuDirty = false; g_menuOpen = false;
-            toast("Closed without saving");
+            undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
+            toast("Changes undone, menu closed");
             break;
         case kActMenuKey:
             g_keyLearning = true;
@@ -3262,6 +3262,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
     const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
     if (menuKey) {
         g_menuOpen = !g_menuOpen;
+        if (g_menuOpen) rememberSaved();   // Undo returns to how things were when the menu opened
         if (!g_menuOpen && g_menuDirty) {
             saveMenu();
             rememberSaved();
@@ -4409,7 +4410,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.2-dev (shifter) starting.");
+    log(L"Wheel Bridge 0.3.2-dev (shifter, autosave) starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -4725,6 +4726,20 @@ void scriptMain() {
         drawTelemetry();
         drawGear();
         drawWheelStatus();
+        // Changes save themselves a moment after they are made, so a reload
+        // (Insert, or an update) never loses them.
+        {
+            static uint64_t dirtySince = 0;
+            const uint64_t t = GetTickCount64();
+            if (!g_menuDirty) dirtySince = 0;
+            else if (!dirtySince) dirtySince = t;
+            else if (t - dirtySince > 800) {
+                saveMenu();
+                g_menuDirty = false;
+                dirtySince = 0;
+                toast("Saved");
+            }
+        }
         drawMenu();
         waitMs(0);
     }
