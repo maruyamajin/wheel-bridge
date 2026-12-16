@@ -232,7 +232,7 @@ def classic(out):
         f.write(SKIN_INI)
 
 
-from racing_dash import racing_dash  # noqa: E402  (the default skin)
+from racing_dash import racing_brand, racing_dash  # noqa: E402  (racing_brand: the default skin)
 from racing_layouts import dash_center, dash_round  # noqa: E402
 from make_fonts import make_fonts  # noqa: E402
 
@@ -242,6 +242,7 @@ def main():
     make_fonts(os.path.join(root, "fonts"))
     classic(os.path.join(root, "classic"))
     racing_dash(os.path.join(root, "default"))
+    racing_brand(os.path.join(root, "racing"))
     dash_center(os.path.join(root, "dash-center"))
     dash_round(os.path.join(root, "dash-round"))
     print("skins written to", root)

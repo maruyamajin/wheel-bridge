@@ -404,9 +404,11 @@ Align=right
 """
 
 
-def racing_dash(out):
+def racing_dash(out, ini=SKIN_INI, after_panel=None):
     os.makedirs(out, exist_ok=True)
     panel(os.path.join(out, "panel.png"))
+    if after_panel:
+        after_panel(os.path.join(out, "panel.png"))
     hub(os.path.join(out, "hub.png"))
     shift(os.path.join(out, "shift.png"))
     nos_active(os.path.join(out, "nos_active.png"))
@@ -419,7 +421,7 @@ def racing_dash(out):
     # (see-through, under the ticks) and the animated one on the left.
     from racing_layouts import dial_portrait_layers, panel_top, side_portrait_layers, write_ini
     import re
-    header, rest = SKIN_INI.split("\n[Layer1]\n", 1)
+    header, rest = ini.split("\n[Layer1]\n", 1)
     parts = re.split(r"\n\[Layer(\d+)\]\n", "\n[Layer1]\n" + rest)
     layers = dict((int(parts[i]), parts[i + 1].strip("\n")) for i in range(1, len(parts), 2))
     ordered = []
@@ -433,3 +435,66 @@ def racing_dash(out):
             ordered += dial_portrait_layers(CX, CY, R_FACE)
     write_ini(out, header.rstrip("\n") + "\n", ordered)
     panel_top(out, CX, CY, R_FACE)
+
+
+# ---- "Racing": the same dash in the Wheel Bridge brand colours ------------
+# Black, white and red, Montserrat, and the // Wheel Bridge logo in the title
+# strip (matching the menu's Racing theme). The default skin from 0.6 on.
+
+BRAND = dict(CYAN=(0.93, 0.94, 0.96), PINK=(0.91, 0.13, 0.18), PANEL=(0.075, 0.08, 0.095),
+             DARK=(0.035, 0.038, 0.05), EDGE=(0.24, 0.25, 0.28), FONT="Montserrat")
+BRAND_RED = (0.91, 0.13, 0.18)
+
+
+def brand_panel(path):
+    """The logo, a red-then-grey line and a red accent on the panel."""
+    s = cairo.ImageSurface.create_from_png(path)
+    c = cairo.Context(s)
+    c.set_antialias(cairo.ANTIALIAS_BEST)
+    # Clear the title strip's text area and the old accent bar.
+    poly(c, [(250, 282), (540, 282), (520, 350), (230, 350)])
+    c.set_source_rgba(*BRAND["DARK"], 1)
+    c.fill()
+    # // Wheel Bridge
+    c.set_source_rgb(1, 1, 1)
+    for x0 in (252, 272):
+        poly(c, [(x0, 330), (x0 + 16, 300), (x0 + 26, 300), (x0 + 10, 330)])
+        c.fill()
+    c.select_font_face("Montserrat", cairo.FONT_SLANT_ITALIC, cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(31)
+    c.move_to(306, 328)
+    c.show_text("Wheel Bridge")
+    c.rectangle(250, 338, 70, 5)
+    c.set_source_rgb(*BRAND_RED)
+    c.fill()
+    g = cairo.LinearGradient(320, 0, 520, 0)
+    g.add_color_stop_rgba(0, 1, 1, 1, 0.3)
+    g.add_color_stop_rgba(1, 1, 1, 1, 0.0)
+    c.rectangle(320, 339, 200, 2)
+    c.set_source(g)
+    c.fill()
+    # Red accent where the portrait sits.
+    poly(c, [(40, 352), (104, 288), (104, 352), (60, 396)])
+    c.set_source_rgb(*BRAND_RED)
+    c.fill()
+    s.write_to_png(path)
+
+
+def brand_ini():
+    import re
+    ini = SKIN_INI.replace('"Racing dash" speedometer', '"Racing" speedometer').replace("Name=Racing dash", "Name=Racing")
+    # The logo is in the panel: no title text layer.
+    ini = re.sub(r"\n\[Layer5\]\n; Title:.*?(?=\n\[Layer)", "", ini, flags=re.S)
+    ini = ini.replace("fredoka-white", "montserrat-white").replace("fredoka-pink", "montserrat-red")
+    ini = ini.replace("fredoka-cyan", "montserrat-grey").replace("1AEBE6FF", "8A90A0FF").replace("FF2E6BFF", "E8202EFF")
+    return ini
+
+
+def racing_brand(out):
+    g = globals()
+    saved = {k: g[k] for k in BRAND}
+    g.update(BRAND)
+    try:
+        racing_dash(out, ini=brand_ini(), after_panel=brand_panel)
+    finally:
+        g.update(saved)

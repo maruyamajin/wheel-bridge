@@ -14,6 +14,15 @@
     without it the plain menu shows.
 - The pink and cyan Fredoka fonts now have every character (skins can use
   them for any text).
+- **New default speedometer skin, "Racing":** the racing dash in black, white
+  and red with the // Wheel Bridge logo and Montserrat numbers, matching the
+  menu. The other skins stay in the list; your chosen skin is kept.
+- **Reloads (Insert) are clean:** an old copy lets the wheel, the gamepad and
+  the LED port go the moment a reloaded copy starts, and stops reacting to
+  keys, instead of holding them for seconds.
+- **Turn signals cancel themselves** once the wheel has turned toward that
+  side and comes back, like the game does, so the speedometer's indicator
+  light goes off with them.
 - **Brand-neutral file names:** `WheelBridge.asi`, `WheelBridge.ini`,
   `WheelBridge.log`. Coming from 0.5 or older, the first start moves your
   settings from `MozaWheelBridge.ini` and switches the old
