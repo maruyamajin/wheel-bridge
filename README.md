@@ -32,7 +32,14 @@ Full details: [Install](#install). Problems: [Reporting issues](#reporting-issue
 
 ## Vision
 
-A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen. After 1.0 the plan is lap timing and racing tools, every wheel brand supported with its rev lights, and HUD layouts you can move and share (see [Roadmap](#roadmap)).
+A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen.
+
+Where it's heading:
+- **Driving together online.** Cruising and racing through traffic with friends on a wheel, the way No Hesi feels in Assetto Corsa, over the port's peer-to-peer sessions.
+- **Every way to play the game.** Other port launchers besides VODKA, and the official PC release when it arrives.
+- **Racing tools.** Lap timing, HUD layouts you can move and share, and rev lights on every wheel brand.
+
+See the [Roadmap](#roadmap).
 
 ## Contents
 
@@ -266,6 +273,9 @@ The default values are a tested starting point. All of them can be changed in th
 - **Setup guide, more:** warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended".
 
 **After 1.0**
+- **Online play with friends:** Wheel Bridge working in the port's peer-to-peer sessions, so a group can cruise and race through traffic together on wheels (No Hesi style), with each player's force feedback, gearbox and HUD working as in single player.
+- **Other port launchers:** a portable core with a small adapter per launcher (VODKA first; other VIctory-based ports such as LarpCity next; new runtimes once they load plugins), and a "works with" table here.
+- **Official PC release:** an adapter for the PC version's script loader once one exists, and the manual gearbox redone for the PC game builds.
 - **Lap timer:** a start/finish line set with a wheel button, best lap, splits and a live delta bar.
 - **HUD apps you can move and resize** (pedal bars, g-meter, telemetry graph, a force feedback clipping meter), with saved and shareable layouts.
 - **Rev lights on more wheels:** Logitech G29/G923 and others.
