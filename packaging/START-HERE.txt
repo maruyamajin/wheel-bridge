@@ -1,4 +1,4 @@
-Wheel Bridge 0.4.0-beta - racing wheels for GTA VI under VODKA
+Wheel Bridge 0.5.0-beta - racing wheels for GTA VI under VODKA
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
@@ -27,7 +27,9 @@ IN THE GAME
 - The first time you press \ a short setup guide opens (Esc skips it;
   menu > Setup guide runs it again).
 - \ (backslash): settings menu. Up/Down select, Enter open or run,
-  Left/Right change, Backspace back. "Change menu key" picks another key.
+  Left/Right change (hold to go faster), Del back to default, Backspace
+  back. Amber values differ from the default. "Change menu key" picks
+  another key.
 - Steering feel: Force feedback > Centering style (Realistic by default:
   no pull when parked, the wheel unwinds once rolling).
 - Speedometer and Telemetry: off by default, turn them on in the menu.
@@ -35,7 +37,11 @@ IN THE GAME
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
 - Car functions: lights, indicators, doors, windows and engine on wheel
-  buttons (menu > Car functions).
+  buttons (menu > Car functions). With an Engine on / off button set, a
+  car's engine starts only with that button.
+- Using a DualSense / Xbox pad: picking it up pauses the wheel; touch the
+  wheel or a pedal to take over again (Steering > Controller pauses the
+  wheel).
 - Driving feel (every car, Force feedback menu): tyre limit, engine hum,
   bumps and landings, gear shift kick, counter-steer in slides, impact
   kick. Too much of something? Turn that one down, 0% switches it off.

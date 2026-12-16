@@ -6,7 +6,7 @@ Wheel Bridge is an experimental input bridge for racing wheels and pedals. It co
 
 Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
 
-> **Status: 0.4.0-beta (pre-release).** Shifter support, a setup guide and a drift meter on top of the 0.3 driving feel; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
+> **Status: 0.5.0-beta (pre-release).** Faster car recognition, engine-button starts, a controller that pauses the wheel and a clearer menu, on top of 0.4's shifter support; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
 ## Contents
 
@@ -45,7 +45,7 @@ Forces are built from what the car is doing:
 - **Bumps and landings:** a thump over kerbs, potholes and crests, and a hit when the car lands after a jump, sized to how hard it came down.
 - **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
 - **Light when airborne:** the wheel goes light while the car is in the air.
-- **Impact kick:** a hit that shoves the car's nose sideways yanks the wheel the same way for a moment (the front tyres are pushed that way), then the counter-steer takes over as the car rotates.
+- **Impact kick:** a hit that shoves the car's nose sideways yanks the wheel the same way for a moment (the front tyres are pushed that way), then the counter-steer takes over as the car rotates. It needs a real hit (the car stopping harder than its brakes can), so braking, slides and revving never set it off.
 - **Counter-steer:** in a slide the front tyres still grip and turn the steering toward where the car is travelling, so the wheel spins toward opposite lock by itself, the way drifters feel it, instead of just going light. It works from the start with GTA's usual directions; your driving confirms them (or corrects them, if a game build differs) and they are saved.
 - **Game rumble:** collisions and other game rumble are passed through to the wheel.
 - **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
@@ -60,11 +60,12 @@ Forces are built from what the car is doing:
 - **Clutch pedal:** pressing it disconnects drive, and shifting is possible at any clutch position. A *Detect clutch pedal* tool finds the clutch axis for you.
 - **The brake only brakes.** To reverse, shift to R and use the throttle. Optional *Brake reverses (stock)* mode brings back the original brake-to-reverse behaviour.
 - **Over-rev protection:** a downshift that would push the engine far past its redline is refused.
+- **Starts in neutral:** getting into a car leaves it in N until you pick a gear.
 - **Engine stall (optional, off by default):**
   - The engine can stall if you dump the clutch, stop in gear, or lug the engine at very low revs.
-  - Restart by pressing the clutch and throttle.
+  - Restart by pressing the clutch and throttle, or with the Engine button.
 - **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
-- **Affects only your car.** Traffic and other cars keep their automatic gearboxes.
+- **Affects only your car.** Traffic and other cars keep their automatic gearboxes. Your car is recognised by where it stands (learned once from the first car you drive), so the gearbox is yours the moment you sit down; getting back into the same car is instant too.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
 ### Driving feel presets
@@ -87,16 +88,16 @@ Forces are built from what the car is doing:
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
 - **Body:** driver door, passenger door, hood, trunk, all windows down or up.
-- **Engine on / off:** also restarts the engine after a stall.
+- **Engine on / off:** also restarts the engine after a stall. With **Engine only with its button** (on by default once the button is set), an engine that is off stays off until you press it, like a real ignition: the pedal doesn't start it.
 - The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
 
 ### Speedometer HUD
 - **Skins:** Racing dash (default), Dash center, Dash round and Classic, switchable in the menu. Each shows speed, a rev needle, gear (pink at the shift point), a flashing shift light, AUTO/MANUAL, a NOS bar and warning lights (indicators, headlights, high beam, engine off).
-- **Portrait slots:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder). It moves with the car: it bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro (Animate portrait). Optional extras: `portrait_dial.png`, a round picture inside the dial, drawn see-through (Portrait opacity); `portrait_blink.png`, the same picture with eyes closed, which makes it blink; and `portrait_hit.png` / `portrait_excited.png`, shown after a crash and at the shift light or with nitro. None are included.
+- **Portrait slots:** the racing skins have a spot for your own picture (`portrait.png` in the skin's folder). It moves with the car: it bobs with the revs, hops on gear changes and shakes on crashes (Animate portrait). Optional extras: `portrait_dial.png`, a round picture inside the dial, drawn see-through (Portrait opacity); `portrait_blink.png`, the same picture with eyes closed, which makes it blink; and `portrait_hit.png` / `portrait_excited.png`, shown after a crash and at the shift light or with nitro. None are included.
 - **Cute font:** skin text uses Fredoka, drawn from letter images, so a skin can use any font.
 - **Off by default:** turn it on in the menu under Speedometer.
 - **Settings:** km/h or mph, size, position, opacity, shift light point, hide in first person.
-- **NOS bar is estimated:** the game does not report nitro, so the bar drains while nitro is held and refills over time (adjustable).
+- **NOS bar:** the game does not report nitro, so the bar stays full and lit. Turn on **Nitro bar follows nitro** for an estimate measured in game (3 s of nitro, 30 s to refill).
 - **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
 
 ### RPM LEDs (MOZA)
@@ -113,7 +114,8 @@ Forces are built from what the car is doing:
 ### In-game settings menu
 - Open with the **`\`** (backslash) key; change it in the menu with **Change menu key**. All changes apply immediately.
 - **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, RPM LEDs, Telemetry, Button mapping, Car functions, Button test.
-- **Explanations:** every item shows a short description of what it does.
+- **Explanations:** every item shows a short description of what it does, and its default.
+- **Easy to read:** long pages scroll and are split into small headings; the first page shows each page's state at a glance; values you changed are amber. **Del** puts a setting back to its default, and holding Left / Right speeds up.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
 - **Button profiles:** several saved button layouts per wheel brand.
@@ -123,7 +125,8 @@ Forces are built from what the car is doing:
 ### Reliability
 - **Automatic wheel detection** by USB ID, with a per-brand pedal layout.
 - **Hot-plugging:** the wheel can be connected or reconnected while the game runs.
-- **Pause handling:** releases the wheel and the virtual gamepad when the game stops ticking, for example on a pause or the loading screen, and recovers afterwards.
+- **Pause handling:** releases the wheel and the virtual gamepad when the game stops ticking, for example on a pause or the loading screen, and recovers afterwards. Short stutters (up to 1.5 s) are ridden out.
+- **Controller and wheel together:** picking up a DualSense or Xbox pad pauses the wheel (no steering, pedals or forces, the game's own gearbox); touching the wheel, a pedal or a button takes over again. Turn it off under Steering > Controller pauses the wheel.
 - **Safe reloads:** works with ViceHook's Insert-key reload without stacking duplicate gamepads.
 
 ## Supported hardware
@@ -147,7 +150,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 ## Install
 
 1. Close the game.
-2. Download `WheelBridge-0.4.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
+2. Download `WheelBridge-0.5.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
 3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
 4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.
@@ -217,6 +220,8 @@ The default values are a tested starting point. All of them can be changed in th
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar stays full and lit by default. Speedometer > Nitro bar follows nitro turns on an estimate (3 s of nitro, 30 s to refill). |
+| Car recognition | The plugin finds your car's gearbox by where the car stands, learned from the first car you drive. Until it has learned that (or if a vehicle type keeps its position elsewhere), a car is found from your throttle, which can take a few seconds in traffic. Getting back into the same car is always instant. |
+| Several Insert reloads | Reloading the plugin several times in one game session can leave the gearbox unrecognised. Restart the game if revs and the manual gearbox stop working. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
@@ -224,7 +229,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-- **First-run setup guide:** the first time the menu opens, a skippable step-by-step guide with recommended values: confirm the wheel (and warn if MOZA Pit House blocks the LEDs), measure rotation and steering direction, find the pedals by pressing them, test the force feedback direction automatically, pick a feel preset (Realistic / Arcade / Drift), choose the gearbox and map shift buttons, set up the speedometer and telemetry, then review and save. Can be run again from the menu, with "Reset to recommended" and per-brand starting values.
+- **Setup guide, more:** a basic guide is in (0.4); still to come: warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended" and per-brand starting values.
 - **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.2.0), built as separate apps you can move, resize and turn on or off:
   - pedal and steering input bars,
   - rev lights and shift indicator,
@@ -233,7 +238,7 @@ The default values are a tested starting point. All of them can be changed in th
   - live telemetry graphs (speed, throttle, brake, steering),
   - force feedback meter showing clipping,
   - saved HUD layouts.
-- **More driving feel presets** (Elegy and Futo are done), and optionally a preset remembered per car.
+- **More driving feel presets** (Elegy and Futo are done): a front-wheel-drive hatchback, a V8 muscle car, a truck; optionally a preset remembered per car.
 - **More car function buttons** (lights, doors, windows and engine are done):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.
@@ -242,7 +247,6 @@ The default values are a tested starting point. All of them can be changed in th
   - **Audio:** radio on/off, next and previous station.
   - **Camera:** change view, look left, look right, look back, cinematic camera.
   - **Button combos:** a shift-style modifier button, so one wheel button can do two jobs.
-- H-pattern shifter support
 - Testing and tuning on Logitech G29/G923 and other wheels
 - Brand-neutral file names with settings migration
 - Menu layout polish
