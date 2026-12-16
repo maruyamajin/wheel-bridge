@@ -274,6 +274,7 @@ struct Config {
     int shifterGear[8];          // H-pattern: [0] reverse, [1..7] gears; button numbers, -1 = none
     double shifterHbAxis = 0;    // its analog handbrake axis: 0 none, 1 X .. 8 S1
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
+    bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
     bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
@@ -308,7 +309,7 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = true, gmeter = true, graph = true;
+        bool inputs = true, gmeter = true, graph = true, drift = true;
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
@@ -462,6 +463,12 @@ std::atomic<uint64_t> g_buttonsDown{0};   // wheel buttons 0..63
 std::atomic<uint64_t> g_shifterDown{0};   // shifter buttons 0..63 (button numbers 64..127)
 std::atomic<uint64_t> g_ignoreShifter{0}; // shifter buttons ignored until released (just assigned)
 std::atomic<int> g_hGear{-2};             // H-pattern: -2 not in use, -1 neutral, 0 reverse, 1..7 gear
+std::atomic<bool> g_clutchToShift{false}; // H-pattern needs the clutch (copied from the settings)
+std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the clutch
+// Drift meter: slide angle, current combo (points, multiplier), best, and how the last one ended.
+std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
+std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
+std::atomic<uint64_t> g_driftEndAt{0};
 std::atomic<int> g_shAxisMoved{-1};       // Button test: the shifter axis that moved last
 std::atomic<int> g_shAxisPct{0};
 std::atomic<uint64_t> g_shAxisAt{0};
@@ -667,6 +674,7 @@ void loadConfig() {
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
     c.shifterHbAt = std::clamp(iniDouble(L"Shifter", L"HandbrakeAt", 30.0), 5.0, 90.0);
+    c.shifterClutch = iniBool(L"Shifter", L"ClutchToShift", false);
     c.steeringAxis = iniAxis(L"Steering", L"Axis", kX);
     c.throttleAxis = iniAxis(L"Throttle", L"Axis", kZ);
     c.brakeAxis = iniAxis(L"Brake", L"Axis", kRz);
@@ -738,6 +746,7 @@ void loadConfig() {
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
     c.tele.graph = iniBool(L"Telemetry", L"Graph", true);
+    c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
@@ -1105,10 +1114,12 @@ void fireJolt(double event, int kind) {
     if (!g_jolt) return;
     const FfbConfig& f = g_live.ffb;
     // Capped at half force: a direct-drive wheel shakes hard enough at that.
-    const long mag = std::min(moza::ffbMagnitude(kind == 2 ? f.shiftKick : f.jolts, std::clamp(event, 0.0, 1.0)), DI_FFNOMINALMAX / 2L);
+    // Kinds: 0 bump, 1 landing, 2 shift kick, 3 buzz (gear grind / over-rev warning).
+    const long mag = std::min(moza::ffbMagnitude(kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
+                              DI_FFNOMINALMAX / 2L);
     if (mag <= 0) return;
-    const double hz = kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0);
-    const DWORD ms = kind == 2 ? 110 : (kind == 1 ? 280 : 170);
+    const double hz = kind == 3 ? 55.0 : (kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0));
+    const DWORD ms = kind == 3 ? 140 : (kind == 2 ? 110 : (kind == 1 ? 280 : 170));
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
     DIPERIODIC w{};
@@ -1124,7 +1135,7 @@ void fireJolt(double event, int kind) {
     e.dwDuration = ms * 1000;
     e.lpEnvelope = &env;
     g_jolt->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_ENVELOPE | DIEP_START);
-    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump"), event));
+    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 3 ? L"buzz" : (kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump")), event));
 }
 
 // ---------------------------------------------------------------------------
@@ -1579,6 +1590,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
             g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
+            g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
     }
@@ -1604,6 +1616,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
             g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
+            g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
         }
@@ -1909,6 +1922,18 @@ void runWheel() {
                     if (kickGear != -2 && gear >= 0 && gear != kickGear && g_speedMs.load() > 1.5f && fade >= 1.0)  // a gear engages
                         fireJolt(0.55 + 0.45 * g_padThrottle.load(std::memory_order_relaxed), 2);
                     kickGear = gear;
+                    // Shifter: a grind when a gear is forced in without the clutch, and a
+                    // warning buzz while a downshift waits for the revs to drop.
+                    {
+                        static uint64_t buzzAt = 0;
+                        const uint64_t grindAt = g_grindAt.load(), refusedAt = g_refusedAt.load();
+                        const bool grinding = grindAt && now - grindAt < 120;
+                        const bool waiting = g_hGear.load() > 0 && refusedAt && now - refusedAt < 120;
+                        if (fade >= 1.0 && ((grinding && now - buzzAt > 150) || (waiting && now - buzzAt > 400))) {
+                            buzzAt = now;
+                            fireJolt(grinding ? 0.75 : 0.4, 3);
+                        }
+                    }
                     // Runaway guard: a wheel pinned at full lock for 3 s
                     // while centering pulls noticeably means the force is
                     // not doing what it should: switch centering off.
@@ -2124,13 +2149,21 @@ void gearBefore(moza::hook::Regs* r) {
             h.neutral = true;
         } else if (hGear == 0) {
             // Reverse only when (nearly) stopped; otherwise it stays in neutral.
-            if (reverse >= 0 && (moza::inReverse(st, reverse) || std::fabs(speed) <= 1.4)) { h.held = reverse; h.neutral = false; }
+            const bool already = !st.neutral && moza::inReverse(st, reverse);
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+                h.neutral = true;                       // no clutch: it grinds and stays out
+                g_grindAt.store(GetTickCount64());
+            } else if (reverse >= 0 && (already || std::fabs(speed) <= 1.4)) { h.held = reverse; h.neutral = false; }
             else { h.neutral = true; if (!st.neutral) g_refusedAt.store(GetTickCount64()); }
         } else {
             const int target = std::clamp(first + hGear - 1, first, std::max(first, hiGame));
             // A downshift that would over-rev waits in neutral until the revs drop.
             const bool lower = !st.neutral && !moza::inReverse(st, reverse) && target < engaged;
-            if (lower && ratios && moza::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
+            const bool already = !st.neutral && !moza::inReverse(st, reverse) && st.held == target;
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+                h.neutral = true;                       // no clutch: it grinds and stays out
+                g_grindAt.store(GetTickCount64());
+            } else if (lower && ratios && moza::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
                 h.neutral = true;
                 g_refusedAt.store(GetTickCount64());
             } else {
@@ -2449,6 +2482,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Pedals and steering", "Bars for clutch (C), brake (B), throttle (T) and force feedback (F, red when clipping), and the wheel position."},
     {"G-meter", "Where the car pushes you: the dot moves out in corners and forward under braking. Rings at 1 g and 2 g."},
     {"Graph", "The last 5 seconds: throttle (green), brake (red), steering (white) and speed (cyan)."},
+    {"Drift meter", "Slide angle and a drift score: angle x speed while sliding, a multiplier (up to x5) for holding it, banked when the slide ends, lost in a crash."},
     {"Telemetry size", "Height of the panel, in % of the screen."},
     {"Telemetry left / right", "Where its left edge sits, in % of the screen."},
     {"Telemetry up / down", "Where its top edge sits, in % of the screen."},
@@ -2467,6 +2501,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Reverse", "Press Enter, then put the shifter in reverse. It engages only when (nearly) stopped."},
     {"Handbrake axis", "The shifter's analog handbrake (handbrake mode). Pull it on the Button test page to see its axis number."},
     {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
+    {"Clutch to shift", "H-pattern: a gear goes in only with the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel). Needs a clutch pedal."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
     {"High beam", "Turns the high beam on or off."},
     {"Flash headlights", "High beam while the button is held: flash to pass."},
@@ -2637,6 +2672,7 @@ void buildMenu() {
         btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
+        tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
@@ -2669,6 +2705,7 @@ void buildMenu() {
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
+        tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -3916,6 +3953,41 @@ void drawTelemetry() {
         T(buf, 50, 82, 14);
         x0 += 104 * ux;
     }
+    if (c.drift) {
+        // Drift meter: angle, the combo being built (or how the last one ended), best.
+        R(0, 0, 100, 100, bg);
+        auto score = [](double v) {
+            const long long n = std::llround(v);
+            std::string digits = std::to_string(n), out;
+            for (size_t i = 0; i < digits.size(); ++i) {
+                if (i && (digits.size() - i) % 3 == 0) out += ',';
+                out += digits[i];
+            }
+            return out;
+        };
+        char buf[48];
+        T("DRIFT", 50, 6, 12);
+        const float angle = g_driftAngle.load(), combo = g_driftCombo.load();
+        if (angle > 0.0f) std::snprintf(buf, sizeof(buf), "%.0f", angle);
+        else std::snprintf(buf, sizeof(buf), "-");
+        T(buf, 50, 20, 30);
+        T("DEG", 50, 50, 10);
+        // Angle bar: 0 to 60 degrees.
+        R(10, 60, 80, 4, track);
+        R(10, 60, 80 * std::clamp(angle / 60.0f, 0.0f, 1.0f), 4, angle >= 30.0f ? 0xFF4FA3FF : 0x1AEBE6FF);
+        const uint64_t endAt = g_driftEndAt.load();
+        if (combo > 0.0f) {
+            std::snprintf(buf, sizeof(buf), "x%d %s", g_driftMult.load(), score(combo).c_str());
+            T(buf, 50, 69, 14);
+        } else if (endAt && now - endAt < 3000) {
+            if (g_driftEnd.load() == 2) std::snprintf(buf, sizeof(buf), "CRASH -%s", score(g_driftLast.load()).c_str());
+            else std::snprintf(buf, sizeof(buf), "+%s", score(g_driftLast.load()).c_str());
+            T(buf, 50, 69, 14);
+        }
+        std::snprintf(buf, sizeof(buf), "BEST %s", score(g_driftBest.load()).c_str());
+        T(buf, 50, 86, 10);
+        x0 += 104 * ux;
+    }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
         R(0, 0, W, 100, bg);
@@ -4601,6 +4673,40 @@ void scriptMain() {
                                     const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
                                     const double raw = moza::counterSteerDeg(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, 1.2);
                                     csTarget += (raw - csTarget) * (1.0 - std::exp(-dt / 0.08));
+                                }
+                                // Drift meter: points for angle x speed while sliding (10-90 deg,
+                                // over 20 km/h), a multiplier for holding it (x1 to x5, one step
+                                // every 2 s); banked 1.5 s after the slide ends, lost in a crash.
+                                {
+                                    static double combo = 0.0, best = 0.0, held = 0.0;
+                                    static uint64_t lastSlide = 0;
+                                    const double kmh = speed * 3.6;
+                                    const bool sliding = slip >= 10.0 && slip <= 90.0 && kmh >= 20.0 && vy > 2.0;
+                                    int mult = std::min(5, 1 + static_cast<int>(held / 2.0));
+                                    if (sliding) {
+                                        held += dt;
+                                        lastSlide = now;
+                                        mult = std::min(5, 1 + static_cast<int>(held / 2.0));
+                                        combo += slip * kmh * dt / 10.0 * mult;
+                                    }
+                                    if (combo > 0.0 && now - g_impactAt.load() < 300) {
+                                        g_driftLast.store(static_cast<float>(combo));
+                                        g_driftEnd.store(2);
+                                        g_driftEndAt.store(now);
+                                        combo = held = 0.0;
+                                    } else if (!sliding && now - lastSlide > 1500) {
+                                        if (combo > 0.0) {
+                                            best = std::max(best, combo);
+                                            g_driftLast.store(static_cast<float>(combo));
+                                            g_driftEnd.store(1);
+                                            g_driftEndAt.store(now);
+                                        }
+                                        combo = held = 0.0;
+                                    }
+                                    g_driftAngle.store(sliding ? static_cast<float>(slip) : 0.0f);
+                                    g_driftCombo.store(static_cast<float>(combo));
+                                    g_driftMult.store(mult);
+                                    g_driftBest.store(static_cast<float>(best));
                                 }
                                 // A kerb, pothole or crest: a spike of vertical acceleration.
                                 if (haveVz && dt > 0.004 && !g_airborne.load()) {
