@@ -27,6 +27,9 @@
 - Engine only with its button now also covers getting in: a car's engine is
   off until you press the Engine button (unless it was left running), and
   pressing the pedal no longer starts it.
+- Manual cars start in neutral: getting in (or turning the manual gearbox on)
+  no longer leaves you in 1st. With a connected H-shifter its stick decides
+  from the start, so the middle position is neutral right away.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

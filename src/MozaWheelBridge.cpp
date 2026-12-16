@@ -1641,7 +1641,7 @@ void runWheel() {
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter = 0;
-    bool hActive = false;   // the H-pattern shifter decides the gear (until a sequential shift)
+    bool hActive = true;    // the H-pattern shifter decides the gear (until a sequential shift)
     unsigned joltSeen = g_joltSeq.load();
     int kickGear = -2;
     int sdlAttempts = 0;
@@ -1961,7 +1961,9 @@ void runWheel() {
                 else if (hLast >= 0 && now - hLastAt < 60) engaged = hLast;
                 if (engaged >= 0) hActive = true;
                 if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
-                const int hNow = mapped && hActive ? engaged : -2;
+                // A connected, mapped shifter decides from the start: its stick in
+                // the middle is neutral (it used to wait for a first gear).
+                const int hNow = mapped && hActive && (g_shifter || engaged >= 0) ? engaged : -2;
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
                 static int hLogged = -3;
@@ -2502,7 +2504,7 @@ void updateGearMode(bool driving) {
     if (want && !g_manualActive.load()) {
         if (installGearHook()) {
             g_held.store(-1);
-            g_neutral.store(false);
+            g_neutral.store(true);          // a manual car starts in neutral
             g_shiftReq.store(0);
             g_manualActive.store(true);
             log(L"Gearbox: manual.");
@@ -2553,7 +2555,7 @@ void updateGearMode(bool driving) {
     }
     if (!driving) {
         g_held.store(-1);
-        g_neutral.store(false);
+        g_neutral.store(true);              // getting in: neutral until you select a gear
         g_shiftReq.store(0);
         g_gearShown.store(-2);
         if (g_playerGbPub.load()) forgetPlayerGearbox(true);
