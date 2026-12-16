@@ -21,8 +21,11 @@ Wheel Bridge is a free mod that makes the game understand your wheel. Turn the w
 
 ## See it in action
 
-<!-- Video: edit this file on GitHub and drag an .mp4 (under 100 MB) onto this line; GitHub turns it into a player. -->
-*A driving video is coming soon.* Meanwhile, the menu and the speedometer:
+![Shifting from 1st to 5th on a MOZA R5 with an H-shifter, the hands in the corner and the game in sync](docs/demo.gif)
+
+<!-- Demo video: edit this file on GitHub and drag wheel-bridge-demo-readme.mp4 onto the empty line below; GitHub turns it into a player. -->
+
+**Full uncut drive:** *YouTube video coming soon.*
 
 <p>
   <img src="docs/menu-preview.png" alt="The in-game menu" width="49%">
