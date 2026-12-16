@@ -268,6 +268,13 @@ struct Config {
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];  // wheel button per car function, -1 = none
     bool swapIndicators = false; // left and right indicator swapped
+    // A separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift).
+    // Button numbers 64 and up are the shifter's buttons (64 = its button 0).
+    DeviceMatch shifter;         // [Shifter]; empty = any controller named like a shifter
+    int shifterGear[8];          // H-pattern: [0] reverse, [1..7] gears; button numbers, -1 = none
+    double shifterHbAxis = 0;    // its analog handbrake axis: 0 none, 1 X .. 8 S1
+    double shifterHbAt = 30;     // % pulled that counts as the handbrake
+    bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
     bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
@@ -302,7 +309,7 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = true, gmeter = true, graph = true;
+        bool inputs = true, gmeter = true, graph = true, drift = true;
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
@@ -320,6 +327,9 @@ struct Live {
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];
     bool povDpad = false;
+    int shifterGear[8];
+    int shifterHbAxis = 0;
+    double shifterHbAt = 30;
 };
 
 // ---------------------------------------------------------------------------
@@ -450,6 +460,18 @@ std::atomic<int> g_clutchSetAxis{kSlider0};
 std::atomic<long> g_clutchSetRest{0}, g_clutchSetFull{65535};
 std::atomic<float> g_clutchPct{0.0f};
 std::atomic<uint64_t> g_buttonsDown{0};   // wheel buttons 0..63
+std::atomic<uint64_t> g_shifterDown{0};   // shifter buttons 0..63 (button numbers 64..127)
+std::atomic<uint64_t> g_ignoreShifter{0}; // shifter buttons ignored until released (just assigned)
+std::atomic<int> g_hGear{-2};             // H-pattern: -2 not in use, -1 neutral, 0 reverse, 1..7 gear
+std::atomic<bool> g_clutchToShift{false}; // H-pattern needs the clutch (copied from the settings)
+std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the clutch
+// Drift meter: slide angle, current combo (points, multiplier), best, and how the last one ended.
+std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
+std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
+std::atomic<uint64_t> g_driftEndAt{0};
+std::atomic<int> g_shAxisMoved{-1};       // Button test: the shifter axis that moved last
+std::atomic<int> g_shAxisPct{0};
+std::atomic<uint64_t> g_shAxisAt{0};
 std::atomic<int> g_gearShown{-2};         // -2 none, 0 reverse, 1.. forward, -1 neutral
 std::atomic<uint64_t> g_refusedAt{0};     // last refused downshift (GetTickCount64)
 ShowNotification g_uiNotify = nullptr;    // ViceHook's notification, set by loadUi
@@ -469,6 +491,8 @@ SDLJoystick* g_pad{};
 IDirectInput8W* g_di{};
 IDirectInputDevice8W* g_wheel{};
 IDirectInputDevice8W* g_pedals{};
+IDirectInputDevice8W* g_shifter{};       // separate shifter / handbrake, if any
+wchar_t g_shifterName[128] = L"";
 HANDLE g_inputEvent{};
 HWND g_ownWindow{};
 bool g_padNeutral = false;
@@ -647,6 +671,10 @@ void loadConfig() {
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
+    c.shifter = readMatch(L"Shifter", L"", L"");
+    c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
+    c.shifterHbAt = std::clamp(iniDouble(L"Shifter", L"HandbrakeAt", 30.0), 5.0, 90.0);
+    c.shifterClutch = iniBool(L"Shifter", L"ClutchToShift", false);
     c.steeringAxis = iniAxis(L"Steering", L"Axis", kX);
     c.throttleAxis = iniAxis(L"Throttle", L"Axis", kZ);
     c.brakeAxis = iniAxis(L"Brake", L"Axis", kRz);
@@ -718,6 +746,7 @@ void loadConfig() {
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
     c.tele.graph = iniBool(L"Telemetry", L"Graph", true);
+    c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
@@ -1085,10 +1114,12 @@ void fireJolt(double event, int kind) {
     if (!g_jolt) return;
     const FfbConfig& f = g_live.ffb;
     // Capped at half force: a direct-drive wheel shakes hard enough at that.
-    const long mag = std::min(moza::ffbMagnitude(kind == 2 ? f.shiftKick : f.jolts, std::clamp(event, 0.0, 1.0)), DI_FFNOMINALMAX / 2L);
+    // Kinds: 0 bump, 1 landing, 2 shift kick, 3 buzz (gear grind / over-rev warning).
+    const long mag = std::min(moza::ffbMagnitude(kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
+                              DI_FFNOMINALMAX / 2L);
     if (mag <= 0) return;
-    const double hz = kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0);
-    const DWORD ms = kind == 2 ? 110 : (kind == 1 ? 280 : 170);
+    const double hz = kind == 3 ? 55.0 : (kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0));
+    const DWORD ms = kind == 3 ? 140 : (kind == 2 ? 110 : (kind == 1 ? 280 : 170));
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
     DIPERIODIC w{};
@@ -1104,7 +1135,7 @@ void fireJolt(double event, int kind) {
     e.dwDuration = ms * 1000;
     e.lpEnvelope = &env;
     g_jolt->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_ENVELOPE | DIEP_START);
-    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump"), event));
+    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 3 ? L"buzz" : (kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump")), event));
 }
 
 // ---------------------------------------------------------------------------
@@ -1265,6 +1296,9 @@ IDirectInputDevice8W* openDevice(const Candidate& c, HWND window, bool wantFfb) 
 void releaseDevices() {
     releaseEffects();
     if (g_pedals) { g_pedals->Unacquire(); g_pedals->Release(); g_pedals = nullptr; }
+    if (g_shifter) { g_shifter->Unacquire(); g_shifter->Release(); g_shifter = nullptr; }
+    g_shifterDown.store(0);
+    g_hGear.store(-2);
     if (g_wheel) {
         g_wheel->Unacquire();
         g_wheel->SetEventNotification(nullptr);
@@ -1272,6 +1306,17 @@ void releaseDevices() {
     }
     g_throttle = {}; g_brake = {}; g_clutchPedal = {};
     g_ffbAvailable = g_exclusive = false;
+}
+
+GUID g_wheelGuid{}, g_pedalGuid{};   // the wheel and pedals in use (not a shifter)
+
+// A shifter / handbrake: the controller [Shifter] names, or else any whose
+// name says shifter or handbrake, or a Turtle Beach one (VelocityOne Multi-Shift).
+bool isShifter(const Candidate& c) {
+    const DeviceMatch& m = g_cfg.shifter;
+    if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m);
+    const std::wstring n = lower(c.name);
+    return n.find(L"shift") != std::wstring::npos || n.find(L"handbrake") != std::wstring::npos || c.vid == 0x10F5;
 }
 
 bool openDevices(bool verbose) {
@@ -1307,6 +1352,7 @@ bool openDevices(bool verbose) {
     log(fmt(L"Wheel: '%ls' VID=0x%04X PID=0x%04X, %ls.", wheel->name.c_str(), wheel->vid, wheel->pid,
             g_ffbAvailable ? L"force feedback on" : L"no force feedback"));
 
+    GUID pedalGuid{};
     if (g_cfg.separatePedals) {
         const Candidate* pedals{};
         for (const auto& c : all)
@@ -1317,10 +1363,40 @@ bool openDevices(bool verbose) {
             return false;
         }
         log(fmt(L"Pedals: '%ls' VID=0x%04X PID=0x%04X.", pedals->name.c_str(), pedals->vid, pedals->pid));
+        pedalGuid = pedals->instance;
+    }
+    g_wheelGuid = wheel->instance;
+    g_pedalGuid = pedalGuid;
+    for (const auto& c : all) {
+        if (IsEqualGUID(c.instance, wheel->instance) || IsEqualGUID(c.instance, pedalGuid) || !isShifter(c)) continue;
+        if ((g_shifter = openDevice(c, window, false))) {
+            wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
+            log(fmt(L"Shifter: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
+            break;
+        }
     }
     g_wheel->Acquire();
     if (g_pedals) g_pedals->Acquire();
+    if (g_shifter) g_shifter->Acquire();
     return true;
+}
+
+// A shifter plugged in after the wheel was found: looked for every few seconds.
+void lookForShifter() {
+    if (g_shifter || !g_di || !g_wheel) return;
+    std::vector<Candidate> all;
+    g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY);
+    const HWND window = cooperativeWindow();
+    if (!window) return;
+    for (const auto& c : all) {
+        if (IsEqualGUID(c.instance, g_wheelGuid) || IsEqualGUID(c.instance, g_pedalGuid) || !isShifter(c)) continue;
+        if ((g_shifter = openDevice(c, window, false))) {
+            wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
+            g_shifter->Acquire();
+            log(fmt(L"Shifter connected: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
+            return;
+        }
+    }
 }
 
 bool readDevice(IDirectInputDevice8W* d, DIJOYSTATE2& s) {
@@ -1511,12 +1587,17 @@ void runWheel() {
         applyCar(g_cfg, g_live.ffb, g_live.steering, g_cfg.wheelRotation);
         g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
+            std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
+            g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
+            g_live.shifterHbAt = g_cfg.shifterHbAt;
+            g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
     }
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
-    uint64_t drivingSince = 0, lastButtons = 0;
+    uint64_t drivingSince = 0, lastButtons = 0, lastShifter = 0;
+    bool hActive = false;   // the H-pattern shifter decides the gear (until a sequential shift)
     unsigned joltSeen = g_joltSeq.load();
     int kickGear = -2;
     int sdlAttempts = 0;
@@ -1532,6 +1613,10 @@ void runWheel() {
             applyCar(g_cfg, g_live.ffb, g_live.steering, g_cfg.wheelRotation);
             g_live.gear = g_cfg.gear;
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
+            std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
+            g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
+            g_live.shifterHbAt = g_cfg.shifterHbAt;
+            g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
         }
@@ -1593,6 +1678,47 @@ void runWheel() {
 
         DIJOYSTATE2 ws{}, ps{};
         const bool ok = g_wheel && readDevice(g_wheel, ws) && (!g_pedals || readDevice(g_pedals, ps));
+        // The shifter is optional: if it stops answering, it just counts as idle;
+        // if there is none yet, look for one every 5 s (plugged in later).
+        {
+            static uint64_t shifterLookAt = 0;
+            if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
+        }
+        DIJOYSTATE2 ss{};
+        const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
+        {
+            // A shifter that stops answering for 2 s (unplugged, USB power saving, a
+            // reset) is let go, so it is found again when it comes back.
+            static uint64_t shFailSince = 0;
+            if (!g_shifter || haveShifter) {
+                shFailSince = 0;
+            } else if (!shFailSince) {
+                shFailSince = now;
+            } else if (now - shFailSince > 2000) {
+                log(L"Shifter stopped answering; looking for it again.");
+                g_shifter->Unacquire();
+                g_shifter->Release();
+                g_shifter = nullptr;
+                g_shifterDown.store(0);
+                g_hGear.store(-2);
+                shFailSince = 0;
+            }
+        }
+        bool shHandbrake = false;
+        if (haveShifter) {
+            static long shRest[kAxisIdCount];
+            static IDirectInputDevice8W* shRestOf = nullptr;
+            if (shRestOf != g_shifter) {            // where its axes rest, read once when it is opened
+                for (int a = 0; a < kAxisIdCount; ++a) shRest[a] = axisValue(ss, static_cast<AxisId>(a));
+                shRestOf = g_shifter;
+            }
+            const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+            for (int a = 0; a < kAxisIdCount; ++a) {
+                const double moved = std::fabs(static_cast<double>(axisValue(ss, static_cast<AxisId>(a)) - shRest[a])) / span * 100.0;
+                if (moved > 15.0) { g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now); }
+                if (a + 1 == g_live.shifterHbAxis && moved >= g_live.shifterHbAt) shHandbrake = true;
+            }
+        }
         if (g_wheel && !ok) {
             if (!g_padNeutral) { writeNeutral(); log(L"Input lost; gamepad set to neutral."); }
             stopForces();
@@ -1651,9 +1777,10 @@ void runWheel() {
                 }
                 for (int b = 0; b < kPadButtonCount; ++b) {
                     const int src = g_live.buttonSource[b];
-                    bool down = src >= 0 && (ws.rgbButtons[src] & 0x80) != 0;
+                    bool down = src >= 0 && (src < 64 ? (ws.rgbButtons[src] & 0x80) != 0
+                                                       : (haveShifter && src < 128 && (ss.rgbButtons[src - 64] & 0x80) != 0));
                     if (b >= 11) down = down || pov[b - 11];  // dpup, dpdown, dpleft, dpright
-                    if (b == 0) down = down || handbrake;     // A: handbrake
+                    if (b == 0) down = down || handbrake || shHandbrake;   // A: handbrake (also the shifter's)
                     if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
                     g_sdl.setButton(g_pad, b, down);
                 }
@@ -1677,7 +1804,68 @@ void runWheel() {
                 g_lastButton.store(b);
                 g_lastButtonAt.store(now);
             }
-            auto hit = [pressed](int button) { return button >= 0 && button < 64 && ((pressed >> button) & 1); };
+            // Shifter buttons: numbers 64 and up.
+            uint64_t shBits = 0;
+            if (haveShifter) for (int b = 0; b < 64; ++b) if (ss.rgbButtons[b] & 0x80) shBits |= (1ull << b);
+            const uint64_t shIgnore = g_ignoreShifter.load() & shBits;
+            g_ignoreShifter.store(shIgnore);
+            const uint64_t shPressed = shBits & ~lastShifter & ~shIgnore;
+            lastShifter = shBits;
+            g_shifterDown.store(shBits, std::memory_order_relaxed);
+            if (shPressed && !pressed) {
+                int b = 0;
+                while (!((shPressed >> b) & 1)) ++b;
+                g_lastButton.store(64 + b);
+                g_lastButtonAt.store(now);
+            }
+            auto hit = [pressed, shPressed](int button) {
+                if (button < 0) return false;
+                if (button < 64) return ((pressed >> button) & 1) != 0;
+                return button < 128 && ((shPressed >> (button - 64)) & 1) != 0;
+            };
+            // H-pattern: the gear the stick sits in (or neutral). A sequential
+            // shift (up/down buttons) hands the gear back to sequential shifting.
+            {
+                int engaged = -1;
+                bool mapped = false;
+                for (int gi = 0; gi < 8; ++gi) {
+                    const int src = g_live.shifterGear[gi];
+                    if (src < 0 || src >= 128) continue;
+                    mapped = true;
+                    const bool down = src < 64 ? ((bits >> src) & 1) != 0 : ((shBits >> (src - 64)) & 1) != 0;
+                    if (down) engaged = gi;   // 0 = reverse
+                }
+                // Between gates the stick lets go of every gear contact for a moment
+                // (and contacts can flicker): neutral counts only after 60 ms.
+                static int hLast = -1;
+                static uint64_t hLastAt = 0;
+                if (engaged >= 0) { hLast = engaged; hLastAt = now; }
+                else if (hLast >= 0 && now - hLastAt < 60) engaged = hLast;
+                if (engaged >= 0) hActive = true;
+                if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
+                const int hNow = mapped && hActive ? engaged : -2;
+                g_hGear.store(hNow, std::memory_order_relaxed);
+                // What the shifter does, in the log (gear changes and refusals only).
+                static int hLogged = -3;
+                static uint64_t refusedSeen = 0;
+                if (hNow != hLogged && driving) {
+                    hLogged = hNow;
+                    if (hNow == -2) log(L"Shifter: sequential (Shift up / Shift down).");
+                    else if (hNow == -1) log(L"Shifter: neutral.");
+                    else if (hNow == 0) log(L"Shifter: reverse.");
+                    else log(fmt(L"Shifter: gear %d.", hNow));
+                    if (hNow != -2 && !g_manualActive.load())
+                        log(L"Shifter: the manual gearbox is off - turn it on (Gearbox & clutch) for the shifter to choose gears.");
+                }
+                const uint64_t refusedAt = g_refusedAt.load();
+                static uint64_t refusedLogAt = 0;
+                if (hNow >= 0 && refusedAt != refusedSeen && now - refusedAt < 500 && now - refusedLogAt > 2000) {
+                    refusedLogAt = now;
+                    log(hNow == 0 ? L"Shifter: reverse waits until the car (nearly) stops."
+                                  : fmt(L"Shifter: gear %d waits in neutral - it would over-rev the engine.", hNow));
+                }
+                refusedSeen = refusedAt;
+            }
             if (driving && !g_menuOpenNow.load()) {
                 if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
                 if (hit(g_live.gear.downButton)) g_shiftReq.fetch_sub(1);
@@ -1734,6 +1922,18 @@ void runWheel() {
                     if (kickGear != -2 && gear >= 0 && gear != kickGear && g_speedMs.load() > 1.5f && fade >= 1.0)  // a gear engages
                         fireJolt(0.55 + 0.45 * g_padThrottle.load(std::memory_order_relaxed), 2);
                     kickGear = gear;
+                    // Shifter: a grind when a gear is forced in without the clutch, and a
+                    // warning buzz while a downshift waits for the revs to drop.
+                    {
+                        static uint64_t buzzAt = 0;
+                        const uint64_t grindAt = g_grindAt.load(), refusedAt = g_refusedAt.load();
+                        const bool grinding = grindAt && now - grindAt < 120;
+                        const bool waiting = g_hGear.load() > 0 && refusedAt && now - refusedAt < 120;
+                        if (fade >= 1.0 && ((grinding && now - buzzAt > 150) || (waiting && now - buzzAt > 400))) {
+                            buzzAt = now;
+                            fireJolt(grinding ? 0.75 : 0.4, 3);
+                        }
+                    }
                     // Runaway guard: a wheel pinned at full lock for 3 s
                     // while centering pulls noticeably means the force is
                     // not doing what it should: switch centering off.
@@ -1940,7 +2140,39 @@ void gearBefore(moza::hook::Regs* r) {
     const bool brakeReverses = g_brakeReverses.load(std::memory_order_relaxed);
     const double speed = g_speedMs.load(std::memory_order_relaxed);
     moza::SeqState st{held, g_neutral.load(std::memory_order_relaxed)};
-    for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
+    const int hGear = g_hGear.load(std::memory_order_relaxed);
+    if (hGear != -2) {
+        // H-pattern: the gear the stick sits in; nothing engaged is neutral.
+        g_shiftReq.store(0);
+        moza::SeqState h = st;
+        if (hGear < 0) {
+            h.neutral = true;
+        } else if (hGear == 0) {
+            // Reverse only when (nearly) stopped; otherwise it stays in neutral.
+            const bool already = !st.neutral && moza::inReverse(st, reverse);
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+                h.neutral = true;                       // no clutch: it grinds and stays out
+                g_grindAt.store(GetTickCount64());
+            } else if (reverse >= 0 && (already || std::fabs(speed) <= 1.4)) { h.held = reverse; h.neutral = false; }
+            else { h.neutral = true; if (!st.neutral) g_refusedAt.store(GetTickCount64()); }
+        } else {
+            const int target = std::clamp(first + hGear - 1, first, std::max(first, hiGame));
+            // A downshift that would over-rev waits in neutral until the revs drop.
+            const bool lower = !st.neutral && !moza::inReverse(st, reverse) && target < engaged;
+            const bool already = !st.neutral && !moza::inReverse(st, reverse) && st.held == target;
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+                h.neutral = true;                       // no clutch: it grinds and stays out
+                g_grindAt.store(GetTickCount64());
+            } else if (lower && ratios && moza::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
+                h.neutral = true;
+                g_refusedAt.store(GetTickCount64());
+            } else {
+                h.held = target;
+                h.neutral = false;
+            }
+        }
+        st = h;
+    } else for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
         const moza::SeqState next = moza::seqShift(st, req, first, hiGame, reverse);
         // Into R only when (nearly) stopped.
         if (moza::inReverse(next, reverse) && !moza::inReverse(st, reverse) && std::fabs(speed) > 1.4) {
@@ -1957,7 +2189,7 @@ void gearBefore(moza::hook::Regs* r) {
     }
     const bool rev = moza::inReverse(st, reverse);
     // Stock option: stopped, braking, no throttle: back to 1st so the game reverses.
-    if (brakeReverses && !st.neutral && !rev && st.held > first &&
+    if (hGear == -2 && brakeReverses && !st.neutral && !rev && st.held > first &&
         moza::dropToFirstForReverse(speed, g_padBrake.load(std::memory_order_relaxed), g_padThrottle.load(std::memory_order_relaxed)))
         st.held = first;
     held = rev ? reverse : std::clamp(st.held, std::max(first, loGame), std::max(first, hiGame));
@@ -2171,7 +2403,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey, kActGuide };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 bool g_fpKeyLearning = false; // waiting for the first-person key
@@ -2215,6 +2447,7 @@ int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
 int g_learning = -1;             // menu item waiting for a wheel button
 uint64_t g_learnBaseline = 0;    // buttons already down when learning began
+uint64_t g_learnShBaseline = 0;  // shifter buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Steering", "How the wheel turns into steering."},
@@ -2249,13 +2482,26 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Pedals and steering", "Bars for clutch (C), brake (B), throttle (T) and force feedback (F, red when clipping), and the wheel position."},
     {"G-meter", "Where the car pushes you: the dot moves out in corners and forward under braking. Rings at 1 g and 2 g."},
     {"Graph", "The last 5 seconds: throttle (green), brake (red), steering (white) and speed (cyan)."},
+    {"Drift meter", "Slide angle and a drift score: angle x speed while sliding, a multiplier (up to x5) for holding it, banked when the slide ends, lost in a crash."},
     {"Telemetry size", "Height of the panel, in % of the screen."},
     {"Telemetry left / right", "Where its left edge sits, in % of the screen."},
     {"Telemetry up / down", "Where its top edge sits, in % of the screen."},
     {"Telemetry opacity", "How solid the panel is drawn."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
     {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, Enter, then press the button."},
-    {"Button test", "Press wheel buttons to see their number and what they do."},
+    {"Button test", "Press wheel or shifter buttons to see their number and what they do. Pull the shifter's handbrake to see its axis."},
+    {"Shifter", "An H-pattern shifter: map each gear, then turn on the manual gearbox. Sequential shifting uses Shift up / Shift down."},
+    {"Gear 1", "Press Enter, then put the shifter in 1st."},
+    {"Gear 2", "Press Enter, then put the shifter in 2nd."},
+    {"Gear 3", "Press Enter, then put the shifter in 3rd."},
+    {"Gear 4", "Press Enter, then put the shifter in 4th."},
+    {"Gear 5", "Press Enter, then put the shifter in 5th."},
+    {"Gear 6", "Press Enter, then put the shifter in 6th. Cars with fewer gears stay in their top gear."},
+    {"Gear 7", "Press Enter, then put the shifter in 7th. Cars with fewer gears stay in their top gear."},
+    {"Reverse", "Press Enter, then put the shifter in reverse. It engages only when (nearly) stopped."},
+    {"Handbrake axis", "The shifter's analog handbrake (handbrake mode). Pull it on the Button test page to see its axis number."},
+    {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
+    {"Clutch to shift", "H-pattern: a gear goes in only with the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel). Needs a clutch pedal."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
     {"High beam", "Turns the high beam on or off."},
     {"Flash headlights", "High beam while the button is held: flash to pass."},
@@ -2334,12 +2580,13 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Manual / auto gearbox", "Wheel button that switches manual and automatic."},
     {"Wheel D-pad as D-pad", "The wheel's own D-pad acts as the controller D-pad."},
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
-    {"Save", "Save all settings and keep the menu open."},
-    {"Undo changes (back to last save)", "Discard changes made since the last save."},
+    {"Save", "Settings save by themselves a moment after each change; this saves right away."},
+    {"Undo changes (since menu opened)", "Put everything back as it was when you opened the menu."},
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
+    {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
     {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
-    {"Close without saving", "Discard changes and close the menu."},
+    {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
 
 extern std::vector<std::wstring> g_skinNames;
@@ -2415,6 +2662,18 @@ void buildMenu() {
         num("Bumps", g_carSection, L"BumpsAndLandings", &c.car.jolts, 1, 0, 200, 5, "%", 0),
         num("Shift kick", g_carSection, L"ShiftKick", &c.car.shiftKick, 1, 0, 200, 5, "%", 0),
         num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
+        head("Shifter"),
+        btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
+        btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
+        btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
+        btn("Gear 4", L"Shifter4", &c.shifterGear[4], L"Buttons"),
+        btn("Gear 5", L"Shifter5", &c.shifterGear[5], L"Buttons"),
+        btn("Gear 6", L"Shifter6", &c.shifterGear[6], L"Buttons"),
+        btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
+        btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
+        num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
+        num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
+        tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
@@ -2447,6 +2706,7 @@ void buildMenu() {
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
+        tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -2492,9 +2752,10 @@ void buildMenu() {
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
-        Item{ItemKind::Action, "Undo changes (back to last save)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
+        Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
+        Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
         // Item{ItemKind::Action, "Change first-person key", ...}: disabled with the first-person button.
     };
@@ -2590,6 +2851,12 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
     }
+    if (it.value == &g_cfg.shifterHbAxis) {
+        const int i = std::clamp(static_cast<int>(g_cfg.shifterHbAxis), 0, 8);
+        if (i == 0) return "None";
+        std::snprintf(buf, sizeof(buf), "%d: %ls", i, kAxisNames[i - 1]);
+        return buf;
+    }
     if (it.value == &g_cfg.feelPreset) {
         const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
         return i == 1 ? "Elegy (grip, AWD)" : (i == 2 ? "Futo (drift, RWD)" : "Off (your settings)");
@@ -2615,7 +2882,8 @@ std::string itemValue(const Item& it, bool learning) {
     if (it.kind == ItemKind::Button) {
         if (learning) return "Press a button...";
         if (*it.button < 0) return "Not set";
-        std::snprintf(buf, sizeof(buf), "Button %d", *it.button);
+        if (*it.button >= 64) std::snprintf(buf, sizeof(buf), "Shifter %d", *it.button - 64);
+        else std::snprintf(buf, sizeof(buf), "Button %d", *it.button);
         return buf;
     }
     std::snprintf(buf, sizeof(buf), "%.*f%s", it.decimals, *it.value * it.scale, it.unit);
@@ -2848,6 +3116,86 @@ void toast(const char* text) {
     if (g_ui.notify) g_ui.notify(text);
 }
 
+// ---------------------------------------------------------------------------
+// First-run setup guide: the settings that matter most, one step at a time,
+// shown the first time the menu opens (again from the menu: Setup guide).
+struct GuideStep {
+    const char* title;
+    const char* lines[3];
+    const char* item;   // the menu setting this step adjusts (Left / Right), or none
+    int live;           // 0 none, 1 wheel position, 2 pedals, 3 shifter
+};
+const GuideStep kGuide[] = {
+    {"Welcome to Wheel Bridge", {"A one-minute setup for your wheel and pedals.",
+        "Each step changes one setting; everything saves by itself.",
+        "Skip with Esc. Run it again any time: menu > Setup guide."}, nullptr, 0},
+    {"Wheel software", {"In your wheel's own software (MOZA Pit House, G HUB...):",
+        "rotation 900 degrees, its own centering spring OFF.",
+        "Set the same rotation here. Turn the wheel to check."}, "Wheel rotation (Pit House)", 1},
+    {"Steering speed", {"How quickly the car steers for how far you turn.",
+        "1.0x: full lock at the end of the wheel. Higher: quicker.",
+        "Turn the wheel: the bar shows where the car's lock is."}, "Steering speed (gain)", 1},
+    {"Force feedback", {"How hard the wheel pushes back. 70-100% suits most wheels.",
+        "Too strong or rattly? Lower it here or later in",
+        "Force feedback, where every effect has its own setting."}, "Overall strength", 0},
+    {"Driving feel", {"A feel preset for every car (customise it later in the menu).",
+        "Off: your settings as they are.   Elegy: grippy all-wheel drive.",
+        "Futo: light rear-wheel drive, made for drifting."}, "Preset", 0},
+    {"Pedals", {"Press each pedal all the way down: its bar should fill.",
+        "A bar that does not move, or starts full: see START-HERE.txt.",
+        ""}, nullptr, 2},
+    {"Gears", {"Manual: you shift (paddles, or a shifter mapped in menu > Shifter).",
+        "Paddles: menu > Gearbox & clutch > Shift up / Shift down.",
+        "Automatic: leave this off."}, "Manual gearbox", 3},
+    {"Speedometer", {"A racing speedometer with skins, shift light and warning lights.",
+        "Skins, size and position: menu > Speedometer.",
+        ""}, "Speedometer on", 0},
+    {"All set!", {"\\ opens the menu any time. Settings save by themselves.",
+        "Problems? Send MozaWheelBridge.log from the mods folder.",
+        "Enter: close."}, nullptr, 0},
+};
+constexpr int kGuideSteps = static_cast<int>(sizeof(kGuide) / sizeof(kGuide[0]));
+int g_guideStep = -1;   // -1: not showing
+
+int itemIndex(const char* label) {
+    if (!label) return -1;
+    for (int i = 0; i < static_cast<int>(g_items.size()); ++i)
+        if (std::strcmp(g_items[i].label, label) == 0) return i;
+    return -1;
+}
+
+void startGuide() {
+    rememberSaved();
+    g_guideStep = 0;
+    g_menuOpen = true;
+}
+
+void endGuide(const char* message) {
+    g_guideStep = -1;
+    g_menuOpen = false;
+    WritePrivateProfileStringW(L"Menu", L"GuideDone", L"1", (g_dir + L"MozaWheelBridge.ini").c_str());
+    toast(message);
+}
+
+void changeItem(int dir);
+// Keys while the guide shows: Enter next, Backspace back, Left / Right change, Esc skip.
+void guideKey(DWORD key) {
+    if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
+    if (key == VK_RETURN) {
+        if (++g_guideStep >= kGuideSteps) endGuide("All set");
+        return;
+    }
+    if (key == VK_BACK) { if (g_guideStep > 0) --g_guideStep; return; }
+    if (key == VK_LEFT || key == VK_RIGHT) {
+        const int i = itemIndex(kGuide[g_guideStep].item);
+        if (i < 0) return;
+        const int keep = g_menuSel;
+        g_menuSel = i;
+        changeItem(key == VK_RIGHT ? 1 : -1);
+        g_menuSel = keep;
+    }
+}
+
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
     switch (action) {
@@ -2856,7 +3204,7 @@ void runAction(int action) {
             toast("Wheel settings saved");
             break;
         case kActUndo:
-            undoToSaved(); g_menuDirty = false;
+            undoToSaved(); saveMenu(); g_menuDirty = false;
             toast("Changes undone");
             break;
         case kActSaveClose:
@@ -2864,14 +3212,17 @@ void runAction(int action) {
             toast("Wheel settings saved");
             break;
         case kActDiscardClose:
-            undoToSaved(); g_menuDirty = false; g_menuOpen = false;
-            toast("Closed without saving");
+            undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
+            toast("Changes undone, menu closed");
             break;
         case kActMenuKey:
             g_keyLearning = true;
             break;
         case kActFpKey:
             g_fpKeyLearning = true;
+            break;
+        case kActGuide:
+            startGuide();
             break;
         default: break;
     }
@@ -2882,7 +3233,12 @@ void changeItem(int dir) {
     if (it.kind == ItemKind::Action) { runAction(it.action); return; }
     if (it.kind == ItemKind::Info) return;
     if (it.kind == ItemKind::ClutchDetect) { if (dir > 0) startClutchDetect(); return; }
-    if (it.kind == ItemKind::Button && dir > 0) { g_learning = g_menuSel; g_learnBaseline = g_buttonsDown.load(); return; }
+    if (it.kind == ItemKind::Button && dir > 0) {
+        g_learning = g_menuSel;
+        g_learnBaseline = g_buttonsDown.load();
+        g_learnShBaseline = g_shifterDown.load();
+        return;
+    }
     if (it.value == &g_cfg.feelPreset) {
         // Another preset: keep your changes to this one, then load the other.
         const int next = std::clamp(static_cast<int>(g_cfg.feelPreset) + dir, 0, kPresetCount - 1);
@@ -2926,9 +3282,17 @@ void learnButton() {
     const uint64_t down = g_buttonsDown.load();
     g_learnBaseline &= down;  // released buttons can count again
     const uint64_t fresh = down & ~g_learnBaseline;
-    if (!fresh) return;
+    const uint64_t shDown = g_shifterDown.load();
+    g_learnShBaseline &= shDown;
+    const uint64_t shFresh = shDown & ~g_learnShBaseline;
+    if (!fresh && !shFresh) return;
     int b = 0;
-    while (!((fresh >> b) & 1)) ++b;
+    if (fresh) {
+        while (!((fresh >> b) & 1)) ++b;
+    } else {
+        while (!((shFresh >> b) & 1)) ++b;
+        b += 64;   // a shifter button
+    }
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         // One job per button: clear it wherever else it was assigned.
@@ -2937,11 +3301,13 @@ void learnButton() {
                 *other.button = -1;
         *g_items[g_learning].button = b;
     }
-    g_ignoreButtons.fetch_or(1ull << b);  // this press does nothing else
+    if (b < 64) g_ignoreButtons.fetch_or(1ull << b);  // this press does nothing else
+    else g_ignoreShifter.fetch_or(1ull << (b - 64));
     // Button layouts are saved straight away, so a mapping is never lost to
     // a reload or a menu closed without saving.
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
-    log(fmt(L"Wheel button %d assigned to %hs (saved).", b, g_items[g_learning].label));
+    log(b < 64 ? fmt(L"Wheel button %d assigned to %hs (saved).", b, g_items[g_learning].label)
+               : fmt(L"Shifter button %d assigned to %hs (saved).", b - 64, g_items[g_learning].label));
     toast("Button saved");
     g_learning = -1;
 }
@@ -3016,8 +3382,12 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
         return;
     }
     const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
+    if (menuKey && g_guideStep >= 0) { endGuide("Setup guide closed (menu > Setup guide)"); return; }
+    if (menuKey && !g_menuOpen && !iniBool(L"Menu", L"GuideDone", false)) { startGuide(); return; }   // first time
+    if (g_guideStep >= 0) { guideKey(key); return; }
     if (menuKey) {
         g_menuOpen = !g_menuOpen;
+        if (g_menuOpen) rememberSaved();   // Undo returns to how things were when the menu opened
         if (!g_menuOpen && g_menuDirty) {
             saveMenu();
             rememberSaved();
@@ -3082,7 +3452,13 @@ void drawWheelStatus() {
         if (!on) accent = 0xC03030FF;
     } else if (pressedAt && now - pressedAt < 1500) {
         const int b = g_lastButton.load();
-        line = narrow(g_wheelName) + "   Button " + std::to_string(b) + "  >  " + buttonRole(b);
+        line = b >= 64 ? narrow(g_shifterName) + "   Shifter button " + std::to_string(b - 64) + "  >  " + buttonRole(b)
+                       : narrow(g_wheelName) + "   Button " + std::to_string(b) + "  >  " + buttonRole(b);
+    } else if (g_shAxisAt.load() && now - g_shAxisAt.load() < 1500) {
+        // Which shifter axis moves: set it as Shifter > Handbrake axis.
+        const int a = g_shAxisMoved.load();
+        line = narrow(g_shifterName) + "   Axis " + narrow(kAxisNames[std::clamp(a, 0, kAxisIdCount - 1)]) + " (" +
+               std::to_string(a + 1) + ") at " + std::to_string(g_shAxisPct.load()) + "%";
     } else {
         return;
     }
@@ -3665,6 +4041,41 @@ void drawTelemetry() {
         T(buf, 50, 82, 14);
         x0 += 104 * ux;
     }
+    if (c.drift) {
+        // Drift meter: angle, the combo being built (or how the last one ended), best.
+        R(0, 0, 100, 100, bg);
+        auto score = [](double v) {
+            const long long n = std::llround(v);
+            std::string digits = std::to_string(n), out;
+            for (size_t i = 0; i < digits.size(); ++i) {
+                if (i && (digits.size() - i) % 3 == 0) out += ',';
+                out += digits[i];
+            }
+            return out;
+        };
+        char buf[48];
+        T("DRIFT", 50, 6, 12);
+        const float angle = g_driftAngle.load(), combo = g_driftCombo.load();
+        if (angle > 0.0f) std::snprintf(buf, sizeof(buf), "%.0f", angle);
+        else std::snprintf(buf, sizeof(buf), "-");
+        T(buf, 50, 20, 30);
+        T("DEG", 50, 50, 10);
+        // Angle bar: 0 to 60 degrees.
+        R(10, 60, 80, 4, track);
+        R(10, 60, 80 * std::clamp(angle / 60.0f, 0.0f, 1.0f), 4, angle >= 30.0f ? 0xFF4FA3FF : 0x1AEBE6FF);
+        const uint64_t endAt = g_driftEndAt.load();
+        if (combo > 0.0f) {
+            std::snprintf(buf, sizeof(buf), "x%d %s", g_driftMult.load(), score(combo).c_str());
+            T(buf, 50, 69, 14);
+        } else if (endAt && now - endAt < 3000) {
+            if (g_driftEnd.load() == 2) std::snprintf(buf, sizeof(buf), "CRASH -%s", score(g_driftLast.load()).c_str());
+            else std::snprintf(buf, sizeof(buf), "+%s", score(g_driftLast.load()).c_str());
+            T(buf, 50, 69, 14);
+        }
+        std::snprintf(buf, sizeof(buf), "BEST %s", score(g_driftBest.load()).c_str());
+        T(buf, 50, 86, 10);
+        x0 += 104 * ux;
+    }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
         R(0, 0, W, 100, bg);
@@ -3680,6 +4091,63 @@ void drawTelemetry() {
             R(x, 92 - 84 * std::clamp(sm.speed / 300.0f, 0.0f, 1.0f), step + 0.3f, 1.8f, 0x1AEBE6FF);
         }
     }
+}
+
+std::string itemValue(const Item& it, bool learning);
+void drawGuide() {
+    const int step = std::clamp(g_guideStep, 0, kGuideSteps - 1);
+    const GuideStep& gs = kGuide[step];
+    const float w = 0.48f, x = 0.5f - w / 2, top = 0.22f, h = 0.40f;
+    g_ui.rect(x, top, w, h, 0x0E1116F0);
+    g_ui.rect(x, top, w, 0.045f, 0xD9502AFF);
+    g_ui.text(gs.title, x + 0.014f, top + 0.010f, 0.024f, 0xFFFFFFFF, 0);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Setup  %d / %d", step + 1, kGuideSteps);
+    g_ui.text(buf, x + w - 0.014f, top + 0.013f, 0.017f, 0xFFE2D0FF, 2);
+    float y = top + 0.065f;
+    for (const char* line : gs.lines) {
+        if (line && *line) g_ui.text(line, x + 0.018f, y, 0.019f, 0xE8ECF2FF, 0);
+        y += 0.032f;
+    }
+    y += 0.008f;
+    // The setting this step changes.
+    const int idx = itemIndex(gs.item);
+    if (idx >= 0) {
+        g_ui.rect(x + 0.018f, y, w - 0.036f, 0.045f, 0x1F242DFF);
+        g_ui.text(g_items[idx].label, x + 0.03f, y + 0.012f, 0.019f, 0xFFFFFFFF, 0);
+        const std::string v = "<  " + itemValue(g_items[idx], false) + "  >";
+        g_ui.text(v.c_str(), x + w - 0.03f, y + 0.011f, 0.021f, 0x1AEBE6FF, 2);
+        y += 0.06f;
+    }
+    // Live readouts.
+    if (gs.live == 1) {
+        const float steer = std::clamp(g_steerNorm.load(), -1.0f, 1.0f);
+        const float bx = x + 0.03f, bw = w - 0.06f;
+        g_ui.rect(bx, y + 0.012f, bw, 0.012f, 0x2A2E36FF);
+        g_ui.rect(bx + bw / 2 - 0.001f, y + 0.006f, 0.002f, 0.024f, 0x8A90A0FF);
+        const float mx = bx + bw / 2 + bw / 2 * steer;
+        g_ui.rect(mx - 0.003f, y + 0.003f, 0.006f, 0.03f, 0x1AEBE6FF);
+        std::snprintf(buf, sizeof(buf), "%+.0f deg", steer * g_cfg.wheelRotation / 2.0);
+        g_ui.text(buf, x + w / 2, y + 0.038f, 0.017f, 0xC8CCD4FF, 1);
+    } else if (gs.live == 2) {
+        const float vals[3] = {std::clamp(g_padThrottle.load(), 0.0f, 1.0f), std::clamp(g_padBrake.load(), 0.0f, 1.0f),
+                               std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f)};
+        const char* names[3] = {"Throttle", "Brake", "Clutch"};
+        const uint32_t colors[3] = {0x2EE66BFF, 0xFF3A4AFF, 0x3D8BFFFF};
+        for (int i = 0; i < 3; ++i) {
+            const float by = y + i * 0.03f;
+            g_ui.text(names[i], x + 0.03f, by, 0.017f, 0xE8ECF2FF, 0);
+            g_ui.rect(x + 0.12f, by + 0.004f, w - 0.16f, 0.014f, 0x2A2E36FF);
+            g_ui.rect(x + 0.12f, by + 0.004f, (w - 0.16f) * vals[i], 0.014f, colors[i]);
+        }
+    } else if (gs.live == 3) {
+        const bool shifter = g_shifter && g_shifterName[0];
+        const std::string line = shifter ? "Shifter found: " + narrow(g_shifterName) + "  (map it: menu > Shifter)"
+                                         : std::string("No shifter connected (plug it in any time).");
+        g_ui.text(line.c_str(), x + 0.03f, y, 0.017f, shifter ? 0x2EE66BFF : 0xC8CCD4FF, 0);
+    }
+    g_ui.text("Enter: next     Backspace: back     Left / Right: change     Esc: skip",
+              x + w / 2, top + h - 0.035f, 0.016f, 0x9AA0AAFF, 1);
 }
 
 void drawMenu() {
@@ -3699,6 +4167,7 @@ void drawMenu() {
             g_blockKey(vk);
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
     }
+    if (g_guideStep >= 0) { drawGuide(); return; }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
     const float top = 0.12f;
     const std::vector<int> rows = visibleItems();
@@ -4159,7 +4628,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.3.1-beta starting.");
+    log(L"Wheel Bridge 0.4.0-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -4191,6 +4660,10 @@ void scriptMain() {
     if (yawSign != 1 && yawSign != -1) yawSign = 0;
     if (sideSign != 1 && sideSign != -1) sideSign = 0;
     double yawEvidence = yawSign * 4.0, sideEvidence = sideSign * 5.0, csTarget = 0.0;
+    // Until your driving has shown them, the usual RAGE directions apply: the
+    // heading counts up turning left (yaw positive = left), and the sideways
+    // speed is positive to the right. Driving that shows otherwise flips them.
+    const int kYawPrior = -1, kSidePrior = 1;
     float lastVz = 0.0f;
     bool haveVz = false;
     for (;;) {
@@ -4273,9 +4746,9 @@ void scriptMain() {
                                 kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
                                 const double ev = moza::impactKick(acc);
                                 static uint64_t lastKick = 0;
-                                if (ev > 0.0 && yawSign && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
+                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
                                     lastKick = now;
-                                    const bool right = acc * yawSign > 0.0;   // the nose shoved right
+                                    const bool right = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
                                     g_kickEvent.store(static_cast<float>(right ? ev : -ev));
                                     g_kickAt.store(GetTickCount64());
                                     if (g_cfg.feelLog)
@@ -4315,15 +4788,15 @@ void scriptMain() {
                                 // outside of its rotation.
                                 {
                                     const double steerNow = g_steerNorm.load(std::memory_order_relaxed);
-                                    if (speed > 6.0 && slip < 4.0 && std::fabs(steerNow) > 0.03 && std::fabs(yawRate) > 3.0)
+                                    if (speed > 4.0 && slip < 5.0 && std::fabs(steerNow) > 0.02 && std::fabs(yawRate) > 2.0)
                                         yawEvidence = std::clamp(yawEvidence + (((steerNow > 0) == (yawRate > 0)) ? dt : -dt), -6.0, 6.0);
                                     const int yawNow = yawEvidence >= 2.0 ? 1 : (yawEvidence <= -2.0 ? -1 : 0);
-                                    if (g_cfg.feelLog && !yawSign) {
+                                    if (g_cfg.feelLog && !yawSign && std::fabs(yawRate) > 2.0) {
                                         static uint64_t learnLogAt = 0;
                                         if (now - learnLogAt > 5000) {
                                             learnLogAt = now;
-                                            log(fmt(L"Feel: learning turn direction (%.1f of 2.0 s; yaw %.0f deg/s, wheel %.2f, slip %.0f deg).",
-                                                    std::fabs(yawEvidence), yawRate, steerNow, slip));
+                                            log(fmt(L"Feel: confirming turn direction (%.1f of 2.0 s; yaw %.0f deg/s, wheel %.2f, slip %.0f deg).",
+                                                    yawEvidence, yawRate, steerNow, slip));
                                         }
                                     }
                                     if (yawNow && yawNow != yawSign) {
@@ -4331,8 +4804,8 @@ void scriptMain() {
                                         WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (g_dir + L"MozaWheelBridge.ini").c_str());
                                         log(fmt(L"Counter-steer: learned that the game's yaw rate is positive turning %ls.", yawSign > 0 ? L"right" : L"left"));
                                     }
-                                    if (yawSign && vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
-                                        const double turnRight = yawRate * yawSign;
+                                    if (vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
+                                        const double turnRight = yawRate * (yawSign ? yawSign : kYawPrior);
                                         // Rotating right, the car travels to its left.
                                         sideEvidence = std::clamp(sideEvidence + ((vx * turnRight < 0.0) ? dt : -dt), -6.0, 6.0);
                                     }
@@ -4343,9 +4816,43 @@ void scriptMain() {
                                         log(fmt(L"Counter-steer: learned that the game's sideways speed is positive to the %ls; the wheel now self-steers in slides.",
                                                 sideSign > 0 ? L"right" : L"left"));
                                     }
-                                    const double raw = (yawSign && sideSign)
-                                        ? moza::counterSteerDeg(vx * sideSign, vy, yawRate * yawSign * 3.14159265358979 / 180.0, 1.2) : 0.0;
+                                    const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
+                                    const double raw = moza::counterSteerDeg(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, 1.2);
                                     csTarget += (raw - csTarget) * (1.0 - std::exp(-dt / 0.08));
+                                }
+                                // Drift meter: points for angle x speed while sliding (10-90 deg,
+                                // over 20 km/h), a multiplier for holding it (x1 to x5, one step
+                                // every 2 s); banked 1.5 s after the slide ends, lost in a crash.
+                                {
+                                    static double combo = 0.0, best = 0.0, held = 0.0;
+                                    static uint64_t lastSlide = 0;
+                                    const double kmh = speed * 3.6;
+                                    const bool sliding = slip >= 10.0 && slip <= 90.0 && kmh >= 20.0 && vy > 2.0;
+                                    int mult = std::min(5, 1 + static_cast<int>(held / 2.0));
+                                    if (sliding) {
+                                        held += dt;
+                                        lastSlide = now;
+                                        mult = std::min(5, 1 + static_cast<int>(held / 2.0));
+                                        combo += slip * kmh * dt / 10.0 * mult;
+                                    }
+                                    if (combo > 0.0 && now - g_impactAt.load() < 300) {
+                                        g_driftLast.store(static_cast<float>(combo));
+                                        g_driftEnd.store(2);
+                                        g_driftEndAt.store(now);
+                                        combo = held = 0.0;
+                                    } else if (!sliding && now - lastSlide > 1500) {
+                                        if (combo > 0.0) {
+                                            best = std::max(best, combo);
+                                            g_driftLast.store(static_cast<float>(combo));
+                                            g_driftEnd.store(1);
+                                            g_driftEndAt.store(now);
+                                        }
+                                        combo = held = 0.0;
+                                    }
+                                    g_driftAngle.store(sliding ? static_cast<float>(slip) : 0.0f);
+                                    g_driftCombo.store(static_cast<float>(combo));
+                                    g_driftMult.store(mult);
+                                    g_driftBest.store(static_cast<float>(best));
                                 }
                                 // A kerb, pothole or crest: a spike of vertical acceleration.
                                 if (haveVz && dt > 0.004 && !g_airborne.load()) {
@@ -4409,7 +4916,7 @@ void scriptMain() {
                         g_load.store(static_cast<float>(moza::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
                         // In a slide the front tyres still grip: the wheel keeps its weight
                         // and pulls toward opposite lock instead of going light.
-                        const double cs = (yawSign && sideSign) ? moza::slideAmount(slip) * fx.selfSteer / 100.0 : 0.0;
+                        const double cs = moza::slideAmount(slip) * fx.selfSteer / 100.0;
                         const double grip = moza::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
                                                                 g_padThrottle.load(std::memory_order_relaxed));
                         g_grip.store(static_cast<float>(grip + (1.0 - grip) * cs));
@@ -4471,6 +4978,20 @@ void scriptMain() {
         drawTelemetry();
         drawGear();
         drawWheelStatus();
+        // Changes save themselves a moment after they are made, so a reload
+        // (Insert, or an update) never loses them.
+        {
+            static uint64_t dirtySince = 0;
+            const uint64_t t = GetTickCount64();
+            if (!g_menuDirty) dirtySince = 0;
+            else if (!dirtySince) dirtySince = t;
+            else if (t - dirtySince > 800) {
+                saveMenu();
+                g_menuDirty = false;
+                dirtySince = 0;
+                toast("Saved");
+            }
+        }
         drawMenu();
         waitMs(0);
     }

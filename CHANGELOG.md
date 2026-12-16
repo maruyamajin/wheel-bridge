@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0-beta (2026-12-16, pre-release)
+
+- First-run setup guide: the first time the menu opens, a few steps set the wheel rotation, steering speed, force feedback, driving feel preset, pedals (live bars), gears and speedometer. Skip with Esc; run it again from the menu (Setup guide).
+- Clutch to shift (Shifter menu, optional): H-pattern gears go in only with the clutch pressed; without it the gear grinds (a buzz through the wheel) and stays out.
+- A downshift that would over-rev buzzes the wheel while it waits in neutral for the revs to drop.
+- Drift meter on the telemetry panel: slide angle, a drift score with a multiplier for holding the slide (up to x5), banked when the slide ends, lost in a crash; best score of the session.
+
+- Shifter support: a separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift) is found next to the wheel; its buttons work in every mapping (numbers 64 and up).
+- H-pattern gearbox: map gears 1-7 and reverse (menu: Shifter) and the gear follows the stick, neutral when nothing is engaged; over-revving downshifts wait in neutral, reverse only near a stop. Sequential mode hands back to Shift up / Shift down.
+- Settings save themselves a moment after each change in the menu, so a reload (Insert, or an update) never loses them. Undo and Close without saving go back to how things were when the menu was opened.
+- A shifter plugged in after the game started is found within a few seconds.
+- Counter-steer and the impact kick work from the start, using GTA's usual directions; driving confirms them (corners from about 2 degrees/s of yaw count) and would correct them if a game build differs.
+- The shifter's analog handbrake works the game's handbrake (Shifter > Handbrake axis); the Button test page shows shifter buttons and which axis moves.
+
 ## 0.3.1-beta (2026-12-16, pre-release)
 
 - Fix: the car's turning was under-read (often to a fraction of the real rate at high frame rates), so the cornering weight was too light and counter-steer and the impact kick never learned the game's directions. The turn rate is now measured on the game's physics steps with a high-resolution clock.

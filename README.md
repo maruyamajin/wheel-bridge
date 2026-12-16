@@ -6,7 +6,7 @@ Wheel Bridge is an experimental input bridge for racing wheels and pedals. It co
 
 Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
 
-> **Status: 0.3.1-beta (pre-release).** The new driving feel has not been tested in game yet; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
+> **Status: 0.4.0-beta (pre-release).** Shifter support, a setup guide and a drift meter on top of the 0.3 driving feel; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
 
 ## Contents
 
@@ -46,7 +46,7 @@ Forces are built from what the car is doing:
 - **Gear shift kick:** a short kick through the rim when a gear engages, stronger under throttle.
 - **Light when airborne:** the wheel goes light while the car is in the air.
 - **Impact kick:** a hit that shoves the car's nose sideways yanks the wheel the same way for a moment (the front tyres are pushed that way), then the counter-steer takes over as the car rotates.
-- **Counter-steer:** in a slide the front tyres still grip and turn the steering toward where the car is travelling, so the wheel spins toward opposite lock by itself, the way drifters feel it, instead of just going light. Wheel Bridge first learns the game's directions from a little ordinary driving and some sliding, then saves them.
+- **Counter-steer:** in a slide the front tyres still grip and turn the steering toward where the car is travelling, so the wheel spins toward opposite lock by itself, the way drifters feel it, instead of just going light. It works from the start with GTA's usual directions; your driving confirms them (or corrects them, if a game build differs) and they are saved.
 - **Game rumble:** collisions and other game rumble are passed through to the wheel.
 - **Adjustable damper and stiffness** to tune how heavy or loose the wheel feels.
 - **Safety:**
@@ -73,6 +73,16 @@ Forces are built from what the car is doing:
 - **Customisable:** the values under the preset (weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick, shift point, real steering lock) change the chosen preset and are saved with it. Strength-like values are % of your own settings (100% = the same), so your taste stays the base.
 - **Elegy:** a grippy all-wheel-drive sports car feel, tuned after the R32 Skyline GT-R: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
 - **Futo:** a light rear-wheel-drive drift feel, tuned after the AE86: a light, quick rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, little high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
+
+### Setup guide
+- **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).
+
+### Shifter (H-pattern and sequential)
+- **A separate shifter / handbrake** (tested target: Turtle Beach VelocityOne Multi-Shift) is found by itself next to the wheel. Its buttons work in every button mapping (numbered 64 and up).
+- **H-pattern:** map each gear (1-7 and reverse) in the menu under **Shifter**, turn on the manual gearbox, and the gear follows the stick: nothing engaged is neutral. A downshift that would over-rev waits in neutral until the revs drop; reverse engages only when (nearly) stopped. Cars with fewer gears stay in their top gear in 6th and 7th.
+- **Sequential:** map Shift up / Shift down to the shifter's sequential buttons; switching the shifter to sequential mode hands the gear back to up/down shifting.
+- **Analog handbrake:** set its axis under Shifter > Handbrake axis (the Button test page shows which axis moves when you pull it). It works the game's handbrake.
+- **Clutch to shift (optional):** gears go in only with the clutch pressed; without it they grind (a buzz through the wheel). A downshift that would over-rev buzzes while it waits for the revs to drop.
 
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
@@ -137,7 +147,7 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 ## Install
 
 1. Close the game.
-2. Download `WheelBridge-0.3.1-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
+2. Download `WheelBridge-0.4.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
 3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
 4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.
