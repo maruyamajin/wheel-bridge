@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0-beta (in progress)
+## 0.6.0-beta (2026-12-17)
 
 - **New look for the menu, in two themes** (Speedometer > Menu look > Menu
   theme):
@@ -9,8 +9,8 @@
   - **Neon**: pink, purple and cyan with the Fredoka font.
   - Both: icons for every page, switches for On / Off settings, sliders for
     numbers, a selection that slides between rows, a fade-in when the menu
-    opens, a dot on values you changed, a help box and a styled "Saved"
-    message. Drawn from `WheelBridge\menu\<theme>` (tools/make-menu.py);
+    opens, a dot on values you changed, a help box and styled
+    messages. Drawn from `WheelBridge\menu\<theme>` (tools/make-menu.py);
     without it the plain menu shows.
 - The pink and cyan Fredoka fonts now have every character (skins can use
   them for any text).

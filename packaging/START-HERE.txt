@@ -2,7 +2,7 @@ Wheel Bridge 0.6.0-beta - racing wheels for GTA VI under VODKA
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
-BETA: the 0.3 driving feel is new; please report how it feels.
+BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
 
 NEEDS
