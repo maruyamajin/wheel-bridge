@@ -1,12 +1,38 @@
 # Wheel Bridge
 
-Wheel Bridge is an experimental input bridge for racing wheels and pedals. It connects DirectInput hardware to a game running through the VODKA runtime and the ViceHook plugin loader, and adds force feedback and an optional manual gearbox with clutch.
+![Wheel Bridge: racing wheels for GTA VI](docs/banner.png)
+
+**Wheel Bridge turns GTA VI into a driving game you play with a real wheel.**
+Plug in your wheel, pedals and shifter and drive: steering that feels connected, force feedback built from what the car is doing, a real manual gearbox with clutch and ignition, and the gauges and telemetry a driver wants, all set up from an in-game menu. Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
+
+It's for players who want driving in GTA to feel like a sim, without leaving the city behind. It runs as a ViceHook plugin under the [VODKA](https://github.com/skuza-oss/vodka) runtime.
+
+> **Status: 0.5.0-beta (pre-release), on the way to 1.0.** Tested on a MOZA R5 with a Turtle Beach VelocityOne Multi-Shift; other wheels are detected but need testers ([report how yours works](../../issues/new/choose)). Unofficial, single-player only, use at your own risk.
+
+### At a glance
+
+| | |
+|---|---|
+| **Steering and pedals** | A virtual gamepad inside the game, no extra drivers; quick, direct steering with speed-sensitive boost |
+| **Force feedback** | Cornering weight, tyre limit, road texture, bumps, slides that pull into counter-steer, crash kicks |
+| **Gearbox** | Manual with clutch, H-shifter or paddles, neutral start, stalls, engine on its own button |
+| **Driving feel presets** | Elegy (grippy AWD) and Futo (light RWD drift), customisable, for any car |
+| **On screen** | Speedometer skins with your own portrait, telemetry with g-meter and drift meter, MOZA RPM LEDs |
+| **In-game menu** | `\` key: every setting with an explanation and its default, a first-run setup guide |
+
+![The in-game menu](docs/menu-preview.png)
+
+### Install in 3 steps
+
+1. Download the latest zip from [Releases](../../releases).
+2. Copy everything in it into VODKA's `mods` folder (launcher: Mods > Open folder).
+3. Start the game, get in a car and press `\` for the setup guide.
+
+Full details: [Install](#install). Problems: [Reporting issues](#reporting-issues).
 
 ## Vision
 
-Wheel Bridge aims to turn the game into a full driving experience: real controls, real feedback, and the information a driver needs on screen, much like a dedicated racing sim. The current focus is everything to do with the steering wheel: steering, pedals, force feedback, shifting and wheel buttons. HUDs, per-car setups and other car features build on that foundation (see [Roadmap](#roadmap)).
-
-> **Status: 0.5.0-beta (pre-release).** Faster car recognition, engine-button starts, a controller that pauses the wheel and a clearer menu, on top of 0.4's shifter support; 0.2.0 is the last stable release. Tested on one wheel and pedal setup (MOZA R5). Expect rough edges and save your game before trying the manual gearbox. Unofficial, single-player only, use at your own risk.
+A sim layer for GTA VI. After 1.0 the plan is: driving feel presets for every class of car, lap timing and racing tools, every wheel brand supported with its LEDs, and HUD layouts you can share (see [Roadmap](#roadmap)).
 
 ## Contents
 

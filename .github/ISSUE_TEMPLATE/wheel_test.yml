@@ -1,0 +1,45 @@
+name: Wheel test report
+description: Tried Wheel Bridge on a wheel that isn't marked as tested? Tell us how it went.
+labels: [wheel test]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Wheel Bridge is tested on a MOZA R5. Reports from other wheels (Logitech, Thrustmaster, Fanatec, ...) are what gets them marked as supported. Short answers are fine.
+  - type: input
+    id: wheel
+    attributes:
+      label: Wheel, pedals and shifter (with model names)
+      placeholder: Logitech G923 (Xbox/PC), built-in pedals, Driving Force Shifter
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Wheel Bridge version
+      placeholder: 0.5.0-beta
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: The wheel is found (Button test page shows the buttons)
+        - label: Steering
+        - label: Throttle and brake
+        - label: Clutch
+        - label: Force feedback (the wheel pushes back)
+        - label: Force feedback goes the right way (not reversed)
+        - label: Shifter
+        - label: Rev lights (LEDs)
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything that felt off?
+      description: Too strong or weak, reversed, delays, buttons in the wrong place...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Drag in MozaWheelBridge.log / WheelBridge.log from the mods folder. The first lines list your devices.
