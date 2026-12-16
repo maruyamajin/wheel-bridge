@@ -120,7 +120,7 @@ Forces are built from what the car is doing:
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
 - **Button profiles:** several saved button layouts per wheel brand.
 - **Save, Undo, Save & close, Close without saving.** A green message at the top confirms saving.
-- Settings are stored in `MozaWheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
+- Settings are stored in `WheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
 
 ### Reliability
 - **Automatic wheel detection** by USB ID, with a per-brand pedal layout.
@@ -151,8 +151,8 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 
 1. Close the game.
 2. Download `WheelBridge-0.5.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
-3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
-4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
+3. Copy `WheelBridge.asi`, `WheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
+4. In the launcher's Mods page, make sure `WheelBridge.asi` is enabled.
 5. Start the game with your feet off the pedals.
 
 **Wheel software settings:**
@@ -160,7 +160,9 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 - Turn off the wheel software's own centering spring, so it doesn't fight the plugin's force feedback.
 - Keep its damping, friction and inertia low.
 
-**Updating:** replace only `MozaWheelBridge.asi`. Keep your existing `MozaWheelBridge.ini` so your settings and button mapping stay.
+**Updating:** copy in the new `WheelBridge.asi` and the `WheelBridge` folder. Keep your existing `WheelBridge.ini` so your settings and button mapping stay.
+
+**Coming from 0.5 or older** (files named `WheelBridge.*`): copy in the new files and start the game twice. On the first start the new plugin switches the old `WheelBridge.asi` off (renamed to `.disabled`) and moves your settings from `WheelBridge.ini` to `WheelBridge.ini`; from the second start on only Wheel Bridge runs. Don't copy the new `WheelBridge.ini` over if you want to keep your settings.
 
 ## Using it
 
@@ -224,7 +226,6 @@ The default values are a tested starting point. All of them can be changed in th
 | Several Insert reloads | Reloading the plugin several times in one game session can leave the gearbox unrecognised. Restart the game if revs and the manual gearbox stop working. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
-| File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
 | Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
 
 ## Roadmap
@@ -248,7 +249,6 @@ The default values are a tested starting point. All of them can be changed in th
   - **Camera:** change view, look left, look right, look back, cinematic camera.
   - **Button combos:** a shift-style modifier button, so one wheel button can do two jobs.
 - Testing and tuning on Logitech G29/G923 and other wheels
-- Brand-neutral file names with settings migration
 - Menu layout polish
 - Support for new game builds as they release
 
@@ -257,7 +257,7 @@ The default values are a tested starting point. All of them can be changed in th
 [Open an issue](../../issues) and include:
 - your wheel and pedal model,
 - what you did and what happened,
-- `MozaWheelBridge.log` and `ViceHook.log` from the `mods` folder.
+- `WheelBridge.log` and `ViceHook.log` from the `mods` folder.
 
 For gearbox problems, set `GearboxLog=1` under `[Debug]` in the ini and reproduce the problem first. For pedal problems, set `LogRawAxes=1`. Check logs for personal information (such as folder names) before posting.
 
@@ -274,7 +274,7 @@ Or cross-compile from Linux with MinGW-w64:
 
 ```sh
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -static -static-libgcc -static-libstdc++ -s \
-  src/MozaWheelBridge.cpp -o MozaWheelBridge.asi -ldinput8 -ldxguid -luser32 -lsetupapi -ladvapi32
+  src/WheelBridge.cpp -o WheelBridge.asi -ldinput8 -ldxguid -luser32 -lsetupapi -ladvapi32 -lpsapi
 ```
 
 Tests (the mapping math on any platform; the hook machine code on x86-64 Linux):
@@ -288,10 +288,10 @@ g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook &&
 
 | Path | Contents |
 |---|---|
-| `src/MozaWheelBridge.cpp` | The plugin: game script, wheel thread, force feedback, menu, gearbox hook |
-| `src/MozaMapping.h` | Steering, pedal, force feedback and gearbox math, with no Windows dependency |
-| `src/MozaHook.h` | Machine code for the gearbox function hook |
-| `config/MozaWheelBridge.ini` | Default settings shipped in the release |
+| `src/WheelBridge.cpp` | The plugin: game script, wheel thread, force feedback, menu, gearbox hook |
+| `src/WheelMapping.h` | Steering, pedal, force feedback and gearbox math, with no Windows dependency |
+| `src/WheelHook.h` | Machine code for the gearbox function hook |
+| `config/WheelBridge.ini` | Default settings shipped in the release |
 | `tests/` | Unit tests for the math and the hook |
 | `tools/input-probe/` | Standalone tool that shows a wheel's live axes and buttons |
 

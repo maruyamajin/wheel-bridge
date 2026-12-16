@@ -1,6 +1,6 @@
 #include <cmath>
-// Host-side unit tests for MozaMapping.h. Build: g++ -std=c++17 -I.. test_mapping.cpp
-#include "MozaMapping.h"
+// Host-side unit tests for WheelMapping.h. Build: g++ -std=c++17 -I.. test_mapping.cpp
+#include "WheelMapping.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -8,7 +8,7 @@ static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
 
 int main() {
-    using namespace moza;
+    using namespace wb;
     SteeringConfig s;
     CHECK(steeringToStick(32768, s) == 0);
     {   // High-speed boost: base gain at rest, full boost at and above boostFullKmh.

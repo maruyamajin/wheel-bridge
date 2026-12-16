@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0-beta (in progress)
+
+- **New look for the menu:** a pink-to-purple header, icons for every page,
+  switches for On / Off settings, sliders for numbers, a selection that
+  slides between rows, a fade-in when the menu opens, an amber dot on values
+  you changed and a styled help box and "Saved" message. Drawn from
+  `WheelBridge\menu` (tools/make-menu.py); without it the plain menu shows.
+- **Brand-neutral file names:** `WheelBridge.asi`, `WheelBridge.ini`,
+  `WheelBridge.log`. Coming from 0.5 or older, the first start moves your
+  settings from `MozaWheelBridge.ini` and switches the old
+  `MozaWheelBridge.asi` off (`.disabled`); start the game once more after that.
+
 ## 0.5.0-beta
 
 Getting in and driving off feels like a real car, the wheel and a controller

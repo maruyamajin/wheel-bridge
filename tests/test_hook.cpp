@@ -1,6 +1,6 @@
-// Runs the entry thunk and after-stub from MozaHook.h on a stand-in function
+// Runs the entry thunk and after-stub from WheelHook.h on a stand-in function
 // with the game function's prologue, on Linux x86-64 (ms_abi for Windows x64).
-#include "MozaHook.h"
+#include "WheelHook.h"
 #include <sys/mman.h>
 #include <cstdio>
 #include <cstdlib>
@@ -8,7 +8,7 @@
 
 #define MSABI __attribute__((ms_abi))
 extern "C" char fake_update[], fake_update_end[];
-using namespace moza::hook;
+using namespace wb::hook;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)

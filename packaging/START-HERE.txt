@@ -1,4 +1,4 @@
-Wheel Bridge 0.5.0-beta - racing wheels for GTA VI under VODKA
+Wheel Bridge 0.6.0-beta - racing wheels for GTA VI under VODKA
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
@@ -13,11 +13,16 @@ NEEDS
 INSTALL
 1. Close the game.
 2. Copy into VODKA's mods folder (next to ViceHook.dll; launcher: Mods > Open folder):
-     MozaWheelBridge.asi
-     MozaWheelBridge.ini      (skip this one when updating, to keep your settings)
-     WheelBridge\            (speedometer skins and fonts)
-3. In the launcher's Mods page, make sure MozaWheelBridge.asi is on.
+     WheelBridge.asi
+     WheelBridge.ini      (skip this one when updating, to keep your settings)
+     WheelBridge\         (menu, speedometer skins and fonts)
+3. In the launcher's Mods page, make sure WheelBridge.asi is on.
 4. Start the game with your feet off the pedals.
+
+UPDATING FROM 0.5 OR OLDER (files called MozaWheelBridge.*)
+Copy WheelBridge.asi and the WheelBridge folder in (not WheelBridge.ini),
+then start the game twice: the first start switches the old
+MozaWheelBridge.asi off and moves your settings to WheelBridge.ini.
 
 WHEEL SOFTWARE (Pit House, G HUB, ...)
 - Rotation 900 degrees, its own centering spring off, damping/friction low.
@@ -56,6 +61,6 @@ IN THE GAME
   folder under mods\WheelBridge\skins.
 
 PROBLEMS
-Send MozaWheelBridge.log and ViceHook.log from the mods folder.
+Send WheelBridge.log and ViceHook.log from the mods folder.
 
 License: GPL-3.0-or-later (LICENSE). Credits: NOTICE.md.

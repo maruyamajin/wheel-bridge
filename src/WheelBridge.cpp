@@ -18,11 +18,12 @@
 //    again when ticks resume. It holds a reference on this module, so a
 //    ViceHook reload never unloads code it is still running.
 //
-// Settings: MozaWheelBridge.ini beside the plugin. Never writes VODKA files.
+// Settings: WheelBridge.ini beside the plugin. Never writes VODKA files.
 #define DIRECTINPUT_VERSION 0x0800
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <psapi.h>
 #include <dinput.h>
 #include <setupapi.h>
 
@@ -41,8 +42,8 @@
 #include <type_traits>
 #include <vector>
 
-#include "MozaHook.h"
-#include "MozaMapping.h"
+#include "WheelHook.h"
+#include "WheelMapping.h"
 
 namespace {
 
@@ -258,15 +259,15 @@ struct GearConfig {
 struct Config {
     GearConfig gear;
     AxisId clutchAxis = kSlider0;
-    moza::PedalConfig clutch;
+    wb::PedalConfig clutch;
     DeviceMatch wheel;
     bool separatePedals = false;
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
-    moza::SteeringConfig steering;
-    moza::PedalConfig throttle, brake;
+    wb::SteeringConfig steering;
+    wb::PedalConfig throttle, brake;
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];  // wheel button per car function, -1 = none
     bool swapIndicators = false; // left and right indicator swapped
@@ -324,7 +325,7 @@ struct Config {
 // in g_cfg under g_cfgLock; the wheel thread copies them into g_live once per
 // pass and reads only that copy.
 struct Live {
-    moza::SteeringConfig steering;
+    wb::SteeringConfig steering;
     double wheelRotation = 900;
     FfbConfig ffb;
     GearConfig gear;
@@ -346,7 +347,7 @@ std::mutex g_cfgLock;
 
 // The feel that applies in the current car: your settings, with the car's
 // profile on top when it has one.
-void applyCar(const Config& c, FfbConfig& f, moza::SteeringConfig& s, double rotation) {
+void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotation) {
     const CarProfile& p = c.car;
     if (!(p.known && p.enabled)) return;
     auto rel = [](double v, double pctOf, double lo, double hi) { return std::clamp(v * pctOf / 100.0, lo, hi); };
@@ -420,7 +421,7 @@ std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward,
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
 std::atomic<float> g_nitroLevel{1.0f};
-std::atomic<bool> g_nitroFiring{false};   // nitro is pushing the car right now (seen in its acceleration)    // nitro bar 0..1, from the car's physics (see moza::NitroModel)
+std::atomic<bool> g_nitroFiring{false};   // nitro is pushing the car right now (seen in its acceleration)    // nitro bar 0..1, from the car's physics (see wb::NitroModel)
 std::atomic<bool> g_firstPerson{false};
 // Telemetry (written by the wheel thread and the script, read by the overlay).
 std::atomic<float> g_steerNorm{0.0f};     // wheel position, -1 full left .. 1 full right
@@ -555,6 +556,9 @@ std::wstring trim(const std::wstring& s) {
 
 std::wstring hresult(HRESULT hr) { return fmt(L"0x%08lX", static_cast<unsigned long>(hr)); }
 
+bool g_migratedIni = false;   // MozaWheelBridge.ini was renamed to WheelBridge.ini at this start
+std::wstring iniFile() { return g_dir + L"WheelBridge.ini"; }
+
 void initPaths() {
     // ViceHook loads plugins from %TEMP% copies but reports the mods-folder
     // path, so the ini and log stay beside the installed plugin.
@@ -564,12 +568,17 @@ void initPaths() {
     path.resize(n);
     const size_t slash = path.find_last_of(L"\\/");
     g_dir = (slash == std::wstring::npos) ? L"" : path.substr(0, slash + 1);
-    g_logPath = g_dir + L"MozaWheelBridge.log";
+    g_logPath = g_dir + L"WheelBridge.log";
     WIN32_FILE_ATTRIBUTE_DATA info{};
     if (GetFileAttributesExW(g_logPath.c_str(), GetFileExInfoStandard, &info) &&
         (info.nFileSizeHigh > 0 || info.nFileSizeLow > 1024u * 1024u)) {
-        MoveFileExW(g_logPath.c_str(), (g_dir + L"MozaWheelBridge.old.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+        MoveFileExW(g_logPath.c_str(), (g_dir + L"WheelBridge.old.log").c_str(), MOVEFILE_REPLACE_EXISTING);
     }
+    // Settings from before the rename (MozaWheelBridge.ini) move over once.
+    if (GetFileAttributesW(iniFile().c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW((g_dir + L"MozaWheelBridge.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        MoveFileW((g_dir + L"MozaWheelBridge.ini").c_str(), iniFile().c_str()))
+        g_migratedIni = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -577,7 +586,7 @@ void initPaths() {
 extern bool g_iniDefaults;
 std::wstring iniString(const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
     if (g_iniDefaults) return trim(fallback);
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     wchar_t buffer[512]{};
     GetPrivateProfileStringW(section, key, fallback, buffer, static_cast<DWORD>(std::size(buffer)), ini.c_str());
     std::wstring value = buffer;
@@ -636,8 +645,8 @@ DeviceMatch readMatch(const wchar_t* section, const wchar_t* defaultName, const 
     return m;
 }
 
-moza::PedalConfig readPedal(const wchar_t* section) {
-    moza::PedalConfig p;
+wb::PedalConfig readPedal(const wchar_t* section) {
+    wb::PedalConfig p;
     p.rest = iniLong(section, L"Rest", -1);
     p.full = iniLong(section, L"Full", -1);
     p.deadzone = std::clamp(iniDouble(section, L"Deadzone", 3.0) / 100.0, 0.0, 0.5);
@@ -656,9 +665,9 @@ double pct(const wchar_t* section, const wchar_t* key, double fallback) {
 // missing: `c` gets the built-in defaults (for the menu's "reset to default").
 bool g_iniDefaults = false;
 void loadConfig(Config& c = g_cfg) {
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     if (!g_iniDefaults && GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
-        log(L"MozaWheelBridge.ini not found; using built-in defaults.");
+        log(L"WheelBridge.ini not found; using built-in defaults.");
 
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
@@ -799,7 +808,7 @@ bool sdlRumble(void*, uint16_t low, uint16_t high) {
 void writeNeutral() {
     if (!g_pad) return;
     for (int a = 0; a < kPadAxisCount; ++a)
-        g_sdl.setAxis(g_pad, a, (a == kLeftTrigger || a == kRightTrigger) ? moza::kTriggerReleased : moza::kStickNeutral);
+        g_sdl.setAxis(g_pad, a, (a == kLeftTrigger || a == kRightTrigger) ? wb::kTriggerReleased : wb::kStickNeutral);
     for (int b = 0; b < kPadButtonCount; ++b) g_sdl.setButton(g_pad, b, false);
     g_padNeutral = true;
 }
@@ -962,16 +971,16 @@ double centeringScaleBase() {
         // rolls; it comes in quickly (full by about 20 km/h).
         const double r = std::clamp(speedKmh / 20.0, 0.0, 1.0);
         const double rolling = r * r * (3.0 - 2.0 * r);
-        const double moving = moza::centeringFactor(speedKmh, f.fullSpeedKmh, 0.0);
+        const double moving = wb::centeringFactor(speedKmh, f.fullSpeedKmh, 0.0);
         const double caster = std::clamp(f.caster / 100.0, 0.0, 1.0);
         if (!g_dynamics.load(std::memory_order_relaxed)) return std::clamp(rolling * std::max(caster, 0.3) + moving * (1.0 - caster) * 0.5, 0.0, 1.0);
         const double load = std::clamp(static_cast<double>(g_load.load(std::memory_order_relaxed)), 0.0, 1.0);
         // Cornering weight builds on top with speed and load; sliding makes both light.
         return std::clamp((rolling * caster + moving * (1.0 - caster) * load) * g_grip.load(std::memory_order_relaxed), 0.0, 1.0);
     }
-    const double base = moza::centeringFactor(speedKmh, f.fullSpeedKmh, f.standstill / 100.0);
+    const double base = wb::centeringFactor(speedKmh, f.fullSpeedKmh, f.standstill / 100.0);
     if (!g_dynamics.load(std::memory_order_relaxed)) return base;
-    return moza::dynamicScale(base, g_load.load(std::memory_order_relaxed), f.cornering / 100.0,
+    return wb::dynamicScale(base, g_load.load(std::memory_order_relaxed), f.cornering / 100.0,
                               g_grip.load(std::memory_order_relaxed));
 }
 
@@ -999,12 +1008,12 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     double targetRaw = 0.0;
     const double cs = g_csAmount.load(std::memory_order_relaxed);
     if (cs > 0.0) {
-        const moza::SteeringConfig& sc = g_live.steering;
-        const double gain = moza::steeringGainAtSpeed(sc, g_speedMs.load(std::memory_order_relaxed) * 3.6);
-        const double frac = moza::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), f.frontLock, gain, sc.innerDeadzone);
+        const wb::SteeringConfig& sc = g_live.steering;
+        const double gain = wb::steeringGainAtSpeed(sc, g_speedMs.load(std::memory_order_relaxed) * 3.6);
+        const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), f.frontLock, gain, sc.innerDeadzone);
         targetRaw = frac * 32767.0 * (sc.invert ? -1.0 : 1.0) * std::clamp(cs, 0.0, 1.0);
     }
-    double dir = moza::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle);
+    double dir = wb::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle);
     if (f.invert) dir = -dir;
     double strength = f.centering / 100.0 * centeringScale() * std::clamp(fade, 0.0, 1.0);
     const bool clipping = std::fabs(dir) >= 0.98 && strength > 0.05;
@@ -1024,7 +1033,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     // stepping; steps feel like grain and feed oscillation.
     static double smoothed = 0.0;
     static uint64_t smoothedAt = 0;
-    const double target = static_cast<double>(moza::springOffset(steeringRaw, dir, strength, f.stiffness / 100.0));
+    const double target = static_cast<double>(wb::springOffset(steeringRaw, dir, strength, f.stiffness / 100.0));
     const double dt = smoothedAt ? static_cast<double>(now - smoothedAt) : 1000.0;
     smoothed += (target - smoothed) * (1.0 - std::exp(-dt / 30.0));
     smoothedAt = now;
@@ -1056,7 +1065,7 @@ void updateForces() {
 
     if (g_damper) {
         DICONDITION c{};
-        c.lPositiveCoefficient = c.lNegativeCoefficient = moza::ffbMagnitude(f.damper, 1.0);
+        c.lPositiveCoefficient = c.lNegativeCoefficient = wb::ffbMagnitude(f.damper, 1.0);
         c.dwPositiveSaturation = c.dwNegativeSaturation = DI_FFNOMINALMAX;
         DIEFFECT e = makeEffect(&axis, &direction, &c, sizeof(c));
         g_damper->SetParameters(&e, flags);
@@ -1069,14 +1078,14 @@ void updateForces() {
         // within 0.6 s of a hit or over rough ground.
         const bool physical = GetTickCount64() - g_impactAt.load() < 600 || g_rough.load(std::memory_order_relaxed) > 0.3f;
         const bool mute = f.muteHurt && g_hurt.load() && !physical;
-        const long fromRumble = mute ? 0 : moza::ffbMagnitude(f.rumble, moza::rumbleStrength(low, high));
+        const long fromRumble = mute ? 0 : wb::ffbMagnitude(f.rumble, wb::rumbleStrength(low, high));
         // No road under the tyres in the air.
         const double rough = g_airborne.load(std::memory_order_relaxed) ? 0.0 : g_rough.load(std::memory_order_relaxed);
-        const long fromRoad = moza::ffbMagnitude(f.roadTexture, rough);
+        const long fromRoad = wb::ffbMagnitude(f.roadTexture, rough);
         wave.dwMagnitude = static_cast<DWORD>(std::max(fromRumble, fromRoad));
         // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: fine
         // grain buzzes at 45 Hz, rough ground thuds down to 18 Hz.
-        wave.dwPeriod = fromRoad > fromRumble ? static_cast<DWORD>(1e6 / moza::surfaceHz(rough))
+        wave.dwPeriod = fromRoad > fromRumble ? static_cast<DWORD>(1e6 / wb::surfaceHz(rough))
                                               : ((low >= high) ? 50000 : 25000);
         DIEFFECT e = makeEffect(&axis, &direction, &wave, sizeof(wave));
         if (wave.dwMagnitude > 0) g_vibration->SetParameters(&e, flags);
@@ -1087,11 +1096,11 @@ void updateForces() {
         // engine speed (the gearbox hook), stronger with throttle.
         const uint64_t t = GetTickCount64();
         const double top = g_topRadS.load(), eng = g_engineRadS.load();
-        moza::EngineBuzz b;
+        wb::EngineBuzz b;
         if (t - g_revsAt.load() < 500 && top > 1.0 && f.engineVib > 0.0 && !g_stalled.load())
-            b = moza::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
+            b = wb::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
                                  g_padThrottle.load(std::memory_order_relaxed), eng > top * 0.03);
-        const long mag = moza::ffbMagnitude(f.engineVib, b.magnitude);
+        const long mag = wb::ffbMagnitude(f.engineVib, b.magnitude);
         if (mag > 0 && b.hz > 0.0) {
             DIPERIODIC hum{};
             hum.dwMagnitude = static_cast<DWORD>(mag);
@@ -1112,7 +1121,7 @@ void fireJolt(double event, int kind) {
     const FfbConfig& f = g_live.ffb;
     // Capped at half force: a direct-drive wheel shakes hard enough at that.
     // Kinds: 0 bump, 1 landing, 2 shift kick, 3 buzz (gear grind / over-rev warning).
-    const long mag = std::min(moza::ffbMagnitude(kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
+    const long mag = std::min(wb::ffbMagnitude(kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
                               DI_FFNOMINALMAX / 2L);
     if (mag <= 0) return;
     const double hz = kind == 3 ? 55.0 : (kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0));
@@ -1180,7 +1189,7 @@ bool excluded(const Candidate& c, const DeviceMatch& m) {
 struct PedalSetup {
     std::wstring profile = L"MOZA";
     AxisId throttleAxis = kZ, brakeAxis = kRz, clutchAxis = kSlider0;
-    moza::PedalConfig throttle, brake, clutch;
+    wb::PedalConfig throttle, brake, clutch;
 };
 PedalSetup g_setup;
 
@@ -1199,7 +1208,7 @@ void loadPedalSetup(const std::wstring& profile) {
         p.brakeAxis = iniAxis(sec.c_str(), L"BrakeAxis", kRz);
         p.clutchAxis = iniAxis(sec.c_str(), L"ClutchAxis", kSlider0);
         auto cal = [&sec](const wchar_t* restKey, const wchar_t* fullKey, double deadzone) {
-            moza::PedalConfig c;
+            wb::PedalConfig c;
             c.rest = iniLong(sec.c_str(), restKey, -1);
             c.full = iniLong(sec.c_str(), fullKey, -1);
             c.deadzone = deadzone;
@@ -1242,7 +1251,7 @@ HWND cooperativeWindow() {
     EnumWindows(findOwnWindow, reinterpret_cast<LPARAM>(&found));
     if (found) return found;
     if (!g_ownWindow)
-        g_ownWindow = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"MozaWheelBridge", WS_POPUP,
+        g_ownWindow = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"WheelBridge", WS_POPUP,
                                       0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     return g_ownWindow;
 }
@@ -1252,7 +1261,7 @@ void setRanges(IDirectInputDevice8W* d) {
         DIPROPRANGE range{};
         range.diph.dwSize = sizeof(range); range.diph.dwHeaderSize = sizeof(range.diph);
         range.diph.dwHow = DIPH_BYOFFSET; range.diph.dwObj = kAxisOffsets[i];
-        range.lMin = moza::kAxisMin; range.lMax = moza::kAxisMax;
+        range.lMin = wb::kAxisMin; range.lMax = wb::kAxisMax;
         d->SetProperty(DIPROP_RANGE, &range.diph);
     }
 }
@@ -1283,7 +1292,7 @@ IDirectInputDevice8W* openDevice(const Candidate& c, HWND window, bool wantFfb) 
         p.diph.dwSize = sizeof(p); p.diph.dwHeaderSize = sizeof(p.diph); p.diph.dwHow = DIPH_DEVICE;
         p.dwData = DIPROPAUTOCENTER_OFF;
         d->SetProperty(DIPROP_AUTOCENTER, &p.diph);
-        p.dwData = static_cast<DWORD>(moza::ffbMagnitude(g_live.ffb.strength, 1.0));
+        p.dwData = static_cast<DWORD>(wb::ffbMagnitude(g_live.ffb.strength, 1.0));
         d->SetProperty(DIPROP_FFGAIN, &p.diph);
     }
     if (wantFfb) { g_exclusive = exclusive; g_ffbAvailable = exclusive; }
@@ -1445,17 +1454,17 @@ long axisValue(const DIJOYSTATE2& s, AxisId a) {
     }
 }
 
-double pedal(const wchar_t* name, const moza::PedalConfig& cfg, PedalState& st, long raw) {
+double pedal(const wchar_t* name, const wb::PedalConfig& cfg, PedalState& st, long raw) {
     if (!st.ready) {
         if (cfg.rest >= 0) { st.rest = cfg.rest; st.full = cfg.full; st.ready = true; }
-        else if (moza::resolveAutoCalibration(raw, st.rest, st.full)) {
+        else if (wb::resolveAutoCalibration(raw, st.rest, st.full)) {
             st.ready = true;
             log(fmt(L"%ls auto-calibrated: rest=%ld full=%ld (raw %ld).", name, st.rest, st.full, raw));
         } else {
             return 0.0;
         }
     }
-    return moza::pedalPressure(raw, st.rest, st.full, cfg.deadzone);
+    return wb::pedalPressure(raw, st.rest, st.full, cfg.deadzone);
 }
 
 // ---------------------------------------------------------------------------
@@ -1650,7 +1659,7 @@ void runWheel() {
         if (g_wheel && g_ffbAvailable && g_live.ffb.strength != appliedStrength) {
             DIPROPDWORD p{};
             p.diph.dwSize = sizeof(p); p.diph.dwHeaderSize = sizeof(p.diph); p.diph.dwHow = DIPH_DEVICE;
-            p.dwData = static_cast<DWORD>(moza::ffbMagnitude(g_live.ffb.strength, 1.0));
+            p.dwData = static_cast<DWORD>(wb::ffbMagnitude(g_live.ffb.strength, 1.0));
             g_wheel->SetProperty(DIPROP_FFGAIN, &p.diph);
             appliedStrength = g_live.ffb.strength;
         }
@@ -1723,7 +1732,7 @@ void runWheel() {
             static int padReads = 0;
             static long lastSteer = 0, lastThr = 0, lastBrk = 0, lastClutch = 0;
             static bool haveWheel = false;
-            const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+            const double span = static_cast<double>(wb::kAxisMax - wb::kAxisMin);
             if (!g_cfg.pauseForController) {
                 if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; padReads = 0; }
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
@@ -1813,7 +1822,7 @@ void runWheel() {
                 for (int a = 0; a < kAxisIdCount; ++a) shRest[a] = axisValue(ss, static_cast<AxisId>(a));
                 shRestOf = g_shifter;
             }
-            const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+            const double span = static_cast<double>(wb::kAxisMax - wb::kAxisMin);
             for (int a = 0; a < kAxisIdCount; ++a) {
                 const double moved = std::fabs(static_cast<double>(axisValue(ss, static_cast<AxisId>(a)) - shRest[a])) / span * 100.0;
                 if (moved > 15.0) { g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now); }
@@ -1836,12 +1845,12 @@ void runWheel() {
             if (failingSince) { log(L"Input restored."); failingSince = 0; }
             const DIJOYSTATE2& pedalState = g_pedals ? ps : ws;
             if (driving && g_pad) {
-                moza::SteeringConfig steer = g_live.steering;
-                steer.gain = moza::steeringGainAtSpeed(steer, g_speedMs.load() * 3.6);
+                wb::SteeringConfig steer = g_live.steering;
+                steer.gain = wb::steeringGainAtSpeed(steer, g_speedMs.load() * 3.6);
                 const long steerRaw = axisValue(ws, g_cfg.steeringAxis);
                 g_steerNorm.store(static_cast<float>(std::clamp((steerRaw - 32767.5) / 32767.5, -1.0, 1.0) *
                                                      (g_live.steering.invert ? -1.0 : 1.0)), std::memory_order_relaxed);
-                g_sdl.setAxis(g_pad, kLeftX, moza::steeringToStick(steerRaw, steer));
+                g_sdl.setAxis(g_pad, kLeftX, wb::steeringToStick(steerRaw, steer));
                 const double throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis));
                 g_padThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
                 const double brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis));
@@ -1865,8 +1874,8 @@ void runWheel() {
                         else lt = std::max(lt, brake);
                     }
                 }
-                g_sdl.setAxis(g_pad, kRightTrigger, moza::pressureToTrigger(rt));
-                g_sdl.setAxis(g_pad, kLeftTrigger, moza::pressureToTrigger(lt));
+                g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
+                g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
                 // D-pad from the wheel's POV hat (centidegrees, 0 = up, clockwise).
                 bool pov[4] = {false, false, false, false};  // up, down, left, right
                 if (g_live.povDpad && LOWORD(ws.rgdwPOV[0]) != 0xFFFF) {
@@ -2192,7 +2201,7 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // Agreement only counts once our throttle has moved since the last time
     // it counted, so an AI car holding the same steady throttle as the
     // player cannot build up a score; disagreement always counts.
-    int evidence = moza::throttleEvidence(pad, gameThrottle, gameHolds);
+    int evidence = wb::throttleEvidence(pad, gameThrottle, gameHolds);
     c->lastGame = gameThrottle;
     const uint64_t nowMs = GetTickCount64();
     if (!c->firstAt) c->firstAt = nowMs;
@@ -2288,7 +2297,7 @@ void carPositionProbe(const float pos[3]) {
         if (best != g_posOff) {
             log(fmt(L"Gearbox: learned where a car keeps its position (gearbox %+d bytes); next cars are recognised at once.", best));
             g_posOff = best;
-            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", std::to_wstring(best).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", std::to_wstring(best).c_str(), (iniFile()).c_str());
         }
         return;
     }
@@ -2309,7 +2318,7 @@ void carPositionProbe(const float pos[3]) {
 }
 
 // Called by the entry thunk for every vehicle's gearbox update.
-void gearBefore(moza::hook::Regs* r) {
+void gearBefore(wb::hook::Regs* r) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     // Put back the game's drive state that the clutch/neutral replaced last
@@ -2327,10 +2336,10 @@ void gearBefore(moza::hook::Regs* r) {
         return;
     }
 
-    const float throttle = moza::hook::savedXmm(r, 1);
-    const float top = moza::hook::savedXmm(r, 3);
+    const float throttle = wb::hook::savedXmm(r, 1);
+    const float top = wb::hook::savedXmm(r, 3);
     float engine = 0.0f;
-    std::memcpy(&engine, moza::hook::stackArg(r, 4), sizeof(engine));
+    std::memcpy(&engine, wb::hook::stackArg(r, 4), sizeof(engine));
     const int engaged = gbInt(gb, kGbEngaged), wanted = gbInt(gb, kGbWanted);
     const int count = gbInt(gb, kGbCount), first = gbInt(gb, kGbFirst), reverse = gbInt(gb, kGbReverse);
     if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
@@ -2361,17 +2370,17 @@ void gearBefore(moza::hook::Regs* r) {
     const float* ratios = *reinterpret_cast<float* const*>(gb + kGbRatios);
     const bool brakeReverses = g_brakeReverses.load(std::memory_order_relaxed);
     const double speed = g_speedMs.load(std::memory_order_relaxed);
-    moza::SeqState st{held, g_neutral.load(std::memory_order_relaxed)};
+    wb::SeqState st{held, g_neutral.load(std::memory_order_relaxed)};
     const int hGear = g_hGear.load(std::memory_order_relaxed);
     if (hGear != -2) {
         // H-pattern: the gear the stick sits in; nothing engaged is neutral.
         g_shiftReq.store(0);
-        moza::SeqState h = st;
+        wb::SeqState h = st;
         if (hGear < 0) {
             h.neutral = true;
         } else if (hGear == 0) {
             // Reverse only when (nearly) stopped; otherwise it stays in neutral.
-            const bool already = !st.neutral && moza::inReverse(st, reverse);
+            const bool already = !st.neutral && wb::inReverse(st, reverse);
             if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
                 h.neutral = true;                       // no clutch: it grinds and stays out
                 g_grindAt.store(GetTickCount64());
@@ -2380,12 +2389,12 @@ void gearBefore(moza::hook::Regs* r) {
         } else {
             const int target = std::clamp(first + hGear - 1, first, std::max(first, hiGame));
             // A downshift that would over-rev waits in neutral until the revs drop.
-            const bool lower = !st.neutral && !moza::inReverse(st, reverse) && target < engaged;
-            const bool already = !st.neutral && !moza::inReverse(st, reverse) && st.held == target;
+            const bool lower = !st.neutral && !wb::inReverse(st, reverse) && target < engaged;
+            const bool already = !st.neutral && !wb::inReverse(st, reverse) && st.held == target;
             if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
                 h.neutral = true;                       // no clutch: it grinds and stays out
                 g_grindAt.store(GetTickCount64());
-            } else if (lower && ratios && moza::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
+            } else if (lower && ratios && wb::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
                 h.neutral = true;
                 g_refusedAt.store(GetTickCount64());
             } else {
@@ -2395,24 +2404,24 @@ void gearBefore(moza::hook::Regs* r) {
         }
         st = h;
     } else for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
-        const moza::SeqState next = moza::seqShift(st, req, first, hiGame, reverse);
+        const wb::SeqState next = wb::seqShift(st, req, first, hiGame, reverse);
         // Into R only when (nearly) stopped.
-        if (moza::inReverse(next, reverse) && !moza::inReverse(st, reverse) && std::fabs(speed) > 1.4) {
+        if (wb::inReverse(next, reverse) && !wb::inReverse(st, reverse) && std::fabs(speed) > 1.4) {
             g_refusedAt.store(GetTickCount64());
             break;
         }
         // A real downshift (not into N or R) that would over-rev is refused.
-        if (req < 0 && !next.neutral && !moza::inReverse(next, reverse) && ratios && next.held != st.held &&
-            moza::overRevs(engine, ratios[engaged], ratios[next.held], top, g_overRevLimit.load(std::memory_order_relaxed))) {
+        if (req < 0 && !next.neutral && !wb::inReverse(next, reverse) && ratios && next.held != st.held &&
+            wb::overRevs(engine, ratios[engaged], ratios[next.held], top, g_overRevLimit.load(std::memory_order_relaxed))) {
             g_refusedAt.store(GetTickCount64());
             break;
         }
         st = next;
     }
-    const bool rev = moza::inReverse(st, reverse);
+    const bool rev = wb::inReverse(st, reverse);
     // Stock option: stopped, braking, no throttle: back to 1st so the game reverses.
     if (hGear == -2 && brakeReverses && !st.neutral && !rev && st.held > first &&
-        moza::dropToFirstForReverse(speed, g_padBrake.load(std::memory_order_relaxed), g_padThrottle.load(std::memory_order_relaxed)))
+        wb::dropToFirstForReverse(speed, g_padBrake.load(std::memory_order_relaxed), g_padThrottle.load(std::memory_order_relaxed)))
         st.held = first;
     held = rev ? reverse : std::clamp(st.held, std::max(first, loGame), std::max(first, hiGame));
     g_held.store(held, std::memory_order_relaxed);
@@ -2427,7 +2436,7 @@ void gearBefore(moza::hook::Regs* r) {
     CallSlot* slot = mySlot();
     if (!slot || !g_afterStub) return;
     int lo = 0, hi = 0;
-    moza::heldLimits(held, first, loGame, brakeReverses, lo, hi);
+    wb::heldLimits(held, first, loGame, brakeReverses, lo, hi);
     // Brake only brakes: if the game wants reverse while a forward gear is
     // held (brake held when stopped), it gets no drive, so it cannot creep.
     slot->cut = !brakeReverses && !rev && !st.neutral && wanted == reverse && reverse >= 0;
@@ -2492,21 +2501,21 @@ bool installGearHook() {
     uint8_t* existing = nullptr;
     if (!fresh) {
         // Already hooked by an earlier copy of this plugin (an Insert reload)?
-        const uint64_t target = moza::hook::jumpTarget(entry, now);
-        auto* block = target ? reinterpret_cast<uint8_t*>(target - moza::hook::kBlockCodeOffset) : nullptr;
+        const uint64_t target = wb::hook::jumpTarget(entry, now);
+        auto* block = target ? reinterpret_cast<uint8_t*>(target - wb::hook::kBlockCodeOffset) : nullptr;
         MEMORY_BASIC_INFORMATION mbi{};
         uint64_t magic = 0;
         if (block && VirtualQuery(block, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
             mbi.Protect == PAGE_EXECUTE_READWRITE)
             std::memcpy(&magic, block, 8);
-        if (magic != moza::hook::kBlockMagic)
+        if (magic != wb::hook::kBlockMagic)
             return fail(fmt(L"the game's gearbox code is not what build 1.0.2.1 has (%02X %02X %02X %02X ...); "
                             L"another mod may hook it. Manual gearbox unavailable.", now[0], now[1], now[2], now[3]));
         existing = block;
     }
 
     // This copy's after-stub (each plugin copy keeps its own).
-    auto stub = moza::hook::afterStub(reinterpret_cast<uint64_t>(&gearAfter));
+    auto stub = wb::hook::afterStub(reinterpret_cast<uint64_t>(&gearAfter));
     auto* stubMem = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
     if (!stubMem) return fail(L"no memory for the hook.");
     std::memcpy(stubMem, stub.data(), stub.size());
@@ -2520,7 +2529,7 @@ bool installGearHook() {
     const uint64_t routine = reinterpret_cast<uint64_t>(&gearBefore);
 
     if (existing) {
-        reinterpret_cast<std::atomic<uint64_t>*>(existing + moza::hook::kBlockRoutineOffset)->store(routine);
+        reinterpret_cast<std::atomic<uint64_t>*>(existing + wb::hook::kBlockRoutineOffset)->store(routine);
         log(L"Gearbox: took over the hook left by an earlier copy (reload).");
         g_hookState.store(1);
         return true;
@@ -2528,13 +2537,13 @@ bool installGearHook() {
 
     uint8_t* block = allocateNear(entry, 4096);
     if (!block) return fail(L"no memory near the game's code for the hook.");
-    std::memcpy(block, &moza::hook::kBlockMagic, 8);
-    std::memcpy(block + moza::hook::kBlockRoutineOffset, &routine, 8);
-    auto thunk = moza::hook::entryThunk(reinterpret_cast<uint64_t>(block), kGearboxPrologue, 8, entry + 8);
-    std::memcpy(block + moza::hook::kBlockCodeOffset, thunk.data(), thunk.size());
+    std::memcpy(block, &wb::hook::kBlockMagic, 8);
+    std::memcpy(block + wb::hook::kBlockRoutineOffset, &routine, 8);
+    auto thunk = wb::hook::entryThunk(reinterpret_cast<uint64_t>(block), kGearboxPrologue, 8, entry + 8);
+    std::memcpy(block + wb::hook::kBlockCodeOffset, thunk.data(), thunk.size());
     FlushInstructionCache(GetCurrentProcess(), block, 4096);
     uint8_t jump[8];
-    if (!moza::hook::entryJump(entry, reinterpret_cast<uint64_t>(block + moza::hook::kBlockCodeOffset), jump))
+    if (!wb::hook::entryJump(entry, reinterpret_cast<uint64_t>(block + wb::hook::kBlockCodeOffset), jump))
         return fail(L"hook memory out of reach.");
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(entry), 8, PAGE_EXECUTE_READWRITE, &old))
@@ -2582,7 +2591,7 @@ void updateGearMode(bool driving) {
         } else {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             g_cfg.gear.manual = false;
-            if (g_uiNotify) g_uiNotify("Manual gearbox unavailable (see MozaWheelBridge.log)");
+            if (g_uiNotify) g_uiNotify("Manual gearbox unavailable (see WheelBridge.log)");
         }
     } else if (!want && g_manualActive.load()) {
         g_manualActive.store(false);
@@ -3095,7 +3104,7 @@ void updateClutchDetect() {
     g_clutchSetFull.store(full);
     g_clutchSetVersion.fetch_add(1);
     // Saved with the wheel brand's pedal profile.
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     const std::wstring sec = std::wcscmp(g_wheelBrand, L"MOZA") == 0 ? std::wstring(L"Gearbox")
                                                                        : std::wstring(L"Profile.") + g_wheelBrand;
     WritePrivateProfileStringW(sec.c_str(), L"ClutchAxis", kAxisNames[L.axis], ini.c_str());
@@ -3167,7 +3176,7 @@ bool isLayoutItem(const Item& it) {
 }
 
 void saveButtonLayout(const std::wstring& section) {
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     for (const Item& it : g_items) {
         if (!isLayoutItem(it)) continue;
         wchar_t buf[16];
@@ -3282,14 +3291,14 @@ bool sameProfile(const CarProfile& a, const CarProfile& b) {
 bool carProfileWorthSaving() {
     if (!g_carSection[0] || !g_cfg.car.known) return false;
     wchar_t probe[8] = L"";
-    GetPrivateProfileStringW(g_carSection, L"Enabled", L"", probe, 8, (g_dir + L"MozaWheelBridge.ini").c_str());
+    GetPrivateProfileStringW(g_carSection, L"Enabled", L"", probe, 8, (iniFile()).c_str());
     return probe[0] || !sameProfile(g_cfg.car, presetDefaults(static_cast<int>(g_cfg.feelPreset)));
 }
 
 // Writes the chosen preset's values (once they differ from its built-in ones).
 void savePresetValues() {
     if (!carProfileWorthSaving()) return;
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     for (const Item& it : g_items) {
         if (it.section != g_carSection || it.kind != ItemKind::Number || !it.value) continue;
         wchar_t buf[64];
@@ -3300,7 +3309,7 @@ void savePresetValues() {
 }
 
 void saveMenu() {
-    const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
+    const std::wstring ini = iniFile();
     const bool saveCar = carProfileWorthSaving();
     for (const Item& it : g_items) {
         if (it.kind == ItemKind::Header || it.kind == ItemKind::Action || isLayoutItem(it)) continue;
@@ -3422,7 +3431,7 @@ const GuideStep kGuide[] = {
         "Skins, size and position: menu > Speedometer.",
         ""}, "Speedometer on", 0},
     {"All set!", {"\\ opens the menu any time. Settings save by themselves.",
-        "Problems? Send MozaWheelBridge.log from the mods folder.",
+        "Problems? Send WheelBridge.log from the mods folder.",
         "Enter: close."}, nullptr, 0},
 };
 constexpr int kGuideSteps = static_cast<int>(sizeof(kGuide) / sizeof(kGuide[0]));
@@ -3444,7 +3453,7 @@ void startGuide() {
 void endGuide(const char* message) {
     g_guideStep = -1;
     g_menuOpen = false;
-    WritePrivateProfileStringW(L"Menu", L"GuideDone", L"1", (g_dir + L"MozaWheelBridge.ini").c_str());
+    WritePrivateProfileStringW(L"Menu", L"GuideDone", L"1", (iniFile()).c_str());
     toast(message);
 }
 
@@ -3689,7 +3698,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
             return;
         }
         g_menuKey = (key == VK_OEM_5 || key == VK_OEM_102) ? 0 : key;
-        WritePrivateProfileStringW(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+        WritePrivateProfileStringW(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (iniFile()).c_str());
         toast(("Menu key is now " + keyName(g_menuKey)).c_str());
         log(L"Menu key set to " + std::wstring(keyName(g_menuKey).begin(), keyName(g_menuKey).end()) + L".");
         return;
@@ -4208,7 +4217,7 @@ void drawHud() {
         }
         hs.shakeY = static_cast<float>(shakeY);
     }
-    // Nitro bar: from the car's physics (script thread, moza::NitroModel),
+    // Nitro bar: from the car's physics (script thread, wb::NitroModel),
     // eased so a sudden "empty" slides down instead of jumping.
     {
         const double target = std::clamp(static_cast<double>(g_nitroLevel.load()), 0.0, 1.0);
@@ -4482,6 +4491,25 @@ void drawGuide() {
               x + w / 2, top + h - 0.035f, 0.016f, 0x9AA0AAFF, 1);
 }
 
+// What the selected item does, and its default.
+std::string menuHelpText() {
+    std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
+    if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
+        aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
+    if (g_category >= 0) {
+        const Item& it = g_items[g_menuSel];
+        double def;
+        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis;
+        if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
+            char d[64];
+            if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
+            else std::snprintf(d, sizeof(d), "Default: %.*f%s.", it.decimals, def, it.unit);
+            aboutText += (aboutText.empty() ? "" : "  ") + std::string(d);
+        }
+    }
+    return aboutText;
+}
+
 // A page's current state, shown beside it on the first menu page.
 std::string categorySummary(int header) {
     const Config& c = g_cfg;
@@ -4514,17 +4542,296 @@ std::string categorySummary(int header) {
     return "";
 }
 
+
+// ---------------------------------------------------------------------------
+// The styled menu: artwork from mods\WheelBridge\menu (tools/make-menu.py)
+// and the Fredoka glyph fonts. Without the artwork the plain menu is drawn.
+struct MenuArt {
+    bool tried = false, ok = false;
+    int header = -1, body = -1, bottom = -1, helptop = -1, select = -1, divider = -1;
+    int swOn = -1, swOff = -1, knob = -1, changed = -1, chevron = -1, toast = -1;
+    std::map<std::string, int> icons;
+    GlyphFont* white = nullptr; GlyphFont* pink = nullptr; GlyphFont* cyan = nullptr;
+};
+MenuArt g_art;
+double g_menuOpenedAt = 0;   // when the menu opened (0: closed), for the open animation
+std::wstring menuArtDir() { return g_dir + L"WheelBridge\\menu\\"; }
+
+MenuArt& menuArt() {
+    if (g_art.tried || !g_hudApi.ok) return g_art;
+    g_art.tried = true;
+    const std::wstring d = menuArtDir();
+    auto tex = [&](const wchar_t* name) {
+        const std::wstring p = d + name;
+        return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES ? g_hudApi.create(utf8(p).c_str()) : -1;
+    };
+    g_art.header = tex(L"header.png"); g_art.body = tex(L"body.png"); g_art.bottom = tex(L"bottom.png");
+    g_art.helptop = tex(L"helptop.png"); g_art.select = tex(L"select.png"); g_art.divider = tex(L"divider.png");
+    g_art.swOn = tex(L"switch_on.png"); g_art.swOff = tex(L"switch_off.png"); g_art.knob = tex(L"knob.png");
+    g_art.changed = tex(L"changed.png"); g_art.chevron = tex(L"chevron.png"); g_art.toast = tex(L"toast.png");
+    for (const char* n : {"steering", "force", "preset", "shifter", "gearbox", "speedo", "leds", "tele", "buttons", "carfn", "test", "save"}) {
+        const std::wstring w = L"icon_" + std::wstring(n, n + std::strlen(n)) + L".png";
+        g_art.icons[n] = tex(w.c_str());
+    }
+    g_art.white = &glyphFont(skinsDir() + L"fonts\\fredoka-white\\");
+    g_art.pink = &glyphFont(skinsDir() + L"fonts\\fredoka-pink\\");
+    g_art.cyan = &glyphFont(skinsDir() + L"fonts\\fredoka-cyan\\");
+    g_art.ok = g_art.header >= 0 && g_art.body >= 0 && g_art.bottom >= 0 && g_art.select >= 0 &&
+               g_art.white->ok && g_art.pink->ok && g_art.cyan->ok;
+    log(g_art.ok ? L"Menu: styled artwork loaded." : L"Menu: artwork or fonts missing (mods\\WheelBridge\\menu); plain menu.");
+    return g_art;
+}
+
+float glyphWidth(GlyphFont& f, const std::string& text, float sizeX) {
+    float total = 0;
+    for (unsigned char ch : text) { auto w = f.width.find(ch); total += (w != f.width.end() ? w->second : 0.3f) * sizeX; }
+    return total;
+}
+
+const char* pageIcon(const char* label) {
+    const std::string l = label;
+    if (l == "Steering") return "steering";
+    if (l == "Force feedback") return "force";
+    if (label == g_carHeader) return "preset";
+    if (l == "Shifter") return "shifter";
+    if (l == "Gearbox & clutch") return "gearbox";
+    if (l == "Speedometer") return "speedo";
+    if (l == "RPM LEDs") return "leds";
+    if (l == "Telemetry") return "tele";
+    if (l == "Button mapping") return "buttons";
+    if (l == "Car functions") return "carfn";
+    if (l == "Button test") return "test";
+    return nullptr;
+}
+
+// Numbers with a name for each value (no slider for those).
+bool namedNumber(const Item& it) {
+    return it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+           it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot;
+}
+
+void drawToastStyled(MenuArt& art, float a) {
+    if (g_toast.empty() || GetTickCount64() - g_toastAt >= 2500) return;
+    const double age = (GetTickCount64() - g_toastAt) / 1000.0;
+    const float fade = static_cast<float>(std::min(1.0, std::min(age / 0.15, (2.5 - age) / 0.3)));
+    const float w = 0.30f, h = w * a * 80.0f / 900.0f, y = 0.035f - (1.0f - fade) * 0.02f;
+    g_hudApi.image(art.toast, 0.5f - w / 2, y, w, h, 0.97f * fade);
+    const float size = h * 0.5f;
+    drawGlyphText(*art.white, g_toast, 0.5f, y + (h - size) / 2, size, size / a, 1, fade);
+}
+
+void drawMenuStyled(MenuArt& art) {
+    const float a = windowAspect();
+    const double t = hudSeconds();
+    // Opening: a short fade and slide in from the right.
+    if (g_menuOpenedAt <= 0) g_menuOpenedAt = t;
+    const float open = static_cast<float>(std::min(1.0, (t - g_menuOpenedAt) / 0.16));
+    const float ease = 1.0f - (1.0f - open) * (1.0f - open);
+    const float alpha = ease;
+
+    const float w = 0.40f, x = 0.58f + (1.0f - ease) * 0.03f, top = 0.07f;
+    const float row = 0.036f, label = 0.022f, small = 0.0175f;
+    auto px = [&](float size) { return size / a; };   // glyph advance scale for a line height
+    auto text = [&](GlyphFont* f, const std::string& s, float tx, float ty, float size, int align, float op = 1.0f) {
+        drawGlyphText(*f, s, tx, ty, size, px(size), align, op * alpha);
+    };
+
+    const std::vector<int> rows = visibleItems();
+    constexpr int kMaxRows = 14;
+    static int scroll = 0, scrollPage = -2;
+    if (scrollPage != g_category) { scrollPage = g_category; scroll = 0; }
+    const int n = static_cast<int>(rows.size());
+    int selPos = 0;
+    for (int k = 0; k < n; ++k) if (rows[k] == g_menuSel) selPos = k;
+    if (n <= kMaxRows) scroll = 0;
+    else {
+        if (selPos - 1 < scroll) scroll = std::max(0, selPos - 1);
+        if (selPos + 1 >= scroll + kMaxRows) scroll = std::min(n - kMaxRows, selPos + 2 - kMaxRows);
+        scroll = std::clamp(scroll, 0, n - kMaxRows);
+    }
+    const int shown = std::min(n, kMaxRows);
+    int firstAction = -1;
+    if (g_category < 0)
+        for (int k = 0; k < n; ++k) if (g_items[rows[k]].kind == ItemKind::Action) { firstAction = k; break; }
+    const float gap = firstAction > 0 ? row * 0.45f : 0.0f;
+
+    // Panel: header band, body, rounded bottom.
+    const float hh = w * a * 104.0f / 800.0f;
+    const float listTop = top + hh + 0.012f;
+    const float listH = row * shown + gap;
+    const float footH = 0.060f;
+    const float bodyH = listH + 0.012f + footH;
+    const float botH = w * a * 40.0f / 800.0f;
+    g_hudApi.image(art.body, x, top + hh - 0.002f, w, bodyH + 0.004f, alpha);
+    g_hudApi.image(art.bottom, x, top + hh + bodyH, w, botH, alpha);
+    g_hudApi.image(art.header, x, top, w, hh, alpha);
+
+    // Header: title, page name, position.
+    text(art.white, "WHEEL BRIDGE", x + 0.022f, top + 0.014f, 0.030f, 0);
+    const std::string page = g_category >= 0 ? g_items[g_category].label : "Settings";
+    text(art.white, page, x + 0.023f, top + 0.050f, 0.024f, 0, 0.88f);
+    {
+        int selectable = 0, at = 0;
+        for (int k = 0; k < n; ++k)
+            if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
+        char pos[24];
+        if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
+        else std::snprintf(pos, sizeof(pos), "v0.6");
+        text(art.white, pos, x + w - 0.022f, top + 0.020f, 0.020f, 2, 0.85f);
+    }
+
+    // Selection: slides to the selected row.
+    static float selY = -1.0f;
+    static double lastT = 0;
+    float targetY = listTop;
+    {
+        float yy = listTop;
+        for (int k = scroll; k < scroll + shown; ++k) {
+            if (k == firstAction) yy += gap;
+            if (rows[k] == g_menuSel) targetY = yy;
+            yy += row;
+        }
+    }
+    const double dt = lastT > 0 ? std::min(0.1, t - lastT) : 1.0;
+    lastT = t;
+    if (selY < 0 || open < 1.0f) selY = targetY;
+    else selY += (targetY - selY) * static_cast<float>(1.0 - std::exp(-dt / 0.045));
+    g_hudApi.image(art.select, x + 0.006f, selY, w - 0.012f, row, alpha);
+
+    const float right = x + w - 0.024f;
+    float y = listTop;
+    for (int k = scroll; k < scroll + shown; ++k) {
+        const int i = rows[k];
+        const Item& it = g_items[i];
+        if (k == firstAction) {
+            if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.022f, y + gap * 0.35f, w - 0.044f, 0.004f, 0.6f * alpha);
+            y += gap;
+        }
+        const bool sel = i == g_menuSel;
+        const float ty = y + (row - label) / 2 + 0.001f;
+        if (it.kind == ItemKind::Sub) {
+            text(art.pink, it.label, x + 0.024f, y + row - small - 0.008f, small, 0);
+            if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.024f, y + row - 0.006f, w - 0.048f, 0.004f, 0.8f * alpha);
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Header) {
+            const char* ic = pageIcon(it.label);
+            const float is = row * 0.62f;
+            if (ic && art.icons[ic] >= 0) g_hudApi.image(art.icons[ic], x + 0.024f, y + (row - is) / 2, is / a, is, (sel ? 1.0f : 0.8f) * alpha);
+            text(art.white, it.label, x + 0.024f + is / a + 0.012f, ty, label, 0);
+            const std::string sum = categorySummary(i);
+            if (!sum.empty()) text(art.cyan, sum, right - 0.018f, y + (row - small) / 2 + 0.001f, small, 2, sel ? 1.0f : 0.75f);
+            if (art.chevron >= 0) { const float cs = row * 0.5f; g_hudApi.image(art.chevron, right - cs / a + 0.004f, y + (row - cs) / 2, cs / a, cs, alpha); }
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Action) {
+            const bool save = it.action == kActSave || it.action == kActSaveClose;
+            const float is = row * 0.5f;
+            if (save && art.icons["save"] >= 0) g_hudApi.image(art.icons["save"], x + 0.026f, y + (row - is) / 2, is / a, is, 0.9f * alpha);
+            text(art.white, it.label, x + 0.024f + row * 0.62f / a + 0.012f, y + (row - small * 1.1f) / 2, small * 1.1f, 0, sel ? 1.0f : 0.7f);
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Info) {
+            text(art.cyan, itemValue(it, false), x + w / 2, ty, label, 1);
+            y += row;
+            continue;
+        }
+        text(art.white, it.label, x + 0.026f, ty, label, 0, sel ? 1.0f : 0.92f);
+        const bool changed = itemChanged(it);
+        float valueLeft = right;
+        if (it.kind == ItemKind::Toggle && art.swOn >= 0) {
+            const float sh = row * 0.62f, sw = sh * 2.0f / a;
+            g_hudApi.image(*it.flag ? art.swOn : art.swOff, right - sw, y + (row - sh) / 2, sw, sh, alpha);
+            valueLeft = right - sw;
+        } else if (it.kind == ItemKind::Number && !namedNumber(it) && it.hi > it.lo) {
+            // Value on the right, a slider to its left.
+            const std::string v = itemValue(it, false);
+            text(sel ? art.white : art.cyan, v, right, ty, label * 0.95f, 2);
+            const float trackR = right - 0.075f, trackL = trackR - 0.10f, th = 0.005f, cy = y + row / 2;
+            const float frac = static_cast<float>(std::clamp((*it.value * it.scale - it.lo) / (it.hi - it.lo), 0.0, 1.0));
+            g_ui.rect(trackL, cy - th / 2, trackR - trackL, th, 0xFFFFFF26);
+            g_ui.rect(trackL, cy - th / 2, (trackR - trackL) * frac, th, sel ? 0xFF3D8BFF : 0xC2408AE0);
+            if (art.knob >= 0) { const float ks = row * 0.62f; g_hudApi.image(art.knob, trackL + (trackR - trackL) * frac - ks / a / 2, cy - ks / 2, ks / a, ks, alpha); }
+            valueLeft = trackL - 0.004f;
+        } else {
+            // Named values and buttons: text; Left / Right arrows when selected.
+            const bool learning = i == g_learning;
+            std::string v = itemValue(it, learning);
+            if (learning) {
+                const bool blink = std::fmod(t, 0.8) < 0.5;
+                text(art.pink, v, right, ty, label * 0.95f, 2, blink ? 1.0f : 0.45f);
+            } else {
+                if (sel && it.kind == ItemKind::Number) v = "<  " + v + "  >";
+                text(sel ? art.white : art.cyan, v, right, ty, label * 0.95f, 2);
+            }
+            valueLeft = right - glyphWidth(*art.cyan, v, px(label * 0.95f));
+        }
+        if (changed && art.changed >= 0) {
+            const float ds = row * 0.42f;
+            g_hudApi.image(art.changed, valueLeft - ds / a - 0.006f, y + (row - ds) / 2, ds / a, ds, alpha);
+        }
+        y += row;
+    }
+    if (scroll > 0) text(art.cyan, "more above", x + w / 2, listTop - 0.012f, 0.013f, 1, 0.7f);
+    if (scroll + shown < n) text(art.cyan, "more below", x + w / 2, y - 0.002f, 0.013f, 1, 0.7f);
+
+    // Footer: live readout and keys.
+    const float fy = top + hh + bodyH - footH + 0.004f;
+    if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.022f, fy - 0.006f, w - 0.044f, 0.004f, 0.5f * alpha);
+    char live[160];
+    std::snprintf(live, sizeof(live), "%.0f km/h   corner %.0f%%   grip %.0f%%   road %.0f%%",
+                  g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
+    text(art.cyan, live, x + 0.024f, fy + 0.004f, 0.016f, 0, 0.75f);
+    std::string keys;
+    if (g_keyLearning) keys = "Press the new menu key now   (Esc cancels)";
+    else if (g_learning >= 0) keys = "Press a wheel or shifter button   (Esc cancels)";
+    else if (g_category < 0) keys = "Up/Down move    Enter open    " + keyName(g_menuKey) + " or Esc save & close";
+    else keys = "Left/Right change    Enter set    Del default    Bksp back";
+    text((g_keyLearning || g_learning >= 0) ? art.pink : art.white, keys, x + 0.024f, fy + 0.028f, 0.016f, 0,
+         (g_keyLearning || g_learning >= 0) ? 1.0f : 0.6f);
+
+    // Help: what the selected item does, in a box under the panel.
+    const std::string about = menuHelpText();
+    if (!about.empty() && art.helptop >= 0) {
+        const float hs = 0.0175f, lineH = 0.025f, maxW = w - 0.05f;
+        std::vector<std::string> lines;
+        std::string line, word;
+        for (char ch : about + " ") {
+            if (ch != ' ') { word += ch; continue; }
+            const std::string tryLine = line.empty() ? word : line + " " + word;
+            if (!line.empty() && glyphWidth(*art.white, tryLine, px(hs)) > maxW) { lines.push_back(line); line = word; }
+            else line = tryLine;
+            word.clear();
+        }
+        if (!line.empty()) lines.push_back(line);
+        const float by = top + hh + bodyH + botH + 0.008f;
+        const float capH = w * a * 40.0f / 800.0f;
+        const float inner = lineH * lines.size();
+        g_hudApi.image(art.helptop, x, by, w, capH, alpha);
+        if (inner + 0.012f > capH) g_hudApi.image(art.body, x, by + capH - 0.002f, w, inner + 0.012f - capH + 0.004f, alpha);
+        g_hudApi.image(art.bottom, x, by + std::max(capH, inner + 0.012f), w, capH, alpha);
+        for (size_t k = 0; k < lines.size(); ++k)
+            text(art.white, lines[k], x + 0.025f, by + 0.016f + lineH * k, hs, 0, 0.85f);
+    }
+}
+
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
     else g_clutchLearn.phase = 0;
-    if (g_ui.ok && !g_toast.empty() && GetTickCount64() - g_toastAt < 2500) {
+    MenuArt& art = menuArt();
+    if (art.ok && art.toast >= 0) drawToastStyled(art, windowAspect());
+    else if (g_ui.ok && !g_toast.empty() && GetTickCount64() - g_toastAt < 2500) {
         const float tw = 0.006f * static_cast<float>(g_toast.size()) + 0.03f;
         g_ui.rect(0.5f - tw / 2, 0.04f, tw, 0.04f, 0x1E8C4EF0);
         g_ui.text(g_toast.c_str(), 0.5f, 0.048f, 0.022f, 0xFFFFFFFF, 1);
     }
+    if (!g_menuOpen || g_guideStep >= 0) g_menuOpenedAt = 0;
     if (!g_menuOpen || !g_ui.ok) return;
     if (g_ui.block) g_ui.block(kBlockKeyboard);
     if (g_blockKey) {
@@ -4534,6 +4841,7 @@ void drawMenu() {
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
     }
     if (g_guideStep >= 0) { drawGuide(); return; }
+    if (art.ok) { drawMenuStyled(art); return; }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
     const float top = 0.10f;
     const std::vector<int> rows = visibleItems();
@@ -4631,20 +4939,7 @@ void drawMenu() {
     g_ui.text(keys.c_str(), x + 0.01f, y + row * 1.35f, 0.0145f,
               (g_keyLearning || g_learning >= 0) ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
-    std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
-    if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
-        aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
-    if (g_category >= 0) {
-        const Item& it = g_items[g_menuSel];
-        double def;
-        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis;
-        if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
-            char d[64];
-            if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
-            else std::snprintf(d, sizeof(d), "Default: %.*f%s.", it.decimals, def, it.unit);
-            aboutText += (aboutText.empty() ? "" : "  ") + std::string(d);
-        }
-    }
+    const std::string aboutText = menuHelpText();
     const char* about = aboutText.empty() ? nullptr : aboutText.c_str();
     if (about) {
         std::vector<std::string> lines;
@@ -4708,7 +5003,7 @@ void loadUi() {
     }
     rememberSaved();
     g_ui.reg(onKey);
-    g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (g_dir + L"MozaWheelBridge.ini").c_str());
+    g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (iniFile()).c_str());
     {
         const std::string k = keyName(g_menuKey);
         log(L"In-game settings menu: " + std::wstring(k.begin(), k.end()) + L" key.");
@@ -4975,10 +5270,10 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     bool stall = false;
     // Clutch dumped: from the bite point to nearly out quickly.
     if (inGear && lastClutch >= 0.15 && clutch < 0.15 && aboveBiteAt &&
-        moza::clutchDumpStalls(static_cast<double>(now - aboveBiteAt), speed, throttle))
+        wb::clutchDumpStalls(static_cast<double>(now - aboveBiteAt), speed, throttle))
         stall = true;
     // Stopped or lugging in gear with the clutch out, for 0.8 s.
-    if (inGear && clutch < bite && moza::lugStalls(gear == 0 ? 1 : gear, speed, throttle)) {
+    if (inGear && clutch < bite && wb::lugStalls(gear == 0 ? 1 : gear, speed, throttle)) {
         if (!lugSince) lugSince = now;
         else if (now - lugSince > 800) stall = true;
     } else {
@@ -5129,7 +5424,8 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.5.0-beta starting.");
+    log(L"Wheel Bridge 0.6.0-beta starting.");
+    if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -5289,10 +5585,10 @@ void scriptMain() {
                             const bool sample = std::isfinite(h) && (!kickHave || h != kickHeading || tq - kickTime > 0.05);
                             if (sample && kickHave && tq - kickTime > 0.002 && tq - kickTime < 0.2) {
                                 const double dtq = tq - kickTime;
-                                const double r = moza::headingDelta(kickHeading, h) / dtq;
+                                const double r = wb::headingDelta(kickHeading, h) / dtq;
                                 const double acc = (r - kickRate) / dtq;
                                 kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
-                                const double ev = moza::impactKick(acc);
+                                const double ev = wb::impactKick(acc);
                                 static uint64_t lastKick = 0;
                                 // A yaw jump alone is not a hit (frame jitter, revving at the
                                 // limit, wheelspin): it waits up to 0.3 s for the speed to
@@ -5322,12 +5618,12 @@ void scriptMain() {
                         const bool fresh = std::isfinite(h) && (h != lastHeading || tq - lastHeadingT > 0.05);
                         if (fresh && lastHeadingT > 0.0 && tq - lastHeadingT < 0.5) {
                             const double dt = tq - lastHeadingT;
-                            const double rate = moza::headingDelta(lastHeading, h) / dt;
+                            const double rate = wb::headingDelta(lastHeading, h) / dt;
                             const double a = 1.0 - std::exp(-dt / 0.15);
                             yawRate += (rate - yawRate) * a;
                             float vx = 0, vy = 0, vz = 0;
                             if (natives.localVelocity(veh, vx, vy, vz)) {
-                                slip += (moza::slipAngleDeg(vx, vy) - slip) * a;
+                                slip += (wb::slipAngleDeg(vx, vy) - slip) * a;
                                 // Bounce: how much vertical velocity changes per
                                 // tick, smoothed over ~0.25 s.
                                 // (as the change over one 60 Hz step, whatever the step was)
@@ -5351,7 +5647,7 @@ void scriptMain() {
                                     }
                                     if (yawNow && yawNow != yawSign) {
                                         yawSign = yawNow;
-                                        WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (g_dir + L"MozaWheelBridge.ini").c_str());
+                                        WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
                                         log(fmt(L"Counter-steer: learned that the game's yaw rate is positive turning %ls.", yawSign > 0 ? L"right" : L"left"));
                                     }
                                     if (vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
@@ -5362,12 +5658,12 @@ void scriptMain() {
                                     const int sideNow = sideEvidence >= 3.0 ? 1 : (sideEvidence <= -3.0 ? -1 : 0);
                                     if (sideNow && sideNow != sideSign) {
                                         sideSign = sideNow;
-                                        WritePrivateProfileStringW(L"Learned", L"SideSign", sideSign > 0 ? L"1" : L"-1", (g_dir + L"MozaWheelBridge.ini").c_str());
+                                        WritePrivateProfileStringW(L"Learned", L"SideSign", sideSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
                                         log(fmt(L"Counter-steer: learned that the game's sideways speed is positive to the %ls; the wheel now self-steers in slides.",
                                                 sideSign > 0 ? L"right" : L"left"));
                                     }
                                     const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
-                                    const double raw = moza::counterSteerDeg(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, 1.2);
+                                    const double raw = wb::counterSteerDeg(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, 1.2);
                                     csTarget += (raw - csTarget) * (1.0 - std::exp(-dt / 0.08));
                                 }
                                 // Drift meter: points for angle x speed while sliding (10-90 deg,
@@ -5406,7 +5702,7 @@ void scriptMain() {
                                 }
                                 // A kerb, pothole or crest: a spike of vertical acceleration.
                                 if (haveVz && dt > 0.004 && !g_airborne.load()) {
-                                    const double j = moza::bumpJolt((vz - lastVz) / dt);
+                                    const double j = wb::bumpJolt((vz - lastVz) / dt);
                                     if (j > 0.12) requestJolt(static_cast<float>(j), 0);
                                 }
                                 lastVz = vz; haveVz = true;
@@ -5426,7 +5722,7 @@ void scriptMain() {
                                 // Nitro bar: drains while nitro really pushes, empty when the
                                 // push ends (learning the bottle) or a press gives none.
                                 {
-                                    static moza::NitroModel nitro;
+                                    static wb::NitroModel nitro;
                                     static uint64_t nitroCar = 0, gearAt = 0;
                                     static int lastGear = -3;
                                     if (g_carModel != nitroCar) { nitroCar = g_carModel; nitro.level = 1.0; nitro.firing = false; }
@@ -5435,7 +5731,7 @@ void scriptMain() {
                                     nitro.burnS = g_cfg.hud.nitroBurn;
                                     nitro.refillS = g_cfg.hud.nitroRefill;
                                     const double before = nitro.baseline;
-                                    moza::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
+                                    wb::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
                                                     accel, speed, now - gearAt < 600);
                                     if (nitro.event == 1)
                                         log(fmt(L"Nitro: fired (%.1f m/s2 more push than before).", nitro.acc - before));
@@ -5451,7 +5747,7 @@ void scriptMain() {
                                             }
                                             wchar_t buf[16];
                                             swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                            WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                            WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
                                             log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
                                                     nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
                                         } else {
@@ -5489,7 +5785,7 @@ void scriptMain() {
                                                         }
                                                         wchar_t buf[16];
                                                         swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                                        WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                                        WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
                                                         log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
                                                                 overFor, learned, g_cfg.hud.nitroBurn));
                                                     } else {
@@ -5522,7 +5818,7 @@ void scriptMain() {
                                 if (!wasAir) { airSince = now; fall = 0.0f; }
                                 fall = std::min(fall, lastVz);
                             } else if (wasAir) {
-                                const double j = moza::landingJolt(fall, (now - airSince) / 1000.0);
+                                const double j = wb::landingJolt(fall, (now - airSince) / 1000.0);
                                 if (j > 0.0) requestJolt(static_cast<float>(j), 1, true);
                             }
                             wasAir = air;
@@ -5540,15 +5836,15 @@ void scriptMain() {
                         {
                             std::lock_guard<std::mutex> lock(g_cfgLock);
                             fx = g_cfg.ffb;
-                            moza::SteeringConfig unused;
+                            wb::SteeringConfig unused;
                             applyCar(g_cfg, fx, unused, g_cfg.wheelRotation);
                         }
                         const double latG = yawRate * 3.14159265358979 / 180.0 * speed / 9.81;
-                        g_load.store(static_cast<float>(moza::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
+                        g_load.store(static_cast<float>(wb::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
                         // In a slide the front tyres still grip: the wheel keeps its weight
                         // and pulls toward opposite lock instead of going light.
-                        const double cs = moza::slideAmount(slip) * fx.selfSteer / 100.0;
-                        const double grip = moza::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
+                        const double cs = wb::slideAmount(slip) * fx.selfSteer / 100.0;
+                        const double grip = wb::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
                                                                 g_padThrottle.load(std::memory_order_relaxed));
                         g_grip.store(static_cast<float>(grip + (1.0 - grip) * cs));
                         if (cs > 0.0) g_load.store(std::max(g_load.load(), static_cast<float>(0.7 * cs)));
@@ -5572,7 +5868,7 @@ void scriptMain() {
                                 peakAt = now;
                             }
                         }
-                        g_rough.store(static_cast<float>(moza::roadRoughness(bounce)));
+                        g_rough.store(static_cast<float>(wb::roadRoughness(bounce)));
                     }
                 }
             }
@@ -5630,6 +5926,54 @@ void scriptMain() {
 
 }  // namespace
 
+// Marks this build, so a copy can tell its own kind from the older,
+// MOZA-named plugin files.
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.6"; }
+
+// File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
+// - this build under an old name (MozaWheelBridge*.asi): renamed to
+//   WheelBridge.asi, or switched off (.disabled) when WheelBridge.asi is there;
+// - an older build still loaded beside this one: its file is switched off and
+//   this copy waits for the next start (two copies would fight over the wheel).
+// False: stay idle this session. ViceHook reports each plugin by its file in
+// the mods folder (it runs a copy), so renaming the file is safe.
+bool takeOverOldFiles(HMODULE self) {
+    auto lowerName = [](const std::wstring& path) {
+        std::wstring n = path.substr(path.find_last_of(L"\\/") + 1);
+        for (auto& ch : n) ch = static_cast<wchar_t>(towlower(ch));
+        return n;
+    };
+    wchar_t buf[MAX_PATH * 4] = {};
+    const DWORD len = GetModuleFileNameW(self, buf, static_cast<DWORD>(std::size(buf)));
+    const std::wstring mine(buf, len);
+    if (lowerName(mine).rfind(L"mozawheelbridge", 0) == 0) {
+        const std::wstring target = g_dir + L"WheelBridge.asi";
+        if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            MoveFileExW(mine.c_str(), (mine + L".disabled").c_str(), MOVEFILE_REPLACE_EXISTING);
+            log(L"Old file name " + lowerName(mine) + L": WheelBridge.asi is there, so this copy is switched off (.disabled).");
+            return false;
+        }
+        if (MoveFileW(mine.c_str(), target.c_str())) log(L"Renamed " + lowerName(mine) + L" to WheelBridge.asi.");
+        return true;
+    }
+    HMODULE mods[1024];
+    DWORD bytes = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &bytes)) return true;
+    bool older = false;
+    for (DWORD k = 0; k < bytes / sizeof(HMODULE); ++k) {
+        if (mods[k] == self) continue;
+        const DWORD l = GetModuleFileNameW(mods[k], buf, static_cast<DWORD>(std::size(buf)));
+        const std::wstring path(buf, l);
+        if (lowerName(path).find(L"mozawheelbridge") == std::wstring::npos) continue;
+        if (GetProcAddress(mods[k], "WheelBridgeBuild")) continue;   // this build under an old name: it stands aside
+        older = true;
+        if (MoveFileExW(path.c_str(), (path + L".disabled").c_str(), MOVEFILE_REPLACE_EXISTING))
+            log(L"Older plugin file " + lowerName(path) + L" switched off (.disabled).");
+    }
+    if (older) log(L"An older Wheel Bridge is running this session: restart the game once to use WheelBridge.asi.");
+    return !older;
+}
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
@@ -5639,6 +5983,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         g_wait = hook ? proc<ScriptWait>(hook, "scriptWait") : nullptr;
         if (!registerScript || !g_wait) return FALSE;  // not loaded by ViceHook
         initPaths();
+        if (!takeOverOldFiles(module)) return TRUE;   // stays loaded but idle this session
         registerScript(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         // Process exit: touch nothing (forces expire on their own).

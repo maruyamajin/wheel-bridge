@@ -18,7 +18,7 @@
 #include <cstring>
 #include <vector>
 
-namespace moza::hook {
+namespace wb::hook {
 
 constexpr uint64_t kBlockMagic = 0x5241454741'5A4F4Dull;  // "MOZAGEAR" little-endian-ish tag
 
@@ -117,4 +117,4 @@ inline uint64_t jumpTarget(uint64_t entry, const uint8_t bytes[8]) {
     return entry + 5 + static_cast<int64_t>(r32);
 }
 
-}  // namespace moza::hook
+}  // namespace wb::hook

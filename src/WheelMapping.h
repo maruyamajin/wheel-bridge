@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace moza {
+namespace wb {
 
 // DirectInput axes are normalized by the plugin to this range.
 constexpr long kAxisMin = 0;
@@ -463,4 +463,4 @@ inline int throttleEvidence(double pad, double game, bool gameHoldsThrottle) {
     return gameHoldsThrottle ? 0 : -1;
 }
 
-}  // namespace moza
+}  // namespace wb
