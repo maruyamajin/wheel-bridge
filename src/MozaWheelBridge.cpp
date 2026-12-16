@@ -268,6 +268,7 @@ struct Config {
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];  // wheel button per car function, -1 = none
     bool swapIndicators = false; // left and right indicator swapped
+    bool engineKeyOnly = true;   // the engine starts and stops only with the Engine button (when one is set)
     // A separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift).
     // Button numbers 64 and up are the shifter's buttons (64 = its button 0).
     DeviceMatch shifter;         // [Shifter]; empty = any controller named like a shifter
@@ -698,6 +699,7 @@ void loadConfig(Config& c = g_cfg) {
     }
     for (int& b : c.carButton) b = -1;  // set from the button layout
     c.swapIndicators = iniBool(L"CarFunctions", L"SwapIndicators", false);
+    c.engineKeyOnly = iniBool(L"CarFunctions", L"EngineButtonOnly", true);
     c.onlyWhenDriving = iniBool(L"Driving", L"OnlyWhenDriving", true);
     c.povDpad = iniBool(L"Buttons", L"WheelDpad", false);
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
@@ -2045,7 +2047,7 @@ std::atomic<int32_t> g_savedDrive{0};
 std::atomic<uint64_t> g_clutchSetAt{0};
 
 // Finding the player's gearbox: the one whose throttle follows ours.
-struct GbCandidate { uint8_t* gb; int score; float lastPad; };
+struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0; };
 GbCandidate g_cands[24];
 std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
@@ -2098,6 +2100,8 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // it counted, so an AI car holding the same steady throttle as the
     // player cannot build up a score; disagreement always counts.
     int evidence = moza::throttleEvidence(pad, gameThrottle, gameHolds);
+    c->lastGame = gameThrottle;
+    if (evidence > 0) ++c->agree; else if (evidence < 0) ++c->disagree;
     if (evidence > 0) {
         if (std::fabs(pad - c->lastPad) < 0.05) evidence = 0;
         else c->lastPad = static_cast<float>(pad);
@@ -2233,7 +2237,9 @@ void gearBefore(moza::hook::Regs* r) {
     g_held.store(held, std::memory_order_relaxed);
     g_dgHeld.store(held, std::memory_order_relaxed);
     g_neutral.store(st.neutral, std::memory_order_relaxed);
-    const int shown = st.neutral ? -1 : (rev ? 0 : (engaged == reverse ? 0 : (engaged >= first ? engaged - first + 1 : -1)));
+    // Shown: the gear we hold. (At the rev limit the game briefly engages the
+    // next gear before it is put back, which made the HUD flick 1-2.)
+    const int shown = st.neutral ? -1 : (rev ? 0 : held - first + 1);
     g_gearShown.store(shown, std::memory_order_relaxed);
     g_heldGearNo.store(st.neutral ? -1 : (rev ? 0 : held - first + 1), std::memory_order_relaxed);
 
@@ -2415,6 +2421,21 @@ void updateGearMode(bool driving) {
                 g_dgDriveIn.load(), g_dgDriveOut.load(), g_clutchRaw.load(), g_clutchPct.load(),
                 g_clutchIn.load() ? L"IN" : L"out", g_padThrottle.load() * 100.0, g_speedMs.load() * 3.6));
     }
+    // Still looking after 8 s of driving: log what the search sees (every 10 s).
+    {
+        static uint64_t lastLook = 0;
+        const uint64_t since = g_lookingSince.load();
+        if (driving && !g_playerGbPub.load() && since && now - since > 8000 && now - lastLook > 10000) {
+            lastLook = now;
+            int used = 0; const GbCandidate* best = nullptr;
+            for (const GbCandidate& k : g_cands) if (k.gb) { ++used; if (!best || k.score > best->score) best = &k; }
+            if (best)
+                log(fmt(L"Gearbox: still looking after %.0f s: %d cars watched; best score %d of 8 "
+                        L"(agreed %d, disagreed %d; its throttle %.2f, ours %.2f).",
+                        (now - since) / 1000.0, used, best->score, best->agree, best->disagree,
+                        best->lastGame, g_padThrottle.load()));
+        }
+    }
     if (const wchar_t* how = g_foundHow.exchange(nullptr))
         log(fmt(L"Gearbox: found the car's gearbox %ls (%.1f s after the first try).", how, g_foundAfterMs.load() / 1000.0));
     if (driving && g_playerGbPub.load() && now - g_playerSeenAt.load() > 2000) {
@@ -2556,6 +2577,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
     {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
+    {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
     {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
@@ -2816,6 +2838,7 @@ void buildMenu() {
         // First-person view: disabled in 0.2.0 (not working yet).
         // btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
+        tog("Engine only with its button", L"CarFunctions", L"EngineButtonOnly", &c.engineKeyOnly),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
@@ -4632,6 +4655,12 @@ double carLightValue(const std::string& v) {
     return 0;
 }
 
+// The Engine button is the only way to start or stop the engine: the option
+// is on and an Engine button is set (without one you could not start it).
+bool engineButtonOnly() {
+    return g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] >= 0;
+}
+
 void carFunctions(Natives& n, const Entity& veh) {
     CarState& c = g_car;
     if (!(c.veh == veh)) { c = {}; c.veh = veh; }
@@ -4697,6 +4726,35 @@ void carFunctions(Natives& n, const Entity& veh) {
             if (g_ui.notify) g_ui.notify("Engine off");
         }
     }
+    // Engine only with its button: an engine that is off stays off, whatever
+    // the pedals or the game do, until the Engine button.
+    if (engineButtonOnly() && n.engineControl) {
+        const uint64_t now = GetTickCount64();
+        static uint64_t lastCall = 0, lastForce = 0, foundAt = 0;
+        static uint8_t* found = nullptr;
+        static bool checked = false;
+        if (now - lastCall > 1000) checked = false;          // just got in (again)
+        lastCall = now;
+        uint8_t* gb = g_playerGbPub.load();
+        if (gb != found) { found = gb; foundAt = now; }
+        const bool revsKnown = gb && now - g_revsAt.load() < 300;
+        const double engine = g_engineRadS.load();
+        // Getting into a car with its engine off: it stays off.
+        if (!checked && revsKnown && now - foundAt > 400) {
+            checked = true;
+            if (!c.engineOff && !g_stalled.load() && engine < 1.0 && std::fabs(g_speedMs.load()) < 1.0) {
+                c.engineOff = true;
+                n.engineOn(veh, false, true, true);
+                log(L"Engine was off on getting in: it stays off until the Engine button.");
+                if (g_ui.notify) g_ui.notify("Engine off - press your Engine button to start");
+            }
+        }
+        // Off (by the button or a stall) but turning: the game started it; stop it again.
+        if ((c.engineOff || g_stalled.load()) && revsKnown && engine > 30.0 && now - lastForce > 250) {
+            lastForce = now;
+            n.engineOn(veh, false, true, true);
+        }
+    }
 }
 
 // Engine stall (script fiber; option, off by default). Stalls on a clutch
@@ -4719,8 +4777,9 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     if (!active || now - foundAt < 3000) { lastClutch = clutch; lugSince = 0; return; }
 
     if (g_stalled.load()) {
-        // Restart: clutch fully in (or N) and the throttle pressed.
-        if ((clutch >= 0.9 || g_neutral.load()) && throttle > 0.3) {
+        // Restart: clutch fully in (or N) and the throttle pressed; with
+        // "Engine only with its button", only that button restarts it.
+        if (!engineButtonOnly() && (clutch >= 0.9 || g_neutral.load()) && throttle > 0.3) {
             n.engineOn(veh, true, false, false);
             g_stalled.store(false);
             g_stalledVeh = {};

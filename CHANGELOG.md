@@ -14,6 +14,12 @@
 - Faster response after getting into a car: getting back into the same car
   takes its gearbox at once (manual gearbox, clutch and revs work right away),
   and a new car's gearbox is found sooner. The log notes how long it took.
+- Engine only with its button (Car functions, on by default once an Engine
+  on / off button is set): an engine that is off - switched off, stalled, or
+  off when you get in - stays off whatever you press until that button.
+- Speedometer gear no longer flicks between 1 and 2 at the rev limit (it shows
+  the gear you hold, not the game's momentary upshift).
+- The log explains a slow gearbox search ("still looking ...").
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.
