@@ -11,6 +11,18 @@
 - Speedometer fades in and out (~0.2 s) instead of popping on and off.
 - Nitro bar slides down smoothly when it reads empty.
 - New skin values: `nitro_firing`, `nitro_empty`.
+- Menu (\\ key) is easier to find your way around:
+  - Long pages scroll (no more running off the screen), with "more above /
+    below" hints and a "7 / 27" position.
+  - Pages are split into small headings (Basics, Pull back to center, Road
+    and grip, Slides and crashes...).
+  - The first page shows each page's state: steering 1.35x, force feedback
+    100%, Manual, the skin, buttons set.
+  - Values you changed from the default are amber; the help line shows the
+    default. Del puts a setting back to its default (or clears a button).
+  - Holding Left / Right speeds up (x5, then x20). Holding a key no longer
+    flips toggles back and forth.
+  - Esc on the first page saves and closes. Clearer key hints at the bottom.
 
 ## 0.4.0-beta (2026-12-16, pre-release)
 

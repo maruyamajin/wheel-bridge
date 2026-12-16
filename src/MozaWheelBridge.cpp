@@ -588,7 +588,9 @@ void initPaths() {
 
 // ---------------------------------------------------------------------------
 // Ini parsing.
+extern bool g_iniDefaults;
 std::wstring iniString(const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+    if (g_iniDefaults) return trim(fallback);
     const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
     wchar_t buffer[512]{};
     GetPrivateProfileStringW(section, key, fallback, buffer, static_cast<DWORD>(std::size(buffer)), ini.c_str());
@@ -664,12 +666,14 @@ double pct(const wchar_t* section, const wchar_t* key, double fallback) {
     return std::clamp(iniDouble(section, key, fallback), 0.0, 100.0);
 }
 
-void loadConfig() {
+// Reads the settings into `c`. With g_iniDefaults set, every key reads as
+// missing: `c` gets the built-in defaults (for the menu's "reset to default").
+bool g_iniDefaults = false;
+void loadConfig(Config& c = g_cfg) {
     const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
-    if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
+    if (!g_iniDefaults && GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
         log(L"MozaWheelBridge.ini not found; using built-in defaults.");
 
-    Config& c = g_cfg;
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
@@ -771,6 +775,7 @@ void loadConfig() {
     c.clutch.full = iniLong(L"Gearbox", L"ClutchFull", -1);
     c.clutch.deadzone = 0.02;
     if ((c.clutch.rest < 0) != (c.clutch.full < 0)) c.clutch.rest = c.clutch.full = -1;
+    if (g_iniDefaults) return;
     log(fmt(L"Config: gearbox %ls, shift up button %d, down %d, toggle %d, clutch %ls (bite %.0f%%).",
             c.gear.manual ? L"manual" : L"automatic", c.gear.upButton, c.gear.downButton, c.gear.toggleButton,
             kAxisNames[c.clutchAxis], c.gear.bite));
@@ -2404,7 +2409,7 @@ struct Ui {
 };
 Ui g_ui;
 
-enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
+enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
 enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey, kActGuide };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
@@ -2602,21 +2607,26 @@ void buildMenu() {
         return Item{ItemKind::Toggle, label, sec, key, nullptr, b, nullptr, 1, 0, 1, 1, "", 0};
     };
     auto head = [](const char* label) { return Item{ItemKind::Header, label, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0}; };
+    auto sub = [](const char* label) { return Item{ItemKind::Sub, label, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0}; };
     auto btn = [](const char* label, const wchar_t* key, int* b, const wchar_t* sec = L"Gearbox") {
         return Item{ItemKind::Button, label, sec, key, nullptr, nullptr, b, 1, 0, 0, 0, "", 0};
     };
     g_items = {
         head("Steering"),
+        sub("How it steers"),
         num("Steering speed (gain)", L"Steering", L"Gain", &c.steering.gain, 1, 0.5, 3.0, 0.05, "x", 2),
         num("Small-turn boost", L"Steering", L"GameDeadzoneCompensation", &c.steering.deadzoneComp, 100, 0, 40, 1, "%", 0),
         num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 300, 10, "%", 0),
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
         num("Center dead zone", L"Steering", L"InnerDeadzone", &c.steering.innerDeadzone, 100, 0, 10, 0.5, "%", 1),
+        sub("Your wheel"),
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
         head("Force feedback"),
+        sub("Basics"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
         num("Overall strength", L"ForceFeedback", L"Strength", &c.ffb.strength, 1, 0, 100, 5, "%", 0),
+        sub("Pull back to center"),
         num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 2, 1, "", 0),
         num("Centering", L"ForceFeedback", L"Centering", &c.ffb.centering, 1, 0, 100, 5, "%", 0),
         num("Return when rolling", L"ForceFeedback", L"RollingReturn", &c.ffb.caster, 1, 0, 100, 5, "%", 0),
@@ -2625,46 +2635,55 @@ void buildMenu() {
         num("Full force at angle", L"ForceFeedback", L"FullForceAngle", &c.ffb.fullForceAngle, 1, 20, 300, 5, " deg", 0),
         num("Spring stiffness", L"ForceFeedback", L"Stiffness", &c.ffb.stiffness, 1, 5, 100, 5, "%", 0),
         num("Damper (anti-bounce)", L"ForceFeedback", L"Damper", &c.ffb.damper, 1, 0, 100, 5, "%", 0),
+        sub("Road and grip"),
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
         num("Road texture", L"ForceFeedback", L"RoadTexture", &c.ffb.roadTexture, 1, 0, 100, 5, "%", 0),
         num("Front grip limit", L"ForceFeedback", L"GripLimitG", &c.ffb.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Front grip drop-off", L"ForceFeedback", L"GripDropOff", &c.ffb.gripDrop, 1, 0, 100, 5, "%", 0),
+        sub("Engine and bumps"),
         num("Engine vibration", L"ForceFeedback", L"EngineVibration", &c.ffb.engineVib, 1, 0, 100, 5, "%", 0),
         num("Engine cylinders", L"ForceFeedback", L"EngineCylinders", &c.ffb.cylinders, 1, 1, 12, 1, "", 0),
         num("Bumps & landings", L"ForceFeedback", L"BumpsAndLandings", &c.ffb.jolts, 1, 0, 100, 5, "%", 0),
         num("Gear shift kick", L"ForceFeedback", L"ShiftKick", &c.ffb.shiftKick, 1, 0, 100, 5, "%", 0),
         tog("Light when airborne", L"ForceFeedback", L"LightWhenAirborne", &c.ffb.airLight),
+        sub("Slides and crashes"),
         num("Counter-steer pull", L"ForceFeedback", L"CounterSteer", &c.ffb.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
+        sub("Rumble"),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head(g_carHeader),
         num("Preset", L"Feel", L"Preset", &c.feelPreset, 1, 0, kPresetCount - 1, 1, "", 0),
+        sub("Wheel weight"),
         num("Force", g_carSection, L"Force", &c.car.force, 1, 0, 200, 5, "%", 0),
         num("Weight", g_carSection, L"Weight", &c.car.weight, 1, 0, 200, 5, "%", 0),
         num("Return to center", g_carSection, L"Caster", &c.car.caster, 1, 0, 200, 5, "%", 0),
         num("Damping", g_carSection, L"Damper", &c.car.damper, 1, 0, 200, 5, "%", 0),
         num("Stiffness", g_carSection, L"Stiffness", &c.car.stiffness, 1, 25, 200, 5, "%", 0),
         num("Texture", g_carSection, L"Texture", &c.car.texture, 1, 0, 200, 5, "%", 0),
+        sub("Steering feel"),
         num("Steering ratio", g_carSection, L"SteeringSpeed", &c.car.steerSpeed, 1, 25, 200, 5, "%", 0),
         num("Speed boost", g_carSection, L"SpeedBoost", &c.car.speedBoost, 1, 0, 200, 5, "%", 0),
         tog("Real steering lock", g_carSection, L"RealSteeringLock", &c.car.realLock),
         num("Steering lock", g_carSection, L"SteeringLock", &c.car.lockDeg, 1, 180, 1800, 10, " deg", 0),
+        sub("Grip and slides"),
         num("Grip limit", g_carSection, L"GripLimitG", &c.car.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Grip drop-off", g_carSection, L"GripDropOff", &c.car.gripDrop, 1, 0, 100, 5, "%", 0),
         num("AWD pull", g_carSection, L"AwdPull", &c.car.awdPull, 1, 0, 100, 5, "%", 0),
         num("Counter-steer", g_carSection, L"CounterSteer", &c.car.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Wheel lock", g_carSection, L"FrontWheelLock", &c.car.frontLock, 1, 20, 70, 1, " deg", 0),
+        sub("Engine and shifts"),
         num("Engine hum", g_carSection, L"EngineVibration", &c.car.engineVib, 1, 0, 200, 5, "%", 0),
         num("Cylinders", g_carSection, L"EngineCylinders", &c.car.cylinders, 1, 1, 12, 1, "", 0),
         num("Bumps", g_carSection, L"BumpsAndLandings", &c.car.jolts, 1, 0, 200, 5, "%", 0),
         num("Shift kick", g_carSection, L"ShiftKick", &c.car.shiftKick, 1, 0, 200, 5, "%", 0),
         num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
         head("Shifter"),
+        sub("H-pattern gears"),
         btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
         btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
         btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
@@ -2673,11 +2692,14 @@ void buildMenu() {
         btn("Gear 6", L"Shifter6", &c.shifterGear[6], L"Buttons"),
         btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
         btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
+        sub("Handbrake and clutch"),
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
+        sub("Gearbox"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
+        sub("Clutch and engine"),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
@@ -2685,17 +2707,21 @@ void buildMenu() {
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Speedometer"),
+        sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
         num("Skin", L"HUD", L"SkinIndex", &c.hud.skinIndex, 1, 0, std::max(0.0, static_cast<double>(g_skinNames.size()) - 1), 1, "", 0),
         tog("Show mph", L"HUD", L"Mph", &c.hud.mph),
+        num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
+        tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
+        sub("Size and place"),
         num("Size", L"HUD", L"Size", &c.hud.size, 1, 10, 70, 2, "%", 0),
         num("Position left / right", L"HUD", L"X", &c.hud.x, 1, 0, 100, 1, "%", 0),
         num("Position up / down", L"HUD", L"Y", &c.hud.y, 1, 0, 100, 1, "%", 0),
-        num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
-        num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        sub("Portrait"),
         num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
-        tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         tog("Animate portrait", L"HUD", L"AnimatePortrait", &c.hud.animatePortrait),
+        sub("Nitro bar"),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
         head("RPM LEDs"),
@@ -2705,19 +2731,23 @@ void buildMenu() {
         tog("Flash at the shift point", L"RpmLeds", L"Flash", &c.leds.flash),
         num("LED message type", L"RpmLeds", L"Protocol", &c.leds.protocol, 1, 0, 2, 1, "", 0),
         head("Telemetry"),
+        sub("What to show"),
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
         tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
+        sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
         head("Button mapping"),
+        sub("Gear buttons"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
         btn("Manual / auto gearbox", L"ToggleButton", &c.gear.toggleButton),
+        sub("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
         btn("X - duck / auto drive", L"x", &c.buttonSource[2], L"Buttons"),
@@ -2732,9 +2762,11 @@ void buildMenu() {
         btn("D-pad down - radar", L"dpdown", &c.buttonSource[12], L"Buttons"),
         btn("D-pad left - vehicle menu", L"dpleft", &c.buttonSource[13], L"Buttons"),
         btn("D-pad right - switch character", L"dpright", &c.buttonSource[14], L"Buttons"),
+        sub("Layout"),
         tog("Wheel D-pad as D-pad", L"Buttons", L"WheelDpad", &c.povDpad),
         num("Button profile (per wheel)", L"Buttons", L"ActiveProfile", &g_buttonSlot, 1, 1, 3, 1, "", 0),
         head("Car functions"),
+        sub("Lights"),
         btn("Headlights", L"CarHeadlights", &c.carButton[kFnHeadlights], L"Buttons"),
         btn("High beam", L"CarHighBeam", &c.carButton[kFnHighBeam], L"Buttons"),
         btn("Flash headlights", L"CarFlash", &c.carButton[kFnFlash], L"Buttons"),
@@ -2742,6 +2774,7 @@ void buildMenu() {
         btn("Right indicator", L"CarIndicatorRight", &c.carButton[kFnIndicatorRight], L"Buttons"),
         btn("Hazard lights", L"CarHazards", &c.carButton[kFnHazards], L"Buttons"),
         btn("Interior light", L"CarInteriorLight", &c.carButton[kFnInteriorLight], L"Buttons"),
+        sub("Doors and more"),
         btn("Driver door", L"CarDriverDoor", &c.carButton[kFnDriverDoor], L"Buttons"),
         btn("Passenger door", L"CarPassengerDoor", &c.carButton[kFnPassengerDoor], L"Buttons"),
         btn("Hood", L"CarHood", &c.carButton[kFnHood], L"Buttons"),
@@ -3180,6 +3213,7 @@ void endGuide(const char* message) {
 }
 
 void changeItem(int dir);
+int g_keyRepeats = 0;        // auto-repeats of the held Left / Right key
 // Keys while the guide shows: Enter next, Backspace back, Left / Right change, Esc skip.
 void guideKey(DWORD key) {
     if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
@@ -3230,10 +3264,60 @@ void runAction(int action) {
     }
 }
 
+// Built-in defaults, for "reset to default" and the changed-value colour.
+Config g_defaultCfg;
+void loadDefaults() {
+    g_iniDefaults = true;
+    loadConfig(g_defaultCfg);
+    g_iniDefaults = false;
+}
+
+// The default of a setting as shown in the menu; false for settings with none
+// (skin, preset, button profile, buttons). Driving feel values default to
+// the chosen preset's built-in values.
+bool itemDefault(const Item& it, double& shown) {
+    const char* base = reinterpret_cast<const char*>(&g_cfg);
+    const char* p = it.kind == ItemKind::Number ? reinterpret_cast<const char*>(it.value)
+                  : it.kind == ItemKind::Toggle ? reinterpret_cast<const char*>(it.flag) : nullptr;
+    if (!p || p < base || p >= base + sizeof(Config)) return false;
+    if (it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset) return false;
+    const char* carBase = reinterpret_cast<const char*>(&g_cfg.car);
+    const bool car = p >= carBase && p < carBase + sizeof(CarProfile);
+    const CarProfile preset = car ? presetDefaults(static_cast<int>(g_cfg.feelPreset)) : CarProfile{};
+    const char* from = car ? reinterpret_cast<const char*>(&preset) + (p - carBase)
+                           : reinterpret_cast<const char*>(&g_defaultCfg) + (p - base);
+    if (it.kind == ItemKind::Toggle) { bool b; std::memcpy(&b, from, sizeof(b)); shown = b ? 1 : 0; return true; }
+    double v; std::memcpy(&v, from, sizeof(v));
+    shown = v * it.scale;
+    return true;
+}
+
+bool itemChanged(const Item& it) {
+    double def;
+    if (!itemDefault(it, def)) return false;
+    const double now = it.kind == ItemKind::Toggle ? (*it.flag ? 1 : 0) : *it.value * it.scale;
+    return std::fabs(now - def) > std::pow(10.0, -it.decimals) * 0.5;
+}
+
+// Delete: the selected setting back to its default (a button: cleared).
+void resetItem() {
+    Item& it = g_items[g_menuSel];
+    if (it.kind == ItemKind::Button) { changeItem(-1); toast("Button cleared"); return; }
+    double def;
+    if (!itemDefault(it, def)) { toast("This one has no default"); return; }
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        if (it.kind == ItemKind::Toggle) *it.flag = def > 0.5;
+        else *it.value = def / it.scale;
+    }
+    g_menuDirty = true;
+    toast("Back to default");
+}
+
 void changeItem(int dir) {
     Item& it = g_items[g_menuSel];
     if (it.kind == ItemKind::Action) { runAction(it.action); return; }
-    if (it.kind == ItemKind::Info) return;
+    if (it.kind == ItemKind::Info || it.kind == ItemKind::Sub || it.kind == ItemKind::Header) return;
     if (it.kind == ItemKind::ClutchDetect) { if (dir > 0) startClutchDetect(); return; }
     if (it.kind == ItemKind::Button && dir > 0) {
         g_learning = g_menuSel;
@@ -3272,7 +3356,9 @@ void changeItem(int dir) {
         return;
     } else if (it.kind == ItemKind::Number) {
         const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-        double shown = *it.value * it.scale + dir * it.step * (fast ? 5 : 1);
+        // Holding Left / Right speeds up: x5 after about half a second, x20 after two.
+        const double held = g_keyRepeats > 40 ? 20 : g_keyRepeats > 10 ? 5 : 1;
+        double shown = *it.value * it.scale + dir * it.step * (fast ? 5 : 1) * held;
         shown = std::clamp(std::round(shown / it.step) * it.step, it.lo, it.hi);
         *it.value = shown / it.scale;
     }
@@ -3334,7 +3420,11 @@ void moveSelection(int dir) {
     if (rows.empty()) return;
     auto at = std::find(rows.begin(), rows.end(), g_menuSel);
     int pos = at == rows.end() ? 0 : static_cast<int>(at - rows.begin());
-    pos = (pos + dir + static_cast<int>(rows.size())) % static_cast<int>(rows.size());
+    const int n = static_cast<int>(rows.size());
+    for (int tries = 0; tries < n; ++tries) {   // headings inside a page are not selectable
+        pos = (pos + dir + n) % n;
+        if (g_items[rows[pos]].kind != ItemKind::Sub) break;
+    }
     g_menuSel = rows[pos];
 }
 
@@ -3343,6 +3433,7 @@ void openCategory() {
     const std::vector<int> rows = visibleItems();
     if (rows.empty()) { g_category = -1; return; }
     g_menuSel = rows.front();
+    for (int r : rows) if (g_items[r].kind != ItemKind::Sub) { g_menuSel = r; break; }
 }
 
 void closeCategory() {
@@ -3351,8 +3442,9 @@ void closeCategory() {
     g_category = -1;
 }
 
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL isUpNow) {
     if (isUpNow || isWithAlt) return;
+    g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
@@ -3400,13 +3492,21 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
     }
     if (!g_menuOpen) return;
     if (key == VK_ESCAPE || key == VK_BACK) {
+        if (wasDownBefore) return;
         if (g_learning >= 0) g_learning = -1;
-        else closeCategory();
+        else if (g_category >= 0) closeCategory();
+        else if (key == VK_ESCAPE) onKey(g_menuKey ? g_menuKey : VK_OEM_5, 0, 0, FALSE, FALSE, FALSE, FALSE);   // Esc on the first page: save & close
         return;
     }
+    // A held key repeats only for values and moving; toggles, buttons and
+    // actions happen once per press.
+    if (wasDownBefore && (key == VK_RETURN || ((key == VK_LEFT || key == VK_RIGHT) &&
+                                               (g_category < 0 || g_items[g_menuSel].kind != ItemKind::Number))))
+        return;
     switch (key) {
         case VK_UP: moveSelection(-1); break;
         case VK_DOWN: moveSelection(1); break;
+        case VK_DELETE: if (g_category >= 0) resetItem(); break;
         case VK_LEFT: if (g_category < 0) break; changeItem(-1); break;
         case VK_RIGHT: case VK_RETURN:
             if (g_category < 0) {
@@ -4161,6 +4261,38 @@ void drawGuide() {
               x + w / 2, top + h - 0.035f, 0.016f, 0x9AA0AAFF, 1);
 }
 
+// A page's current state, shown beside it on the first menu page.
+std::string categorySummary(int header) {
+    const Config& c = g_cfg;
+    const std::string name = g_items[header].label;
+    auto countSet = [&](int from) {
+        int set = 0, all = 0;
+        for (int i = from + 1; i < static_cast<int>(g_items.size()) && g_items[i].kind != ItemKind::Header &&
+                               g_items[i].kind != ItemKind::Action; ++i)
+            if (g_items[i].kind == ItemKind::Button) { ++all; set += *g_items[i].button >= 0; }
+        char b[32]; std::snprintf(b, sizeof(b), "%d of %d set", set, all);
+        return std::string(b);
+    };
+    char b[64];
+    if (name == "Steering") { std::snprintf(b, sizeof(b), "%.2fx, %.0f deg", c.steering.gain, c.wheelRotation); return b; }
+    if (name == "Force feedback") {
+        if (!c.ffb.enabled) return "Off";
+        std::snprintf(b, sizeof(b), "%.0f%%", c.ffb.strength); return b;
+    }
+    if (header == itemIndex(g_carHeader)) return "";
+    if (name == "Shifter") return countSet(header);
+    if (name == "Gearbox & clutch") return c.gear.manual ? "Manual" : "Automatic";
+    if (name == "Speedometer") {
+        if (!c.hud.enabled) return "Off";
+        return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
+                                                    static_cast<int>(g_skinNames.size()) - 1)].c_str());
+    }
+    if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
+    if (name == "Telemetry") return c.tele.enabled ? "On" : "Off";
+    if (name == "Button mapping" || name == "Car functions") return countSet(header);
+    return "";
+}
+
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
@@ -4174,54 +4306,124 @@ void drawMenu() {
     if (g_ui.block) g_ui.block(kBlockKeyboard);
     if (g_blockKey) {
         // Our own keys, one by one (works under the compatibility layers on newer ViceHooks).
-        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_OEM_5, VK_OEM_102})
+        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_DELETE, VK_OEM_5, VK_OEM_102})
             g_blockKey(vk);
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
     }
     if (g_guideStep >= 0) { drawGuide(); return; }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
-    const float top = 0.12f;
+    const float top = 0.10f;
     const std::vector<int> rows = visibleItems();
-    const float h = row * (static_cast<float>(rows.size()) + 4.0f);
-    g_ui.rect(x, top, w, h, 0x0E1116E8);
-    g_ui.rect(x, top, w, row * 1.2f, 0xD9502AFF);
+    // Long pages scroll: at most kMaxRows rows, the selection kept in view
+    // with a row of context above and below.
+    constexpr int kMaxRows = 16;
+    static int scroll = 0;
+    static int scrollPage = -2;
+    if (scrollPage != g_category) { scrollPage = g_category; scroll = 0; }
+    const int n = static_cast<int>(rows.size());
+    int selPos = 0;
+    for (int k = 0; k < n; ++k) if (rows[k] == g_menuSel) selPos = k;
+    if (n <= kMaxRows) scroll = 0;
+    else {
+        if (selPos - 1 < scroll) scroll = std::max(0, selPos - 1);
+        if (selPos + 1 >= scroll + kMaxRows) scroll = std::min(n - kMaxRows, selPos + 2 - kMaxRows);
+        scroll = std::clamp(scroll, 0, n - kMaxRows);
+    }
+    const int shown = std::min(n, kMaxRows);
+    // Root: a gap before the actions (Save, Undo...).
+    int firstAction = -1;
+    if (g_category < 0)
+        for (int k = 0; k < n; ++k) if (g_items[rows[k]].kind == ItemKind::Action) { firstAction = k; break; }
+    const float gap = firstAction > 0 ? row * 0.5f : 0.0f;
+    const float h = row * (static_cast<float>(shown) + 3.4f) + gap;
+    g_ui.rect(x, top, w, h, 0x0E1116EE);
+    g_ui.rect(x, top, w, row * 1.25f, 0xD9502AFF);
+    g_ui.rect(x, top + row * 1.25f, w, 0.002f, 0xFF9060FF);
     std::string title = "WHEEL BRIDGE";
     if (g_category >= 0) title += std::string("  >  ") + g_items[g_category].label;
-    g_ui.text(title.c_str(), x + 0.01f, top + 0.006f, 0.02f, 0xFFFFFFFF, 0);
-    float y = top + row * 1.4f;
-    for (int i : rows) {
-        const Item& it = g_items[i];
-        if (it.kind == ItemKind::Header || it.kind == ItemKind::Action) {
-            if (i == g_menuSel) g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF33);
-            const uint32_t color = it.kind == ItemKind::Action ? 0xB8D0E8FF : 0xFFFFFFFF;
-            g_ui.text(it.label, x + 0.012f, y + 0.005f, size, color, 0);
-            if (it.kind == ItemKind::Header) g_ui.text(">", x + w - 0.012f, y + 0.005f, size, 0xD9A070FF, 2);
-        } else {
-            if (i == g_menuSel) g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF33);
-            if (it.kind == ItemKind::Info) {
-                g_ui.text(itemValue(it, false).c_str(), x + w / 2, y + 0.004f, size, 0xFFFFFFFF, 1);
-                y += row;
-                continue;
-            }
-            g_ui.text(it.label, x + 0.012f, y + 0.004f, size, 0xFFFFFFFF, 0);
-            const std::string v = (i == g_menuSel ? "< " : "") + itemValue(it, i == g_learning) + (i == g_menuSel ? " >" : "");
-            g_ui.text(v.c_str(), x + w - 0.012f, y + 0.004f, size, 0xFFFFFFFF, 2);
+    g_ui.text(title.c_str(), x + 0.01f, top + 0.007f, 0.02f, 0xFFFFFFFF, 0);
+    {
+        // Where you are in a long page: "7 / 27".
+        int selectable = 0, at = 0;
+        for (int k = 0; k < n; ++k)
+            if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
+        if (g_category >= 0 && selectable > 1) {
+            char pos[24]; std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
+            g_ui.text(pos, x + w - 0.01f, top + 0.009f, 0.016f, 0xFFE0D0FF, 2);
         }
+    }
+    float y = top + row * 1.5f;
+    if (scroll > 0) g_ui.text("^  more above", x + w / 2, y - row * 0.32f, 0.012f, 0x8890A0FF, 1);
+    for (int k = scroll; k < scroll + shown; ++k) {
+        const int i = rows[k];
+        const Item& it = g_items[i];
+        if (k == firstAction) {
+            g_ui.rect(x + 0.012f, y + gap * 0.45f, w - 0.024f, 0.0015f, 0x3A4250FF);
+            y += gap;
+        }
+        const bool sel = i == g_menuSel;
+        if (sel) {
+            g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF2A);
+            g_ui.rect(x + 0.004f, y, 0.003f, row - 0.002f, 0xFF7A45FF);   // accent bar
+        }
+        if (it.kind == ItemKind::Sub) {
+            g_ui.text(it.label, x + 0.012f, y + 0.009f, 0.0145f, 0xFF9A6AFF, 0);
+            g_ui.rect(x + 0.012f, y + row - 0.004f, w - 0.024f, 0.0012f, 0x3A4250FF);
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Header || it.kind == ItemKind::Action) {
+            const uint32_t color = it.kind == ItemKind::Action ? 0xB8D0E8FF : 0xFFFFFFFF;
+            g_ui.text(it.label, x + 0.014f, y + 0.005f, size, color, 0);
+            if (it.kind == ItemKind::Header) {
+                const std::string sum = categorySummary(i);
+                if (!sum.empty()) g_ui.text(sum.c_str(), x + w - 0.026f, y + 0.007f, 0.0155f, 0x9AA4B4FF, 2);
+                g_ui.text(">", x + w - 0.012f, y + 0.005f, size, 0xD9A070FF, 2);
+            }
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Info) {
+            g_ui.text(itemValue(it, false).c_str(), x + w / 2, y + 0.004f, size, 0xFFFFFFFF, 1);
+            y += row;
+            continue;
+        }
+        g_ui.text(it.label, x + 0.014f, y + 0.004f, size, 0xFFFFFFFF, 0);
+        // Values you changed from the default are amber.
+        const uint32_t valueColor = i == g_learning ? 0xFFD060FF : itemChanged(it) ? 0xFFC070FF : 0xFFFFFFFF;
+        const std::string v = (sel ? "< " : "") + itemValue(it, i == g_learning) + (sel ? " >" : "");
+        g_ui.text(v.c_str(), x + w - 0.012f, y + 0.004f, size, valueColor, 2);
         y += row;
     }
+    if (scroll + shown < n) g_ui.text("v  more below", x + w / 2, y - row * 0.05f, 0.012f, 0x8890A0FF, 1);
     char live[160];
     std::snprintf(live, sizeof(live), "Live: %.0f km/h  corner %.0f%%  grip %.0f%%  road %.0f%%",
                   g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
-    g_ui.text(live, x + 0.01f, y + 0.006f, 0.016f, 0xB0B8C0FF, 0);
-    const char* help = g_category < 0
-        ? nullptr
-        : "Up/Down select   Left/Right change   Enter set button   Backspace back";
-    std::string helpTop = "Up/Down select   Enter open / run   " + keyName(g_menuKey) + " save & close";
-    if (g_keyLearning) helpTop = "Press the new menu key now (Esc cancels)";
-    if (g_fpKeyLearning) helpTop = "Press your first-person key now, e.g. Fn + = (Esc cancels)   now: " + keyName(g_fpKey.load());
-    g_ui.text(help ? help : helpTop.c_str(), x + 0.01f, y + row + 0.004f, 0.0145f, (g_keyLearning || g_fpKeyLearning) ? 0xFFD060FF : 0x8890A0FF, 0);
+    g_ui.text(live, x + 0.01f, y + row * 0.45f, 0.0145f, 0xB0B8C0FF, 0);
+    std::string keys;
+    if (g_keyLearning) keys = "Press the new menu key now (Esc cancels)";
+    else if (g_fpKeyLearning) keys = "Press your first-person key now, e.g. Fn + = (Esc cancels)   now: " + keyName(g_fpKey.load());
+    else if (g_learning >= 0) keys = "Press a wheel or shifter button   Esc cancel";
+    else if (g_category < 0) keys = "Up/Down move   Enter open   " + keyName(g_menuKey) + " or Esc save & close";
+    else keys = "Left/Right change   Enter set   Del default   Bksp back";
+    g_ui.text(keys.c_str(), x + 0.01f, y + row * 1.35f, 0.0145f,
+              (g_keyLearning || g_fpKeyLearning || g_learning >= 0) ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
-    const char* about = g_items[g_menuSel].help;
+    std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
+    if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
+        aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
+    if (g_category >= 0) {
+        const Item& it = g_items[g_menuSel];
+        double def;
+        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis;
+        if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
+            char d[64];
+            if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
+            else std::snprintf(d, sizeof(d), "Default: %.*f%s.", it.decimals, def, it.unit);
+            aboutText += (aboutText.empty() ? "" : "  ") + std::string(d);
+        }
+    }
+    const char* about = aboutText.empty() ? nullptr : aboutText.c_str();
     if (about) {
         std::vector<std::string> lines;
         std::string line, word;
@@ -4275,6 +4477,7 @@ void loadUi() {
         if (_wcsicmp(g_skinNames[i].c_str(), g_cfg.hud.skin.c_str()) == 0) g_cfg.hud.skinIndex = static_cast<double>(i);
     log(fmt(L"Speedometer: %d skin(s) found in %ls.", static_cast<int>(g_skinNames.size()), skinsDir().c_str()));
     if (!g_ui.ok) { log(L"In-game menu unavailable in this ViceHook version."); return; }
+    loadDefaults();
     buildMenu();
     g_buttonSlot = std::clamp(static_cast<double>(iniLong(L"Buttons", L"ActiveProfile", 1)), 1.0, 3.0);
     {
