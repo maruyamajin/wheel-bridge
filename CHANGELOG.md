@@ -30,6 +30,10 @@
 - Manual cars start in neutral: getting in (or turning the manual gearbox on)
   no longer leaves you in 1st. With a connected H-shifter its stick decides
   from the start, so the middle position is neutral right away.
+- The car stays known while a controller has paused the wheel (no new search
+  when the wheel takes over again).
+- A new car is recognised without pressing the pedal when it is the only car
+  updating nearby (for example sitting in it with the engine off).
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

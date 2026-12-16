@@ -2158,7 +2158,8 @@ std::atomic<int32_t> g_savedDrive{0};
 std::atomic<uint64_t> g_clutchSetAt{0};
 
 // Finding the player's gearbox: the one whose throttle follows ours.
-struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0; };
+struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0;
+                     uint64_t firstAt = 0, seenAt = 0; };
 GbCandidate g_cands[24];
 std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
@@ -2212,6 +2213,9 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // player cannot build up a score; disagreement always counts.
     int evidence = moza::throttleEvidence(pad, gameThrottle, gameHolds);
     c->lastGame = gameThrottle;
+    const uint64_t nowMs = GetTickCount64();
+    if (!c->firstAt) c->firstAt = nowMs;
+    c->seenAt = nowMs;
     if (evidence > 0) ++c->agree; else if (evidence < 0) ++c->disagree;
     if (evidence > 0) {
         if (std::fabs(pad - c->lastPad) < 0.05) evidence = 0;
@@ -2225,6 +2229,15 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // Found at 8 (was 10): a partial throttle matching ours four times over (a
     // parked or AI car does not follow our pedal like that).
     if (!g_playerGb && c->score >= 8) foundPlayerGearbox(gb, L"from the throttle");
+    // The only car updating at all, for 3 s, never disagreeing: it is yours
+    // (your own car always updates while you drive; this finds it with the
+    // pedal still at rest, e.g. sitting with the engine off).
+    if (!g_playerGb && c->disagree == 0 && c->agree >= 150 && nowMs - c->firstAt >= 3000) {
+        bool alone = true;
+        for (const GbCandidate& k : g_cands)
+            if (&k != c && k.gb && nowMs - k.seenAt < 3000) { alone = false; break; }
+        if (alone) foundPlayerGearbox(gb, L"(the only car updating)");
+    }
     const bool mine = g_playerGb == gb;
     if (c->score <= -8 && !mine) *c = {nullptr, 0, -1.0f};
     g_candLock.clear(std::memory_order_release);
@@ -2255,7 +2268,13 @@ void gearBefore(moza::hook::Regs* r) {
         if (g_clutchGb.compare_exchange_strong(expected, nullptr) && gbInt(gb, kGbDrive) == 3)
             gbInt(gb, kGbDrive) = g_savedDrive.load();
     }
-    if (!g_driving.load(std::memory_order_relaxed) || g_wheelPaused.load(std::memory_order_relaxed)) return;
+    if (!g_driving.load(std::memory_order_relaxed)) return;
+    if (g_wheelPaused.load(std::memory_order_relaxed)) {
+        // Controller in use: the game drives its own gearbox, but the car is
+        // still known (so the wheel takes over again without a new search).
+        if (gb == g_playerGbPub.load(std::memory_order_relaxed)) g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
+        return;
+    }
 
     const float throttle = moza::hook::savedXmm(r, 1);
     const float top = moza::hook::savedXmm(r, 3);
