@@ -1669,10 +1669,28 @@ void runWheel() {
         // if there is none yet, look for one every 5 s (plugged in later).
         {
             static uint64_t shifterLookAt = 0;
-            if (!g_shifter && g_wheel && now - shifterLookAt > 5000) { shifterLookAt = now; lookForShifter(); }
+            if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
         }
         DIJOYSTATE2 ss{};
         const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
+        {
+            // A shifter that stops answering for 2 s (unplugged, USB power saving, a
+            // reset) is let go, so it is found again when it comes back.
+            static uint64_t shFailSince = 0;
+            if (!g_shifter || haveShifter) {
+                shFailSince = 0;
+            } else if (!shFailSince) {
+                shFailSince = now;
+            } else if (now - shFailSince > 2000) {
+                log(L"Shifter stopped answering; looking for it again.");
+                g_shifter->Unacquire();
+                g_shifter->Release();
+                g_shifter = nullptr;
+                g_shifterDown.store(0);
+                g_hGear.store(-2);
+                shFailSince = 0;
+            }
+        }
         bool shHandbrake = false;
         if (haveShifter) {
             static long shRest[kAxisIdCount];
@@ -1804,9 +1822,36 @@ void runWheel() {
                     const bool down = src < 64 ? ((bits >> src) & 1) != 0 : ((shBits >> (src - 64)) & 1) != 0;
                     if (down) engaged = gi;   // 0 = reverse
                 }
+                // Between gates the stick lets go of every gear contact for a moment
+                // (and contacts can flicker): neutral counts only after 60 ms.
+                static int hLast = -1;
+                static uint64_t hLastAt = 0;
+                if (engaged >= 0) { hLast = engaged; hLastAt = now; }
+                else if (hLast >= 0 && now - hLastAt < 60) engaged = hLast;
                 if (engaged >= 0) hActive = true;
                 if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
-                g_hGear.store(mapped && hActive ? engaged : -2, std::memory_order_relaxed);
+                const int hNow = mapped && hActive ? engaged : -2;
+                g_hGear.store(hNow, std::memory_order_relaxed);
+                // What the shifter does, in the log (gear changes and refusals only).
+                static int hLogged = -3;
+                static uint64_t refusedSeen = 0;
+                if (hNow != hLogged && driving) {
+                    hLogged = hNow;
+                    if (hNow == -2) log(L"Shifter: sequential (Shift up / Shift down).");
+                    else if (hNow == -1) log(L"Shifter: neutral.");
+                    else if (hNow == 0) log(L"Shifter: reverse.");
+                    else log(fmt(L"Shifter: gear %d.", hNow));
+                    if (hNow != -2 && !g_manualActive.load())
+                        log(L"Shifter: the manual gearbox is off - turn it on (Gearbox & clutch) for the shifter to choose gears.");
+                }
+                const uint64_t refusedAt = g_refusedAt.load();
+                static uint64_t refusedLogAt = 0;
+                if (hNow >= 0 && refusedAt != refusedSeen && now - refusedAt < 500 && now - refusedLogAt > 2000) {
+                    refusedLogAt = now;
+                    log(hNow == 0 ? L"Shifter: reverse waits until the car (nearly) stops."
+                                  : fmt(L"Shifter: gear %d waits in neutral - it would over-rev the engine.", hNow));
+                }
+                refusedSeen = refusedAt;
             }
             if (driving && !g_menuOpenNow.load()) {
                 if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
