@@ -5409,12 +5409,39 @@ void scriptMain() {
                                         const bool revsFresh = GetTickCount64() - g_revsAt.load() < 300;
                                         const bool overRev = revsFresh && top > 1.0 && g_engineRadS.load() > top * 1.04;
                                         static bool overLogged = false;
+                                        static double overFor = 0.0, overGone = 0.0, overStartLevel = 1.0;
                                         if (g_nitroHeld.load() && overRev && !nitro.firing) {
-                                            nitro.level = std::max(0.0, nitro.level - dt / std::max(1.0, nitro.burnS));
+                                            if (overFor == 0.0) overStartLevel = std::max(nitro.level, 0.15);
+                                            overFor += dt; overGone = 0.0;
+                                            nitro.level = std::max(0.02, nitro.level - dt / std::max(1.0, nitro.burnS));
                                             if (!overLogged) { overLogged = true; log(L"Nitro: firing (engine past its limiter while held)."); }
                                             g_nitroFiring.store(true);
                                         } else {
-                                            if (!g_nitroHeld.load()) overLogged = false;
+                                            // Still held, but the engine fell back under its limit for
+                                            // 0.6 s: the bottle ran out. A long use teaches its size.
+                                            if (g_nitroHeld.load() && overFor > 0.0 && !nitro.firing) {
+                                                overGone += dt;
+                                                if (overGone >= 0.6) {
+                                                    nitro.level = 0.0;
+                                                    if (overFor >= 2.0 && overStartLevel >= 0.7) {
+                                                        const double learned = std::clamp(overFor / overStartLevel, 2.0, 30.0);
+                                                        const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + learned * 0.25) * 10.0) / 10.0;
+                                                        {
+                                                            std::lock_guard<std::mutex> lock(g_cfgLock);
+                                                            g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
+                                                        }
+                                                        wchar_t buf[16];
+                                                        swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+                                                        WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
+                                                                overFor, learned, g_cfg.hud.nitroBurn));
+                                                    } else {
+                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter.", overFor));
+                                                    }
+                                                    overFor = 0.0; overGone = 0.0;
+                                                }
+                                            }
+                                            if (!g_nitroHeld.load()) { overLogged = false; overFor = 0.0; overGone = 0.0; }
                                             g_nitroFiring.store(nitro.firing);
                                         }
                                     }
