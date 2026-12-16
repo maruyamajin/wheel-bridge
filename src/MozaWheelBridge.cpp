@@ -2139,7 +2139,7 @@ std::atomic<uint64_t> g_clutchSetAt{0};
 
 // Finding the player's gearbox: the one whose throttle follows ours.
 struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0;
-                     uint64_t firstAt = 0, seenAt = 0; };
+                     uint64_t firstAt = 0, seenAt = 0; int updates = 0; };
 GbCandidate g_cands[24];
 std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
@@ -2196,6 +2196,7 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     const uint64_t nowMs = GetTickCount64();
     if (!c->firstAt) c->firstAt = nowMs;
     c->seenAt = nowMs;
+    ++c->updates;
     if (evidence > 0) ++c->agree; else if (evidence < 0) ++c->disagree;
     if (evidence > 0) {
         if (std::fabs(pad - c->lastPad) < 0.05) evidence = 0;
@@ -2209,10 +2210,11 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // Found at 8 (was 10): a partial throttle matching ours four times over (a
     // parked or AI car does not follow our pedal like that).
     if (!g_playerGb && c->score >= 8) foundPlayerGearbox(gb, L"from the throttle");
-    // The only car updating at all, for 3 s, never disagreeing: it is yours
-    // (your own car always updates while you drive; this finds it with the
-    // pedal still at rest, e.g. sitting with the engine off).
-    if (!g_playerGb && c->disagree == 0 && c->agree >= 150 && nowMs - c->firstAt >= 3000) {
+    // The only car updating at all for 1.5 s, mostly agreeing: it is yours
+    // (your own car always updates while you sit in it; this finds it with
+    // the pedal at rest, or while the engine is off or starting, when the
+    // game's throttle does not follow yours yet).
+    if (!g_playerGb && c->updates >= 60 && nowMs - c->firstAt >= 1500 && c->agree >= 3 * c->disagree) {
         bool alone = true;
         for (const GbCandidate& k : g_cands)
             if (&k != c && k.gb && nowMs - k.seenAt < 3000) { alone = false; break; }
