@@ -18,7 +18,7 @@ It's for players who want driving in GTA to feel like a sim, without leaving the
 | **Gearbox** | Manual with clutch, H-shifter or paddles, neutral start, stalls, engine on its own button |
 | **Driving feel presets** | Elegy (grippy AWD) and Futo (light RWD drift), customisable, for any car |
 | **On screen** | Speedometer skins with your own portrait, telemetry with g-meter and drift meter, MOZA RPM LEDs |
-| **In-game menu** | `\` key: every setting with an explanation and its default, a first-run setup guide |
+| **In-game menu** | `\` key, in two themes (Racing and Neon): every setting with an explanation and its default, a first-run setup guide |
 
 ![The in-game menu](docs/menu-preview.png)
 
@@ -32,7 +32,7 @@ Full details: [Install](#install). Problems: [Reporting issues](#reporting-issue
 
 ## Vision
 
-A sim layer for GTA VI. After 1.0 the plan is: driving feel presets for every class of car, lap timing and racing tools, every wheel brand supported with its LEDs, and HUD layouts you can share (see [Roadmap](#roadmap)).
+A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen. After 1.0 the plan is lap timing and racing tools, every wheel brand supported with its rev lights, and HUD layouts you can move and share (see [Roadmap](#roadmap)).
 
 ## Contents
 
@@ -141,11 +141,12 @@ Forces are built from what the car is doing:
 - Open with the **`\`** (backslash) key; change it in the menu with **Change menu key**. All changes apply immediately.
 - **Categories:** Steering, Force feedback, Gearbox & clutch, Speedometer, RPM LEDs, Telemetry, Button mapping, Car functions, Button test.
 - **Explanations:** every item shows a short description of what it does, and its default.
-- **Easy to read:** long pages scroll and are split into small headings; the first page shows each page's state at a glance; values you changed are amber. **Del** puts a setting back to its default, and holding Left / Right speeds up.
+- **Two themes** (Speedometer > Menu look > Menu theme): **Racing**, black, white and red with the Wheel Bridge logo (the default), and **Neon**, pink, purple and cyan. Both have icons for every page, switches for On / Off settings, sliders for numbers and a selection that slides between rows.
+- **Easy to read:** long pages scroll and are split into small headings; the first page shows each page's state at a glance; a dot marks values you changed. **Del** puts a setting back to its default, and holding Left / Right speeds up.
 - **Button mapping:** select an action, then press the wheel button you want for it.
 - **Button test page:** shows each wheel button as you press it, which confirms the wheel is connected. This is the only page that shows button presses.
 - **Button profiles:** several saved button layouts per wheel brand.
-- **Save, Undo, Save & close, Close without saving.** A green message at the top confirms saving.
+- **Changes save by themselves**, and **Undo** returns to how things were when you opened the menu. A message at the top confirms saving.
 - Settings are stored in `WheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
 
 ### Reliability
@@ -235,6 +236,10 @@ The default values are a tested starting point. All of them can be changed in th
 | Brake reverses (stock) | Off | Original brake-to-reverse behaviour in manual |
 | Engine stall | Off | Engine can stall in manual |
 | Gear display | On | Gear indicator at the bottom right |
+| Centering style | Realistic | No pull when parked; the wheel unwinds once rolling |
+| Engine only with its button | On | With an Engine button set, the engine starts only with it |
+| Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
+| Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
 
 ## Known issues
@@ -251,32 +256,21 @@ The default values are a tested starting point. All of them can be changed in th
 | Car recognition | The plugin finds your car's gearbox by where the car stands, learned from the first car you drive. Until it has learned that (or if a vehicle type keeps its position elsewhere), a car is found from your throttle, which can take a few seconds in traffic. Getting back into the same car is always instant. |
 | Several Insert reloads | Reloading the plugin several times in one game session can leave the gearbox unrecognised. Restart the game if revs and the manual gearbox stop working. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
-| Menu layout | Save and Save & close aren't side by side yet. |
 | Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
 
 ## Roadmap
 
-- **Setup guide, more:** a basic guide is in (0.4); still to come: warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended" and per-brand starting values.
-- **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.2.0), built as separate apps you can move, resize and turn on or off:
-  - pedal and steering input bars,
-  - rev lights and shift indicator,
-  - g-force meter,
-  - lap timer with best lap, splits and a live delta bar,
-  - live telemetry graphs (speed, throttle, brake, steering),
-  - force feedback meter showing clipping,
-  - saved HUD layouts.
-- **More driving feel presets** (Elegy and Futo are done): a front-wheel-drive hatchback, a V8 muscle car, a truck; optionally a preset remembered per car.
-- **More car function buttons** (lights, doors, windows and engine are done):
-  - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
-  - **Body:** each door, hood, trunk, windows up and down, convertible roof.
-  - **Driving aids:** cruise control, pit speed limiter, launch control.
-  - **Engine and car:** engine on/off, ignition, horn, siren and emergency lights on service vehicles, exit vehicle.
-  - **Audio:** radio on/off, next and previous station.
-  - **Camera:** change view, look left, look right, look back, cinematic camera.
-  - **Button combos:** a shift-style modifier button, so one wheel button can do two jobs.
-- Testing and tuning on Logitech G29/G923 and other wheels
-- Menu layout polish
-- Support for new game builds as they release
+**To 1.0**
+- **Reloads without restarting:** pressing Insert several times in one session keeps the car recognised.
+- **More wheels tested:** reports from Logitech, Thrustmaster and Fanatec owners ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
+- **Setup guide, more:** warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended".
+
+**After 1.0**
+- **Lap timer:** a start/finish line set with a wheel button, best lap, splits and a live delta bar.
+- **HUD apps you can move and resize** (pedal bars, g-meter, telemetry graph, a force feedback clipping meter), with saved and shareable layouts.
+- **Rev lights on more wheels:** Logitech G29/G923 and others.
+- **More car function buttons:** cruise control, pit speed limiter, launch control, sirens and emergency lights, radio, camera views, and a modifier button so one wheel button can do two jobs.
+- **New game builds** as they release.
 
 ## Reporting issues
 
