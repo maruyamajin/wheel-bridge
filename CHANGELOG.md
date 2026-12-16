@@ -23,6 +23,8 @@
 - **Turn signals cancel themselves** once the wheel has turned toward that
   side and comes back, like the game does, so the speedometer's indicator
   light goes off with them.
+- The setup guide, the gear badge (bottom right) and the Button test line use
+  the menu theme too.
 - **Brand-neutral file names:** `WheelBridge.asi`, `WheelBridge.ini`,
   `WheelBridge.log`. Coming from 0.5 or older, the first start moves your
   settings from `MozaWheelBridge.ini` and switches the old
