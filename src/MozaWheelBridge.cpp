@@ -5401,8 +5401,24 @@ void scriptMain() {
                                             log(fmt(L"Nitro: ran out after %.1f s.", nitro.fireTime));
                                         }
                                     }
+                                    // The engine's own sign: nitro lets it rev past the limiter
+                                    // (seen at 109-110% of redline, standing or moving). Held and
+                                    // over the limit counts as firing, even with no push to see.
+                                    {
+                                        const double top = g_topRadS.load();
+                                        const bool revsFresh = GetTickCount64() - g_revsAt.load() < 300;
+                                        const bool overRev = revsFresh && top > 1.0 && g_engineRadS.load() > top * 1.04;
+                                        static bool overLogged = false;
+                                        if (g_nitroHeld.load() && overRev && !nitro.firing) {
+                                            nitro.level = std::max(0.0, nitro.level - dt / std::max(1.0, nitro.burnS));
+                                            if (!overLogged) { overLogged = true; log(L"Nitro: firing (engine past its limiter while held)."); }
+                                            g_nitroFiring.store(true);
+                                        } else {
+                                            if (!g_nitroHeld.load()) overLogged = false;
+                                            g_nitroFiring.store(nitro.firing);
+                                        }
+                                    }
                                     g_nitroLevel.store(static_cast<float>(nitro.level));
-                                    g_nitroFiring.store(nitro.firing);
                                 }
                             }
                             lastSpeed = speed;
