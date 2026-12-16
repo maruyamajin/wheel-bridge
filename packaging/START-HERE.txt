@@ -35,7 +35,7 @@ IN THE GAME
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
 - Car functions: lights, indicators, doors, windows and engine on wheel
-  buttons (menu > Car functions). The first-person button is off for now.
+  buttons (menu > Car functions).
 - Driving feel (every car, Force feedback menu): tyre limit, engine hum,
   bumps and landings, gear shift kick, counter-steer in slides, impact
   kick. Too much of something? Turn that one down, 0% switches it off.

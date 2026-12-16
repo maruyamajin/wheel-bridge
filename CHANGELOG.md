@@ -38,6 +38,13 @@
   also loses speed (revving at the limit or wheelspin jerked the wheel).
 - Nitro: "ran out" needs the push gone for 0.6 s while still held, and only a
   long use (2 s+) teaches the bottle size, a quarter step at a time.
+- The first-person view button is removed (it never worked; use your
+  first-person mod's own key). Speedometer > Hide in first person stays.
+- NOS bar: always full and lit by default; Speedometer > "Nitro bar follows
+  nitro" turns the estimate on.
+- Impact kick only on a real hit: the car has to stop at 2 g or harder (brakes
+  manage about 1 g), so hard braking or a twitch at speed no longer jerks
+  the wheel.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

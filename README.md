@@ -216,8 +216,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
-| NOS bar | The game does not report nitro, so the speedometer's NOS bar is an estimate. |
-| First-person view button | Not working at the moment, so it is turned off for now. Use your first-person mod's own key for now. |
+| NOS bar | The game does not report nitro, so the speedometer's NOS bar stays full and lit by default. Speedometer > Nitro bar follows nitro turns on an estimate (3 s of nitro, 30 s to refill). |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Menu layout | Save and Save & close aren't side by side yet. |
 | File names | Files are still called `MozaWheelBridge.*`. A brand-neutral name is planned, with automatic migration of existing settings. |
@@ -235,7 +234,7 @@ The default values are a tested starting point. All of them can be changed in th
   - force feedback meter showing clipping,
   - saved HUD layouts.
 - **More driving feel presets** (Elegy and Futo are done), and optionally a preset remembered per car.
-- **More car function buttons** (lights, doors, windows and engine are done in 0.2.0; a first-person view button is disabled until it works):
+- **More car function buttons** (lights, doors, windows and engine are done):
   - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
   - **Body:** each door, hood, trunk, windows up and down, convertible roof.
   - **Driving aids:** cruise control, pit speed limiter, launch control.

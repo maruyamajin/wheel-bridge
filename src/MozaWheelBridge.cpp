@@ -109,7 +109,6 @@ constexpr uint64_t kModelFuto = 0x4C4015FEB328AF2Cull;               // "futo": 
 enum CarFn {
     kFnHeadlights, kFnHighBeam, kFnFlash, kFnIndicatorLeft, kFnIndicatorRight, kFnHazards,
     kFnInteriorLight, kFnDriverDoor, kFnPassengerDoor, kFnHood, kFnTrunk, kFnWindows, kFnEngine,
-    kFnFirstPerson,  // VODKA's first-person view: a tap of F7 (wheel thread)
     kCarFnCount
 };
 
@@ -301,6 +300,7 @@ struct Config {
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
         bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
+        bool nitroLive = false;  // nitro bar follows nitro use (off: always full and lit)
         double nitroBurn = 3;    // estimated nitro bar: seconds from full to empty
         double nitroRefill = 30; // and from empty back to full
     } hud;
@@ -405,29 +405,8 @@ std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, install
 std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
 std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
 
-// A key tap for VODKA's own hotkeys (F7 first-person view). VODKA polls the
-// keyboard, so the key is held for 120 ms and then released; vk 0 only
-// releases a key that is due. Wheel thread only.
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
-void tapKey(WORD vk, uint64_t now) {
-    static WORD down = 0;
-    static uint64_t downAt = 0;
-    auto send = [](WORD key, bool up) {
-        INPUT in{};
-        in.type = INPUT_KEYBOARD;
-        in.ki.wVk = key;
-        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
-        in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-        const UINT sent = SendInput(1, &in, sizeof(in));
-        if (!up) log(sent == 1 ? fmt(L"Key 0x%02X tapped (first-person view).", static_cast<unsigned>(key))
-                               : fmt(L"Key 0x%02X: SendInput failed (error %lu).", static_cast<unsigned>(key), GetLastError()));
-    };
-    if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
-    if (vk) { send(vk, false); down = vk; downAt = now; }
-}
-constexpr bool kFirstPersonEnabled = false;  // first-person button: not working yet (0.2.0)
-std::atomic<unsigned> g_fpKey{VK_F7};      // key tapped for first-person view (VODKA: F7; [CarFunctions] FirstPersonKey)
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
@@ -768,6 +747,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
+    c.hud.nitroLive = iniBool(L"HUD", L"NitroLive", false);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 3.0), 1.0, 30.0);
     c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 30.0), 1.0, 120.0);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
@@ -1992,10 +1972,8 @@ void runWheel() {
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
-                if (kFirstPersonEnabled && (fns & (1u << kFnFirstPerson))) { fns &= ~(1u << kFnFirstPerson); tapKey(static_cast<WORD>(g_fpKey.load()), now); }
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
-            tapKey(0, now);  // releases a tapped key once VODKA has seen it
             {
                 uint32_t held = 0;
                 for (int f = 0; f < kCarFnCount; ++f) {
@@ -2593,10 +2571,9 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey, kActGuide };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
-bool g_fpKeyLearning = false; // waiting for the first-person key
 
 // A key's name for the screen ("\\", "F8", "Page Up").
 std::string keyName(UINT vk) {
@@ -2655,6 +2632,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
+    {"Nitro bar follows nitro", "Off: the nitro bar is always full and lit (the game does not report nitro). On: it drains while you use nitro and refills (an estimate, 3 s of nitro and 30 s to refill)."},
     {"Nitro bar: full burn", "Seconds a full bottle lasts. The bar reads nitro from the car's push and learns this by itself when a bottle runs out."},
     {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
     {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
@@ -2705,7 +2683,6 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Trunk", "Opens or closes the trunk."},
     {"Windows", "Rolls all windows down, or back up."},
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
-    {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
@@ -2778,7 +2755,6 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
-    {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
     {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
 
@@ -2910,6 +2886,7 @@ void buildMenu() {
         num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
         tog("Animate portrait", L"HUD", L"AnimatePortrait", &c.hud.animatePortrait),
         sub("Nitro bar"),
+        tog("Nitro bar follows nitro", L"HUD", L"NitroLive", &c.hud.nitroLive),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
         head("RPM LEDs"),
@@ -2969,8 +2946,6 @@ void buildMenu() {
         btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
         btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
         btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
-        // First-person view: disabled in 0.2.0 (not working yet).
-        // btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
         tog("Engine only with its button", L"CarFunctions", L"EngineButtonOnly", &c.engineKeyOnly),
         head("Button test"),
@@ -2981,7 +2956,6 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
-        // Item{ItemKind::Action, "Change first-person key", ...}: disabled with the first-person button.
     };
     for (Item& it : g_items)
         for (const auto& h : kHelp)
@@ -3443,9 +3417,6 @@ void runAction(int action) {
         case kActMenuKey:
             g_keyLearning = true;
             break;
-        case kActFpKey:
-            g_fpKeyLearning = true;
-            break;
         case kActGuide:
             startGuide();
             break;
@@ -3637,20 +3608,6 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
-    if (g_fpKeyLearning) {
-        g_fpKeyLearning = false;
-        if (key == VK_ESCAPE) { toast("First-person key not changed"); return; }
-        if (key == VK_UP || key == VK_DOWN || key == VK_LEFT || key == VK_RIGHT || key == VK_RETURN || key == VK_BACK ||
-            (g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102))) {
-            toast("That key is used by the menu; pick another");
-            return;
-        }
-        g_fpKey.store(key);
-        WritePrivateProfileStringW(L"CarFunctions", L"FirstPersonKey", std::to_wstring(key).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
-        toast(("First-person key is now " + keyName(key)).c_str());
-        log(fmt(L"First-person key set to 0x%02X (%hs).", static_cast<unsigned>(key), keyName(key).c_str()));
-        return;
-    }
     if (g_keyLearning) {
         g_keyLearning = false;
         if (key == VK_ESCAPE) { toast("Menu key not changed"); return; }
@@ -4087,6 +4044,8 @@ double hudValue(const std::string& v) {
     if (v == "shift_on") return h.rpmFrac >= shiftPoint(c) / 100.0 ? 1 : 0;
     if (v == "shift") return (h.rpmFrac >= shiftPoint(c) / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
     // Nitro "on": firing, or held with some left (so an empty bottle does not glow).
+    if (!g_cfg.hud.nitroLive && (v == "nitro" || v == "nitro_firing" || v == "nitro_empty")) return 0;
+    if (!g_cfg.hud.nitroLive && v == "nitro_level") return 1;
     if (v == "nitro") return (g_nitroFiring.load() || (g_nitroHeld.load() && g_nitroLevel.load() > 0.01f)) ? 1 : 0;
     if (v == "nitro_firing") return g_nitroFiring.load() ? 1 : 0;
     if (v == "nitro_empty") return g_nitroLevel.load() <= 0.01f ? 1 : 0;
@@ -4593,12 +4552,11 @@ void drawMenu() {
     g_ui.text(live, x + 0.01f, y + row * 0.45f, 0.0145f, 0xB0B8C0FF, 0);
     std::string keys;
     if (g_keyLearning) keys = "Press the new menu key now (Esc cancels)";
-    else if (g_fpKeyLearning) keys = "Press your first-person key now, e.g. Fn + = (Esc cancels)   now: " + keyName(g_fpKey.load());
     else if (g_learning >= 0) keys = "Press a wheel or shifter button   Esc cancel";
     else if (g_category < 0) keys = "Up/Down move   Enter open   " + keyName(g_menuKey) + " or Esc save & close";
     else keys = "Left/Right change   Enter set   Del default   Bksp back";
     g_ui.text(keys.c_str(), x + 0.01f, y + row * 1.35f, 0.0145f,
-              (g_keyLearning || g_fpKeyLearning || g_learning >= 0) ? 0xFFD060FF : 0x8890A0FF, 0);
+              (g_keyLearning || g_learning >= 0) ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
     std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
     if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
@@ -4678,10 +4636,6 @@ void loadUi() {
     rememberSaved();
     g_ui.reg(onKey);
     g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (g_dir + L"MozaWheelBridge.ini").c_str());
-    {
-        const UINT fp = GetPrivateProfileIntW(L"CarFunctions", L"FirstPersonKey", VK_F7, (g_dir + L"MozaWheelBridge.ini").c_str());
-        g_fpKey.store(fp > 0 && fp < 255 ? fp : VK_F7);
-    }
     {
         const std::string k = keyName(g_menuKey);
         log(L"In-game settings menu: " + std::wstring(k.begin(), k.end()) + L" key.");
@@ -4777,7 +4731,6 @@ extern Entity g_stalledVeh;
 const char* const kCarFnNames[kCarFnCount] = {
     "Headlights", "High beam", "Flash headlights", "Left indicator", "Right indicator", "Hazard lights",
     "Interior light", "Driver door", "Passenger door", "Hood", "Trunk", "Windows", "Engine on / off",
-    "First-person view",
 };
 
 // Dashboard lights: what the wheel buttons switched (the game does not
@@ -5206,17 +5159,27 @@ void scriptMain() {
                             spd[spdI] = speed; spdAt[spdI] = now; spdI = (spdI + 1) % 24;
                             float top = speed;
                             for (int k = 0; k < 24; ++k) if (now - spdAt[k] < 400 && spd[k] > top) top = spd[k];
+                            // Hardest stop over the last 40-150 ms (m/s^2). Brakes manage about
+                            // 1 g; a hit stops the car much harder than that.
+                            double hardest = 0.0;
+                            for (int k = 0; k < 24; ++k) {
+                                const uint64_t age = now - spdAt[k];
+                                if (age >= 40 && age <= 150) hardest = std::max(hardest, (spd[k] - speed) / (age / 1000.0));
+                            }
                             if (g_kickPendingAt) {
-                                if (top - speed >= 1.2f) {
+                                if (top - speed >= 1.2f && hardest >= 2.0 * 9.81) {
                                     const double ev = g_kickPendingEv;
                                     g_kickEvent.store(static_cast<float>(g_kickPendingRight ? ev : -ev));
                                     g_kickAt.store(GetTickCount64());
                                     if (g_cfg.feelLog)
-                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2, lost %.0f km/h).", ev,
-                                                g_kickPendingRight ? L"right" : L"left", g_kickPendingAcc, (top - speed) * 3.6));
+                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2, lost %.0f km/h, stop %.1f g).", ev,
+                                                g_kickPendingRight ? L"right" : L"left", g_kickPendingAcc, (top - speed) * 3.6, hardest / 9.81));
                                     g_kickPendingAt = 0;
                                 } else if (now - g_kickPendingAt > 300) {
-                                    g_kickPendingAt = 0;   // no speed lost: not a hit
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: yaw jump %.0f deg/s2 ignored (no hit: lost %.0f km/h, hardest stop %.1f g).",
+                                                g_kickPendingAcc, (top - speed) * 3.6, hardest / 9.81));
+                                    g_kickPendingAt = 0;   // no hard stop: braking, a slide or a twitch, not a hit
                                 }
                             }
                         }
