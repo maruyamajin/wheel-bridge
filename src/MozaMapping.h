@@ -305,6 +305,73 @@ inline double impactKick(double yawAccelDegS2) {
     return std::clamp((std::fabs(yawAccelDegS2) - 1500.0) / 4500.0, 0.0, 1.0);
 }
 
+// ---------------------------------------------------------------------------
+// Nitro bar from the car's own physics (the game does not report nitro):
+// nitro firing gives a sudden extra push. The bar drains only while it fires,
+// snaps to empty when the push ends (learning how long a full bottle lasts),
+// and reads empty when a press gives no push at all.
+struct NitroModel {
+    double level = 1.0;                  // 0..1
+    double burnS = 5.0, refillS = 25.0;  // seconds for a full bottle to burn / refill
+    double acc = 0.0;                    // forward acceleration, smoothed (m/s^2)
+    double baseline = 0.0;               // acceleration before the press
+    double firingAcc = 0.0;              // acceleration while it fires
+    double sincePress = -1.0;            // seconds since the button went down; -1 up
+    double lowFor = 0.0;                 // seconds the push has been gone
+    double fireLevel = 1.0, fireTime = 0.0;
+    bool firing = false;
+    int event = 0;                       // set by a step: 1 fired, 2 ran out, 3 no push (empty)
+    double learnedBurn = 0.0;            // set with event 2 when a full-enough bottle ran out
+};
+
+constexpr double kNitroJump = 1.5;       // m/s^2 more than before the press: it fires
+constexpr double kNitroDrop = 1.5;       // m/s^2 less than while firing: it ran out
+
+// One step of `dt` seconds: the button, throttle 0..1, forward acceleration
+// (m/s^2), speed (m/s), and whether a gear change happened just now (a shift
+// changes the acceleration too, so nothing is judged then).
+inline void nitroStep(NitroModel& n, double dt, bool held, double throttle, double accel, double speed, bool shifting) {
+    n.event = 0;
+    if (!(dt > 0.0)) return;
+    n.acc += (accel - n.acc) * (1.0 - std::exp(-dt / 0.12));
+    if (!held) {
+        n.firing = false;
+        n.sincePress = -1.0;
+        n.lowFor = 0.0;
+        n.baseline += (n.acc - n.baseline) * (1.0 - std::exp(-dt / 0.4));
+        n.level = std::min(1.0, n.level + dt / std::max(1.0, n.refillS));
+        return;
+    }
+    n.sincePress = n.sincePress < 0.0 ? 0.0 : n.sincePress + dt;
+    if (!n.firing) {
+        if (n.sincePress <= 1.0 && throttle > 0.4 && n.acc - n.baseline >= kNitroJump) {
+            n.firing = true;
+            n.level = std::max(n.level, 0.15);   // it had nitro, whatever the bar said
+            n.fireLevel = n.level;
+            n.fireTime = 0.0;
+            n.firingAcc = n.acc;
+            n.lowFor = 0.0;
+            n.event = 1;
+        } else if (n.sincePress > 1.0 && throttle > 0.6 && speed > 5.0 && !shifting && n.level > 0.0) {
+            n.level = 0.0;                        // full throttle, no push: empty
+            n.event = 3;
+        }
+        return;
+    }
+    n.fireTime += dt;
+    n.level = std::max(0.02, n.level - dt / std::max(1.0, n.burnS));   // still pushing: not empty yet
+    if (n.acc > n.firingAcc) n.firingAcc = n.acc;
+    else n.firingAcc += (n.acc - n.firingAcc) * (1.0 - std::exp(-dt / 1.5));
+    const bool dropped = n.acc < n.firingAcc - kNitroDrop && throttle > 0.6 && !shifting;
+    n.lowFor = dropped ? n.lowFor + dt : 0.0;
+    if (n.lowFor >= 0.25) {
+        if (n.fireLevel >= 0.5) n.learnedBurn = std::clamp((n.fireTime - n.lowFor) / n.fireLevel, 1.0, 30.0);
+        n.level = 0.0;
+        n.firing = false;
+        n.event = 2;
+    }
+}
+
 // Final centering scale 0..1: the speed-based weight, of which `cornering`
 // (0..1) only comes with cornering load, times grip.
 inline double dynamicScale(double speedFactor, double load, double cornering, double grip) {

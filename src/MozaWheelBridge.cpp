@@ -436,6 +436,8 @@ std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until re
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
+std::atomic<float> g_nitroLevel{1.0f};
+std::atomic<bool> g_nitroFiring{false};   // nitro is pushing the car right now (seen in its acceleration)    // nitro bar 0..1, from the car's physics (see moza::NitroModel)
 std::atomic<bool> g_firstPerson{false};
 // Telemetry (written by the wheel thread and the script, read by the overlay).
 std::atomic<float> g_steerNorm{0.0f};     // wheel position, -1 full left .. 1 full right
@@ -2465,8 +2467,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
-    {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
-    {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
+    {"Nitro bar: full burn", "Seconds a full bottle lasts. The bar reads nitro from the car's push and learns this by itself when a bottle runs out."},
+    {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
     {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
     {"RPM LEDs on", "Lights the wheel's RPM LEDs from the game's engine revs (MOZA wheels; needs Pit House closed)."},
     {"LEDs start at", "The first LED lights at this % of the engine's redline."},
@@ -3766,9 +3768,10 @@ struct HudState {
     double kmh = 0;              // smoothed speed for display
     int shownSpeed = 0;          // the number on screen (changes only by a clear step)
     double lastDraw = 0;         // seconds (high-resolution clock)
-    double nitro = 1.0;          // estimated nitro bar 0..1 (the game does not report it)
-    uint64_t lastLog = 0, lastTick = 0;
-    uint8_t* car = nullptr;
+    double nitro = 1.0;          // nitro bar 0..1 as drawn (eased toward the physics estimate)
+    double fade = 0;
+    double nitroAt = 0;             // whole-HUD fade 0..1 (in and out of a car, on and off)
+    uint64_t lastLog = 0;
     // Portrait animation.
     double bobPhase = 0, nitroGlow = 0, time = 0;
     double hopAt = -10, nextBlink = 0, blinkUntil = 0;
@@ -3794,7 +3797,10 @@ double hudValue(const std::string& v) {
     }
     if (v == "shift_on") return h.rpmFrac >= shiftPoint(c) / 100.0 ? 1 : 0;
     if (v == "shift") return (h.rpmFrac >= shiftPoint(c) / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
-    if (v == "nitro") return g_nitroHeld.load() ? 1 : 0;
+    // Nitro "on": firing, or held with some left (so an empty bottle does not glow).
+    if (v == "nitro") return (g_nitroFiring.load() || (g_nitroHeld.load() && g_nitroLevel.load() > 0.01f)) ? 1 : 0;
+    if (v == "nitro_firing") return g_nitroFiring.load() ? 1 : 0;
+    if (v == "nitro_empty") return g_nitroLevel.load() <= 0.01f ? 1 : 0;
     if (v == "nitro_level") return h.nitro;
     if (v == "mph") return c.hud.mph ? 1 : 0;
     if (v == "kmh") return c.hud.mph ? 0 : 1;
@@ -3826,14 +3832,22 @@ void drawHud() {
         if (g_cfg.hud.skin != g_skinNames[i]) { std::lock_guard<std::mutex> lock(g_cfgLock); g_cfg.hud.skin = g_skinNames[i]; }
     }
     if (g_skin.name != c.skin) loadSkin(c.skin);
-    if (!hudVisible()) return;
+    HudState& hs = g_hudState;
+    // Fade in and out (~0.2 s) instead of popping on and off.
+    {
+        const double t = hudSeconds();
+        const double dt = hs.lastDraw > 0 && t > hs.lastDraw ? std::min(t - hs.lastDraw, 0.1) : 0.0;
+        const bool show = hudVisible();
+        hs.fade = std::clamp(hs.fade + (show ? 1.0 : -1.0) * dt / 0.2, 0.0, 1.0);
+        if (!show && hs.fade <= 0.0) { hs.lastDraw = t; return; }
+        if (g_skin.layers.empty()) { hs.lastDraw = t; return; }
+    }
     loadSkinTextures(24);
     // Revs, smoothed (~60 ms); stale after 0.5 s (no gearbox data: speed only).
     const uint64_t now = GetTickCount64();
     const bool fresh = now - g_revsAt.load() < 500;
     const double top = g_topRadS.load(), eng = g_engineRadS.load();
     const double frac = fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
-    HudState& hs = g_hudState;
     // Time-based smoothing, so it looks the same at any frame rate: the
     // needle follows the engine within ~70 ms; the speed number within
     // ~150 ms and only changes once it is clearly on the next value.
@@ -3863,7 +3877,7 @@ void drawHud() {
         const double bump = sinceHit < 0.7 ? std::exp(-sinceHit / 0.18) : 0.0;
         hs.dx = static_cast<float>(bump * std::sin(t * 61.0));
         const double shakeY = bump * std::cos(t * 47.0);
-        hs.nitroGlow += ((g_nitroHeld.load() ? 1.0 : 0.0) - hs.nitroGlow) * (dt > 0 ? 1.0 - std::exp(-dt / 0.12) : 1.0);
+        hs.nitroGlow += (hudValue("nitro") - hs.nitroGlow) * (dt > 0 ? 1.0 - std::exp(-dt / 0.12) : 1.0);
         hs.grow = static_cast<float>(1.0 + hs.nitroGlow * (0.7 + 0.3 * std::sin(t * 14.0)));
         if (hs.nextBlink <= 0) hs.nextBlink = t + 2.0;
         if (t >= hs.nextBlink) {
@@ -3873,16 +3887,13 @@ void drawHud() {
         }
         hs.shakeY = static_cast<float>(shakeY);
     }
-    // Estimated nitro: drains while the nitro button is held, refills
-    // otherwise; full again in another car.
+    // Nitro bar: from the car's physics (script thread, moza::NitroModel),
+    // eased so a sudden "empty" slides down instead of jumping.
     {
-        const double dt = hs.lastTick && now > hs.lastTick ? std::min((now - hs.lastTick) / 1000.0, 0.2) : 0.0;
-        hs.lastTick = now;
-        uint8_t* car = g_playerGbPub.load();
-        if (car && car != hs.car) { hs.car = car; hs.nitro = 1.0; }
-        if (g_nitroHeld.load()) hs.nitro -= dt / c.nitroBurn;
-        else hs.nitro += dt / c.nitroRefill;
-        hs.nitro = std::clamp(hs.nitro, 0.0, 1.0);
+        const double target = std::clamp(static_cast<double>(g_nitroLevel.load()), 0.0, 1.0);
+        const double step = (hs.time - hs.nitroAt) > 0 ? std::min(hs.time - hs.nitroAt, 0.1) : 0.0;
+        hs.nitroAt = hs.time;
+        hs.nitro += (target - hs.nitro) * (step > 0 ? 1.0 - std::exp(-step / 0.12) : 1.0);
     }
     hs.rpm = fresh ? eng * 60.0 / (2.0 * 3.14159265358979) : 0.0;
     hs.redline = fresh ? top * 60.0 / (2.0 * 3.14159265358979) : 0.0;
@@ -3896,7 +3907,7 @@ void drawHud() {
     const float sw = sh * (g_skin.width / g_skin.height) / windowAspect();
     const float ox = static_cast<float>(c.x / 100.0) - sw / 2, oy = static_cast<float>(c.y / 100.0) - sh / 2;
     const float kx = sw / g_skin.width, ky = sh / g_skin.height;
-    const float alpha = static_cast<float>(c.opacity / 100.0);
+    const float alpha = static_cast<float>(c.opacity / 100.0 * hs.fade * hs.fade * (3.0 - 2.0 * hs.fade));
     for (const HudLayer& L : g_skin.layers) {
         if (!L.visible.empty() && hudValue(L.visible) <= 0.5) continue;
         if (L.kind == HudLayer::kText) {
@@ -4628,7 +4639,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.4.0-beta starting.");
+    log(L"Wheel Bridge 0.5.0-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -4873,6 +4884,43 @@ void scriptMain() {
                                 if (accel < -25.0) g_impactAt.store(now);
                                 gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
                                 g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
+                                // Nitro bar: drains while nitro really pushes, empty when the
+                                // push ends (learning the bottle) or a press gives none.
+                                {
+                                    static moza::NitroModel nitro;
+                                    static uint64_t nitroCar = 0, gearAt = 0;
+                                    static int lastGear = -3;
+                                    if (g_carModel != nitroCar) { nitroCar = g_carModel; nitro.level = 1.0; nitro.firing = false; }
+                                    const int gearNow = g_gearShown.load();
+                                    if (gearNow != lastGear) { lastGear = gearNow; gearAt = now; }
+                                    nitro.burnS = g_cfg.hud.nitroBurn;
+                                    nitro.refillS = g_cfg.hud.nitroRefill;
+                                    const double before = nitro.baseline;
+                                    moza::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
+                                                    accel, speed, now - gearAt < 600);
+                                    if (nitro.event == 1)
+                                        log(fmt(L"Nitro: fired (%.1f m/s2 more push than before).", nitro.acc - before));
+                                    else if (nitro.event == 3)
+                                        log(L"Nitro: pressed at full throttle with no extra push - the bar now reads empty.");
+                                    else if (nitro.event == 2) {
+                                        if (nitro.learnedBurn > 0.0) {
+                                            const double burn = std::round((g_cfg.hud.nitroBurn + nitro.learnedBurn) * 5.0) / 10.0;   // average, 0.1 s
+                                            {
+                                                std::lock_guard<std::mutex> lock(g_cfgLock);
+                                                g_cfg.hud.nitroBurn = std::clamp(burn, 1.0, 30.0);
+                                            }
+                                            wchar_t buf[16];
+                                            swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+                                            WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                            log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
+                                                    nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
+                                        } else {
+                                            log(fmt(L"Nitro: ran out after %.1f s.", nitro.fireTime));
+                                        }
+                                    }
+                                    g_nitroLevel.store(static_cast<float>(nitro.level));
+                                    g_nitroFiring.store(nitro.firing);
+                                }
                             }
                             lastSpeed = speed;
                             g_gLat.store(static_cast<float>(std::clamp(yawRate * 3.14159265358979 / 180.0 * speed / 9.81, -3.0, 3.0)));

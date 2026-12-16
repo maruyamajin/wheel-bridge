@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0-beta (in progress)
+
+- Nitro bar now follows the real nitro: it drains only while nitro actually
+  pushes the car (seen in its acceleration), drops to empty when the push ends
+  or when a full-throttle press gives no push, and learns how long a full bottle
+  lasts (NitroSeconds is updated for you). Holding the button while parked or
+  off the throttle no longer drains it. The log notes each fire / run-out.
+- Nitro glow and portrait pulse only show when there is nitro to fire.
+- Speedometer fades in and out (~0.2 s) instead of popping on and off.
+- Nitro bar slides down smoothly when it reads empty.
+- New skin values: `nitro_firing`, `nitro_empty`.
+
 ## 0.4.0-beta (2026-12-16, pre-release)
 
 - First-run setup guide: the first time the menu opens, a few steps set the wheel rotation, steering speed, force feedback, driving feel preset, pedals (live bars), gears and speedometer. Skip with Esc; run it again from the menu (Setup guide).
