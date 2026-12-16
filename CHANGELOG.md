@@ -45,6 +45,10 @@
 - Impact kick only on a real hit: the car has to stop at 2 g or harder (brakes
   manage about 1 g), so hard braking or a twitch at speed no longer jerks
   the wheel.
+- The wheel rides out game hitches of up to 1.5 s instead of dropping to
+  neutral and back (it flickered on and off while the game stuttered).
+- Loading the plugin (or Insert) while sitting in a running car no longer
+  switches its engine off. Engine button presses are logged.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

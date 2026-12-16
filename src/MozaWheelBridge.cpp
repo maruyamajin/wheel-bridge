@@ -1459,9 +1459,11 @@ double pedal(const wchar_t* name, const moza::PedalConfig& cfg, PedalState& st, 
 
 // ---------------------------------------------------------------------------
 // Wheel thread.
-constexpr uint64_t kHeartbeatLiveMs = 500;    // older: neutral, no forces
-constexpr uint64_t kHeartbeatReleaseMs = 1000; // older: wheel released
-constexpr uint64_t kHeartbeatExitMs = 5000;   // older: close everything and end
+// The game can hitch for most of a second (loading, shader compiles): the
+// wheel keeps going through that rather than dropping out and back.
+constexpr uint64_t kHeartbeatLiveMs = 1500;   // older: neutral, no forces
+constexpr uint64_t kHeartbeatReleaseMs = 3000; // older: wheel released
+constexpr uint64_t kHeartbeatExitMs = 7000;   // older: close everything and end
 
 void pumpMessages() {
     MSG msg;
@@ -4811,10 +4813,12 @@ void carFunctions(Natives& n, const Entity& veh) {
             c.engineOff = false;
             g_stalled.store(false);
             g_stalledVeh = {};
+            log(L"Engine button: engine on.");
             if (g_ui.notify) g_ui.notify("Engine on");
         } else {
             n.engineOn(veh, false, false, true);
             c.engineOff = true;
+            log(L"Engine button: engine off.");
             if (g_ui.notify) g_ui.notify("Engine off");
         }
     }
@@ -4823,9 +4827,12 @@ void carFunctions(Natives& n, const Entity& veh) {
     {
         const uint64_t now = GetTickCount64();
         static uint64_t lastCall = 0, lastForce = 0, enteredAt = 0;
-        static bool checked = false, tipShown = false;
-        if (now - lastCall > 1000) { checked = false; enteredAt = now; }   // just got in (again)
+        static bool checked = false, tipShown = false, firstCall = true;
+        if (now - lastCall > 2000) { checked = false; enteredAt = now; }   // just got in (again)
         lastCall = now;
+        // Already sitting in the car when the plugin loads (game start in a
+        // car, or Insert): leave the engine as it is.
+        if (firstCall) { firstCall = false; checked = true; }
         if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load()) {
             if (!checked && !tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && now - enteredAt > 1500) {
                 tipShown = true;   // once a session
