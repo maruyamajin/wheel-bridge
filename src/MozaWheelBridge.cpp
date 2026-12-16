@@ -1728,53 +1728,75 @@ void runWheel() {
             static uint64_t shifterLookAt = 0;
             if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
         }
-        // A gamepad picked up pauses the wheel; turning the wheel, a pedal or a
-        // wheel button takes over again.
+        // A gamepad picked up pauses the wheel; anything done on the wheel
+        // (turn, pedal, button, shifter) takes over again. Both are judged by
+        // movement since the last read, never against a "rest" reading (a
+        // first read is often all zeros, which looked like a stick held over).
         {
-            static uint64_t padLookAt = 0;
-            static DIJOYSTATE2 padRest{};
-            static bool haveRest = false;
-            static long refSteer = 0, refThrottle = 0, refBrake = 0;
+            static uint64_t padLookAt = 0, wheelUsedAt = 0;
+            static DIJOYSTATE2 padLast{};
+            static int padReads = 0;
+            static long lastSteer = 0, lastThr = 0, lastBrk = 0, lastClutch = 0;
+            static bool haveWheel = false;
+            const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
             if (!g_cfg.pauseForController) {
-                if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; haveRest = false; }
+                if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; padReads = 0; }
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
-            } else if (g_wheel) {
-                if (!g_gamepadDev && now - padLookAt > 3000) { padLookAt = now; lookForGamepad(); haveRest = false; }
+            } else if (g_wheel && ok) {
+                if (!g_gamepadDev && now - padLookAt > 3000) { padLookAt = now; lookForGamepad(); padReads = 0; }
                 bool padUsed = false;
                 DIJOYSTATE2 gs{};
                 if (g_gamepadDev) {
                     if (readDevice(g_gamepadDev, gs)) {
-                        if (!haveRest) { padRest = gs; haveRest = true; }
-                        const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
-                        for (int b = 0; b < 32 && !padUsed; ++b) padUsed = (gs.rgbButtons[b] & 0x80) != 0;
-                        if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF) padUsed = true;
-                        for (int a = 0; a < kAxisIdCount && !padUsed; ++a)
-                            padUsed = std::fabs(static_cast<double>(axisValue(gs, static_cast<AxisId>(a)) -
-                                                                    axisValue(padRest, static_cast<AxisId>(a)))) > 0.3 * span;
+                        // Ignore the first few reads (the pad may not have sent data yet).
+                        if (++padReads > 5) {
+                            for (int bt = 0; bt < 32 && !padUsed; ++bt) padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
+                            if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
+                            for (int ax = 0; ax < kAxisIdCount && !padUsed; ++ax)
+                                padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
+                        }
+                        // Compare against a slowly refreshed reading so slow stick moves count too.
+                        static uint64_t padLastAt = 0;
+                        if (padUsed || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
                     } else {
-                        g_gamepadDev->Release(); g_gamepadDev = nullptr; haveRest = false;   // unplugged
+                        g_gamepadDev->Release(); g_gamepadDev = nullptr; padReads = 0;   // unplugged
                     }
                 }
+                // Anything on the wheel: steering, a pedal, a wheel or shifter button.
                 const DIJOYSTATE2& pst = g_pedals ? ps : ws;
                 const long steer = axisValue(ws, g_cfg.steeringAxis);
                 const long thr = axisValue(pst, g_setup.throttleAxis), brk = axisValue(pst, g_setup.brakeAxis);
+                const long clu = axisValue(pst, g_setup.clutchAxis);
+                bool wheelUsed = false;
+                if (haveWheel) {
+                    wheelUsed = std::labs(steer - lastSteer) > 0.01 * span || std::labs(thr - lastThr) > 0.05 * span ||
+                                std::labs(brk - lastBrk) > 0.05 * span || std::labs(clu - lastClutch) > 0.05 * span;
+                }
+                // Buttons count when they change (an H-shifter holds one down while in gear).
+                {
+                    static uint64_t lastButtons = 0, lastShifter = 0;
+                    uint64_t buttons = 0;
+                    for (int bt = 0; bt < 64; ++bt) if (ws.rgbButtons[bt] & 0x80) buttons |= 1ull << bt;
+                    const uint64_t shifter = g_shifterDown.load();
+                    if (haveWheel && (buttons != lastButtons || shifter != lastShifter)) wheelUsed = true;
+                    lastButtons = buttons; lastShifter = shifter;
+                }
+                static uint64_t wheelRefAt = 0;
+                if (!haveWheel || wheelUsed || now - wheelRefAt > 200) {
+                    lastSteer = steer; lastThr = thr; lastBrk = brk; lastClutch = clu; wheelRefAt = now; haveWheel = true;
+                }
+                if (wheelUsed) wheelUsedAt = now;
                 if (!g_wheelPaused.load()) {
-                    if (padUsed && ok && g_driving.load()) {
+                    // Pause only when the pad moves and the wheel has been left alone for a moment.
+                    if (padUsed && g_driving.load() && now - wheelUsedAt > 1000) {
                         g_wheelPaused.store(true);
-                        refSteer = steer; refThrottle = thr; refBrake = brk;
                         g_pauseNotice.store(1);
-                        log(L"Controller picked up: wheel paused (turn the wheel or press a pedal to take over).");
+                        log(L"Controller picked up: wheel paused (touch the wheel, a pedal or a button to take over).");
                     }
-                } else if (ok) {
-                    const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
-                    bool wheelUsed = std::labs(steer - refSteer) > 0.05 * span ||
-                                     std::labs(thr - refThrottle) > 0.15 * span || std::labs(brk - refBrake) > 0.15 * span;
-                    for (int b = 0; b < 64 && !wheelUsed; ++b) wheelUsed = (ws.rgbButtons[b] & 0x80) != 0;
-                    if (wheelUsed && !padUsed) {
-                        g_wheelPaused.store(false);
-                        g_pauseNotice.store(2);
-                        log(L"Wheel in use again.");
-                    }
+                } else if (wheelUsed) {
+                    g_wheelPaused.store(false);
+                    g_pauseNotice.store(2);
+                    log(L"Wheel in use again.");
                 }
             }
         }
