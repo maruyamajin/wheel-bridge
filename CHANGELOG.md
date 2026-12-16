@@ -27,8 +27,10 @@
   or the gearbox toggle: the car and the speedometer show it.
 - No more ViceHook pop-ups at the bottom left (such as "Saved"): settings save
   quietly, and the few remaining messages show only in Wheel Bridge's own style.
-- New driving feel preset **City**: a light, easy kei car (after the Daihatsu
-  Mira Tocot) with a manual gearbox; choosing it turns the manual gearbox on.
+- New driving feel presets: **City**, a light, easy kei car (after the Daihatsu
+  Mira Tocot) with a manual gearbox (choosing it turns the manual gearbox on);
+  **Muscle** (heavy V8, RWD), **Supercar** (mid-engine grip), **Rally** (AWD,
+  made to slide) and **SUV** (big, soft, calm).
 - High beam stays on: the game used to switch it off after a second (it now
   also turns the headlights on with it, even by day in auto mode).
 - The setup guide, the gear badge (bottom right) and the Button test line use

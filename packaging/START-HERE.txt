@@ -51,7 +51,8 @@ IN THE GAME
   bumps and landings, gear shift kick, counter-steer in slides, impact
   kick. Too much of something? Turn that one down, 0% switches it off.
 - Driving feel preset (menu): Off, Elegy (grippy AWD), Futo (light RWD
-  drift car) or City (light, easy, manual), for any car. The values under it customise the preset.
+  drift car), City (light, easy, manual), Muscle (V8), Supercar, Rally or
+  SUV, for any car. The values under it customise the preset.
 - Shifter (e.g. Turtle Beach VelocityOne Multi-Shift): plug it in any time.
   Menu > Shifter: press Enter on each gear and put the stick in it, then
   Gearbox & clutch > Manual gearbox On. Its handbrake: Shifter > Handbrake

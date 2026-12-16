@@ -15,7 +15,7 @@ Wheel Bridge is a free mod that makes the game understand your wheel. Turn the w
 | **Steering and pedals** | Your wheel and pedals drive the car directly. Steering gets quicker at speed, so lane changes feel natural |
 | **Force feedback** | The wheel gets heavier in corners, goes light when the car slides, and you feel bumps, kerbs and crashes |
 | **Gears** | Optional manual gearbox with clutch: paddles or an H-shifter, starting in neutral |
-| **Driving feel presets** | Elegy (a grippy sports car), Futo (a drift car) and City (light and easy, with a manual gearbox), for any car |
+| **Driving feel presets** | Seven ready-made feels for any car: Elegy (grippy sports car), Futo (drift car), City (light, easy, manual), Muscle, Supercar, Rally and SUV |
 | **On screen** | A speedometer with skins, live telemetry, and rev lights on MOZA wheels |
 | **In-game menu** | Press `\`: every setting explained in plain words, a setup guide the first time, two looks (Racing and Neon) |
 
@@ -162,11 +162,15 @@ Forces are built from what the car is doing:
 
 ### Driving feel presets
 - **All the driving feel works in every car:** tyre limit, engine hum, bumps and landings, shift kick, counter-steer, impact kick and the rest.
-- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy**, **Futo** or **City**. It applies to whatever you drive.
+- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy**, **Futo**, **City**, **Muscle**, **Supercar**, **Rally** or **SUV**. It applies to whatever you drive.
 - **Customisable:** the values under the preset (weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick, shift point, real steering lock) change the chosen preset and are saved with it. Strength-like values are % of your own settings (100% = the same), so your taste stays the base.
 - **Elegy:** a grippy all-wheel-drive sports car feel, tuned after the R32 Skyline GT-R: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
 - **Futo:** a light rear-wheel-drive drift feel, tuned after the AE86: a light, quick rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, little high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
 - **City:** a light, easy everyday feel, tuned after a kei car (Daihatsu Mira Tocot): parking-lot-light electric steering that is quick for junctions and calm at speed, a gentle return to centre, soft suspension that filters the road, narrow eco tyres (0.8 g) and front-drive understeer where the wheel goes light, a three-cylinder hum, light shifts and an early shift point at 85%. Choosing it turns the manual gearbox on.
+- **Muscle:** a late-60s American V8 coupe: light, over-assisted steering that is vague on centre and slow (3.5 turns lock to lock), a heavy body, period tyres (0.85 g), a tail that steps out under power, a lumpy V8 at idle, heavy clunks into gear and an early shift point at 88%.
+- **Supercar:** a modern mid-engine car: a quick, precise rack (2.2 turns), stable at high speed, wide tyres with lots of grip (1.3 g) that let go sharply with little warning, all-wheel drive helping put the power down, a smooth V10, a stiff chassis, fast dual-clutch shift bangs and a shift point at 97%.
+- **Rally:** an all-wheel-drive gravel car: a quick rack (2.5 turns) with low damping so it flicks into opposite lock, lots of road feel, loose-surface grip (0.9 g), all-wheel drive pulling it straight under power, strong counter-steer, big thumps from jumps and ruts, a turbo four and dog-box shift kicks.
+- **SUV:** a full-size SUV or pickup: slow, light steering (3.6 turns) with a lot of mass behind it, soft long-travel suspension that filters the road, tall all-season tyres (0.75 g) that push wide, four-wheel drive, a lazy V8 and smooth shifts at 85%.
 
 ### Setup guide
 - **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).

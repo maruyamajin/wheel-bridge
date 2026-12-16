@@ -242,8 +242,8 @@ struct CarProfile {
 };
 wchar_t g_carSection[40] = L"";                 // [Preset.<name>] of the chosen preset; empty when off
 char g_carHeader[64] = "Driving feel preset";
-const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo", L"City"};
-constexpr int kPresetCount = 4;   // driving feel presets (0 = off)
+const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo", L"City", L"Muscle", L"Supercar", L"Rally", L"SUV"};
+constexpr int kPresetCount = 8;   // driving feel presets (0 = off)
 uint64_t g_carModel = 0;
 
 struct GearConfig {
@@ -288,7 +288,7 @@ struct Config {
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
     CarProfile car;              // the chosen driving feel preset, applied to every car
-    double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo, 3 City
+    double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo, 3 City, 4 Muscle, 5 Supercar, 6 Rally, 7 SUV
     double menuTheme = 0;        // 0 Racing (black, white, red), 1 Neon (pink, purple, cyan)
     struct Hud {
         bool enabled = false;
@@ -731,7 +731,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
-    c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, 3.0);
+    c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, kPresetCount - 1.0);
     c.menuTheme = std::clamp(std::round(iniDouble(L"Menu", L"Theme", 0.0)), 0.0, 1.0);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
@@ -2820,7 +2820,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Impact kick", "A hit that shoves the car's nose sideways yanks the wheel that way for a moment, before the counter-steer takes over."},
     {"Counter-steer", "The preset's pull toward opposite lock in a slide. Drift cars: high."},
     {"Wheel lock", "How far the preset's front wheels turn at full lock in the game (degrees)."},
-    {"Preset", "A driving feel for every car. Off: your settings as they are. Elegy: grippy all-wheel-drive sports car (R32 GT-R). Futo: light rear-wheel-drive drift car (AE86). City: light, easy kei car with a manual gearbox. The values below customise the preset, as % of your settings."},
+    {"Preset", "A driving feel for every car. Off: your settings as they are. Elegy: grippy all-wheel-drive sports car (R32 GT-R). Futo: light rear-wheel-drive drift car (AE86). City: light, easy kei car with a manual gearbox. Muscle: heavy V8 rear-wheel drive that steps out under power. Supercar: wide-tyred mid-engine grip, sharp at the limit. Rally: all-wheel drive with lots of road feel, made to slide. SUV: big, soft and calm. The values below customise the preset, as % of your settings."},
     {"Force", "The preset's overall force, % of your normal strength."},
     {"Weight", "The preset's steering weight, % of your normal centering."},
     {"Return to center", "How strongly the preset's wheel unwinds when rolling, % of your normal."},
@@ -3162,7 +3162,9 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.value == &g_cfg.feelPreset) {
         const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
-        return i == 1 ? "Elegy (grip, AWD)" : i == 2 ? "Futo (drift, RWD)" : i == 3 ? "City (light, easy, manual)" : "Off (your settings)";
+        static const char* const names[] = {"Off (your settings)", "Elegy (grip, AWD)", "Futo (drift, RWD)", "City (light, easy, manual)",
+                                            "Muscle (V8, RWD)", "Supercar (grip, mid-engine)", "Rally (AWD, loose)", "SUV (big, soft)"};
+        return names[i];
     }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.ffb.style) {
@@ -3323,6 +3325,107 @@ CarProfile presetDefaults(int preset) {
         p.jolts = 80;         // soft springs
         p.shiftKick = 60;     // light, easy shifts
         p.shiftAt = 85;       // short-shift: city driving, not the redline
+    } else if (preset == 4) {
+        // Muscle: a late-60s American V8 coupe - about 1,600 kg, rear-wheel
+        // drive, over-assisted recirculating-ball steering (3.5 turns lock to
+        // lock, vague on centre), soft springs and a big lumpy V8 whose torque
+        // breaks the rear tyres loose.
+        p.builtIn = p.enabled = true;
+        p.name = L"Muscle";
+        p.force = 100;
+        p.weight = 85;        // light, over-assisted power steering
+        p.caster = 90;
+        p.damper = 110;       // a heavy car: the wheel moves with weight
+        p.stiffness = 75;     // vague around the centre
+        p.texture = 90;
+        p.steerSpeed = 90;    // slow box: more wheel for the same corner
+        p.speedBoost = 80;
+        p.realLock = false;
+        p.lockDeg = 1260;     // 3.5 turns lock to lock
+        p.gripLimit = 0.85;   // period tyres
+        p.gripDrop = 35;
+        p.awdPull = 0;        // rear-wheel drive
+        p.selfSteer = 70;     // the tail steps out under power
+        p.engineVib = 130;    // a lumpy big-block at idle
+        p.cylinders = 8;
+        p.jolts = 95;         // soft springs, heavy body
+        p.shiftKick = 140;    // a heavy clunk into gear
+        p.shiftAt = 88;       // all torque: shift early
+    } else if (preset == 5) {
+        // Supercar: a modern mid-engine car - about 1,550 kg, wide tyres,
+        // a quick rack (2.2 turns lock to lock), stiff and stable at speed,
+        // lots of grip with a sharp edge when it finally lets go.
+        p.builtIn = p.enabled = true;
+        p.name = L"Supercar";
+        p.force = 110;
+        p.weight = 105;
+        p.caster = 105;
+        p.damper = 95;
+        p.stiffness = 115;    // precise on centre
+        p.texture = 110;
+        p.steerSpeed = 110;   // quick rack
+        p.speedBoost = 70;    // calm and stable at high speed
+        p.realLock = false;
+        p.lockDeg = 800;      // 2.2 turns lock to lock
+        p.gripLimit = 1.3;    // wide performance tyres
+        p.gripDrop = 55;      // little warning: it lets go sharply
+        p.awdPull = 40;       // all-wheel drive helps put the power down
+        p.selfSteer = 45;
+        p.engineVib = 90;     // a smooth V10 behind you
+        p.cylinders = 10;
+        p.jolts = 110;        // stiff chassis
+        p.shiftKick = 140;    // a fast dual-clutch bang
+        p.shiftAt = 97;       // revs out to the limiter
+    } else if (preset == 6) {
+        // Rally: an all-wheel-drive rally car - about 1,300 kg, a turbo four,
+        // a quick rack (2.5 turns), long-travel suspension and gravel tyres:
+        // lots of feel through the wheel and made to slide.
+        p.builtIn = p.enabled = true;
+        p.name = L"Rally";
+        p.force = 105;
+        p.weight = 95;
+        p.caster = 110;       // unwinds quickly out of a slide
+        p.damper = 75;        // lets the wheel flick into opposite lock
+        p.stiffness = 95;
+        p.texture = 150;      // you feel every stone
+        p.steerSpeed = 110;
+        p.speedBoost = 40;    // a predictable rack for sliding
+        p.realLock = false;
+        p.lockDeg = 900;      // 2.5 turns lock to lock
+        p.gripLimit = 0.9;    // loose-surface tyres
+        p.gripDrop = 35;
+        p.awdPull = 70;       // all-wheel drive pulls it straight under power
+        p.selfSteer = 75;     // slides want opposite lock
+        p.engineVib = 115;
+        p.cylinders = 4;
+        p.jolts = 130;        // jumps, ruts and landings
+        p.shiftKick = 135;    // a dog-box kick
+        p.shiftAt = 94;
+    } else if (preset == 7) {
+        // SUV: a full-size SUV or pickup - about 2,400 kg, four-wheel drive,
+        // slow steering (3.6 turns), soft long-travel suspension and tall
+        // tyres: big, calm and comfortable.
+        p.builtIn = p.enabled = true;
+        p.name = L"SUV";
+        p.force = 90;
+        p.weight = 80;        // light assisted steering
+        p.caster = 80;
+        p.damper = 120;       // a lot of mass behind the wheel
+        p.stiffness = 70;     // soft on centre
+        p.texture = 70;       // tall tyres and soft springs filter the road
+        p.steerSpeed = 85;    // slow steering
+        p.speedBoost = 50;    // calm on the highway
+        p.realLock = false;
+        p.lockDeg = 1300;     // 3.6 turns lock to lock
+        p.gripLimit = 0.75;   // high, heavy, all-season tyres
+        p.gripDrop = 45;      // it pushes wide and the wheel goes light
+        p.awdPull = 30;       // four-wheel drive
+        p.selfSteer = 20;
+        p.engineVib = 110;
+        p.cylinders = 8;
+        p.jolts = 80;         // long-travel suspension soaks up bumps
+        p.shiftKick = 80;     // a smooth gearbox
+        p.shiftAt = 85;       // a lazy, torquey V8
     }
     return p;
 }
@@ -3469,8 +3572,8 @@ const GuideStep kGuide[] = {
         "Too strong or rattly? Lower it here or later in",
         "Force feedback, where every effect has its own setting."}, "Overall strength", 0},
     {"Driving feel", {"A feel preset for every car (customise it later in the menu).",
-        "Off: your settings as they are.   Elegy: grippy all-wheel drive.",
-        "Futo: light rear-wheel drive, made for drifting.   City: light, easy, manual."}, "Preset", 0},
+        "Elegy grip AWD,  Futo drift,  City easy manual,  Muscle V8,",
+        "Supercar,  Rally,  SUV.   Off: your settings as they are."}, "Preset", 0},
     {"Pedals", {"Press each pedal all the way down: its bar should fill.",
         "A bar that does not move, or starts full: see START-HERE.txt.",
         ""}, nullptr, 2},
