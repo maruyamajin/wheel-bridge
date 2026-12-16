@@ -2,33 +2,90 @@
 
 ![Wheel Bridge: racing wheels for GTA VI](docs/banner.png)
 
-**Wheel Bridge turns GTA VI into a driving game you play with a real wheel.**
-Plug in your wheel, pedals and shifter and drive: steering that feels connected, force feedback built from what the car is doing, a real manual gearbox with clutch and ignition, and the gauges and telemetry a driver wants, all set up from an in-game menu. Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
+**Play GTA VI with a real racing wheel, pedals and shifter.**
 
-It's for players who want driving in GTA to feel like a sim, without leaving the city behind. It runs as a ViceHook plugin under the [VODKA](https://github.com/skuza-oss/vodka) runtime.
+Wheel Bridge is a free mod that makes the game understand your wheel. Turn the wheel and the car steers, press the pedals to drive, and feel the road, the corners and the tyres through the wheel. Shift gears yourself with a clutch if you like. Everything is set up from a menu inside the game, with no extra software. Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
 
 > **Status: 0.5.0-beta (pre-release), on the way to 1.0.** Tested on a MOZA R5 with a Turtle Beach VelocityOne Multi-Shift; other wheels are detected but need testers ([report how yours works](../../issues/new/choose)). Unofficial, single-player only, use at your own risk.
 
-### At a glance
+### What it does
 
 | | |
 |---|---|
-| **Steering and pedals** | A virtual gamepad inside the game, no extra drivers; quick, direct steering with speed-sensitive boost |
-| **Force feedback** | Cornering weight, tyre limit, road texture, bumps, slides that pull into counter-steer, crash kicks |
-| **Gearbox** | Manual with clutch, H-shifter or paddles, neutral start, stalls, engine on its own button |
-| **Driving feel presets** | Elegy (grippy AWD) and Futo (light RWD drift), customisable, for any car |
-| **On screen** | Speedometer skins with your own portrait, telemetry with g-meter and drift meter, MOZA RPM LEDs |
-| **In-game menu** | `\` key: every setting with an explanation and its default, a first-run setup guide |
+| **Steering and pedals** | Your wheel and pedals drive the car directly. Steering gets quicker at speed, so lane changes feel natural |
+| **Force feedback** | The wheel gets heavier in corners, goes light when the car slides, and you feel bumps, kerbs and crashes |
+| **Gears** | Optional manual gearbox with clutch: paddles or an H-shifter, starting in neutral |
+| **Driving feel presets** | Elegy (a grippy sports car) and Futo (a drift car), for any car |
+| **On screen** | A speedometer with skins, live telemetry, and rev lights on MOZA wheels |
+| **In-game menu** | Press `\`: every setting explained in plain words, and a setup guide the first time |
+
+## See it in action
+
+<!-- Video: edit this file on GitHub and drag an .mp4 (under 100 MB) onto this line; GitHub turns it into a player. -->
+*A driving video is coming soon.* Meanwhile, the menu and the speedometer:
 
 ![The in-game menu](docs/menu-preview.png)
 
-### Install in 3 steps
+## Supported hardware
+
+| Brand | Models | Status |
+|---|---|---|
+| MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
+| Logitech | G29, G920, G923, G27, G25, Driving Force GT | Detected, **untested** |
+| Thrustmaster | DirectInput wheels (vendor ID 044F) | Detected, **untested** |
+| Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
+
+Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
+
+**You also need:**
+
+- Windows 10/11 x64
+- Game build **1.0.2.1** running under **VODKA 0.7.0**
+- **ViceHook 0.3.2** or newer in VODKA's `mods` folder
+- A DirectInput racing wheel and its own software (MOZA Pit House, Logitech G HUB, ...)
+
+## Install
+
+**Quick version:**
 
 1. Download the latest zip from [Releases](../../releases).
 2. Copy everything in it into VODKA's `mods` folder (launcher: Mods > Open folder).
 3. Start the game, get in a car and press `\` for the setup guide.
 
-Full details: [Install](#install). Problems: [Reporting issues](#reporting-issues).
+**Step by step:**
+
+1. Close the game.
+2. Download the newest `WheelBridge-<version>.zip` from [Releases](../../releases).
+3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
+4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
+5. Start the game with your feet off the pedals.
+
+**Wheel software settings:**
+- Set the wheel rotation to 900 degrees as a starting point.
+- Turn off the wheel software's own centering spring, so it doesn't fight the plugin's force feedback.
+- Keep its damping, friction and inertia low.
+
+**Updating:** replace only `MozaWheelBridge.asi`. Keep your existing `MozaWheelBridge.ini` so your settings and button mapping stay.
+
+## Using it
+
+| Key / control | Action |
+|---|---|
+| `\` (backslash) | Open or close the settings menu (changeable: menu > Change menu key) |
+| Up / Down | Move in the menu |
+| Enter | Open a category, run an action, or start mapping a button |
+| Left / Right | Change a value |
+| Backspace | Back to the categories |
+
+**Setting up the manual gearbox:**
+1. Button mapping: set **Shift up** and **Shift down** by pressing the wheel buttons you want.
+2. Gearbox & clutch: run **Detect clutch pedal** if you have a clutch.
+3. Gearbox & clutch: turn **Manual gearbox** on.
+4. **Save & close.**
+
+The first switch to manual patches one game function. The plugin checks the game code first and refuses on any build other than 1.0.2.1.
+
+**If the wheel pulls away from center instead of toward it,** get out of the car and set Force feedback > **Invert force direction**.
 
 ## Vision
 
@@ -41,14 +98,11 @@ Where it's heading:
 
 See the [Roadmap](#roadmap).
 
-## Contents
+## Documentation
 
-- [Vision](#vision)
-- [Features](#features)
-- [Supported hardware](#supported-hardware)
-- [Requirements](#requirements)
-- [Install](#install)
-- [Using it](#using-it)
+The rest of this page is the full reference: every feature in detail, every setting, known issues and how to build it.
+
+- [Features in detail](#features-in-detail)
 - [Settings reference](#settings-reference)
 - [Known issues](#known-issues)
 - [Roadmap](#roadmap)
@@ -56,7 +110,7 @@ See the [Roadmap](#roadmap).
 - [Building](#building)
 - [License](#license)
 
-## Features
+## Features in detail
 
 ### Steering and pedals
 - The wheel and pedals appear to the game as a **virtual gamepad** created inside VODKA's own SDL3. You don't need any extra driver or remapping software.
@@ -161,59 +215,6 @@ Forces are built from what the car is doing:
 - **Pause handling:** releases the wheel and the virtual gamepad when the game stops ticking, for example on a pause or the loading screen, and recovers afterwards. Short stutters (up to 1.5 s) are ridden out.
 - **Controller and wheel together:** picking up a DualSense or Xbox pad pauses the wheel (no steering, pedals or forces, the game's own gearbox); touching the wheel, a pedal or a button takes over again. Turn it off under Steering > Controller pauses the wheel.
 - **Safe reloads:** works with ViceHook's Insert-key reload without stacking duplicate gamepads.
-
-## Supported hardware
-
-| Brand | Models | Status |
-|---|---|---|
-| MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
-| Logitech | G29, G920, G923, G27, G25, Driving Force GT | Detected, **untested** |
-| Thrustmaster | DirectInput wheels (vendor ID 044F) | Detected, **untested** |
-| Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
-
-Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
-
-## Requirements
-
-- Windows 10/11 x64
-- Game build **1.0.2.1** running under **VODKA 0.7.0**
-- **ViceHook 0.3.2** or newer in VODKA's `mods` folder
-- A DirectInput racing wheel and its own software (MOZA Pit House, Logitech G HUB, ...)
-
-## Install
-
-1. Close the game.
-2. Download `WheelBridge-0.5.0-beta.zip` (or `WheelBridge-0.2.0.zip`, the last stable one) from [Releases](../../releases).
-3. Copy `MozaWheelBridge.asi`, `MozaWheelBridge.ini` and the `WheelBridge` folder (speedometer skins) into VODKA's `mods` folder, next to `ViceHook.dll`. In the VODKA launcher you can find it under Mods > Open folder.
-4. In the launcher's Mods page, make sure `MozaWheelBridge.asi` is enabled.
-5. Start the game with your feet off the pedals.
-
-**Wheel software settings:**
-- Set the wheel rotation to 900 degrees as a starting point.
-- Turn off the wheel software's own centering spring, so it doesn't fight the plugin's force feedback.
-- Keep its damping, friction and inertia low.
-
-**Updating:** replace only `MozaWheelBridge.asi`. Keep your existing `MozaWheelBridge.ini` so your settings and button mapping stay.
-
-## Using it
-
-| Key / control | Action |
-|---|---|
-| `\` (backslash) | Open or close the settings menu (changeable: menu > Change menu key) |
-| Up / Down | Move in the menu |
-| Enter | Open a category, run an action, or start mapping a button |
-| Left / Right | Change a value |
-| Backspace | Back to the categories |
-
-**Setting up the manual gearbox:**
-1. Button mapping: set **Shift up** and **Shift down** by pressing the wheel buttons you want.
-2. Gearbox & clutch: run **Detect clutch pedal** if you have a clutch.
-3. Gearbox & clutch: turn **Manual gearbox** on.
-4. **Save & close.**
-
-The first switch to manual patches one game function. The plugin checks the game code first and refuses on any build other than 1.0.2.1.
-
-**If the wheel pulls away from center instead of toward it,** get out of the car and set Force feedback > **Invert force direction**.
 
 ## Settings reference
 
