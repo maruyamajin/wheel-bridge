@@ -262,6 +262,7 @@ struct Config {
     DeviceMatch wheel;
     bool separatePedals = false;
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
+    bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
     moza::SteeringConfig steering;
@@ -682,6 +683,7 @@ void loadConfig(Config& c = g_cfg) {
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
+    c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
@@ -2684,6 +2686,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
     {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
+    {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
@@ -2785,6 +2788,7 @@ void buildMenu() {
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
         tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
+        tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
         head("Force feedback"),
         sub("Basics"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
@@ -4459,7 +4463,7 @@ std::string categorySummary(int header) {
 
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
-    if (const int pn = g_pauseNotice.exchange(0))
+    if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
     else g_clutchLearn.phase = 0;
