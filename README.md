@@ -25,7 +25,9 @@ Wheel Bridge is a free mod that makes the game understand your wheel. Turn the w
 
 https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 
-**Full uncut drive:** *YouTube video coming soon.*
+**Full uncut drive (6:37) on YouTube:** from walking to the car to the end of the run, no cuts, with chapters.
+
+[![Wheel Bridge: a full drive in GTA VI with a racing wheel, uncut](https://img.youtube.com/vi/OppZ_-Zfwko/hqdefault.jpg)](https://youtu.be/OppZ_-Zfwko)
 
 <p>
   <img src="docs/menu-preview.png" alt="The in-game menu" width="49%">
