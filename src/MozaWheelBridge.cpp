@@ -261,6 +261,7 @@ struct Config {
     moza::PedalConfig clutch;
     DeviceMatch wheel;
     bool separatePedals = false;
+    bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
     moza::SteeringConfig steering;
@@ -495,6 +496,9 @@ IDirectInput8W* g_di{};
 IDirectInputDevice8W* g_wheel{};
 IDirectInputDevice8W* g_pedals{};
 IDirectInputDevice8W* g_shifter{};       // separate shifter / handbrake, if any
+IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watched only to pause the wheel
+std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
+std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
 wchar_t g_shifterName[128] = L"";
 HANDLE g_inputEvent{};
 HWND g_ownWindow{};
@@ -677,6 +681,7 @@ void loadConfig(Config& c = g_cfg) {
 
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
+    c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
@@ -1306,6 +1311,7 @@ void releaseDevices() {
     releaseEffects();
     if (g_pedals) { g_pedals->Unacquire(); g_pedals->Release(); g_pedals = nullptr; }
     if (g_shifter) { g_shifter->Unacquire(); g_shifter->Release(); g_shifter = nullptr; }
+    if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; }
     g_shifterDown.store(0);
     g_hGear.store(-2);
     if (g_wheel) {
@@ -1403,6 +1409,33 @@ void lookForShifter() {
             wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
             g_shifter->Acquire();
             log(fmt(L"Shifter connected: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
+            return;
+        }
+    }
+}
+
+// A gamepad: DualSense / DualShock / Xbox and other controllers (not the
+// wheel, pedals or shifter). Watched only to know when you pick it up.
+bool isGamepad(const Candidate& c) {
+    if (IsEqualGUID(c.instance, g_wheelGuid) || IsEqualGUID(c.instance, g_pedalGuid) || isShifter(c) || knownWheel(c))
+        return false;
+    const std::wstring n = lower(c.name);
+    for (const wchar_t* k : {L"dualsense", L"dualshock", L"wireless controller", L"xbox", L"gamepad", L"controller"})
+        if (n.find(k) != std::wstring::npos) return true;
+    return c.vid == 0x054C || c.vid == 0x045E;   // Sony, Microsoft
+}
+
+void lookForGamepad() {
+    if (g_gamepadDev || !g_di || !g_wheel) return;
+    std::vector<Candidate> all;
+    g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY);
+    const HWND window = cooperativeWindow();
+    if (!window) return;
+    for (const auto& c : all) {
+        if (!isGamepad(c)) continue;
+        if ((g_gamepadDev = openDevice(c, window, false))) {
+            g_gamepadDev->Acquire();
+            log(fmt(L"Controller '%ls' watched: using it pauses the wheel.", c.name.c_str()));
             return;
         }
     }
@@ -1640,7 +1673,7 @@ void runWheel() {
         const uint64_t age = now - g_heartbeat.load();
         if (age > kHeartbeatExitMs) { log(L"No game ticks for 5 s; wheel thread closing."); break; }
         const bool live = age <= kHeartbeatLiveMs;
-        const bool driving = live && (!g_cfg.onlyWhenDriving || g_driving.load());
+        const bool driving = live && (!g_cfg.onlyWhenDriving || g_driving.load()) && !g_wheelPaused.load();
         if (age > kHeartbeatReleaseMs) {
             // No ticks (paused, loading, or this copy was reloaded): give the
             // wheel back so a reloaded copy can take exclusive access.
@@ -1656,7 +1689,9 @@ void runWheel() {
             continue;
         }
         if (driving != wasDriving) {
-            log(driving ? L"In the driver seat: wheel active." : L"Not driving: wheel neutral, forces off.");
+            log(driving ? L"In the driver seat: wheel active."
+                        : g_wheelPaused.load() ? L"Controller in use: wheel neutral, forces off."
+                                               : L"Not driving: wheel neutral, forces off.");
             wasDriving = driving;
             drivingSince = driving ? now : 0;
         }
@@ -1692,6 +1727,56 @@ void runWheel() {
         {
             static uint64_t shifterLookAt = 0;
             if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
+        }
+        // A gamepad picked up pauses the wheel; turning the wheel, a pedal or a
+        // wheel button takes over again.
+        {
+            static uint64_t padLookAt = 0;
+            static DIJOYSTATE2 padRest{};
+            static bool haveRest = false;
+            static long refSteer = 0, refThrottle = 0, refBrake = 0;
+            if (!g_cfg.pauseForController) {
+                if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; haveRest = false; }
+                if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
+            } else if (g_wheel) {
+                if (!g_gamepadDev && now - padLookAt > 3000) { padLookAt = now; lookForGamepad(); haveRest = false; }
+                bool padUsed = false;
+                DIJOYSTATE2 gs{};
+                if (g_gamepadDev) {
+                    if (readDevice(g_gamepadDev, gs)) {
+                        if (!haveRest) { padRest = gs; haveRest = true; }
+                        const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+                        for (int b = 0; b < 32 && !padUsed; ++b) padUsed = (gs.rgbButtons[b] & 0x80) != 0;
+                        if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF) padUsed = true;
+                        for (int a = 0; a < kAxisIdCount && !padUsed; ++a)
+                            padUsed = std::fabs(static_cast<double>(axisValue(gs, static_cast<AxisId>(a)) -
+                                                                    axisValue(padRest, static_cast<AxisId>(a)))) > 0.3 * span;
+                    } else {
+                        g_gamepadDev->Release(); g_gamepadDev = nullptr; haveRest = false;   // unplugged
+                    }
+                }
+                const DIJOYSTATE2& pst = g_pedals ? ps : ws;
+                const long steer = axisValue(ws, g_cfg.steeringAxis);
+                const long thr = axisValue(pst, g_setup.throttleAxis), brk = axisValue(pst, g_setup.brakeAxis);
+                if (!g_wheelPaused.load()) {
+                    if (padUsed && ok && g_driving.load()) {
+                        g_wheelPaused.store(true);
+                        refSteer = steer; refThrottle = thr; refBrake = brk;
+                        g_pauseNotice.store(1);
+                        log(L"Controller picked up: wheel paused (turn the wheel or press a pedal to take over).");
+                    }
+                } else if (ok) {
+                    const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+                    bool wheelUsed = std::labs(steer - refSteer) > 0.05 * span ||
+                                     std::labs(thr - refThrottle) > 0.15 * span || std::labs(brk - refBrake) > 0.15 * span;
+                    for (int b = 0; b < 64 && !wheelUsed; ++b) wheelUsed = (ws.rgbButtons[b] & 0x80) != 0;
+                    if (wheelUsed && !padUsed) {
+                        g_wheelPaused.store(false);
+                        g_pauseNotice.store(2);
+                        log(L"Wheel in use again.");
+                    }
+                }
+            }
         }
         DIJOYSTATE2 ss{};
         const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
@@ -2144,7 +2229,7 @@ void gearBefore(moza::hook::Regs* r) {
         if (g_clutchGb.compare_exchange_strong(expected, nullptr) && gbInt(gb, kGbDrive) == 3)
             gbInt(gb, kGbDrive) = g_savedDrive.load();
     }
-    if (!g_driving.load(std::memory_order_relaxed)) return;
+    if (!g_driving.load(std::memory_order_relaxed) || g_wheelPaused.load(std::memory_order_relaxed)) return;
 
     const float throttle = moza::hook::savedXmm(r, 1);
     const float top = moza::hook::savedXmm(r, 3);
@@ -2576,6 +2661,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Windows", "Rolls all windows down, or back up."},
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
     {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
+    {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
@@ -2676,6 +2762,7 @@ void buildMenu() {
         sub("Your wheel"),
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
+        tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
         head("Force feedback"),
         sub("Basics"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
@@ -4350,6 +4437,8 @@ std::string categorySummary(int header) {
 
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
+    if (const int pn = g_pauseNotice.exchange(0))
+        toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
     else g_clutchLearn.phase = 0;
     if (g_ui.ok && !g_toast.empty() && GetTickCount64() - g_toastAt < 2500) {
@@ -4728,31 +4817,36 @@ void carFunctions(Natives& n, const Entity& veh) {
     }
     // Engine only with its button: an engine that is off stays off, whatever
     // the pedals or the game do, until the Engine button.
-    if (engineButtonOnly() && n.engineControl) {
+    {
         const uint64_t now = GetTickCount64();
-        static uint64_t lastCall = 0, lastForce = 0, foundAt = 0;
-        static uint8_t* found = nullptr;
-        static bool checked = false;
-        if (now - lastCall > 1000) checked = false;          // just got in (again)
+        static uint64_t lastCall = 0, lastForce = 0, enteredAt = 0;
+        static bool checked = false, tipShown = false;
+        if (now - lastCall > 1000) { checked = false; enteredAt = now; }   // just got in (again)
         lastCall = now;
-        uint8_t* gb = g_playerGbPub.load();
-        if (gb != found) { found = gb; foundAt = now; }
-        const bool revsKnown = gb && now - g_revsAt.load() < 300;
-        const double engine = g_engineRadS.load();
-        // Getting into a car with its engine off: it stays off.
-        if (!checked && revsKnown && now - foundAt > 400) {
-            checked = true;
-            if (!c.engineOff && !g_stalled.load() && engine < 1.0 && std::fabs(g_speedMs.load()) < 1.0) {
-                c.engineOff = true;
-                n.engineOn(veh, false, true, true);
-                log(L"Engine was off on getting in: it stays off until the Engine button.");
-                if (g_ui.notify) g_ui.notify("Engine off - press your Engine button to start");
+        if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load()) {
+            if (!checked && !tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && now - enteredAt > 1500) {
+                tipShown = true;   // once a session
+                toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
             }
-        }
-        // Off (by the button or a stall) but turning: the game started it; stop it again.
-        if ((c.engineOff || g_stalled.load()) && revsKnown && engine > 30.0 && now - lastForce > 250) {
-            lastForce = now;
-            n.engineOn(veh, false, true, true);
+        } else {
+            const bool revsKnown = g_playerGbPub.load() && now - g_revsAt.load() < 300;
+            const bool running = revsKnown && g_engineRadS.load() > 30.0;
+            // Getting in: the engine is off until the Engine button, unless it
+            // is known to be running already (your car, left running).
+            if (!checked && now - enteredAt > 300) {
+                checked = true;
+                if (!c.engineOff && !g_stalled.load() && !running && std::fabs(g_speedMs.load()) < 2.0) {
+                    c.engineOff = true;
+                    n.engineOn(veh, false, true, true);
+                    log(L"Got in: engine off until the Engine button.");
+                    if (g_ui.notify) g_ui.notify("Press your Engine button to start");
+                }
+            }
+            // Off (button, stall, or getting in): kept off, whatever is pressed.
+            if ((c.engineOff || g_stalled.load()) && now - lastForce > 300) {
+                lastForce = now;
+                n.engineOn(veh, false, true, true);
+            }
         }
     }
 }
@@ -4768,7 +4862,8 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     const double clutch = g_clutchPct.load() / 100.0;
     const double bite = g_cfg.gear.bite / 100.0;
     const double throttle = g_padThrottle.load();
-    const bool active = g_cfg.gear.stall && n.engineControl && g_manualActive.load() && g_playerGbPub.load();
+    const bool active = g_cfg.gear.stall && n.engineControl && g_manualActive.load() && g_playerGbPub.load() &&
+                        !g_wheelPaused.load();
     if (clutch >= bite) aboveBiteAt = now;
     static uint8_t* foundGb = nullptr;
     static uint64_t foundAt = 0;

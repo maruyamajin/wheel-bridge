@@ -20,6 +20,13 @@
 - Speedometer gear no longer flicks between 1 and 2 at the rev limit (it shows
   the gear you hold, not the game's momentary upshift).
 - The log explains a slow gearbox search ("still looking ...").
+- Controller pauses the wheel (Steering page, on by default): pick up a
+  DualSense / Xbox pad and the wheel lets go (no steering, pedals or forces;
+  the game's own gearbox). Turn the wheel, press a pedal or a wheel button to
+  take over again.
+- Engine only with its button now also covers getting in: a car's engine is
+  off until you press the Engine button (unless it was left running), and
+  pressing the pedal no longer starts it.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.
