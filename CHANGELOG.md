@@ -2,11 +2,18 @@
 
 ## 0.6.0-beta (in progress)
 
-- **New look for the menu:** a pink-to-purple header, icons for every page,
-  switches for On / Off settings, sliders for numbers, a selection that
-  slides between rows, a fade-in when the menu opens, an amber dot on values
-  you changed and a styled help box and "Saved" message. Drawn from
-  `WheelBridge\menu` (tools/make-menu.py); without it the plain menu shows.
+- **New look for the menu, in two themes** (Speedometer > Menu look > Menu
+  theme):
+  - **Racing** (main): black, white and red, the Wheel Bridge logo, Montserrat
+    text and spaced capitals for headings.
+  - **Neon**: pink, purple and cyan with the Fredoka font.
+  - Both: icons for every page, switches for On / Off settings, sliders for
+    numbers, a selection that slides between rows, a fade-in when the menu
+    opens, a dot on values you changed, a help box and a styled "Saved"
+    message. Drawn from `WheelBridge\menu\<theme>` (tools/make-menu.py);
+    without it the plain menu shows.
+- The pink and cyan Fredoka fonts now have every character (skins can use
+  them for any text).
 - **Brand-neutral file names:** `WheelBridge.asi`, `WheelBridge.ini`,
   `WheelBridge.log`. Coming from 0.5 or older, the first start moves your
   settings from `MozaWheelBridge.ini` and switches the old

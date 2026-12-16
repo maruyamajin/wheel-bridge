@@ -4,9 +4,11 @@
     pip install cairocffi
     python tools/make-menu.py menu
 
-Writes the panel pieces, selection bar, switches, slider knob, dots and the
-page icons the in-game menu (\\ key) draws from mods/WheelBridge/menu. The
-plugin falls back to plain boxes when the folder is missing.
+Writes one folder per theme (menu/racing, the main look: black, white and
+red; menu/neon: pink, purple and cyan) with the panel pieces, selection bar,
+switches, slider knob, dots, page icons and theme.ini (fonts and colours).
+The in-game menu (\\ key) draws from mods/WheelBridge/menu/<theme>; without
+it the plain menu shows.
 """
 import math
 import os
@@ -324,8 +326,253 @@ def i_save(c):
     c.move_to(14, 34); c.line_to(27, 46); c.line_to(50, 18); c.stroke()
 
 
+# ---- Racing theme: black, white and red (the main look) ------------------
+
+RED = (0.91, 0.13, 0.18)
+INK = (0.040, 0.045, 0.060, 0.96)
+GREY = (0.55, 0.57, 0.63)
+LOGO_FONT = "Montserrat"
+
+
+def r_line(c, y, w, h=4):
+    """Red segment then a grey line fading out (as in the banner)."""
+    c.rectangle(0, y, 130, h)
+    c.set_source_rgb(*RED)
+    c.fill()
+    g = cairo.LinearGradient(130, 0, w, 0)
+    g.add_color_stop_rgba(0.0, 1, 1, 1, 0.22)
+    g.add_color_stop_rgba(1.0, 1, 1, 1, 0.0)
+    c.rectangle(130, y + h / 2 - 1, w - 130, 2)
+    c.set_source(g)
+    c.fill()
+
+
+def r_header(out):
+    h = 104
+    s, c = canvas(W, h)
+    rounded(c, 0, 0, W, h, 18, br=False, bl=False)
+    c.save()
+    c.clip_preserve()
+    c.set_source_rgba(*INK)
+    c.fill()
+    # A sweeping curve with a red streak on the right.
+    c.move_to(560, h + 10)
+    c.curve_to(680, 80, 760, 30, 830, -20)
+    c.line_to(860, -20)
+    c.curve_to(790, 40, 710, 90, 600, h + 10)
+    c.close_path()
+    g = cairo.LinearGradient(560, h, 860, 0)
+    g.add_color_stop_rgba(0, 1, 1, 1, 0.0)
+    g.add_color_stop_rgba(1, 1, 1, 1, 0.10)
+    c.set_source(g)
+    c.fill()
+    c.move_to(600, h + 10)
+    c.curve_to(700, 84, 770, 44, 840, 0)
+    c.set_line_width(3)
+    g = cairo.LinearGradient(600, h, 840, 0)
+    g.add_color_stop_rgba(0, *RED, 0.0)
+    g.add_color_stop_rgba(1, *RED, 0.9)
+    c.set_source(g)
+    c.stroke()
+    c.restore()
+    # Logo: two slashes and the name in bold italic.
+    c.set_source_rgb(1, 1, 1)
+    for x0 in (30, 50):
+        c.move_to(x0, 50)
+        c.line_to(x0 + 16, 24)
+        c.line_to(x0 + 26, 24)
+        c.line_to(x0 + 10, 50)
+        c.close_path()
+        c.fill()
+    c.select_font_face(LOGO_FONT, cairo.FONT_SLANT_ITALIC, cairo.FONT_WEIGHT_BOLD)
+    c.set_font_size(30)
+    c.move_to(84, 49)
+    c.show_text("Wheel Bridge")
+    r_line(c, h - 6, W - 30)
+    save(s, out, "header.png")
+
+
+def r_body(out):
+    s, c = canvas(W, 16)
+    c.rectangle(0, 0, W, 16)
+    c.set_source_rgba(*INK)
+    c.fill()
+    for x in (0, W - 2):
+        c.rectangle(x, 0, 2, 16)
+        c.set_source_rgba(1, 1, 1, 0.06)
+        c.fill()
+    save(s, out, "body.png")
+    s, c = canvas(W, 40)
+    rounded(c, 0, -20, W, 60, 18, tl=False, tr=False)
+    c.set_source_rgba(*INK)
+    c.fill_preserve()
+    c.set_source_rgba(1, 1, 1, 0.06)
+    c.set_line_width(2)
+    c.stroke()
+    save(s, out, "bottom.png")
+    s, c = canvas(W, 40)
+    rounded(c, 0, 0, W, 60, 18, bl=False, br=False)
+    c.set_source_rgba(*INK)
+    c.fill_preserve()
+    c.set_source_rgba(1, 1, 1, 0.06)
+    c.set_line_width(2)
+    c.stroke()
+    c.save()
+    c.translate(18, 0)
+    r_line(c, 0, W - 36, 3)
+    c.restore()
+    save(s, out, "helptop.png")
+
+
+def r_select(out):
+    w, h = W, 64
+    s, c = canvas(w, h)
+    rounded(c, 10, 5, w - 20, h - 10, 8)
+    g = cairo.LinearGradient(0, 0, w, 0)
+    g.add_color_stop_rgba(0.0, *RED, 0.30)
+    g.add_color_stop_rgba(0.45, 1, 1, 1, 0.06)
+    g.add_color_stop_rgba(1.0, 1, 1, 1, 0.04)
+    c.set_source(g)
+    c.fill()
+    c.rectangle(10, 5, 6, h - 10)
+    c.set_source_rgb(*RED)
+    c.fill()
+    save(s, out, "select.png")
+
+
+def r_divider(out):
+    s, c = canvas(W, 6)
+    g = cairo.LinearGradient(0, 0, W, 0)
+    g.add_color_stop_rgba(0.0, 1, 1, 1, 0.22)
+    g.add_color_stop_rgba(1.0, 1, 1, 1, 0.0)
+    c.rectangle(0, 2, W, 2)
+    c.set_source(g)
+    c.fill()
+    save(s, out, "divider.png")
+
+
+def r_switch(out, on):
+    w, h = 112, 56
+    s, c = canvas(w, h)
+    rounded(c, 4, 6, w - 8, h - 12, (h - 12) / 2)
+    if on:
+        c.set_source_rgb(*RED)
+    else:
+        c.set_source_rgba(1, 1, 1, 0.12)
+    c.fill()
+    kx = w - h / 2 - 2 if on else h / 2 + 2
+    c.arc(kx, h / 2, h / 2 - 12, 0, 2 * math.pi)
+    c.set_source_rgb(1, 1, 1) if on else c.set_source_rgba(*GREY, 1)
+    c.fill()
+    save(s, out, "switch_on.png" if on else "switch_off.png")
+
+
+def r_knob(out):
+    n = 48
+    s, c = canvas(n, n)
+    c.arc(n / 2, n / 2, n * 0.26, 0, 2 * math.pi)
+    c.set_source_rgb(1, 1, 1)
+    c.fill_preserve()
+    c.set_source_rgb(*RED)
+    c.set_line_width(4)
+    c.stroke()
+    save(s, out, "knob.png")
+
+
+def r_chevron(out):
+    n = 48
+    s, c = canvas(n, n)
+    c.move_to(19, 13)
+    c.line_to(31, 24)
+    c.line_to(19, 35)
+    c.set_line_width(4)
+    c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    c.set_source_rgba(*GREY, 1)
+    c.stroke()
+    save(s, out, "chevron.png")
+
+
+def r_toast(out):
+    w, h = 900, 80
+    s, c = canvas(w, h)
+    rounded(c, 4, 4, w - 8, h - 8, 12)
+    c.set_source_rgba(*INK)
+    c.fill_preserve()
+    c.set_source_rgba(1, 1, 1, 0.12)
+    c.set_line_width(2)
+    c.stroke()
+    rounded(c, 4, 4, 14, h - 8, 6, tr=False, br=False)
+    c.set_source_rgb(*RED)
+    c.fill()
+    save(s, out, "toast.png")
+
+
+THEME_INI = {
+    "racing": """; Menu theme: Racing (black, white and red). Made by tools/make-menu.py.
+[Theme]
+Name=Racing
+; Glyph fonts under WheelBridge\\skins\\fonts
+Text=montserrat-white
+Value=montserrat-white
+Accent=montserrat-red
+Dim=montserrat-grey
+Heading=montserrat-caps
+; The header image carries the logo, so only the page name is drawn.
+Title=0
+PageUpper=1
+; Slider colours, RRGGBBAA
+Track=FFFFFF1F
+Fill=E8202EFF
+FillDim=C81E2AC0
+""",
+    "neon": """; Menu theme: Neon (pink, purple and cyan). Made by tools/make-menu.py.
+[Theme]
+Name=Neon
+Text=fredoka-white
+Value=fredoka-cyan
+Accent=fredoka-pink
+Dim=fredoka-cyan
+Heading=fredoka-pink
+Title=1
+PageUpper=0
+Track=FFFFFF26
+Fill=FF3D8BFF
+FillDim=C2408AE0
+""",
+}
+
+
+def icons(out):
+    for name, f in (("steering", i_steering), ("force", i_force), ("preset", i_preset), ("shifter", i_shifter),
+                    ("gearbox", i_gearbox), ("speedo", i_speedo), ("leds", i_leds), ("tele", i_tele),
+                    ("buttons", i_buttons), ("carfn", i_carfn), ("test", i_test), ("save", i_save)):
+        icon(out, name, f)
+
+
+def write_ini(out, name):
+    with open(os.path.join(out, "theme.ini"), "w", newline="\r\n") as fh:
+        fh.write(THEME_INI[name])
+
+
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "menu"
+    root = sys.argv[1] if len(sys.argv) > 1 else "menu"
+    out = os.path.join(root, "racing")
+    os.makedirs(out, exist_ok=True)
+    r_header(out)
+    r_body(out)
+    r_select(out)
+    r_divider(out)
+    r_switch(out, True)
+    r_switch(out, False)
+    r_knob(out)
+    dot(out, "changed.png", RED, glow=False)
+    r_chevron(out)
+    r_toast(out)
+    icons(out)
+    write_ini(out, "racing")
+
+    out = os.path.join(root, "neon")
     os.makedirs(out, exist_ok=True)
     header(out)
     body(out)
@@ -337,11 +584,9 @@ def main():
     dot(out, "changed.png", (1.0, 0.72, 0.25), glow=False)
     chevron(out)
     toast(out)
-    for name, f in (("steering", i_steering), ("force", i_force), ("preset", i_preset), ("shifter", i_shifter),
-                    ("gearbox", i_gearbox), ("speedo", i_speedo), ("leds", i_leds), ("tele", i_tele),
-                    ("buttons", i_buttons), ("carfn", i_carfn), ("test", i_test), ("save", i_save)):
-        icon(out, name, f)
-    print("menu artwork written to", out)
+    icons(out)
+    write_ini(out, "neon")
+    print("menu artwork written to", root)
 
 
 if __name__ == "__main__":

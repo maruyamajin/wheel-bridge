@@ -289,6 +289,7 @@ struct Config {
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
     CarProfile car;              // the chosen driving feel preset, applied to every car
     double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo
+    double menuTheme = 0;        // 0 Racing (black, white, red), 1 Neon (pink, purple, cyan)
     struct Hud {
         bool enabled = false;
         bool mph = false;
@@ -731,6 +732,7 @@ void loadConfig(Config& c = g_cfg) {
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
     c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, 2.0);
+    c.menuTheme = std::clamp(std::round(iniDouble(L"Menu", L"Theme", 0.0)), 0.0, 1.0);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
     c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
@@ -2767,6 +2769,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
+    {"Menu theme", "How this menu looks. Racing: black, white and red. Neon: pink, purple and cyan."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
@@ -2953,6 +2956,8 @@ void buildMenu() {
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Speedometer"),
+        sub("Menu look"),
+        num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
         num("Skin", L"HUD", L"SkinIndex", &c.hud.skinIndex, 1, 0, std::max(0.0, static_cast<double>(g_skinNames.size()) - 1), 1, "", 0),
@@ -3141,6 +3146,7 @@ std::string itemValue(const Item& it, bool learning) {
         const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
         return i == 1 ? "Elegy (grip, AWD)" : (i == 2 ? "Futo (drift, RWD)" : "Off (your settings)");
     }
+    if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.ffb.style) {
         const int st = static_cast<int>(g_cfg.ffb.style);
         return st == 1 ? "Classic spring" : st == 2 ? "Off" : "Realistic";
@@ -4499,7 +4505,8 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis;
+        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+                           it.value == &g_cfg.menuTheme;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
             char d[64];
             if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
@@ -4548,19 +4555,43 @@ std::string categorySummary(int header) {
 // and the Fredoka glyph fonts. Without the artwork the plain menu is drawn.
 struct MenuArt {
     bool tried = false, ok = false;
+    int theme = -1;                    // the theme these textures are for
+    bool title = true, pageUpper = false;
+    uint32_t track = 0xFFFFFF26, fill = 0xFF3D8BFF, fillDim = 0xC2408AE0;
+    GlyphFont* text = nullptr; GlyphFont* value = nullptr; GlyphFont* accent = nullptr;
+    GlyphFont* dim = nullptr; GlyphFont* heading = nullptr;
     int header = -1, body = -1, bottom = -1, helptop = -1, select = -1, divider = -1;
     int swOn = -1, swOff = -1, knob = -1, changed = -1, chevron = -1, toast = -1;
     std::map<std::string, int> icons;
-    GlyphFont* white = nullptr; GlyphFont* pink = nullptr; GlyphFont* cyan = nullptr;
 };
 MenuArt g_art;
 double g_menuOpenedAt = 0;   // when the menu opened (0: closed), for the open animation
 std::wstring menuArtDir() { return g_dir + L"WheelBridge\\menu\\"; }
 
 MenuArt& menuArt() {
+    const int theme = static_cast<int>(g_cfg.menuTheme);
+    if (g_art.theme != theme) { g_art = MenuArt{}; g_art.theme = theme; }   // theme changed: load its set
     if (g_art.tried || !g_hudApi.ok) return g_art;
     g_art.tried = true;
-    const std::wstring d = menuArtDir();
+    const std::wstring d = menuArtDir() + (theme == 1 ? L"neon\\" : L"racing\\");
+    const std::wstring ini = d + L"theme.ini";
+    auto font = [&](const wchar_t* key, const wchar_t* def) {
+        return &glyphFont(skinsDir() + L"fonts\\" + skinString(ini, L"Theme", key, def) + L"\\");
+    };
+    auto color = [&](const wchar_t* key, uint32_t def) {
+        const std::wstring v = skinString(ini, L"Theme", key, L"");
+        return v.empty() ? def : static_cast<uint32_t>(std::wcstoul(v.c_str(), nullptr, 16));
+    };
+    g_art.text = font(L"Text", L"fredoka-white");
+    g_art.value = font(L"Value", L"fredoka-cyan");
+    g_art.accent = font(L"Accent", L"fredoka-pink");
+    g_art.dim = font(L"Dim", L"fredoka-cyan");
+    g_art.heading = font(L"Heading", L"fredoka-pink");
+    g_art.title = skinNumber(ini, L"Theme", L"Title", 1) > 0.5;
+    g_art.pageUpper = skinNumber(ini, L"Theme", L"PageUpper", 0) > 0.5;
+    g_art.track = color(L"Track", g_art.track);
+    g_art.fill = color(L"Fill", g_art.fill);
+    g_art.fillDim = color(L"FillDim", g_art.fillDim);
     auto tex = [&](const wchar_t* name) {
         const std::wstring p = d + name;
         return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES ? g_hudApi.create(utf8(p).c_str()) : -1;
@@ -4573,12 +4604,10 @@ MenuArt& menuArt() {
         const std::wstring w = L"icon_" + std::wstring(n, n + std::strlen(n)) + L".png";
         g_art.icons[n] = tex(w.c_str());
     }
-    g_art.white = &glyphFont(skinsDir() + L"fonts\\fredoka-white\\");
-    g_art.pink = &glyphFont(skinsDir() + L"fonts\\fredoka-pink\\");
-    g_art.cyan = &glyphFont(skinsDir() + L"fonts\\fredoka-cyan\\");
     g_art.ok = g_art.header >= 0 && g_art.body >= 0 && g_art.bottom >= 0 && g_art.select >= 0 &&
-               g_art.white->ok && g_art.pink->ok && g_art.cyan->ok;
-    log(g_art.ok ? L"Menu: styled artwork loaded." : L"Menu: artwork or fonts missing (mods\\WheelBridge\\menu); plain menu.");
+               g_art.text->ok && g_art.value->ok && g_art.accent->ok && g_art.dim->ok && g_art.heading->ok;
+    log(g_art.ok ? L"Menu: theme loaded from " + d + L"."
+                 : L"Menu: artwork or fonts missing in " + d + L"; plain menu.");
     return g_art;
 }
 
@@ -4607,7 +4636,8 @@ const char* pageIcon(const char* label) {
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
     return it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
-           it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot;
+           it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
+           it.value == &g_cfg.menuTheme;
 }
 
 void drawToastStyled(MenuArt& art, float a) {
@@ -4617,7 +4647,7 @@ void drawToastStyled(MenuArt& art, float a) {
     const float w = 0.30f, h = w * a * 80.0f / 900.0f, y = 0.035f - (1.0f - fade) * 0.02f;
     g_hudApi.image(art.toast, 0.5f - w / 2, y, w, h, 0.97f * fade);
     const float size = h * 0.5f;
-    drawGlyphText(*art.white, g_toast, 0.5f, y + (h - size) / 2, size, size / a, 1, fade);
+    drawGlyphText(*art.text, g_toast, 0.5f, y + (h - size) / 2, size, size / a, 1, fade);
 }
 
 void drawMenuStyled(MenuArt& art) {
@@ -4667,9 +4697,16 @@ void drawMenuStyled(MenuArt& art) {
     g_hudApi.image(art.header, x, top, w, hh, alpha);
 
     // Header: title, page name, position.
-    text(art.white, "WHEEL BRIDGE", x + 0.022f, top + 0.014f, 0.030f, 0);
-    const std::string page = g_category >= 0 ? g_items[g_category].label : "Settings";
-    text(art.white, page, x + 0.023f, top + 0.050f, 0.024f, 0, 0.88f);
+    auto upper = [](std::string v) { for (auto& ch : v) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return v; };
+    std::string page = g_category >= 0 ? g_items[g_category].label : "Settings";
+    if (art.title) {
+        text(art.text, "WHEEL BRIDGE", x + 0.022f, top + 0.014f, 0.030f, 0);
+        text(art.text, page, x + 0.023f, top + 0.050f, 0.024f, 0, 0.88f);
+    } else {
+        // The header image carries the logo: the page name goes under it.
+        if (art.pageUpper) page = upper(page);
+        text(art.heading, page, x + 0.024f, top + hh * 0.56f, hh * 0.21f, 0);
+    }
     {
         int selectable = 0, at = 0;
         for (int k = 0; k < n; ++k)
@@ -4677,7 +4714,7 @@ void drawMenuStyled(MenuArt& art) {
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
         else std::snprintf(pos, sizeof(pos), "v0.6");
-        text(art.white, pos, x + w - 0.022f, top + 0.020f, 0.020f, 2, 0.85f);
+        text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
     // Selection: slides to the selected row.
@@ -4710,7 +4747,8 @@ void drawMenuStyled(MenuArt& art) {
         const bool sel = i == g_menuSel;
         const float ty = y + (row - label) / 2 + 0.001f;
         if (it.kind == ItemKind::Sub) {
-            text(art.pink, it.label, x + 0.024f, y + row - small - 0.008f, small, 0);
+            text(art.heading, art.pageUpper ? upper(it.label) : std::string(it.label), x + 0.024f, y + row - small - 0.008f,
+                 art.pageUpper ? small * 0.85f : small, 0);
             if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.024f, y + row - 0.006f, w - 0.048f, 0.004f, 0.8f * alpha);
             y += row;
             continue;
@@ -4719,9 +4757,9 @@ void drawMenuStyled(MenuArt& art) {
             const char* ic = pageIcon(it.label);
             const float is = row * 0.62f;
             if (ic && art.icons[ic] >= 0) g_hudApi.image(art.icons[ic], x + 0.024f, y + (row - is) / 2, is / a, is, (sel ? 1.0f : 0.8f) * alpha);
-            text(art.white, it.label, x + 0.024f + is / a + 0.012f, ty, label, 0);
+            text(art.text, it.label, x + 0.024f + is / a + 0.012f, ty, label, 0);
             const std::string sum = categorySummary(i);
-            if (!sum.empty()) text(art.cyan, sum, right - 0.018f, y + (row - small) / 2 + 0.001f, small, 2, sel ? 1.0f : 0.75f);
+            if (!sum.empty()) text(art.dim, sum, right - 0.018f, y + (row - small) / 2 + 0.001f, small, 2, sel ? 1.0f : 0.75f);
             if (art.chevron >= 0) { const float cs = row * 0.5f; g_hudApi.image(art.chevron, right - cs / a + 0.004f, y + (row - cs) / 2, cs / a, cs, alpha); }
             y += row;
             continue;
@@ -4730,16 +4768,16 @@ void drawMenuStyled(MenuArt& art) {
             const bool save = it.action == kActSave || it.action == kActSaveClose;
             const float is = row * 0.5f;
             if (save && art.icons["save"] >= 0) g_hudApi.image(art.icons["save"], x + 0.026f, y + (row - is) / 2, is / a, is, 0.9f * alpha);
-            text(art.white, it.label, x + 0.024f + row * 0.62f / a + 0.012f, y + (row - small * 1.1f) / 2, small * 1.1f, 0, sel ? 1.0f : 0.7f);
+            text(art.text, it.label, x + 0.024f + row * 0.62f / a + 0.012f, y + (row - small * 1.1f) / 2, small * 1.1f, 0, sel ? 1.0f : 0.7f);
             y += row;
             continue;
         }
         if (it.kind == ItemKind::Info) {
-            text(art.cyan, itemValue(it, false), x + w / 2, ty, label, 1);
+            text(art.value, itemValue(it, false), x + w / 2, ty, label, 1);
             y += row;
             continue;
         }
-        text(art.white, it.label, x + 0.026f, ty, label, 0, sel ? 1.0f : 0.92f);
+        text(art.text, it.label, x + 0.026f, ty, label, 0, sel ? 1.0f : 0.92f);
         const bool changed = itemChanged(it);
         float valueLeft = right;
         if (it.kind == ItemKind::Toggle && art.swOn >= 0) {
@@ -4749,11 +4787,11 @@ void drawMenuStyled(MenuArt& art) {
         } else if (it.kind == ItemKind::Number && !namedNumber(it) && it.hi > it.lo) {
             // Value on the right, a slider to its left.
             const std::string v = itemValue(it, false);
-            text(sel ? art.white : art.cyan, v, right, ty, label * 0.95f, 2);
+            text(sel ? art.text : art.value, v, right, ty, label * 0.95f, 2);
             const float trackR = right - 0.075f, trackL = trackR - 0.10f, th = 0.005f, cy = y + row / 2;
             const float frac = static_cast<float>(std::clamp((*it.value * it.scale - it.lo) / (it.hi - it.lo), 0.0, 1.0));
-            g_ui.rect(trackL, cy - th / 2, trackR - trackL, th, 0xFFFFFF26);
-            g_ui.rect(trackL, cy - th / 2, (trackR - trackL) * frac, th, sel ? 0xFF3D8BFF : 0xC2408AE0);
+            g_ui.rect(trackL, cy - th / 2, trackR - trackL, th, art.track);
+            g_ui.rect(trackL, cy - th / 2, (trackR - trackL) * frac, th, sel ? art.fill : art.fillDim);
             if (art.knob >= 0) { const float ks = row * 0.62f; g_hudApi.image(art.knob, trackL + (trackR - trackL) * frac - ks / a / 2, cy - ks / 2, ks / a, ks, alpha); }
             valueLeft = trackL - 0.004f;
         } else {
@@ -4762,12 +4800,12 @@ void drawMenuStyled(MenuArt& art) {
             std::string v = itemValue(it, learning);
             if (learning) {
                 const bool blink = std::fmod(t, 0.8) < 0.5;
-                text(art.pink, v, right, ty, label * 0.95f, 2, blink ? 1.0f : 0.45f);
+                text(art.accent, v, right, ty, label * 0.95f, 2, blink ? 1.0f : 0.45f);
             } else {
                 if (sel && it.kind == ItemKind::Number) v = "<  " + v + "  >";
-                text(sel ? art.white : art.cyan, v, right, ty, label * 0.95f, 2);
+                text(sel ? art.text : art.value, v, right, ty, label * 0.95f, 2);
             }
-            valueLeft = right - glyphWidth(*art.cyan, v, px(label * 0.95f));
+            valueLeft = right - glyphWidth(*art.value, v, px(label * 0.95f));
         }
         if (changed && art.changed >= 0) {
             const float ds = row * 0.42f;
@@ -4775,8 +4813,8 @@ void drawMenuStyled(MenuArt& art) {
         }
         y += row;
     }
-    if (scroll > 0) text(art.cyan, "more above", x + w / 2, listTop - 0.012f, 0.013f, 1, 0.7f);
-    if (scroll + shown < n) text(art.cyan, "more below", x + w / 2, y - 0.002f, 0.013f, 1, 0.7f);
+    if (scroll > 0) text(art.dim, "more above", x + w / 2, listTop - 0.012f, 0.013f, 1, 0.7f);
+    if (scroll + shown < n) text(art.dim, "more below", x + w / 2, y - 0.002f, 0.013f, 1, 0.7f);
 
     // Footer: live readout and keys.
     const float fy = top + hh + bodyH - footH + 0.004f;
@@ -4784,13 +4822,13 @@ void drawMenuStyled(MenuArt& art) {
     char live[160];
     std::snprintf(live, sizeof(live), "%.0f km/h   corner %.0f%%   grip %.0f%%   road %.0f%%",
                   g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
-    text(art.cyan, live, x + 0.024f, fy + 0.004f, 0.016f, 0, 0.75f);
+    text(art.dim, live, x + 0.024f, fy + 0.004f, 0.016f, 0, 0.75f);
     std::string keys;
     if (g_keyLearning) keys = "Press the new menu key now   (Esc cancels)";
     else if (g_learning >= 0) keys = "Press a wheel or shifter button   (Esc cancels)";
     else if (g_category < 0) keys = "Up/Down move    Enter open    " + keyName(g_menuKey) + " or Esc save & close";
     else keys = "Left/Right change    Enter set    Del default    Bksp back";
-    text((g_keyLearning || g_learning >= 0) ? art.pink : art.white, keys, x + 0.024f, fy + 0.028f, 0.016f, 0,
+    text((g_keyLearning || g_learning >= 0) ? art.accent : art.text, keys, x + 0.024f, fy + 0.028f, 0.016f, 0,
          (g_keyLearning || g_learning >= 0) ? 1.0f : 0.6f);
 
     // Help: what the selected item does, in a box under the panel.
@@ -4802,7 +4840,7 @@ void drawMenuStyled(MenuArt& art) {
         for (char ch : about + " ") {
             if (ch != ' ') { word += ch; continue; }
             const std::string tryLine = line.empty() ? word : line + " " + word;
-            if (!line.empty() && glyphWidth(*art.white, tryLine, px(hs)) > maxW) { lines.push_back(line); line = word; }
+            if (!line.empty() && glyphWidth(*art.text, tryLine, px(hs)) > maxW) { lines.push_back(line); line = word; }
             else line = tryLine;
             word.clear();
         }
@@ -4814,7 +4852,7 @@ void drawMenuStyled(MenuArt& art) {
         if (inner + 0.012f > capH) g_hudApi.image(art.body, x, by + capH - 0.002f, w, inner + 0.012f - capH + 0.004f, alpha);
         g_hudApi.image(art.bottom, x, by + std::max(capH, inner + 0.012f), w, capH, alpha);
         for (size_t k = 0; k < lines.size(); ++k)
-            text(art.white, lines[k], x + 0.025f, by + 0.016f + lineH * k, hs, 0, 0.85f);
+            text(art.text, lines[k], x + 0.025f, by + 0.016f + lineH * k, hs, 0, 0.85f);
     }
 }
 

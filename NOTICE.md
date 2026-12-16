@@ -11,6 +11,7 @@ Wheel Bridge is licensed under the GNU General Public License, version 3 or late
 
 - **Monocoque** by Spacefreak18 ([github.com/Spacefreak18/monocoque](https://github.com/Spacefreak18/monocoque), GPL-3.0) and **Boxflat** by Lawstorant ([github.com/Lawstorant/boxflat](https://github.com/Lawstorant/boxflat), GPL-3.0): the MOZA serial protocol facts used for the RPM LEDs (message layout, checksum, LED bits).
 - **Fredoka** font (The Fredoka Project Authors, SIL Open Font License 1.1, `tools/fonts/Fredoka-OFL.txt`): used for the speedometer skins' text and numbers. The skins contain images rendered from it; the font file is in `tools/fonts`.
+- **Montserrat** font (The Montserrat Project Authors, SIL Open Font License 1.1, `tools/fonts/Montserrat-OFL.txt`): used for the Racing menu theme. The menu contains images rendered from it; the font file is in `tools/fonts`.
 
 ## Trademarks
 
