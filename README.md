@@ -32,7 +32,7 @@ Full details: [Install](#install). Problems: [Reporting issues](#reporting-issue
 
 ## Vision
 
-A sim layer for GTA VI. After 1.0 the plan is: driving feel presets for every class of car, lap timing and racing tools, every wheel brand supported with its LEDs, and HUD layouts you can share (see [Roadmap](#roadmap)).
+A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen. After 1.0 the plan is lap timing and racing tools, every wheel brand supported with its rev lights, and HUD layouts you can move and share (see [Roadmap](#roadmap)).
 
 ## Contents
 
@@ -255,28 +255,17 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-- **Setup guide, more:** a basic guide is in (0.4); still to come: warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended" and per-brand starting values.
-- **More racing HUD apps** (pedal bars, g-meter and a live graph are done in 0.2.0), built as separate apps you can move, resize and turn on or off:
-  - pedal and steering input bars,
-  - rev lights and shift indicator,
-  - g-force meter,
-  - lap timer with best lap, splits and a live delta bar,
-  - live telemetry graphs (speed, throttle, brake, steering),
-  - force feedback meter showing clipping,
-  - saved HUD layouts.
-- **More driving feel presets** (Elegy and Futo are done): a front-wheel-drive hatchback, a V8 muscle car, a truck; optionally a preset remembered per car.
-- **More car function buttons** (lights, doors, windows and engine are done):
-  - **Lights:** headlights, high beam, flash to pass, indicators, hazard lights, interior light.
-  - **Body:** each door, hood, trunk, windows up and down, convertible roof.
-  - **Driving aids:** cruise control, pit speed limiter, launch control.
-  - **Engine and car:** engine on/off, ignition, horn, siren and emergency lights on service vehicles, exit vehicle.
-  - **Audio:** radio on/off, next and previous station.
-  - **Camera:** change view, look left, look right, look back, cinematic camera.
-  - **Button combos:** a shift-style modifier button, so one wheel button can do two jobs.
-- Testing and tuning on Logitech G29/G923 and other wheels
-- Brand-neutral file names with settings migration
-- Menu layout polish
-- Support for new game builds as they release
+**To 1.0**
+- **Reloads without restarting:** pressing Insert several times in one session keeps the car recognised.
+- **More wheels tested:** reports from Logitech, Thrustmaster and Fanatec owners ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
+- **Setup guide, more:** warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended".
+
+**After 1.0**
+- **Lap timer:** a start/finish line set with a wheel button, best lap, splits and a live delta bar.
+- **HUD apps you can move and resize** (pedal bars, g-meter, telemetry graph, a force feedback clipping meter), with saved and shareable layouts.
+- **Rev lights on more wheels:** Logitech G29/G923 and others.
+- **More car function buttons:** cruise control, pit speed limiter, launch control, sirens and emergency lights, radio, camera views, and a modifier button so one wheel button can do two jobs.
+- **New game builds** as they release.
 
 ## Reporting issues
 
