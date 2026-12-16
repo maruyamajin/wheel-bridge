@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.5.0-beta
+
+Getting in and driving off feels like a real car, the wheel and a controller
+share nicely, and the menu is easier to find your way around.
+
+### Getting in and starting
+- **Cars are recognised faster.** Getting back into the same car is instant.
+  A new car is found by where it stands (learned once from the first car,
+  [Learned] CarPositionOffset), or in about a second when it is the only car
+  nearby; with traffic it still matches your throttle as before. The log notes
+  how each car was found and how long it took.
+- **Engine only with its button** (Car functions, on once an Engine on / off
+  button is set): an engine that is off - switched off, stalled, or off when
+  you get in - stays off until that button. The pedal no longer starts it.
+  Loading the plugin (or Insert) while sitting in a running car leaves it on.
+- **Manual cars start in neutral.** A connected H-shifter decides the gear from
+  the moment you sit down, so the stick in the middle is neutral.
+
+### Wheel and controller
+- **Controller pauses the wheel** (Steering page, on by default): pick up a
+  DualSense / Xbox pad and the wheel lets go (no steering, pedals or forces;
+  the game's own gearbox). Touch the wheel, a pedal, a wheel button or the
+  shifter to take over again. "Show wheel / controller switch" puts a short
+  message on screen (off by default).
+- **Game stutters no longer drop the wheel:** it rides out hitches of up to
+  1.5 s instead of going to neutral and back.
+- **Impact kick only on a real hit:** the car has to stop at 2 g or harder
+  (brakes manage about 1 g), so braking, slides, wheelspin or revving at the
+  limit no longer jerk the wheel. Ignored twitches are logged with FeelLog.
+
+### Menu (\\ key)
+- Long pages scroll, with "more above / below" hints and a "7 / 27" position.
+- Pages are split into small headings (Basics, Pull back to center, Road and
+  grip, Slides and crashes...).
+- The first page shows each page's state: steering 1.35x, force feedback
+  100%, Manual, the skin, buttons set.
+- Values you changed from the default are amber; the help line shows the
+  default. Del puts a setting back to its default (or clears a button).
+- Holding Left / Right speeds up (x5, then x20). Holding a key no longer flips
+  toggles back and forth. Esc on the first page saves and closes.
+
+### Speedometer
+- Fades in and out instead of popping on and off.
+- The gear no longer flicks between 1 and 2 at the rev limit.
+- The NOS bar stays full and lit (the game does not report nitro).
+  Speedometer > Nitro bar > "Nitro bar follows nitro" turns on an estimate
+  measured in game: 3 s of nitro, 30 s to refill.
+- New skin values: `nitro_firing`, `nitro_empty`.
+
+### Removed
+- The first-person view button (it never worked; use your first-person mod's
+  own key). Speedometer > Hide in first person stays.
+
 ## 0.4.0-beta (2026-12-16, pre-release)
 
 - First-run setup guide: the first time the menu opens, a few steps set the wheel rotation, steering speed, force feedback, driving feel preset, pedals (live bars), gears and speedometer. Skip with Esc; run it again from the menu (Setup guide).

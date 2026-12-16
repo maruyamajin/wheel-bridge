@@ -215,6 +215,47 @@ int main() {
     CHECK(std::fabs(impactKick(3750.0) - 0.5) < 1e-9);
     CHECK(impactKick(-9000.0) == 1.0);                     // either direction
 
+    {   // Nitro bar from physics.
+        NitroModel n;
+        const double dt = 0.02;
+        auto run = [&](double secs, bool held, double thr, double acc, double spd, bool shift = false) {
+            int ev = 0;
+            for (double t = 0; t < secs; t += dt) { nitroStep(n, dt, held, thr, acc, spd, shift); if (n.event) ev = n.event; }
+            return ev;
+        };
+        run(2.0, false, 1.0, 2.0, 20.0);                 // cruising, 2 m/s2
+        CHECK(n.level == 1.0);
+        CHECK(run(0.6, true, 1.0, 6.0, 22.0) == 1);       // press: +4 m/s2, it fires
+        CHECK(n.firing && n.level < 1.0);
+        run(3.4, true, 1.0, 6.0, 30.0);                  // 4 s of push in all
+        CHECK(n.firing && n.level > 0.0);
+        CHECK(run(0.3, true, 1.0, 2.0, 35.0) == 0);       // a short dip is not running out
+        CHECK(run(0.8, true, 1.0, 2.0, 35.0) == 2);       // push gone for good: ran out
+        CHECK(n.level == 0.0 && !n.firing);
+        CHECK(n.learnedBurn > 3.5 && n.learnedBurn < 4.8);   // about 4 s for a full bottle
+        run(1.0, false, 1.0, 2.0, 35.0);                 // released: refills slowly
+        CHECK(n.level > 0.0 && n.level < 0.1);
+        NitroModel e;  e.level = 0.6;                    // a press that gives no push: empty
+        for (double t = 0; t < 1.0; t += dt) nitroStep(e, dt, false, 1.0, 2.0, 20.0, false);
+        int ev = 0;
+        for (double t = 0; t < 1.5; t += dt) { nitroStep(e, dt, true, 1.0, 2.0, 20.0, false); if (e.event) ev = e.event; }
+        CHECK(ev == 3 && e.level == 0.0);
+        NitroModel p;  p.level = 0.8;                    // held while parked: no drain, no verdict
+        for (double t = 0; t < 3.0; t += dt) nitroStep(p, dt, true, 0.0, 0.0, 0.0, false);
+        CHECK(p.level == 0.8 && !p.firing);
+        NitroModel s;                                    // a gear change while firing is not "ran out"
+        for (double t = 0; t < 1.0; t += dt) nitroStep(s, dt, false, 1.0, 2.0, 20.0, false);
+        for (double t = 0; t < 1.0; t += dt) nitroStep(s, dt, true, 1.0, 6.0, 22.0, false);
+        for (double t = 0; t < 0.5; t += dt) nitroStep(s, dt, true, 1.0, 1.0, 25.0, true);
+        CHECK(s.firing);
+        NitroModel q;                                    // a 1 s press teaches nothing
+        for (double t = 0; t < 1.0; t += dt) nitroStep(q, dt, false, 1.0, 2.0, 20.0, false);
+        for (double t = 0; t < 1.0; t += dt) nitroStep(q, dt, true, 1.0, 6.0, 22.0, false);
+        int qe = 0;
+        for (double t = 0; t < 1.0; t += dt) { nitroStep(q, dt, true, 1.0, 2.0, 25.0, false); if (q.event) qe = q.event; }
+        CHECK(qe == 2 && q.learnedBurn == 0.0);
+    }
+
     if (failures == 0) std::puts("all mapping tests passed");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

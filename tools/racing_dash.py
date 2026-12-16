@@ -300,7 +300,7 @@ Height=450
 Image=panel.png
 
 [Layer2]
-; Estimated nitro (the game does not report it): drains while nitro is held.
+; Nitro bar (the game does not report it): read from the car, drains while nitro pushes.
 Frames=nos_%03d.png
 Count=101
 Value=nitro_level

@@ -85,6 +85,7 @@ constexpr uint64_t kGetVehiclePedIsUsing = 0xE5D157829F6B52FEull;
 constexpr uint64_t kGetPedInVehicleSeat = 0x8F49AC9944BF22DDull;
 constexpr uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 constexpr uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;      // degrees
+constexpr uint64_t kGetEntityCoords = 0x6C660BB25792A0F9ull;       // (entity, alive) -> x, y, z
 constexpr uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;  // (entity, relative): x,y in cell 0
 constexpr uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;    // (vehicle, on, instantly, disableAutoStart)
 // Car functions (ids from the ViceHook SDK for build 1.0.2.1).
@@ -109,7 +110,6 @@ constexpr uint64_t kModelFuto = 0x4C4015FEB328AF2Cull;               // "futo": 
 enum CarFn {
     kFnHeadlights, kFnHighBeam, kFnFlash, kFnIndicatorLeft, kFnIndicatorRight, kFnHazards,
     kFnInteriorLight, kFnDriverDoor, kFnPassengerDoor, kFnHood, kFnTrunk, kFnWindows, kFnEngine,
-    kFnFirstPerson,  // VODKA's first-person view: a tap of F7 (wheel thread)
     kCarFnCount
 };
 
@@ -261,6 +261,8 @@ struct Config {
     moza::PedalConfig clutch;
     DeviceMatch wheel;
     bool separatePedals = false;
+    bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
+    bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
     moza::SteeringConfig steering;
@@ -268,6 +270,7 @@ struct Config {
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];  // wheel button per car function, -1 = none
     bool swapIndicators = false; // left and right indicator swapped
+    bool engineKeyOnly = true;   // the engine starts and stops only with the Engine button (when one is set)
     // A separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift).
     // Button numbers 64 and up are the shifter's buttons (64 = its button 0).
     DeviceMatch shifter;         // [Shifter]; empty = any controller named like a shifter
@@ -298,8 +301,9 @@ struct Config {
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
         bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
-        double nitroBurn = 5;    // estimated nitro bar: seconds from full to empty
-        double nitroRefill = 25; // and from empty back to full
+        bool nitroLive = false;  // nitro bar follows nitro use (off: always full and lit)
+        double nitroBurn = 3;    // estimated nitro bar: seconds from full to empty
+        double nitroRefill = 30; // and from empty back to full
     } hud;
     struct Leds {
         bool enabled = true;
@@ -402,29 +406,8 @@ std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, install
 std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
 std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
 
-// A key tap for VODKA's own hotkeys (F7 first-person view). VODKA polls the
-// keyboard, so the key is held for 120 ms and then released; vk 0 only
-// releases a key that is due. Wheel thread only.
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
-void tapKey(WORD vk, uint64_t now) {
-    static WORD down = 0;
-    static uint64_t downAt = 0;
-    auto send = [](WORD key, bool up) {
-        INPUT in{};
-        in.type = INPUT_KEYBOARD;
-        in.ki.wVk = key;
-        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC));
-        in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-        const UINT sent = SendInput(1, &in, sizeof(in));
-        if (!up) log(sent == 1 ? fmt(L"Key 0x%02X tapped (first-person view).", static_cast<unsigned>(key))
-                               : fmt(L"Key 0x%02X: SendInput failed (error %lu).", static_cast<unsigned>(key), GetLastError()));
-    };
-    if (down && (vk || now - downAt >= 120)) { send(down, true); down = 0; }
-    if (vk) { send(vk, false); down = vk; downAt = now; }
-}
-constexpr bool kFirstPersonEnabled = false;  // first-person button: not working yet (0.2.0)
-std::atomic<unsigned> g_fpKey{VK_F7};      // key tapped for first-person view (VODKA: F7; [CarFunctions] FirstPersonKey)
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
@@ -436,6 +419,8 @@ std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until re
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
+std::atomic<float> g_nitroLevel{1.0f};
+std::atomic<bool> g_nitroFiring{false};   // nitro is pushing the car right now (seen in its acceleration)    // nitro bar 0..1, from the car's physics (see moza::NitroModel)
 std::atomic<bool> g_firstPerson{false};
 // Telemetry (written by the wheel thread and the script, read by the overlay).
 std::atomic<float> g_steerNorm{0.0f};     // wheel position, -1 full left .. 1 full right
@@ -492,6 +477,9 @@ IDirectInput8W* g_di{};
 IDirectInputDevice8W* g_wheel{};
 IDirectInputDevice8W* g_pedals{};
 IDirectInputDevice8W* g_shifter{};       // separate shifter / handbrake, if any
+IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watched only to pause the wheel
+std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
+std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
 wchar_t g_shifterName[128] = L"";
 HANDLE g_inputEvent{};
 HWND g_ownWindow{};
@@ -586,7 +574,9 @@ void initPaths() {
 
 // ---------------------------------------------------------------------------
 // Ini parsing.
+extern bool g_iniDefaults;
 std::wstring iniString(const wchar_t* section, const wchar_t* key, const wchar_t* fallback) {
+    if (g_iniDefaults) return trim(fallback);
     const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
     wchar_t buffer[512]{};
     GetPrivateProfileStringW(section, key, fallback, buffer, static_cast<DWORD>(std::size(buffer)), ini.c_str());
@@ -662,14 +652,18 @@ double pct(const wchar_t* section, const wchar_t* key, double fallback) {
     return std::clamp(iniDouble(section, key, fallback), 0.0, 100.0);
 }
 
-void loadConfig() {
+// Reads the settings into `c`. With g_iniDefaults set, every key reads as
+// missing: `c` gets the built-in defaults (for the menu's "reset to default").
+bool g_iniDefaults = false;
+void loadConfig(Config& c = g_cfg) {
     const std::wstring ini = g_dir + L"MozaWheelBridge.ini";
-    if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
+    if (!g_iniDefaults && GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
         log(L"MozaWheelBridge.ini not found; using built-in defaults.");
 
-    Config& c = g_cfg;
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
+    c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
+    c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
@@ -692,6 +686,7 @@ void loadConfig() {
     }
     for (int& b : c.carButton) b = -1;  // set from the button layout
     c.swapIndicators = iniBool(L"CarFunctions", L"SwapIndicators", false);
+    c.engineKeyOnly = iniBool(L"CarFunctions", L"EngineButtonOnly", true);
     c.onlyWhenDriving = iniBool(L"Driving", L"OnlyWhenDriving", true);
     c.povDpad = iniBool(L"Buttons", L"WheelDpad", false);
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
@@ -753,8 +748,9 @@ void loadConfig() {
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
-    c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 5.0), 1.0, 30.0);
-    c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 25.0), 1.0, 120.0);
+    c.hud.nitroLive = iniBool(L"HUD", L"NitroLive", false);
+    c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 3.0), 1.0, 30.0);
+    c.hud.nitroRefill = std::clamp(iniDouble(L"HUD", L"NitroRefillSeconds", 30.0), 1.0, 120.0);
     c.gear.manual = iniBool(L"Gearbox", L"Manual", false);
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
@@ -769,6 +765,7 @@ void loadConfig() {
     c.clutch.full = iniLong(L"Gearbox", L"ClutchFull", -1);
     c.clutch.deadzone = 0.02;
     if ((c.clutch.rest < 0) != (c.clutch.full < 0)) c.clutch.rest = c.clutch.full = -1;
+    if (g_iniDefaults) return;
     log(fmt(L"Config: gearbox %ls, shift up button %d, down %d, toggle %d, clutch %ls (bite %.0f%%).",
             c.gear.manual ? L"manual" : L"automatic", c.gear.upButton, c.gear.downButton, c.gear.toggleButton,
             kAxisNames[c.clutchAxis], c.gear.bite));
@@ -1297,6 +1294,7 @@ void releaseDevices() {
     releaseEffects();
     if (g_pedals) { g_pedals->Unacquire(); g_pedals->Release(); g_pedals = nullptr; }
     if (g_shifter) { g_shifter->Unacquire(); g_shifter->Release(); g_shifter = nullptr; }
+    if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; }
     g_shifterDown.store(0);
     g_hGear.store(-2);
     if (g_wheel) {
@@ -1399,6 +1397,33 @@ void lookForShifter() {
     }
 }
 
+// A gamepad: DualSense / DualShock / Xbox and other controllers (not the
+// wheel, pedals or shifter). Watched only to know when you pick it up.
+bool isGamepad(const Candidate& c) {
+    if (IsEqualGUID(c.instance, g_wheelGuid) || IsEqualGUID(c.instance, g_pedalGuid) || isShifter(c) || knownWheel(c))
+        return false;
+    const std::wstring n = lower(c.name);
+    for (const wchar_t* k : {L"dualsense", L"dualshock", L"wireless controller", L"xbox", L"gamepad", L"controller"})
+        if (n.find(k) != std::wstring::npos) return true;
+    return c.vid == 0x054C || c.vid == 0x045E;   // Sony, Microsoft
+}
+
+void lookForGamepad() {
+    if (g_gamepadDev || !g_di || !g_wheel) return;
+    std::vector<Candidate> all;
+    g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY);
+    const HWND window = cooperativeWindow();
+    if (!window) return;
+    for (const auto& c : all) {
+        if (!isGamepad(c)) continue;
+        if ((g_gamepadDev = openDevice(c, window, false))) {
+            g_gamepadDev->Acquire();
+            log(fmt(L"Controller '%ls' watched: using it pauses the wheel.", c.name.c_str()));
+            return;
+        }
+    }
+}
+
 bool readDevice(IDirectInputDevice8W* d, DIJOYSTATE2& s) {
     HRESULT hr = d->Poll();
     if (hr == DIERR_INPUTLOST || hr == DIERR_NOTACQUIRED) {
@@ -1435,9 +1460,11 @@ double pedal(const wchar_t* name, const moza::PedalConfig& cfg, PedalState& st, 
 
 // ---------------------------------------------------------------------------
 // Wheel thread.
-constexpr uint64_t kHeartbeatLiveMs = 500;    // older: neutral, no forces
-constexpr uint64_t kHeartbeatReleaseMs = 1000; // older: wheel released
-constexpr uint64_t kHeartbeatExitMs = 5000;   // older: close everything and end
+// The game can hitch for most of a second (loading, shader compiles): the
+// wheel keeps going through that rather than dropping out and back.
+constexpr uint64_t kHeartbeatLiveMs = 1500;   // older: neutral, no forces
+constexpr uint64_t kHeartbeatReleaseMs = 3000; // older: wheel released
+constexpr uint64_t kHeartbeatExitMs = 7000;   // older: close everything and end
 
 void pumpMessages() {
     MSG msg;
@@ -1597,7 +1624,7 @@ void runWheel() {
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter = 0;
-    bool hActive = false;   // the H-pattern shifter decides the gear (until a sequential shift)
+    bool hActive = true;    // the H-pattern shifter decides the gear (until a sequential shift)
     unsigned joltSeen = g_joltSeq.load();
     int kickGear = -2;
     int sdlAttempts = 0;
@@ -1631,7 +1658,7 @@ void runWheel() {
         const uint64_t age = now - g_heartbeat.load();
         if (age > kHeartbeatExitMs) { log(L"No game ticks for 5 s; wheel thread closing."); break; }
         const bool live = age <= kHeartbeatLiveMs;
-        const bool driving = live && (!g_cfg.onlyWhenDriving || g_driving.load());
+        const bool driving = live && (!g_cfg.onlyWhenDriving || g_driving.load()) && !g_wheelPaused.load();
         if (age > kHeartbeatReleaseMs) {
             // No ticks (paused, loading, or this copy was reloaded): give the
             // wheel back so a reloaded copy can take exclusive access.
@@ -1647,7 +1674,9 @@ void runWheel() {
             continue;
         }
         if (driving != wasDriving) {
-            log(driving ? L"In the driver seat: wheel active." : L"Not driving: wheel neutral, forces off.");
+            log(driving ? L"In the driver seat: wheel active."
+                        : g_wheelPaused.load() ? L"Controller in use: wheel neutral, forces off."
+                                               : L"Not driving: wheel neutral, forces off.");
             wasDriving = driving;
             drivingSince = driving ? now : 0;
         }
@@ -1683,6 +1712,78 @@ void runWheel() {
         {
             static uint64_t shifterLookAt = 0;
             if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
+        }
+        // A gamepad picked up pauses the wheel; anything done on the wheel
+        // (turn, pedal, button, shifter) takes over again. Both are judged by
+        // movement since the last read, never against a "rest" reading (a
+        // first read is often all zeros, which looked like a stick held over).
+        {
+            static uint64_t padLookAt = 0, wheelUsedAt = 0;
+            static DIJOYSTATE2 padLast{};
+            static int padReads = 0;
+            static long lastSteer = 0, lastThr = 0, lastBrk = 0, lastClutch = 0;
+            static bool haveWheel = false;
+            const double span = static_cast<double>(moza::kAxisMax - moza::kAxisMin);
+            if (!g_cfg.pauseForController) {
+                if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; padReads = 0; }
+                if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
+            } else if (g_wheel && ok) {
+                if (!g_gamepadDev && now - padLookAt > 3000) { padLookAt = now; lookForGamepad(); padReads = 0; }
+                bool padUsed = false;
+                DIJOYSTATE2 gs{};
+                if (g_gamepadDev) {
+                    if (readDevice(g_gamepadDev, gs)) {
+                        // Ignore the first few reads (the pad may not have sent data yet).
+                        if (++padReads > 5) {
+                            for (int bt = 0; bt < 32 && !padUsed; ++bt) padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
+                            if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
+                            for (int ax = 0; ax < kAxisIdCount && !padUsed; ++ax)
+                                padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
+                        }
+                        // Compare against a slowly refreshed reading so slow stick moves count too.
+                        static uint64_t padLastAt = 0;
+                        if (padUsed || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
+                    } else {
+                        g_gamepadDev->Release(); g_gamepadDev = nullptr; padReads = 0;   // unplugged
+                    }
+                }
+                // Anything on the wheel: steering, a pedal, a wheel or shifter button.
+                const DIJOYSTATE2& pst = g_pedals ? ps : ws;
+                const long steer = axisValue(ws, g_cfg.steeringAxis);
+                const long thr = axisValue(pst, g_setup.throttleAxis), brk = axisValue(pst, g_setup.brakeAxis);
+                const long clu = axisValue(pst, g_setup.clutchAxis);
+                bool wheelUsed = false;
+                if (haveWheel) {
+                    wheelUsed = std::labs(steer - lastSteer) > 0.01 * span || std::labs(thr - lastThr) > 0.05 * span ||
+                                std::labs(brk - lastBrk) > 0.05 * span || std::labs(clu - lastClutch) > 0.05 * span;
+                }
+                // Buttons count when they change (an H-shifter holds one down while in gear).
+                {
+                    static uint64_t lastButtons = 0, lastShifter = 0;
+                    uint64_t buttons = 0;
+                    for (int bt = 0; bt < 64; ++bt) if (ws.rgbButtons[bt] & 0x80) buttons |= 1ull << bt;
+                    const uint64_t shifter = g_shifterDown.load();
+                    if (haveWheel && (buttons != lastButtons || shifter != lastShifter)) wheelUsed = true;
+                    lastButtons = buttons; lastShifter = shifter;
+                }
+                static uint64_t wheelRefAt = 0;
+                if (!haveWheel || wheelUsed || now - wheelRefAt > 200) {
+                    lastSteer = steer; lastThr = thr; lastBrk = brk; lastClutch = clu; wheelRefAt = now; haveWheel = true;
+                }
+                if (wheelUsed) wheelUsedAt = now;
+                if (!g_wheelPaused.load()) {
+                    // Pause only when the pad moves and the wheel has been left alone for a moment.
+                    if (padUsed && g_driving.load() && now - wheelUsedAt > 1000) {
+                        g_wheelPaused.store(true);
+                        g_pauseNotice.store(1);
+                        log(L"Controller picked up: wheel paused (touch the wheel, a pedal or a button to take over).");
+                    }
+                } else if (wheelUsed) {
+                    g_wheelPaused.store(false);
+                    g_pauseNotice.store(2);
+                    log(L"Wheel in use again.");
+                }
+            }
         }
         DIJOYSTATE2 ss{};
         const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
@@ -1843,7 +1944,9 @@ void runWheel() {
                 else if (hLast >= 0 && now - hLastAt < 60) engaged = hLast;
                 if (engaged >= 0) hActive = true;
                 if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
-                const int hNow = mapped && hActive ? engaged : -2;
+                // A connected, mapped shifter decides from the start: its stick in
+                // the middle is neutral (it used to wait for a first gear).
+                const int hNow = mapped && hActive && (g_shifter || engaged >= 0) ? engaged : -2;
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
                 static int hLogged = -3;
@@ -1872,10 +1975,8 @@ void runWheel() {
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
-                if (kFirstPersonEnabled && (fns & (1u << kFnFirstPerson))) { fns &= ~(1u << kFnFirstPerson); tapKey(static_cast<WORD>(g_fpKey.load()), now); }
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
-            tapKey(0, now);  // releases a tapped key once VODKA has seen it
             {
                 uint32_t held = 0;
                 for (int f = 0; f < kCarFnCount; ++f) {
@@ -2038,18 +2139,41 @@ std::atomic<int32_t> g_savedDrive{0};
 std::atomic<uint64_t> g_clutchSetAt{0};
 
 // Finding the player's gearbox: the one whose throttle follows ours.
-struct GbCandidate { uint8_t* gb; int score; float lastPad; };
+struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0;
+                     uint64_t firstAt = 0, seenAt = 0; int updates = 0; };
 GbCandidate g_cands[24];
 std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
 
 std::atomic<uint64_t> g_playerSeenAt{0};
+// The gearbox of the car the player just stepped out of: getting back into
+// the same car takes it at once instead of finding it again from scratch.
+std::atomic<uint8_t*> g_lastCarGb{nullptr};
+std::atomic<uint64_t> g_lookingSince{0};   // when the search for this car's gearbox began
+std::atomic<const wchar_t*> g_foundHow{nullptr};
+std::atomic<uint64_t> g_foundAfterMs{0};
+void foundPlayerGearbox(uint8_t* gb, const wchar_t* how) {
+    g_playerGb = gb;
+    g_playerGbPub.store(gb);
+    g_playerSeenAt.store(GetTickCount64());
+    // Logged later by the wheel thread: this runs on the game's own thread.
+    const uint64_t since = g_lookingSince.exchange(0);
+    g_foundAfterMs.store(since ? GetTickCount64() - since : 0);
+    g_foundHow.store(how);
+}
 bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     if (gb == g_playerGbPub.load(std::memory_order_relaxed)) {
         g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
         return true;
     }
     if (g_playerGbPub.load(std::memory_order_relaxed)) return false;  // already found another
+    if (gb == g_lastCarGb.load(std::memory_order_relaxed)) {
+        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+        if (!g_playerGb) foundPlayerGearbox(gb, L"again (same car)");
+        const bool mine = g_playerGb == gb;
+        g_candLock.clear(std::memory_order_release);
+        return mine;
+    }
     const double pad = g_padThrottle.load(std::memory_order_relaxed);
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
     GbCandidate* c = nullptr;
@@ -2069,27 +2193,119 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // it counted, so an AI car holding the same steady throttle as the
     // player cannot build up a score; disagreement always counts.
     int evidence = moza::throttleEvidence(pad, gameThrottle, gameHolds);
+    c->lastGame = gameThrottle;
+    const uint64_t nowMs = GetTickCount64();
+    if (!c->firstAt) c->firstAt = nowMs;
+    c->seenAt = nowMs;
+    ++c->updates;
+    if (evidence > 0) ++c->agree; else if (evidence < 0) ++c->disagree;
     if (evidence > 0) {
         if (std::fabs(pad - c->lastPad) < 0.05) evidence = 0;
         else c->lastPad = static_cast<float>(pad);
     }
     c->score = std::clamp(c->score + evidence, -10, 40);
+    if (g_lookingSince.load(std::memory_order_relaxed) == 0) g_lookingSince.store(GetTickCount64());
     // Once found, the player's gearbox stays until the player leaves or
     // changes car (forgetPlayerGearbox): the game's own throttle cuts (rev
     // limiter, neutral, clutch, traction) must not lose it mid-drive.
-    if (!g_playerGb && c->score >= 10) { g_playerGb = gb; g_playerGbPub.store(gb); g_playerSeenAt.store(GetTickCount64()); }
+    // Found at 8 (was 10): a partial throttle matching ours four times over (a
+    // parked or AI car does not follow our pedal like that).
+    if (!g_playerGb && c->score >= 6) foundPlayerGearbox(gb, L"from the throttle");
+    // The only car updating at all for 0.75 s, mostly agreeing: it is yours
+    // (your own car always updates while you sit in it; this finds it with
+    // the pedal at rest, or while the engine is off or starting, when the
+    // game's throttle does not follow yours yet).
+    if (!g_playerGb && c->updates >= 30 && nowMs - c->firstAt >= 750 && c->agree >= 3 * c->disagree) {
+        bool alone = true;
+        for (const GbCandidate& k : g_cands)
+            if (&k != c && k.gb && nowMs - k.seenAt < 1500) { alone = false; break; }
+        if (alone) foundPlayerGearbox(gb, L"(the only car updating)");
+    }
     const bool mine = g_playerGb == gb;
     if (c->score <= -8 && !mine) *c = {nullptr, 0, -1.0f};
     g_candLock.clear(std::memory_order_release);
     return mine;
 }
 
-void forgetPlayerGearbox() {
+// keepForSameCar: the player only stepped out; remember the gearbox for
+// getting back in. A different car, or a gearbox that stopped updating,
+// forgets it for good.
+void forgetPlayerGearbox(bool keepForSameCar = false) {
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    g_lastCarGb.store(keepForSameCar ? g_playerGb : nullptr);
+    g_lookingSince.store(0);
     for (GbCandidate& k : g_cands) k = {nullptr, 0, -1.0f};
     g_playerGb = nullptr;
     g_playerGbPub.store(nullptr);
     g_candLock.clear(std::memory_order_release);
+}
+
+// Finding the car by its position: the car object (holding its gearbox) also
+// holds where the car is. Once the distance from the gearbox to that position
+// is learned (from a car found the slow way), a new car is recognised the
+// moment you sit in it: the gearbox whose car stands exactly where yours does.
+// Script thread. Reads game memory only on pages that are mapped and readable.
+int g_posOff = INT32_MIN;      // bytes from the gearbox to the car's x, y, z ([Learned] CarPositionOffset)
+bool readableAt(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
+    const DWORD pr = mbi.Protect & 0xFF;
+    if (!(pr == PAGE_READONLY || pr == PAGE_READWRITE || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_READ || pr == PAGE_EXECUTE_READWRITE))
+        return false;
+    return reinterpret_cast<const uint8_t*>(p) + n <= reinterpret_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+bool posAt(const uint8_t* p, const float pos[3], float tol) {
+    if (!readableAt(p, 12)) return false;
+    float v[3]; std::memcpy(v, p, 12);
+    return std::fabs(v[0] - pos[0]) < tol && std::fabs(v[1] - pos[1]) < tol && std::fabs(v[2] - pos[2]) < tol;
+}
+void carPositionProbe(const float pos[3]) {
+    uint8_t* mine = g_playerGbPub.load();
+    if (mine) {
+        // Found (any way): learn or check the gearbox -> position distance.
+        static uint8_t* checked = nullptr;
+        if (mine == checked) return;
+        if (g_posOff != INT32_MIN && posAt(mine + g_posOff, pos, 0.3f)) { checked = mine; return; }
+        constexpr int kSpan = 0x10000;
+        int best = INT32_MIN;
+        // Page by page (one memory check per 4 KiB), nearest match wins.
+        for (int off = -kSpan; off <= kSpan - 12; ) {
+            const uint8_t* p = mine + off;
+            const uintptr_t pageEnd = (reinterpret_cast<uintptr_t>(p) & ~uintptr_t(4095)) + 4096;
+            const int run = static_cast<int>(std::min<uintptr_t>(pageEnd - reinterpret_cast<uintptr_t>(p), uintptr_t(kSpan - off)));
+            if (readableAt(p, static_cast<size_t>(std::max(run, 12)))) {
+                for (int k = 0; k + 12 <= run; k += 4) {
+                    float v[3]; std::memcpy(v, p + k, 12);
+                    if (std::fabs(v[0] - pos[0]) < 0.05f && std::fabs(v[1] - pos[1]) < 0.05f && std::fabs(v[2] - pos[2]) < 0.05f &&
+                        (best == INT32_MIN || std::abs(off + k) < std::abs(best)))
+                        best = off + k;
+                }
+            }
+            off += std::max(run, 4);
+        }
+        checked = mine;
+        if (best == INT32_MIN) { log(L"Gearbox: the car's position was not found near its gearbox (recognising by throttle only)."); return; }
+        if (best != g_posOff) {
+            log(fmt(L"Gearbox: learned where a car keeps its position (gearbox %+d bytes); next cars are recognised at once.", best));
+            g_posOff = best;
+            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", std::to_wstring(best).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+        }
+        return;
+    }
+    if (g_posOff == INT32_MIN) return;
+    // Not found yet: the gearbox whose car is where yours is.
+    uint8_t* gbs[24]; int n = 0;
+    const uint64_t now = GetTickCount64();
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    for (const GbCandidate& k : g_cands) if (k.gb && now - k.seenAt < 1000 && n < 24) gbs[n++] = k.gb;
+    g_candLock.clear(std::memory_order_release);
+    uint8_t* hit = nullptr; int hits = 0;
+    for (int k = 0; k < n; ++k) if (posAt(gbs[k] + g_posOff, pos, 0.3f)) { hit = gbs[k]; ++hits; }
+    if (hits == 1) {
+        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+        if (!g_playerGb) foundPlayerGearbox(hit, L"by its position");
+        g_candLock.clear(std::memory_order_release);
+    }
 }
 
 // Called by the entry thunk for every vehicle's gearbox update.
@@ -2104,6 +2320,12 @@ void gearBefore(moza::hook::Regs* r) {
             gbInt(gb, kGbDrive) = g_savedDrive.load();
     }
     if (!g_driving.load(std::memory_order_relaxed)) return;
+    if (g_wheelPaused.load(std::memory_order_relaxed)) {
+        // Controller in use: the game drives its own gearbox, but the car is
+        // still known (so the wheel takes over again without a new search).
+        if (gb == g_playerGbPub.load(std::memory_order_relaxed)) g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
+        return;
+    }
 
     const float throttle = moza::hook::savedXmm(r, 1);
     const float top = moza::hook::savedXmm(r, 3);
@@ -2196,7 +2418,9 @@ void gearBefore(moza::hook::Regs* r) {
     g_held.store(held, std::memory_order_relaxed);
     g_dgHeld.store(held, std::memory_order_relaxed);
     g_neutral.store(st.neutral, std::memory_order_relaxed);
-    const int shown = st.neutral ? -1 : (rev ? 0 : (engaged == reverse ? 0 : (engaged >= first ? engaged - first + 1 : -1)));
+    // Shown: the gear we hold. (At the rev limit the game briefly engages the
+    // next gear before it is put back, which made the HUD flick 1-2.)
+    const int shown = st.neutral ? -1 : (rev ? 0 : held - first + 1);
     g_gearShown.store(shown, std::memory_order_relaxed);
     g_heldGearNo.store(st.neutral ? -1 : (rev ? 0 : held - first + 1), std::memory_order_relaxed);
 
@@ -2350,7 +2574,7 @@ void updateGearMode(bool driving) {
     if (want && !g_manualActive.load()) {
         if (installGearHook()) {
             g_held.store(-1);
-            g_neutral.store(false);
+            g_neutral.store(true);          // a manual car starts in neutral
             g_shiftReq.store(0);
             g_manualActive.store(true);
             log(L"Gearbox: manual.");
@@ -2378,16 +2602,33 @@ void updateGearMode(bool driving) {
                 g_dgDriveIn.load(), g_dgDriveOut.load(), g_clutchRaw.load(), g_clutchPct.load(),
                 g_clutchIn.load() ? L"IN" : L"out", g_padThrottle.load() * 100.0, g_speedMs.load() * 3.6));
     }
+    // Still looking after 8 s of driving: log what the search sees (every 10 s).
+    {
+        static uint64_t lastLook = 0;
+        const uint64_t since = g_lookingSince.load();
+        if (driving && !g_playerGbPub.load() && since && now - since > 8000 && now - lastLook > 10000) {
+            lastLook = now;
+            int used = 0; const GbCandidate* best = nullptr;
+            for (const GbCandidate& k : g_cands) if (k.gb) { ++used; if (!best || k.score > best->score) best = &k; }
+            if (best)
+                log(fmt(L"Gearbox: still looking after %.0f s: %d cars watched; best score %d of 6 "
+                        L"(agreed %d, disagreed %d; its throttle %.2f, ours %.2f).",
+                        (now - since) / 1000.0, used, best->score, best->agree, best->disagree,
+                        best->lastGame, g_padThrottle.load()));
+        }
+    }
+    if (const wchar_t* how = g_foundHow.exchange(nullptr))
+        log(fmt(L"Gearbox: found the car's gearbox %ls (%.1f s after the first try).", how, g_foundAfterMs.load() / 1000.0));
     if (driving && g_playerGbPub.load() && now - g_playerSeenAt.load() > 2000) {
         log(L"Gearbox: the car's gearbox stopped updating; looking for the car again.");
         forgetPlayerGearbox();
     }
     if (!driving) {
         g_held.store(-1);
-        g_neutral.store(false);
+        g_neutral.store(true);              // getting in: neutral until you select a gear
         g_shiftReq.store(0);
         g_gearShown.store(-2);
-        if (g_playerGbPub.load()) forgetPlayerGearbox();
+        if (g_playerGbPub.load()) forgetPlayerGearbox(true);
     }
 }
 
@@ -2402,11 +2643,10 @@ struct Ui {
 };
 Ui g_ui;
 
-enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect };
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActFpKey, kActGuide };
+enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
-bool g_fpKeyLearning = false; // waiting for the first-person key
 
 // A key's name for the screen ("\\", "F8", "Page Up").
 std::string keyName(UINT vk) {
@@ -2465,8 +2705,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
-    {"Nitro bar: full burn", "The game does not report nitro, so the bar is estimated: seconds of nitro from full to empty."},
-    {"Nitro bar: refill", "Estimated nitro bar: seconds to refill from empty."},
+    {"Nitro bar follows nitro", "Off: the nitro bar is always full and lit (the game does not report nitro). On: it drains while you use nitro and refills (an estimate, 3 s of nitro and 30 s to refill)."},
+    {"Nitro bar: full burn", "Seconds a full bottle lasts. The bar reads nitro from the car's push and learns this by itself when a bottle runs out."},
+    {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
     {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
     {"RPM LEDs on", "Lights the wheel's RPM LEDs from the game's engine revs (MOZA wheels; needs Pit House closed)."},
     {"LEDs start at", "The first LED lights at this % of the engine's redline."},
@@ -2515,8 +2756,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Trunk", "Opens or closes the trunk."},
     {"Windows", "Rolls all windows down, or back up."},
     {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
-    {"First-person view", "Switches VODKA's first-person camera on or off (same as F7)."},
+    {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
+    {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
+    {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
     {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
@@ -2585,7 +2828,6 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
-    {"Change first-person key", "Press Enter, then the key your first-person mod uses (VODKA: F7). The wheel button taps it."},
     {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
 
@@ -2600,21 +2842,28 @@ void buildMenu() {
         return Item{ItemKind::Toggle, label, sec, key, nullptr, b, nullptr, 1, 0, 1, 1, "", 0};
     };
     auto head = [](const char* label) { return Item{ItemKind::Header, label, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0}; };
+    auto sub = [](const char* label) { return Item{ItemKind::Sub, label, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0}; };
     auto btn = [](const char* label, const wchar_t* key, int* b, const wchar_t* sec = L"Gearbox") {
         return Item{ItemKind::Button, label, sec, key, nullptr, nullptr, b, 1, 0, 0, 0, "", 0};
     };
     g_items = {
         head("Steering"),
+        sub("How it steers"),
         num("Steering speed (gain)", L"Steering", L"Gain", &c.steering.gain, 1, 0.5, 3.0, 0.05, "x", 2),
         num("Small-turn boost", L"Steering", L"GameDeadzoneCompensation", &c.steering.deadzoneComp, 100, 0, 40, 1, "%", 0),
         num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 300, 10, "%", 0),
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
         num("Center dead zone", L"Steering", L"InnerDeadzone", &c.steering.innerDeadzone, 100, 0, 10, 0.5, "%", 1),
+        sub("Your wheel"),
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
+        tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
+        tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
         head("Force feedback"),
+        sub("Basics"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
         num("Overall strength", L"ForceFeedback", L"Strength", &c.ffb.strength, 1, 0, 100, 5, "%", 0),
+        sub("Pull back to center"),
         num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 2, 1, "", 0),
         num("Centering", L"ForceFeedback", L"Centering", &c.ffb.centering, 1, 0, 100, 5, "%", 0),
         num("Return when rolling", L"ForceFeedback", L"RollingReturn", &c.ffb.caster, 1, 0, 100, 5, "%", 0),
@@ -2623,46 +2872,55 @@ void buildMenu() {
         num("Full force at angle", L"ForceFeedback", L"FullForceAngle", &c.ffb.fullForceAngle, 1, 20, 300, 5, " deg", 0),
         num("Spring stiffness", L"ForceFeedback", L"Stiffness", &c.ffb.stiffness, 1, 5, 100, 5, "%", 0),
         num("Damper (anti-bounce)", L"ForceFeedback", L"Damper", &c.ffb.damper, 1, 0, 100, 5, "%", 0),
+        sub("Road and grip"),
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
         num("Road texture", L"ForceFeedback", L"RoadTexture", &c.ffb.roadTexture, 1, 0, 100, 5, "%", 0),
         num("Front grip limit", L"ForceFeedback", L"GripLimitG", &c.ffb.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Front grip drop-off", L"ForceFeedback", L"GripDropOff", &c.ffb.gripDrop, 1, 0, 100, 5, "%", 0),
+        sub("Engine and bumps"),
         num("Engine vibration", L"ForceFeedback", L"EngineVibration", &c.ffb.engineVib, 1, 0, 100, 5, "%", 0),
         num("Engine cylinders", L"ForceFeedback", L"EngineCylinders", &c.ffb.cylinders, 1, 1, 12, 1, "", 0),
         num("Bumps & landings", L"ForceFeedback", L"BumpsAndLandings", &c.ffb.jolts, 1, 0, 100, 5, "%", 0),
         num("Gear shift kick", L"ForceFeedback", L"ShiftKick", &c.ffb.shiftKick, 1, 0, 100, 5, "%", 0),
         tog("Light when airborne", L"ForceFeedback", L"LightWhenAirborne", &c.ffb.airLight),
+        sub("Slides and crashes"),
         num("Counter-steer pull", L"ForceFeedback", L"CounterSteer", &c.ffb.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
+        sub("Rumble"),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head(g_carHeader),
         num("Preset", L"Feel", L"Preset", &c.feelPreset, 1, 0, kPresetCount - 1, 1, "", 0),
+        sub("Wheel weight"),
         num("Force", g_carSection, L"Force", &c.car.force, 1, 0, 200, 5, "%", 0),
         num("Weight", g_carSection, L"Weight", &c.car.weight, 1, 0, 200, 5, "%", 0),
         num("Return to center", g_carSection, L"Caster", &c.car.caster, 1, 0, 200, 5, "%", 0),
         num("Damping", g_carSection, L"Damper", &c.car.damper, 1, 0, 200, 5, "%", 0),
         num("Stiffness", g_carSection, L"Stiffness", &c.car.stiffness, 1, 25, 200, 5, "%", 0),
         num("Texture", g_carSection, L"Texture", &c.car.texture, 1, 0, 200, 5, "%", 0),
+        sub("Steering feel"),
         num("Steering ratio", g_carSection, L"SteeringSpeed", &c.car.steerSpeed, 1, 25, 200, 5, "%", 0),
         num("Speed boost", g_carSection, L"SpeedBoost", &c.car.speedBoost, 1, 0, 200, 5, "%", 0),
         tog("Real steering lock", g_carSection, L"RealSteeringLock", &c.car.realLock),
         num("Steering lock", g_carSection, L"SteeringLock", &c.car.lockDeg, 1, 180, 1800, 10, " deg", 0),
+        sub("Grip and slides"),
         num("Grip limit", g_carSection, L"GripLimitG", &c.car.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Grip drop-off", g_carSection, L"GripDropOff", &c.car.gripDrop, 1, 0, 100, 5, "%", 0),
         num("AWD pull", g_carSection, L"AwdPull", &c.car.awdPull, 1, 0, 100, 5, "%", 0),
         num("Counter-steer", g_carSection, L"CounterSteer", &c.car.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Wheel lock", g_carSection, L"FrontWheelLock", &c.car.frontLock, 1, 20, 70, 1, " deg", 0),
+        sub("Engine and shifts"),
         num("Engine hum", g_carSection, L"EngineVibration", &c.car.engineVib, 1, 0, 200, 5, "%", 0),
         num("Cylinders", g_carSection, L"EngineCylinders", &c.car.cylinders, 1, 1, 12, 1, "", 0),
         num("Bumps", g_carSection, L"BumpsAndLandings", &c.car.jolts, 1, 0, 200, 5, "%", 0),
         num("Shift kick", g_carSection, L"ShiftKick", &c.car.shiftKick, 1, 0, 200, 5, "%", 0),
         num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
         head("Shifter"),
+        sub("H-pattern gears"),
         btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
         btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
         btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
@@ -2671,11 +2929,14 @@ void buildMenu() {
         btn("Gear 6", L"Shifter6", &c.shifterGear[6], L"Buttons"),
         btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
         btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
+        sub("Handbrake and clutch"),
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
+        sub("Gearbox"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
+        sub("Clutch and engine"),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
@@ -2683,17 +2944,22 @@ void buildMenu() {
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Speedometer"),
+        sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
         num("Skin", L"HUD", L"SkinIndex", &c.hud.skinIndex, 1, 0, std::max(0.0, static_cast<double>(g_skinNames.size()) - 1), 1, "", 0),
         tog("Show mph", L"HUD", L"Mph", &c.hud.mph),
+        num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
+        tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
+        sub("Size and place"),
         num("Size", L"HUD", L"Size", &c.hud.size, 1, 10, 70, 2, "%", 0),
         num("Position left / right", L"HUD", L"X", &c.hud.x, 1, 0, 100, 1, "%", 0),
         num("Position up / down", L"HUD", L"Y", &c.hud.y, 1, 0, 100, 1, "%", 0),
-        num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
-        num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        sub("Portrait"),
         num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
-        tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         tog("Animate portrait", L"HUD", L"AnimatePortrait", &c.hud.animatePortrait),
+        sub("Nitro bar"),
+        tog("Nitro bar follows nitro", L"HUD", L"NitroLive", &c.hud.nitroLive),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
         num("Nitro bar: refill", L"HUD", L"NitroRefillSeconds", &c.hud.nitroRefill, 1, 1, 120, 1, " s", 0),
         head("RPM LEDs"),
@@ -2703,19 +2969,23 @@ void buildMenu() {
         tog("Flash at the shift point", L"RpmLeds", L"Flash", &c.leds.flash),
         num("LED message type", L"RpmLeds", L"Protocol", &c.leds.protocol, 1, 0, 2, 1, "", 0),
         head("Telemetry"),
+        sub("What to show"),
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
         tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
+        sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
         head("Button mapping"),
+        sub("Gear buttons"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
         btn("Manual / auto gearbox", L"ToggleButton", &c.gear.toggleButton),
+        sub("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
         btn("X - duck / auto drive", L"x", &c.buttonSource[2], L"Buttons"),
@@ -2730,9 +3000,11 @@ void buildMenu() {
         btn("D-pad down - radar", L"dpdown", &c.buttonSource[12], L"Buttons"),
         btn("D-pad left - vehicle menu", L"dpleft", &c.buttonSource[13], L"Buttons"),
         btn("D-pad right - switch character", L"dpright", &c.buttonSource[14], L"Buttons"),
+        sub("Layout"),
         tog("Wheel D-pad as D-pad", L"Buttons", L"WheelDpad", &c.povDpad),
         num("Button profile (per wheel)", L"Buttons", L"ActiveProfile", &g_buttonSlot, 1, 1, 3, 1, "", 0),
         head("Car functions"),
+        sub("Lights"),
         btn("Headlights", L"CarHeadlights", &c.carButton[kFnHeadlights], L"Buttons"),
         btn("High beam", L"CarHighBeam", &c.carButton[kFnHighBeam], L"Buttons"),
         btn("Flash headlights", L"CarFlash", &c.carButton[kFnFlash], L"Buttons"),
@@ -2740,15 +3012,15 @@ void buildMenu() {
         btn("Right indicator", L"CarIndicatorRight", &c.carButton[kFnIndicatorRight], L"Buttons"),
         btn("Hazard lights", L"CarHazards", &c.carButton[kFnHazards], L"Buttons"),
         btn("Interior light", L"CarInteriorLight", &c.carButton[kFnInteriorLight], L"Buttons"),
+        sub("Doors and more"),
         btn("Driver door", L"CarDriverDoor", &c.carButton[kFnDriverDoor], L"Buttons"),
         btn("Passenger door", L"CarPassengerDoor", &c.carButton[kFnPassengerDoor], L"Buttons"),
         btn("Hood", L"CarHood", &c.carButton[kFnHood], L"Buttons"),
         btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
         btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
         btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
-        // First-person view: disabled in 0.2.0 (not working yet).
-        // btn("First-person view", L"CarFirstPerson", &c.carButton[kFnFirstPerson], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
+        tog("Engine only with its button", L"CarFunctions", L"EngineButtonOnly", &c.engineKeyOnly),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
@@ -2757,7 +3029,6 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
-        // Item{ItemKind::Action, "Change first-person key", ...}: disabled with the first-person button.
     };
     for (Item& it : g_items)
         for (const auto& h : kHelp)
@@ -3178,6 +3449,7 @@ void endGuide(const char* message) {
 }
 
 void changeItem(int dir);
+int g_keyRepeats = 0;        // auto-repeats of the held Left / Right key
 // Keys while the guide shows: Enter next, Backspace back, Left / Right change, Esc skip.
 void guideKey(DWORD key) {
     if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
@@ -3218,9 +3490,6 @@ void runAction(int action) {
         case kActMenuKey:
             g_keyLearning = true;
             break;
-        case kActFpKey:
-            g_fpKeyLearning = true;
-            break;
         case kActGuide:
             startGuide();
             break;
@@ -3228,10 +3497,60 @@ void runAction(int action) {
     }
 }
 
+// Built-in defaults, for "reset to default" and the changed-value colour.
+Config g_defaultCfg;
+void loadDefaults() {
+    g_iniDefaults = true;
+    loadConfig(g_defaultCfg);
+    g_iniDefaults = false;
+}
+
+// The default of a setting as shown in the menu; false for settings with none
+// (skin, preset, button profile, buttons). Driving feel values default to
+// the chosen preset's built-in values.
+bool itemDefault(const Item& it, double& shown) {
+    const char* base = reinterpret_cast<const char*>(&g_cfg);
+    const char* p = it.kind == ItemKind::Number ? reinterpret_cast<const char*>(it.value)
+                  : it.kind == ItemKind::Toggle ? reinterpret_cast<const char*>(it.flag) : nullptr;
+    if (!p || p < base || p >= base + sizeof(Config)) return false;
+    if (it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset) return false;
+    const char* carBase = reinterpret_cast<const char*>(&g_cfg.car);
+    const bool car = p >= carBase && p < carBase + sizeof(CarProfile);
+    const CarProfile preset = car ? presetDefaults(static_cast<int>(g_cfg.feelPreset)) : CarProfile{};
+    const char* from = car ? reinterpret_cast<const char*>(&preset) + (p - carBase)
+                           : reinterpret_cast<const char*>(&g_defaultCfg) + (p - base);
+    if (it.kind == ItemKind::Toggle) { bool b; std::memcpy(&b, from, sizeof(b)); shown = b ? 1 : 0; return true; }
+    double v; std::memcpy(&v, from, sizeof(v));
+    shown = v * it.scale;
+    return true;
+}
+
+bool itemChanged(const Item& it) {
+    double def;
+    if (!itemDefault(it, def)) return false;
+    const double now = it.kind == ItemKind::Toggle ? (*it.flag ? 1 : 0) : *it.value * it.scale;
+    return std::fabs(now - def) > std::pow(10.0, -it.decimals) * 0.5;
+}
+
+// Delete: the selected setting back to its default (a button: cleared).
+void resetItem() {
+    Item& it = g_items[g_menuSel];
+    if (it.kind == ItemKind::Button) { changeItem(-1); toast("Button cleared"); return; }
+    double def;
+    if (!itemDefault(it, def)) { toast("This one has no default"); return; }
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        if (it.kind == ItemKind::Toggle) *it.flag = def > 0.5;
+        else *it.value = def / it.scale;
+    }
+    g_menuDirty = true;
+    toast("Back to default");
+}
+
 void changeItem(int dir) {
     Item& it = g_items[g_menuSel];
     if (it.kind == ItemKind::Action) { runAction(it.action); return; }
-    if (it.kind == ItemKind::Info) return;
+    if (it.kind == ItemKind::Info || it.kind == ItemKind::Sub || it.kind == ItemKind::Header) return;
     if (it.kind == ItemKind::ClutchDetect) { if (dir > 0) startClutchDetect(); return; }
     if (it.kind == ItemKind::Button && dir > 0) {
         g_learning = g_menuSel;
@@ -3270,7 +3589,9 @@ void changeItem(int dir) {
         return;
     } else if (it.kind == ItemKind::Number) {
         const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-        double shown = *it.value * it.scale + dir * it.step * (fast ? 5 : 1);
+        // Holding Left / Right speeds up: x5 after about half a second, x20 after two.
+        const double held = g_keyRepeats > 40 ? 20 : g_keyRepeats > 10 ? 5 : 1;
+        double shown = *it.value * it.scale + dir * it.step * (fast ? 5 : 1) * held;
         shown = std::clamp(std::round(shown / it.step) * it.step, it.lo, it.hi);
         *it.value = shown / it.scale;
     }
@@ -3332,7 +3653,11 @@ void moveSelection(int dir) {
     if (rows.empty()) return;
     auto at = std::find(rows.begin(), rows.end(), g_menuSel);
     int pos = at == rows.end() ? 0 : static_cast<int>(at - rows.begin());
-    pos = (pos + dir + static_cast<int>(rows.size())) % static_cast<int>(rows.size());
+    const int n = static_cast<int>(rows.size());
+    for (int tries = 0; tries < n; ++tries) {   // headings inside a page are not selectable
+        pos = (pos + dir + n) % n;
+        if (g_items[rows[pos]].kind != ItemKind::Sub) break;
+    }
     g_menuSel = rows[pos];
 }
 
@@ -3341,6 +3666,7 @@ void openCategory() {
     const std::vector<int> rows = visibleItems();
     if (rows.empty()) { g_category = -1; return; }
     g_menuSel = rows.front();
+    for (int r : rows) if (g_items[r].kind != ItemKind::Sub) { g_menuSel = r; break; }
 }
 
 void closeCategory() {
@@ -3349,25 +3675,12 @@ void closeCategory() {
     g_category = -1;
 }
 
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL isUpNow) {
     if (isUpNow || isWithAlt) return;
+    g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
-    if (g_fpKeyLearning) {
-        g_fpKeyLearning = false;
-        if (key == VK_ESCAPE) { toast("First-person key not changed"); return; }
-        if (key == VK_UP || key == VK_DOWN || key == VK_LEFT || key == VK_RIGHT || key == VK_RETURN || key == VK_BACK ||
-            (g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102))) {
-            toast("That key is used by the menu; pick another");
-            return;
-        }
-        g_fpKey.store(key);
-        WritePrivateProfileStringW(L"CarFunctions", L"FirstPersonKey", std::to_wstring(key).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
-        toast(("First-person key is now " + keyName(key)).c_str());
-        log(fmt(L"First-person key set to 0x%02X (%hs).", static_cast<unsigned>(key), keyName(key).c_str()));
-        return;
-    }
     if (g_keyLearning) {
         g_keyLearning = false;
         if (key == VK_ESCAPE) { toast("Menu key not changed"); return; }
@@ -3398,13 +3711,21 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL, BOOL isUpNow) {
     }
     if (!g_menuOpen) return;
     if (key == VK_ESCAPE || key == VK_BACK) {
+        if (wasDownBefore) return;
         if (g_learning >= 0) g_learning = -1;
-        else closeCategory();
+        else if (g_category >= 0) closeCategory();
+        else if (key == VK_ESCAPE) onKey(g_menuKey ? g_menuKey : VK_OEM_5, 0, 0, FALSE, FALSE, FALSE, FALSE);   // Esc on the first page: save & close
         return;
     }
+    // A held key repeats only for values and moving; toggles, buttons and
+    // actions happen once per press.
+    if (wasDownBefore && (key == VK_RETURN || ((key == VK_LEFT || key == VK_RIGHT) &&
+                                               (g_category < 0 || g_items[g_menuSel].kind != ItemKind::Number))))
+        return;
     switch (key) {
         case VK_UP: moveSelection(-1); break;
         case VK_DOWN: moveSelection(1); break;
+        case VK_DELETE: if (g_category >= 0) resetItem(); break;
         case VK_LEFT: if (g_category < 0) break; changeItem(-1); break;
         case VK_RIGHT: case VK_RETURN:
             if (g_category < 0) {
@@ -3766,9 +4087,10 @@ struct HudState {
     double kmh = 0;              // smoothed speed for display
     int shownSpeed = 0;          // the number on screen (changes only by a clear step)
     double lastDraw = 0;         // seconds (high-resolution clock)
-    double nitro = 1.0;          // estimated nitro bar 0..1 (the game does not report it)
-    uint64_t lastLog = 0, lastTick = 0;
-    uint8_t* car = nullptr;
+    double nitro = 1.0;          // nitro bar 0..1 as drawn (eased toward the physics estimate)
+    double fade = 0;
+    double nitroAt = 0;             // whole-HUD fade 0..1 (in and out of a car, on and off)
+    uint64_t lastLog = 0;
     // Portrait animation.
     double bobPhase = 0, nitroGlow = 0, time = 0;
     double hopAt = -10, nextBlink = 0, blinkUntil = 0;
@@ -3794,7 +4116,12 @@ double hudValue(const std::string& v) {
     }
     if (v == "shift_on") return h.rpmFrac >= shiftPoint(c) / 100.0 ? 1 : 0;
     if (v == "shift") return (h.rpmFrac >= shiftPoint(c) / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
-    if (v == "nitro") return g_nitroHeld.load() ? 1 : 0;
+    // Nitro "on": firing, or held with some left (so an empty bottle does not glow).
+    if (!g_cfg.hud.nitroLive && (v == "nitro" || v == "nitro_firing" || v == "nitro_empty")) return 0;
+    if (!g_cfg.hud.nitroLive && v == "nitro_level") return 1;
+    if (v == "nitro") return (g_nitroFiring.load() || (g_nitroHeld.load() && g_nitroLevel.load() > 0.01f)) ? 1 : 0;
+    if (v == "nitro_firing") return g_nitroFiring.load() ? 1 : 0;
+    if (v == "nitro_empty") return g_nitroLevel.load() <= 0.01f ? 1 : 0;
     if (v == "nitro_level") return h.nitro;
     if (v == "mph") return c.hud.mph ? 1 : 0;
     if (v == "kmh") return c.hud.mph ? 0 : 1;
@@ -3826,14 +4153,22 @@ void drawHud() {
         if (g_cfg.hud.skin != g_skinNames[i]) { std::lock_guard<std::mutex> lock(g_cfgLock); g_cfg.hud.skin = g_skinNames[i]; }
     }
     if (g_skin.name != c.skin) loadSkin(c.skin);
-    if (!hudVisible()) return;
+    HudState& hs = g_hudState;
+    // Fade in and out (~0.2 s) instead of popping on and off.
+    {
+        const double t = hudSeconds();
+        const double dt = hs.lastDraw > 0 && t > hs.lastDraw ? std::min(t - hs.lastDraw, 0.1) : 0.0;
+        const bool show = hudVisible();
+        hs.fade = std::clamp(hs.fade + (show ? 1.0 : -1.0) * dt / 0.2, 0.0, 1.0);
+        if (!show && hs.fade <= 0.0) { hs.lastDraw = t; return; }
+        if (g_skin.layers.empty()) { hs.lastDraw = t; return; }
+    }
     loadSkinTextures(24);
     // Revs, smoothed (~60 ms); stale after 0.5 s (no gearbox data: speed only).
     const uint64_t now = GetTickCount64();
     const bool fresh = now - g_revsAt.load() < 500;
     const double top = g_topRadS.load(), eng = g_engineRadS.load();
     const double frac = fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
-    HudState& hs = g_hudState;
     // Time-based smoothing, so it looks the same at any frame rate: the
     // needle follows the engine within ~70 ms; the speed number within
     // ~150 ms and only changes once it is clearly on the next value.
@@ -3863,7 +4198,7 @@ void drawHud() {
         const double bump = sinceHit < 0.7 ? std::exp(-sinceHit / 0.18) : 0.0;
         hs.dx = static_cast<float>(bump * std::sin(t * 61.0));
         const double shakeY = bump * std::cos(t * 47.0);
-        hs.nitroGlow += ((g_nitroHeld.load() ? 1.0 : 0.0) - hs.nitroGlow) * (dt > 0 ? 1.0 - std::exp(-dt / 0.12) : 1.0);
+        hs.nitroGlow += (hudValue("nitro") - hs.nitroGlow) * (dt > 0 ? 1.0 - std::exp(-dt / 0.12) : 1.0);
         hs.grow = static_cast<float>(1.0 + hs.nitroGlow * (0.7 + 0.3 * std::sin(t * 14.0)));
         if (hs.nextBlink <= 0) hs.nextBlink = t + 2.0;
         if (t >= hs.nextBlink) {
@@ -3873,16 +4208,13 @@ void drawHud() {
         }
         hs.shakeY = static_cast<float>(shakeY);
     }
-    // Estimated nitro: drains while the nitro button is held, refills
-    // otherwise; full again in another car.
+    // Nitro bar: from the car's physics (script thread, moza::NitroModel),
+    // eased so a sudden "empty" slides down instead of jumping.
     {
-        const double dt = hs.lastTick && now > hs.lastTick ? std::min((now - hs.lastTick) / 1000.0, 0.2) : 0.0;
-        hs.lastTick = now;
-        uint8_t* car = g_playerGbPub.load();
-        if (car && car != hs.car) { hs.car = car; hs.nitro = 1.0; }
-        if (g_nitroHeld.load()) hs.nitro -= dt / c.nitroBurn;
-        else hs.nitro += dt / c.nitroRefill;
-        hs.nitro = std::clamp(hs.nitro, 0.0, 1.0);
+        const double target = std::clamp(static_cast<double>(g_nitroLevel.load()), 0.0, 1.0);
+        const double step = (hs.time - hs.nitroAt) > 0 ? std::min(hs.time - hs.nitroAt, 0.1) : 0.0;
+        hs.nitroAt = hs.time;
+        hs.nitro += (target - hs.nitro) * (step > 0 ? 1.0 - std::exp(-step / 0.12) : 1.0);
     }
     hs.rpm = fresh ? eng * 60.0 / (2.0 * 3.14159265358979) : 0.0;
     hs.redline = fresh ? top * 60.0 / (2.0 * 3.14159265358979) : 0.0;
@@ -3896,7 +4228,7 @@ void drawHud() {
     const float sw = sh * (g_skin.width / g_skin.height) / windowAspect();
     const float ox = static_cast<float>(c.x / 100.0) - sw / 2, oy = static_cast<float>(c.y / 100.0) - sh / 2;
     const float kx = sw / g_skin.width, ky = sh / g_skin.height;
-    const float alpha = static_cast<float>(c.opacity / 100.0);
+    const float alpha = static_cast<float>(c.opacity / 100.0 * hs.fade * hs.fade * (3.0 - 2.0 * hs.fade));
     for (const HudLayer& L : g_skin.layers) {
         if (!L.visible.empty() && hudValue(L.visible) <= 0.5) continue;
         if (L.kind == HudLayer::kText) {
@@ -4150,8 +4482,42 @@ void drawGuide() {
               x + w / 2, top + h - 0.035f, 0.016f, 0x9AA0AAFF, 1);
 }
 
+// A page's current state, shown beside it on the first menu page.
+std::string categorySummary(int header) {
+    const Config& c = g_cfg;
+    const std::string name = g_items[header].label;
+    auto countSet = [&](int from) {
+        int set = 0, all = 0;
+        for (int i = from + 1; i < static_cast<int>(g_items.size()) && g_items[i].kind != ItemKind::Header &&
+                               g_items[i].kind != ItemKind::Action; ++i)
+            if (g_items[i].kind == ItemKind::Button) { ++all; set += *g_items[i].button >= 0; }
+        char b[32]; std::snprintf(b, sizeof(b), "%d of %d set", set, all);
+        return std::string(b);
+    };
+    char b[64];
+    if (name == "Steering") { std::snprintf(b, sizeof(b), "%.2fx, %.0f deg", c.steering.gain, c.wheelRotation); return b; }
+    if (name == "Force feedback") {
+        if (!c.ffb.enabled) return "Off";
+        std::snprintf(b, sizeof(b), "%.0f%%", c.ffb.strength); return b;
+    }
+    if (header == itemIndex(g_carHeader)) return "";
+    if (name == "Shifter") return countSet(header);
+    if (name == "Gearbox & clutch") return c.gear.manual ? "Manual" : "Automatic";
+    if (name == "Speedometer") {
+        if (!c.hud.enabled) return "Off";
+        return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
+                                                    static_cast<int>(g_skinNames.size()) - 1)].c_str());
+    }
+    if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
+    if (name == "Telemetry") return c.tele.enabled ? "On" : "Off";
+    if (name == "Button mapping" || name == "Car functions") return countSet(header);
+    return "";
+}
+
 void drawMenu() {
     g_menuOpenNow.store(g_menuOpen);
+    if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
+        toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     if (g_menuOpen) { learnButton(); updateClutchDetect(); }
     else g_clutchLearn.phase = 0;
     if (g_ui.ok && !g_toast.empty() && GetTickCount64() - g_toastAt < 2500) {
@@ -4163,54 +4529,123 @@ void drawMenu() {
     if (g_ui.block) g_ui.block(kBlockKeyboard);
     if (g_blockKey) {
         // Our own keys, one by one (works under the compatibility layers on newer ViceHooks).
-        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_OEM_5, VK_OEM_102})
+        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_DELETE, VK_OEM_5, VK_OEM_102})
             g_blockKey(vk);
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
     }
     if (g_guideStep >= 0) { drawGuide(); return; }
     const float x = 0.62f, w = 0.35f, row = 0.03f, size = 0.019f;
-    const float top = 0.12f;
+    const float top = 0.10f;
     const std::vector<int> rows = visibleItems();
-    const float h = row * (static_cast<float>(rows.size()) + 4.0f);
-    g_ui.rect(x, top, w, h, 0x0E1116E8);
-    g_ui.rect(x, top, w, row * 1.2f, 0xD9502AFF);
+    // Long pages scroll: at most kMaxRows rows, the selection kept in view
+    // with a row of context above and below.
+    constexpr int kMaxRows = 16;
+    static int scroll = 0;
+    static int scrollPage = -2;
+    if (scrollPage != g_category) { scrollPage = g_category; scroll = 0; }
+    const int n = static_cast<int>(rows.size());
+    int selPos = 0;
+    for (int k = 0; k < n; ++k) if (rows[k] == g_menuSel) selPos = k;
+    if (n <= kMaxRows) scroll = 0;
+    else {
+        if (selPos - 1 < scroll) scroll = std::max(0, selPos - 1);
+        if (selPos + 1 >= scroll + kMaxRows) scroll = std::min(n - kMaxRows, selPos + 2 - kMaxRows);
+        scroll = std::clamp(scroll, 0, n - kMaxRows);
+    }
+    const int shown = std::min(n, kMaxRows);
+    // Root: a gap before the actions (Save, Undo...).
+    int firstAction = -1;
+    if (g_category < 0)
+        for (int k = 0; k < n; ++k) if (g_items[rows[k]].kind == ItemKind::Action) { firstAction = k; break; }
+    const float gap = firstAction > 0 ? row * 0.5f : 0.0f;
+    const float h = row * (static_cast<float>(shown) + 3.4f) + gap;
+    g_ui.rect(x, top, w, h, 0x0E1116EE);
+    g_ui.rect(x, top, w, row * 1.25f, 0xD9502AFF);
+    g_ui.rect(x, top + row * 1.25f, w, 0.002f, 0xFF9060FF);
     std::string title = "WHEEL BRIDGE";
     if (g_category >= 0) title += std::string("  >  ") + g_items[g_category].label;
-    g_ui.text(title.c_str(), x + 0.01f, top + 0.006f, 0.02f, 0xFFFFFFFF, 0);
-    float y = top + row * 1.4f;
-    for (int i : rows) {
-        const Item& it = g_items[i];
-        if (it.kind == ItemKind::Header || it.kind == ItemKind::Action) {
-            if (i == g_menuSel) g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF33);
-            const uint32_t color = it.kind == ItemKind::Action ? 0xB8D0E8FF : 0xFFFFFFFF;
-            g_ui.text(it.label, x + 0.012f, y + 0.005f, size, color, 0);
-            if (it.kind == ItemKind::Header) g_ui.text(">", x + w - 0.012f, y + 0.005f, size, 0xD9A070FF, 2);
-        } else {
-            if (i == g_menuSel) g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF33);
-            if (it.kind == ItemKind::Info) {
-                g_ui.text(itemValue(it, false).c_str(), x + w / 2, y + 0.004f, size, 0xFFFFFFFF, 1);
-                y += row;
-                continue;
-            }
-            g_ui.text(it.label, x + 0.012f, y + 0.004f, size, 0xFFFFFFFF, 0);
-            const std::string v = (i == g_menuSel ? "< " : "") + itemValue(it, i == g_learning) + (i == g_menuSel ? " >" : "");
-            g_ui.text(v.c_str(), x + w - 0.012f, y + 0.004f, size, 0xFFFFFFFF, 2);
+    g_ui.text(title.c_str(), x + 0.01f, top + 0.007f, 0.02f, 0xFFFFFFFF, 0);
+    {
+        // Where you are in a long page: "7 / 27".
+        int selectable = 0, at = 0;
+        for (int k = 0; k < n; ++k)
+            if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
+        if (g_category >= 0 && selectable > 1) {
+            char pos[24]; std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
+            g_ui.text(pos, x + w - 0.01f, top + 0.009f, 0.016f, 0xFFE0D0FF, 2);
         }
+    }
+    float y = top + row * 1.5f;
+    if (scroll > 0) g_ui.text("^  more above", x + w / 2, y - row * 0.32f, 0.012f, 0x8890A0FF, 1);
+    for (int k = scroll; k < scroll + shown; ++k) {
+        const int i = rows[k];
+        const Item& it = g_items[i];
+        if (k == firstAction) {
+            g_ui.rect(x + 0.012f, y + gap * 0.45f, w - 0.024f, 0.0015f, 0x3A4250FF);
+            y += gap;
+        }
+        const bool sel = i == g_menuSel;
+        if (sel) {
+            g_ui.rect(x + 0.004f, y, w - 0.008f, row - 0.002f, 0xFFFFFF2A);
+            g_ui.rect(x + 0.004f, y, 0.003f, row - 0.002f, 0xFF7A45FF);   // accent bar
+        }
+        if (it.kind == ItemKind::Sub) {
+            g_ui.text(it.label, x + 0.012f, y + 0.009f, 0.0145f, 0xFF9A6AFF, 0);
+            g_ui.rect(x + 0.012f, y + row - 0.004f, w - 0.024f, 0.0012f, 0x3A4250FF);
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Header || it.kind == ItemKind::Action) {
+            const uint32_t color = it.kind == ItemKind::Action ? 0xB8D0E8FF : 0xFFFFFFFF;
+            g_ui.text(it.label, x + 0.014f, y + 0.005f, size, color, 0);
+            if (it.kind == ItemKind::Header) {
+                const std::string sum = categorySummary(i);
+                if (!sum.empty()) g_ui.text(sum.c_str(), x + w - 0.026f, y + 0.007f, 0.0155f, 0x9AA4B4FF, 2);
+                g_ui.text(">", x + w - 0.012f, y + 0.005f, size, 0xD9A070FF, 2);
+            }
+            y += row;
+            continue;
+        }
+        if (it.kind == ItemKind::Info) {
+            g_ui.text(itemValue(it, false).c_str(), x + w / 2, y + 0.004f, size, 0xFFFFFFFF, 1);
+            y += row;
+            continue;
+        }
+        g_ui.text(it.label, x + 0.014f, y + 0.004f, size, 0xFFFFFFFF, 0);
+        // Values you changed from the default are amber.
+        const uint32_t valueColor = i == g_learning ? 0xFFD060FF : itemChanged(it) ? 0xFFC070FF : 0xFFFFFFFF;
+        const std::string v = (sel ? "< " : "") + itemValue(it, i == g_learning) + (sel ? " >" : "");
+        g_ui.text(v.c_str(), x + w - 0.012f, y + 0.004f, size, valueColor, 2);
         y += row;
     }
+    if (scroll + shown < n) g_ui.text("v  more below", x + w / 2, y - row * 0.05f, 0.012f, 0x8890A0FF, 1);
     char live[160];
     std::snprintf(live, sizeof(live), "Live: %.0f km/h  corner %.0f%%  grip %.0f%%  road %.0f%%",
                   g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
-    g_ui.text(live, x + 0.01f, y + 0.006f, 0.016f, 0xB0B8C0FF, 0);
-    const char* help = g_category < 0
-        ? nullptr
-        : "Up/Down select   Left/Right change   Enter set button   Backspace back";
-    std::string helpTop = "Up/Down select   Enter open / run   " + keyName(g_menuKey) + " save & close";
-    if (g_keyLearning) helpTop = "Press the new menu key now (Esc cancels)";
-    if (g_fpKeyLearning) helpTop = "Press your first-person key now, e.g. Fn + = (Esc cancels)   now: " + keyName(g_fpKey.load());
-    g_ui.text(help ? help : helpTop.c_str(), x + 0.01f, y + row + 0.004f, 0.0145f, (g_keyLearning || g_fpKeyLearning) ? 0xFFD060FF : 0x8890A0FF, 0);
+    g_ui.text(live, x + 0.01f, y + row * 0.45f, 0.0145f, 0xB0B8C0FF, 0);
+    std::string keys;
+    if (g_keyLearning) keys = "Press the new menu key now (Esc cancels)";
+    else if (g_learning >= 0) keys = "Press a wheel or shifter button   Esc cancel";
+    else if (g_category < 0) keys = "Up/Down move   Enter open   " + keyName(g_menuKey) + " or Esc save & close";
+    else keys = "Left/Right change   Enter set   Del default   Bksp back";
+    g_ui.text(keys.c_str(), x + 0.01f, y + row * 1.35f, 0.0145f,
+              (g_keyLearning || g_learning >= 0) ? 0xFFD060FF : 0x8890A0FF, 0);
     // What the selected item does, wrapped under the panel.
-    const char* about = g_items[g_menuSel].help;
+    std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
+    if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
+        aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
+    if (g_category >= 0) {
+        const Item& it = g_items[g_menuSel];
+        double def;
+        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis;
+        if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
+            char d[64];
+            if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
+            else std::snprintf(d, sizeof(d), "Default: %.*f%s.", it.decimals, def, it.unit);
+            aboutText += (aboutText.empty() ? "" : "  ") + std::string(d);
+        }
+    }
+    const char* about = aboutText.empty() ? nullptr : aboutText.c_str();
     if (about) {
         std::vector<std::string> lines;
         std::string line, word;
@@ -4264,6 +4699,7 @@ void loadUi() {
         if (_wcsicmp(g_skinNames[i].c_str(), g_cfg.hud.skin.c_str()) == 0) g_cfg.hud.skinIndex = static_cast<double>(i);
     log(fmt(L"Speedometer: %d skin(s) found in %ls.", static_cast<int>(g_skinNames.size()), skinsDir().c_str()));
     if (!g_ui.ok) { log(L"In-game menu unavailable in this ViceHook version."); return; }
+    loadDefaults();
     buildMenu();
     g_buttonSlot = std::clamp(static_cast<double>(iniLong(L"Buttons", L"ActiveProfile", 1)), 1.0, 3.0);
     {
@@ -4273,10 +4709,6 @@ void loadUi() {
     rememberSaved();
     g_ui.reg(onKey);
     g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (g_dir + L"MozaWheelBridge.ini").c_str());
-    {
-        const UINT fp = GetPrivateProfileIntW(L"CarFunctions", L"FirstPersonKey", VK_F7, (g_dir + L"MozaWheelBridge.ini").c_str());
-        g_fpKey.store(fp > 0 && fp < 255 ? fp : VK_F7);
-    }
     {
         const std::string k = keyName(g_menuKey);
         log(L"In-game settings menu: " + std::wstring(k.begin(), k.end()) + L" key.");
@@ -4288,6 +4720,9 @@ void loadUi() {
 struct Natives;
 Natives* g_natives{};      // the script thread's natives (for the reload handler)
 Entity g_reloadVeh{};      // the player's car, for the reload handler
+uint64_t g_kickPendingAt = 0;      // a yaw jump waiting for a speed loss to count as a hit
+double g_kickPendingEv = 0, g_kickPendingAcc = 0;
+bool g_kickPendingRight = false;
 struct Natives {
     NativeInit init{}; NativePush push{}; NativeCall call{}; NativeExists exists{};
     bool ok = false;
@@ -4313,6 +4748,12 @@ struct Natives {
         uint64_t cell = 0; std::memcpy(&cell, &seat, sizeof(seat));
         uint64_t* r = run(kGetPedInVehicleSeat, {veh.a, veh.b, cell});
         return r ? Entity{r[0], r[1]} : Entity{};
+    }
+    bool coords(const Entity& e, float out[3]) {
+        uint64_t* r = run(kGetEntityCoords, {e.a, e.b, 0});
+        if (!r) return false;
+        std::memcpy(out, r, 3 * sizeof(float));
+        return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
     }
     float heading(const Entity& e) {
         uint64_t* r = run(kGetEntityHeading, {e.a, e.b});
@@ -4369,7 +4810,6 @@ extern Entity g_stalledVeh;
 const char* const kCarFnNames[kCarFnCount] = {
     "Headlights", "High beam", "Flash headlights", "Left indicator", "Right indicator", "Hazard lights",
     "Interior light", "Driver door", "Passenger door", "Hood", "Trunk", "Windows", "Engine on / off",
-    "First-person view",
 };
 
 // Dashboard lights: what the wheel buttons switched (the game does not
@@ -4384,6 +4824,12 @@ double carLightValue(const std::string& v) {
     if (v == "engine_off") return (c.engineOff || g_stalled.load()) ? 1 : 0;
     if (v == "hazards") return c.hazards ? 1 : 0;
     return 0;
+}
+
+// The Engine button is the only way to start or stop the engine: the option
+// is on and an Engine button is set (without one you could not start it).
+bool engineButtonOnly() {
+    return g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] >= 0;
 }
 
 void carFunctions(Natives& n, const Entity& veh) {
@@ -4444,11 +4890,50 @@ void carFunctions(Natives& n, const Entity& veh) {
             c.engineOff = false;
             g_stalled.store(false);
             g_stalledVeh = {};
+            log(L"Engine button: engine on.");
             if (g_ui.notify) g_ui.notify("Engine on");
         } else {
             n.engineOn(veh, false, false, true);
             c.engineOff = true;
+            log(L"Engine button: engine off.");
             if (g_ui.notify) g_ui.notify("Engine off");
+        }
+    }
+    // Engine only with its button: an engine that is off stays off, whatever
+    // the pedals or the game do, until the Engine button.
+    {
+        const uint64_t now = GetTickCount64();
+        static uint64_t lastCall = 0, lastForce = 0, enteredAt = 0;
+        static bool checked = false, tipShown = false, firstCall = true;
+        if (now - lastCall > 2000) { checked = false; enteredAt = now; }   // just got in (again)
+        lastCall = now;
+        // Already sitting in the car when the plugin loads (game start in a
+        // car, or Insert): leave the engine as it is.
+        if (firstCall) { firstCall = false; checked = true; }
+        if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load()) {
+            if (!checked && !tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && now - enteredAt > 1500) {
+                tipShown = true;   // once a session
+                toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
+            }
+        } else {
+            const bool revsKnown = g_playerGbPub.load() && now - g_revsAt.load() < 300;
+            const bool running = revsKnown && g_engineRadS.load() > 30.0;
+            // Getting in: the engine is off until the Engine button, unless it
+            // is known to be running already (your car, left running).
+            if (!checked && now - enteredAt > 300) {
+                checked = true;
+                if (!c.engineOff && !g_stalled.load() && !running && std::fabs(g_speedMs.load()) < 2.0) {
+                    c.engineOff = true;
+                    n.engineOn(veh, false, true, true);
+                    log(L"Got in: engine off until the Engine button.");
+                    if (g_ui.notify) g_ui.notify("Press your Engine button to start");
+                }
+            }
+            // Off (button, stall, or getting in): kept off, whatever is pressed.
+            if ((c.engineOff || g_stalled.load()) && now - lastForce > 300) {
+                lastForce = now;
+                n.engineOn(veh, false, true, true);
+            }
         }
     }
 }
@@ -4464,7 +4949,8 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     const double clutch = g_clutchPct.load() / 100.0;
     const double bite = g_cfg.gear.bite / 100.0;
     const double throttle = g_padThrottle.load();
-    const bool active = g_cfg.gear.stall && n.engineControl && g_manualActive.load() && g_playerGbPub.load();
+    const bool active = g_cfg.gear.stall && n.engineControl && g_manualActive.load() && g_playerGbPub.load() &&
+                        !g_wheelPaused.load();
     if (clutch >= bite) aboveBiteAt = now;
     static uint8_t* foundGb = nullptr;
     static uint64_t foundAt = 0;
@@ -4473,8 +4959,9 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     if (!active || now - foundAt < 3000) { lastClutch = clutch; lugSince = 0; return; }
 
     if (g_stalled.load()) {
-        // Restart: clutch fully in (or N) and the throttle pressed.
-        if ((clutch >= 0.9 || g_neutral.load()) && throttle > 0.3) {
+        // Restart: clutch fully in (or N) and the throttle pressed; with
+        // "Engine only with its button", only that button restarts it.
+        if (!engineButtonOnly() && (clutch >= 0.9 || g_neutral.load()) && throttle > 0.3) {
             n.engineOn(veh, true, false, false);
             g_stalled.store(false);
             g_stalledVeh = {};
@@ -4515,16 +5002,18 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
 // by offset from the gearbox; the same offset across uses, cars and restarts
 // is the nitro amount. Read-only: it never writes game memory.
 struct NitroScan {
-    static constexpr int kSpan = 0x6000;                 // bytes each side of the gearbox
+    static constexpr int kSpan = 0x10000;                // bytes each side of the gearbox (128 KiB)
     static constexpr int kCount = 2 * kSpan / 4;         // floats in the window
     uint8_t* gb = nullptr;
     std::vector<uint8_t> readable;                       // per 4 KiB page of the window
-    std::vector<float> prev, atPress;
-    std::vector<uint16_t> hits, falseHits;               // fell while held / fell while not held
+    std::vector<float> prev, atPress, atRelease;
+    // Per float: fell while nitro pushed / rose in the refill time after a use /
+    // fell or rose with no nitro anywhere near (an ordinary physics value).
+    std::vector<uint16_t> hits, refills, idleMoves;
+    std::vector<uint8_t> roseThisRefill;
     bool held = false, havePrev = false;
     uint64_t pressedAt = 0, releasedAt = 0;
     int uses = 0;
-    std::vector<float> atRelease;
 
     uint8_t* base() const { return gb - kSpan; }
     bool pageOk(uint8_t* page) {
@@ -4536,13 +5025,11 @@ struct NitroScan {
     }
     void reset(uint8_t* g) {
         gb = g; havePrev = held = false; uses = 0;
-        hits.assign(kCount, 0); falseHits.assign(kCount, 0);
+        hits.assign(kCount, 0); refills.assign(kCount, 0); idleMoves.assign(kCount, 0); roseThisRefill.assign(kCount, 0);
         readable.assign(2 * kSpan / 4096 + 2, 0);
-        uint8_t* first = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095));
-        for (size_t i = 0; i < readable.size(); ++i) readable[i] = pageOk(first + i * 4096) ? 1 : 0;
         log(fmt(L"Nitro scan: watching %d KiB around the gearbox at %p.", 2 * kSpan / 1024, static_cast<void*>(g)));
     }
-    bool snap(std::vector<float>& out) {
+    void snap(std::vector<float>& out) {
         out.assign(kCount, NAN);
         const uintptr_t first = reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095);
         // Pages are checked on every read: memory of a car that is gone is never touched.
@@ -4553,23 +5040,22 @@ struct NitroScan {
             float f; std::memcpy(&f, a, 4);
             if (std::isfinite(f) && std::fabs(f) < 1e6f) out[i] = f;
         }
-        return true;
     }
-    void report() {
-        struct Cand { int i; int score; };
-        std::vector<Cand> c;
-        for (int i = 0; i < kCount; ++i)
-            if (hits[i] && atPress.size() == size_t(kCount))
-                c.push_back({i, hits[i] * 4 - falseHits[i] * 3});
-        std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-        log(fmt(L"Nitro scan: use %d, held %.1f s, %d candidate(s):", uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
-        for (size_t k = 0; k < c.size() && k < 15; ++k) {
-            const int i = c[k].i;
+    int score(int i) const { return hits[i] * 4 + refills[i] * 3 - idleMoves[i] * 2; }
+    void report(const std::vector<float>& cur) {
+        std::vector<int> c;
+        for (int i = 0; i < kCount; ++i) if (hits[i] && score(i) > 0) c.push_back(i);
+        std::sort(c.begin(), c.end(), [this](int a, int b) { return score(a) > score(b); });
+        log(fmt(L"Nitro scan: use %d (%.1f s of nitro), %d candidate(s) (score = fell while firing x4 + refilled x3 - moved with no nitro x2):",
+                uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
+        for (size_t k = 0; k < c.size() && k < 12; ++k) {
+            const int i = c[k];
             const long off = static_cast<long>(i * 4) - kSpan;
-            log(fmt(L"  gearbox%+#06lx: %.3f -> %.3f, fell in %d/%d uses, fell %d time(s) without nitro",
-                    off, atPress[i], atRelease[i], hits[i], uses, falseHits[i]));
+            log(fmt(L"  gearbox%+#07lx: %.3f -> %.3f (now %.3f), fell %d/%d, refilled %d, moved without nitro %d, score %d",
+                    off, atPress[i], atRelease[i], cur[i], hits[i], uses, refills[i], idleMoves[i], score(i)));
         }
     }
+    // nitro: nitro is pushing the car right now (or, if that is unknown, held).
     void tick(uint8_t* g, bool nitro, uint64_t now) {
         if (!g) { gb = nullptr; return; }
         if (g != gb) reset(g);
@@ -4577,20 +5063,35 @@ struct NitroScan {
         if (nitro && !held) { held = true; pressedAt = now; atPress = cur; }
         else if (!nitro && held) {
             held = false; releasedAt = now; atRelease = cur;
-            if (now - pressedAt < 300) { prev.swap(cur); return; }  // a horn tap, not nitro
-            ++uses;
-            for (int i = 0; i < kCount; ++i) {
+            if (now - pressedAt >= 400) {
+                ++uses;
+                for (int i = 0; i < kCount; ++i) {
                     const float a = atPress[i], b = cur[i];
-                    if (std::isfinite(a) && std::isfinite(b) && a > 0.0f && b < a * 0.97f && b >= -0.001f) ++hits[i];
+                    // A real fall from a non-zero value (0 -> 0 is no evidence).
+                    if (std::isfinite(a) && std::isfinite(b) && std::fabs(a) > 1e-3f && b < a - std::fabs(a) * 0.03f && hits[i] < 60000) ++hits[i];
+                    roseThisRefill[i] = 0;
+                }
+                report(cur);
             }
-            report();
         }
-        // Not holding nitro, and not in the 3 s after: a value that falls now is not the nitro.
-        if (!held && havePrev && now - releasedAt > 3000)
+        if (!held && havePrev) {
+            const uint64_t since = now - releasedAt;
             for (int i = 0; i < kCount; ++i) {
                 const float a = prev[i], b = cur[i];
-                if (std::isfinite(a) && std::isfinite(b) && b < a * 0.97f && falseHits[i] < 60000) ++falseHits[i];
+                if (!std::isfinite(a) || !std::isfinite(b) || a == b) continue;
+                if (uses && since < 40000) {
+                    // Refill time after a use: rising counts once per use.
+                    if (b > a && !roseThisRefill[i] && atRelease.size() == size_t(kCount) && std::isfinite(atRelease[i]) &&
+                        b > atRelease[i] + std::fabs(atRelease[i]) * 0.02f + 1e-4f) {
+                        roseThisRefill[i] = 1;
+                        if (refills[i] < 60000) ++refills[i];
+                    }
+                    if (b < a * 0.97f && idleMoves[i] < 60000) ++idleMoves[i];   // falling while refilling: not nitro
+                } else if (idleMoves[i] < 60000) {
+                    ++idleMoves[i];                                            // moves with no nitro anywhere near
+                }
             }
+        }
         prev.swap(cur); havePrev = true;
     }
 };
@@ -4628,7 +5129,7 @@ void onPluginUnload() {
 }
 
 void scriptMain() {
-    log(L"Wheel Bridge 0.4.0-beta starting.");
+    log(L"Wheel Bridge 0.5.0-beta starting.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -4687,7 +5188,7 @@ void scriptMain() {
                     g_reloadVeh = veh;
                     if (!(veh == lastVeh)) {
                         // Another car: find its gearbox again.
-                        if (lastVeh.valid() && g_playerGbPub.load()) forgetPlayerGearbox();
+                        if (lastVeh.valid()) forgetPlayerGearbox();   // also drops the remembered one
                         lastVeh = veh;
                         uint64_t model = 0;
                         if (natives.has(kGetEntityModel)) {
@@ -4697,6 +5198,16 @@ void scriptMain() {
                         g_carModel = model;
                         log(fmt(L"Car: model %016llX%ls.", static_cast<unsigned long long>(model),
                                 model == kModelElegy ? L" (Elegy)" : (model == kModelFuto ? L" (Futo)" : L"")));
+                    }
+                    if (driving) {
+                        static bool posLoaded = false;
+                        if (!posLoaded) {
+                            posLoaded = true;
+                            const double off = iniDouble(L"Learned", L"CarPositionOffset", -1e9);
+                            if (off > -1e8) g_posOff = static_cast<int>(off);
+                        }
+                        float pos[3];
+                        if (natives.has(kGetEntityCoords) && natives.coords(veh, pos)) carPositionProbe(pos);
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
@@ -4724,11 +5235,48 @@ void scriptMain() {
                     if (driving && g_cfg.nitroScan) {
                         static uint64_t lastScan = 0;
                         const uint64_t t = GetTickCount64();
-                        if (t - lastScan >= 100) { lastScan = t; g_nitroScan.tick(g_playerGbPub.load(), g_nitroHeld.load(), t); }
+                        if (t - lastScan >= 100) {
+                            lastScan = t;
+                            // Judged by nitro really pushing the car, not just the button.
+                            g_nitroScan.tick(g_playerGbPub.load(), g_nitroFiring.load(), t);
+                        }
                     }
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
+                        // Recent top speed (0.4 s), and a pending yaw jump confirmed by
+                        // a speed loss of 1.2 m/s (4 km/h) or more, or dropped.
+                        {
+                            static float spd[24] = {};
+                            static uint64_t spdAt[24] = {};
+                            static int spdI = 0;
+                            spd[spdI] = speed; spdAt[spdI] = now; spdI = (spdI + 1) % 24;
+                            float top = speed;
+                            for (int k = 0; k < 24; ++k) if (now - spdAt[k] < 400 && spd[k] > top) top = spd[k];
+                            // Hardest stop over the last 40-150 ms (m/s^2). Brakes manage about
+                            // 1 g; a hit stops the car much harder than that.
+                            double hardest = 0.0;
+                            for (int k = 0; k < 24; ++k) {
+                                const uint64_t age = now - spdAt[k];
+                                if (age >= 40 && age <= 150) hardest = std::max(hardest, (spd[k] - speed) / (age / 1000.0));
+                            }
+                            if (g_kickPendingAt) {
+                                if (top - speed >= 1.2f && hardest >= 2.0 * 9.81) {
+                                    const double ev = g_kickPendingEv;
+                                    g_kickEvent.store(static_cast<float>(g_kickPendingRight ? ev : -ev));
+                                    g_kickAt.store(GetTickCount64());
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2, lost %.0f km/h, stop %.1f g).", ev,
+                                                g_kickPendingRight ? L"right" : L"left", g_kickPendingAcc, (top - speed) * 3.6, hardest / 9.81));
+                                    g_kickPendingAt = 0;
+                                } else if (now - g_kickPendingAt > 300) {
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: yaw jump %.0f deg/s2 ignored (no hit: lost %.0f km/h, hardest stop %.1f g).",
+                                                g_kickPendingAcc, (top - speed) * 3.6, hardest / 9.81));
+                                    g_kickPendingAt = 0;   // no hard stop: braking, a slide or a twitch, not a hit
+                                }
+                            }
+                        }
                         // Impact kick: a hit shoves the nose sideways and the yaw rate
                         // jumps. Timed with the high-resolution clock (the tick count
                         // moves in 16 ms steps, far too coarse for this).
@@ -4746,13 +5294,15 @@ void scriptMain() {
                                 kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
                                 const double ev = moza::impactKick(acc);
                                 static uint64_t lastKick = 0;
-                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
+                                // A yaw jump alone is not a hit (frame jitter, revving at the
+                                // limit, wheelspin): it waits up to 0.3 s for the speed to
+                                // fall too, as it does when you really hit something.
+                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350 && !g_kickPendingAt) {
                                     lastKick = now;
-                                    const bool right = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
-                                    g_kickEvent.store(static_cast<float>(right ? ev : -ev));
-                                    g_kickAt.store(GetTickCount64());
-                                    if (g_cfg.feelLog)
-                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2).", ev, right ? L"right" : L"left", std::fabs(acc)));
+                                    g_kickPendingAt = now;
+                                    g_kickPendingEv = ev;
+                                    g_kickPendingRight = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
+                                    g_kickPendingAcc = std::fabs(acc);
                                 }
                             } else if (sample) {
                                 kickRate = 0.0;
@@ -4873,6 +5423,87 @@ void scriptMain() {
                                 if (accel < -25.0) g_impactAt.store(now);
                                 gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
                                 g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
+                                // Nitro bar: drains while nitro really pushes, empty when the
+                                // push ends (learning the bottle) or a press gives none.
+                                {
+                                    static moza::NitroModel nitro;
+                                    static uint64_t nitroCar = 0, gearAt = 0;
+                                    static int lastGear = -3;
+                                    if (g_carModel != nitroCar) { nitroCar = g_carModel; nitro.level = 1.0; nitro.firing = false; }
+                                    const int gearNow = g_gearShown.load();
+                                    if (gearNow != lastGear) { lastGear = gearNow; gearAt = now; }
+                                    nitro.burnS = g_cfg.hud.nitroBurn;
+                                    nitro.refillS = g_cfg.hud.nitroRefill;
+                                    const double before = nitro.baseline;
+                                    moza::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
+                                                    accel, speed, now - gearAt < 600);
+                                    if (nitro.event == 1)
+                                        log(fmt(L"Nitro: fired (%.1f m/s2 more push than before).", nitro.acc - before));
+                                    else if (nitro.event == 3)
+                                        log(L"Nitro: pressed at full throttle with no extra push - the bar now reads empty.");
+                                    else if (nitro.event == 2) {
+                                        if (nitro.learnedBurn > 0.0) {
+                                            // Moves a quarter of the way each time, so one odd use cannot wreck it.
+                                            const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + nitro.learnedBurn * 0.25) * 10.0) / 10.0;
+                                            {
+                                                std::lock_guard<std::mutex> lock(g_cfgLock);
+                                                g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
+                                            }
+                                            wchar_t buf[16];
+                                            swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+                                            WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                            log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
+                                                    nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
+                                        } else {
+                                            log(fmt(L"Nitro: ran out after %.1f s.", nitro.fireTime));
+                                        }
+                                    }
+                                    // The engine's own sign: nitro lets it rev past the limiter
+                                    // (seen at 109-110% of redline, standing or moving). Held and
+                                    // over the limit counts as firing, even with no push to see.
+                                    {
+                                        const double top = g_topRadS.load();
+                                        const bool revsFresh = GetTickCount64() - g_revsAt.load() < 300;
+                                        const bool overRev = revsFresh && top > 1.0 && g_engineRadS.load() > top * 1.04;
+                                        static bool overLogged = false;
+                                        static double overFor = 0.0, overGone = 0.0, overStartLevel = 1.0;
+                                        if (g_nitroHeld.load() && overRev && !nitro.firing) {
+                                            if (overFor == 0.0) overStartLevel = std::max(nitro.level, 0.15);
+                                            overFor += dt; overGone = 0.0;
+                                            nitro.level = std::max(0.02, nitro.level - dt / std::max(1.0, nitro.burnS));
+                                            if (!overLogged) { overLogged = true; log(L"Nitro: firing (engine past its limiter while held)."); }
+                                            g_nitroFiring.store(true);
+                                        } else {
+                                            // Still held, but the engine fell back under its limit for
+                                            // 0.6 s: the bottle ran out. A long use teaches its size.
+                                            if (g_nitroHeld.load() && overFor > 0.0 && !nitro.firing) {
+                                                overGone += dt;
+                                                if (overGone >= 0.6) {
+                                                    nitro.level = 0.0;
+                                                    if (overFor >= 2.0 && overStartLevel >= 0.7) {
+                                                        const double learned = std::clamp(overFor / overStartLevel, 2.0, 30.0);
+                                                        const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + learned * 0.25) * 10.0) / 10.0;
+                                                        {
+                                                            std::lock_guard<std::mutex> lock(g_cfgLock);
+                                                            g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
+                                                        }
+                                                        wchar_t buf[16];
+                                                        swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+                                                        WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (g_dir + L"MozaWheelBridge.ini").c_str());
+                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
+                                                                overFor, learned, g_cfg.hud.nitroBurn));
+                                                    } else {
+                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter.", overFor));
+                                                    }
+                                                    overFor = 0.0; overGone = 0.0;
+                                                }
+                                            }
+                                            if (!g_nitroHeld.load()) { overLogged = false; overFor = 0.0; overGone = 0.0; }
+                                            g_nitroFiring.store(nitro.firing);
+                                        }
+                                    }
+                                    g_nitroLevel.store(static_cast<float>(nitro.level));
+                                }
                             }
                             lastSpeed = speed;
                             g_gLat.store(static_cast<float>(std::clamp(yawRate * 3.14159265358979 / 180.0 * speed / 9.81, -3.0, 3.0)));
