@@ -92,6 +92,14 @@ The first switch to manual patches one game function. The plugin checks the game
 
 **If the wheel pulls away from center instead of toward it,** get out of the car and set Force feedback > **Invert force direction**.
 
+## Why Wheel Bridge exists
+
+I love Racing Miku and I love racing games. I love driving in real life too, even though I'm honestly not great at either.
+
+When GTA VI came out, I was stunned by how real its roads are. Other drivers follow the rules and use their turn signals, cars have working lights and features, there are road signs everywhere, and the pedestrians are wonderfully unpredictable. It already felt like a real-life driving sim, just played on a controller.
+
+So I wondered: what if it really was one? Sitting at a wheel, working the clutch, flicking the indicator before a turn and driving through that city the way you would for real. That's how Wheel Bridge started.
+
 ## Vision
 
 A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen.
