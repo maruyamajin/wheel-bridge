@@ -1297,6 +1297,8 @@ void releaseDevices() {
     g_ffbAvailable = g_exclusive = false;
 }
 
+GUID g_wheelGuid{}, g_pedalGuid{};   // the wheel and pedals in use (not a shifter)
+
 // A shifter / handbrake: the controller [Shifter] names, or else any whose
 // name says shifter or handbrake, or a Turtle Beach one (VelocityOne Multi-Shift).
 bool isShifter(const Candidate& c) {
@@ -1352,6 +1354,8 @@ bool openDevices(bool verbose) {
         log(fmt(L"Pedals: '%ls' VID=0x%04X PID=0x%04X.", pedals->name.c_str(), pedals->vid, pedals->pid));
         pedalGuid = pedals->instance;
     }
+    g_wheelGuid = wheel->instance;
+    g_pedalGuid = pedalGuid;
     for (const auto& c : all) {
         if (IsEqualGUID(c.instance, wheel->instance) || IsEqualGUID(c.instance, pedalGuid) || !isShifter(c)) continue;
         if ((g_shifter = openDevice(c, window, false))) {
@@ -1364,6 +1368,24 @@ bool openDevices(bool verbose) {
     if (g_pedals) g_pedals->Acquire();
     if (g_shifter) g_shifter->Acquire();
     return true;
+}
+
+// A shifter plugged in after the wheel was found: looked for every few seconds.
+void lookForShifter() {
+    if (g_shifter || !g_di || !g_wheel) return;
+    std::vector<Candidate> all;
+    g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY);
+    const HWND window = cooperativeWindow();
+    if (!window) return;
+    for (const auto& c : all) {
+        if (IsEqualGUID(c.instance, g_wheelGuid) || IsEqualGUID(c.instance, g_pedalGuid) || !isShifter(c)) continue;
+        if ((g_shifter = openDevice(c, window, false))) {
+            wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
+            g_shifter->Acquire();
+            log(fmt(L"Shifter connected: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
+            return;
+        }
+    }
 }
 
 bool readDevice(IDirectInputDevice8W* d, DIJOYSTATE2& s) {
@@ -1643,7 +1665,12 @@ void runWheel() {
 
         DIJOYSTATE2 ws{}, ps{};
         const bool ok = g_wheel && readDevice(g_wheel, ws) && (!g_pedals || readDevice(g_pedals, ps));
-        // The shifter is optional: if it stops answering, it just counts as idle.
+        // The shifter is optional: if it stops answering, it just counts as idle;
+        // if there is none yet, look for one every 5 s (plugged in later).
+        {
+            static uint64_t shifterLookAt = 0;
+            if (!g_shifter && g_wheel && now - shifterLookAt > 5000) { shifterLookAt = now; lookForShifter(); }
+        }
         DIJOYSTATE2 ss{};
         const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
         bool shHandbrake = false;
@@ -4369,6 +4396,10 @@ void scriptMain() {
     if (yawSign != 1 && yawSign != -1) yawSign = 0;
     if (sideSign != 1 && sideSign != -1) sideSign = 0;
     double yawEvidence = yawSign * 4.0, sideEvidence = sideSign * 5.0, csTarget = 0.0;
+    // Until your driving has shown them, the usual RAGE directions apply: the
+    // heading counts up turning left (yaw positive = left), and the sideways
+    // speed is positive to the right. Driving that shows otherwise flips them.
+    const int kYawPrior = -1, kSidePrior = 1;
     float lastVz = 0.0f;
     bool haveVz = false;
     for (;;) {
@@ -4451,9 +4482,9 @@ void scriptMain() {
                                 kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
                                 const double ev = moza::impactKick(acc);
                                 static uint64_t lastKick = 0;
-                                if (ev > 0.0 && yawSign && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
+                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
                                     lastKick = now;
-                                    const bool right = acc * yawSign > 0.0;   // the nose shoved right
+                                    const bool right = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
                                     g_kickEvent.store(static_cast<float>(right ? ev : -ev));
                                     g_kickAt.store(GetTickCount64());
                                     if (g_cfg.feelLog)
@@ -4493,15 +4524,15 @@ void scriptMain() {
                                 // outside of its rotation.
                                 {
                                     const double steerNow = g_steerNorm.load(std::memory_order_relaxed);
-                                    if (speed > 6.0 && slip < 4.0 && std::fabs(steerNow) > 0.03 && std::fabs(yawRate) > 3.0)
+                                    if (speed > 4.0 && slip < 5.0 && std::fabs(steerNow) > 0.02 && std::fabs(yawRate) > 2.0)
                                         yawEvidence = std::clamp(yawEvidence + (((steerNow > 0) == (yawRate > 0)) ? dt : -dt), -6.0, 6.0);
                                     const int yawNow = yawEvidence >= 2.0 ? 1 : (yawEvidence <= -2.0 ? -1 : 0);
-                                    if (g_cfg.feelLog && !yawSign) {
+                                    if (g_cfg.feelLog && !yawSign && std::fabs(yawRate) > 2.0) {
                                         static uint64_t learnLogAt = 0;
                                         if (now - learnLogAt > 5000) {
                                             learnLogAt = now;
-                                            log(fmt(L"Feel: learning turn direction (%.1f of 2.0 s; yaw %.0f deg/s, wheel %.2f, slip %.0f deg).",
-                                                    std::fabs(yawEvidence), yawRate, steerNow, slip));
+                                            log(fmt(L"Feel: confirming turn direction (%.1f of 2.0 s; yaw %.0f deg/s, wheel %.2f, slip %.0f deg).",
+                                                    yawEvidence, yawRate, steerNow, slip));
                                         }
                                     }
                                     if (yawNow && yawNow != yawSign) {
@@ -4509,8 +4540,8 @@ void scriptMain() {
                                         WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (g_dir + L"MozaWheelBridge.ini").c_str());
                                         log(fmt(L"Counter-steer: learned that the game's yaw rate is positive turning %ls.", yawSign > 0 ? L"right" : L"left"));
                                     }
-                                    if (yawSign && vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
-                                        const double turnRight = yawRate * yawSign;
+                                    if (vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
+                                        const double turnRight = yawRate * (yawSign ? yawSign : kYawPrior);
                                         // Rotating right, the car travels to its left.
                                         sideEvidence = std::clamp(sideEvidence + ((vx * turnRight < 0.0) ? dt : -dt), -6.0, 6.0);
                                     }
@@ -4521,8 +4552,8 @@ void scriptMain() {
                                         log(fmt(L"Counter-steer: learned that the game's sideways speed is positive to the %ls; the wheel now self-steers in slides.",
                                                 sideSign > 0 ? L"right" : L"left"));
                                     }
-                                    const double raw = (yawSign && sideSign)
-                                        ? moza::counterSteerDeg(vx * sideSign, vy, yawRate * yawSign * 3.14159265358979 / 180.0, 1.2) : 0.0;
+                                    const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
+                                    const double raw = moza::counterSteerDeg(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, 1.2);
                                     csTarget += (raw - csTarget) * (1.0 - std::exp(-dt / 0.08));
                                 }
                                 // A kerb, pothole or crest: a spike of vertical acceleration.
@@ -4587,7 +4618,7 @@ void scriptMain() {
                         g_load.store(static_cast<float>(moza::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
                         // In a slide the front tyres still grip: the wheel keeps its weight
                         // and pulls toward opposite lock instead of going light.
-                        const double cs = (yawSign && sideSign) ? moza::slideAmount(slip) * fx.selfSteer / 100.0 : 0.0;
+                        const double cs = moza::slideAmount(slip) * fx.selfSteer / 100.0;
                         const double grip = moza::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
                                                                 g_padThrottle.load(std::memory_order_relaxed));
                         g_grip.store(static_cast<float>(grip + (1.0 - grip) * cs));

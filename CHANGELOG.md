@@ -4,6 +4,8 @@
 
 - Shifter support: a separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift) is found next to the wheel; its buttons work in every mapping (numbers 64 and up).
 - H-pattern gearbox: map gears 1-7 and reverse (menu: Shifter) and the gear follows the stick, neutral when nothing is engaged; over-revving downshifts wait in neutral, reverse only near a stop. Sequential mode hands back to Shift up / Shift down.
+- A shifter plugged in after the game started is found within a few seconds.
+- Counter-steer and the impact kick work from the start, using GTA's usual directions; driving confirms them (corners from about 2 degrees/s of yaw count) and would correct them if a game build differs.
 - The shifter's analog handbrake works the game's handbrake (Shifter > Handbrake axis); the Button test page shows shifter buttons and which axis moves.
 
 ## 0.3.1-beta (2026-12-16, pre-release)
