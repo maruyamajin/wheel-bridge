@@ -23,6 +23,8 @@
 - **Turn signals cancel themselves** once the wheel has turned toward that
   side and comes back, like the game does, so the speedometer's indicator
   light goes off with them.
+- No more on-screen messages for car buttons (engine, headlights, high beam)
+  or the gearbox toggle: the car and the speedometer show it.
 - New driving feel preset **City**: a light, easy kei car (after the Daihatsu
   Mira Tocot) with a manual gearbox; choosing it turns the manual gearbox on.
 - High beam stays on: the game used to switch it off after a second (it now

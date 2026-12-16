@@ -2607,7 +2607,6 @@ void updateGearMode(bool driving) {
             g_shiftReq.store(0);
             g_manualActive.store(true);
             log(L"Gearbox: manual.");
-            if (g_uiNotify) g_uiNotify("Manual gearbox");
         } else {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             g_cfg.gear.manual = false;
@@ -2617,7 +2616,6 @@ void updateGearMode(bool driving) {
         g_manualActive.store(false);
         g_neutral.store(false);
         log(L"Gearbox: automatic.");
-        if (g_uiNotify) g_uiNotify("Automatic gearbox");
     }
     static uint64_t lastDiag = 0;
     const uint64_t now = GetTickCount64();
@@ -5335,11 +5333,9 @@ void carFunctions(Natives& n, const Entity& veh) {
         c.lights = c.lights == 0 ? 2 : c.lights == 2 ? 1 : 0;
         if (c.lights == 1) c.highBeam = false;  // headlights off takes the high beam too
         n.vehicle(kSetVehicleLights, veh, {static_cast<uint64_t>(c.lights)});
-        if (g_ui.notify) g_ui.notify(c.lights == 2 ? "Headlights on" : c.lights == 1 ? "Headlights off" : "Headlights auto");
     }
     if (press(kFnHighBeam)) {
         c.highBeam = !c.highBeam;
-        if (g_ui.notify) g_ui.notify(c.highBeam ? "High beam on" : "High beam off");
     }
     // Flash: high beam while the button is held.
     c.flashing = ((held >> kFnFlash) & 1) != 0;
@@ -5404,12 +5400,10 @@ void carFunctions(Natives& n, const Entity& veh) {
             g_stalled.store(false);
             g_stalledVeh = {};
             log(L"Engine button: engine on.");
-            if (g_ui.notify) g_ui.notify("Engine on");
         } else {
             n.engineOn(veh, false, false, true);
             c.engineOff = true;
             log(L"Engine button: engine off.");
-            if (g_ui.notify) g_ui.notify("Engine off");
         }
     }
     // Engine only with its button: an engine that is off stays off, whatever
