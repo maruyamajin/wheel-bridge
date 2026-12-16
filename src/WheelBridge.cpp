@@ -242,8 +242,8 @@ struct CarProfile {
 };
 wchar_t g_carSection[40] = L"";                 // [Preset.<name>] of the chosen preset; empty when off
 char g_carHeader[64] = "Driving feel preset";
-const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo"};
-constexpr int kPresetCount = 3;   // driving feel presets (0 = off)
+const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo", L"City"};
+constexpr int kPresetCount = 4;   // driving feel presets (0 = off)
 uint64_t g_carModel = 0;
 
 struct GearConfig {
@@ -288,7 +288,7 @@ struct Config {
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
     CarProfile car;              // the chosen driving feel preset, applied to every car
-    double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo
+    double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo, 3 City
     double menuTheme = 0;        // 0 Racing (black, white, red), 1 Neon (pink, purple, cyan)
     struct Hud {
         bool enabled = false;
@@ -731,7 +731,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
-    c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, 2.0);
+    c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, 3.0);
     c.menuTheme = std::clamp(std::round(iniDouble(L"Menu", L"Theme", 0.0)), 0.0, 1.0);
     c.hud.enabled = iniBool(L"HUD", L"Enabled", false);
     c.hud.mph = iniBool(L"HUD", L"Mph", false);
@@ -2820,7 +2820,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Impact kick", "A hit that shoves the car's nose sideways yanks the wheel that way for a moment, before the counter-steer takes over."},
     {"Counter-steer", "The preset's pull toward opposite lock in a slide. Drift cars: high."},
     {"Wheel lock", "How far the preset's front wheels turn at full lock in the game (degrees)."},
-    {"Preset", "A driving feel for every car. Off: your settings as they are. Elegy: grippy all-wheel-drive sports car (R32 GT-R). Futo: light rear-wheel-drive drift car (AE86). The values below customise the preset, as % of your settings."},
+    {"Preset", "A driving feel for every car. Off: your settings as they are. Elegy: grippy all-wheel-drive sports car (R32 GT-R). Futo: light rear-wheel-drive drift car (AE86). City: light, easy kei car with a manual gearbox. The values below customise the preset, as % of your settings."},
     {"Force", "The preset's overall force, % of your normal strength."},
     {"Weight", "The preset's steering weight, % of your normal centering."},
     {"Return to center", "How strongly the preset's wheel unwinds when rolling, % of your normal."},
@@ -3162,7 +3162,7 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.value == &g_cfg.feelPreset) {
         const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
-        return i == 1 ? "Elegy (grip, AWD)" : (i == 2 ? "Futo (drift, RWD)" : "Off (your settings)");
+        return i == 1 ? "Elegy (grip, AWD)" : i == 2 ? "Futo (drift, RWD)" : i == 3 ? "City (light, easy, manual)" : "Off (your settings)";
     }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.ffb.style) {
@@ -3296,6 +3296,33 @@ CarProfile presetDefaults(int preset) {
         p.jolts = 115;        // stiff springs, solid axle
         p.shiftKick = 130;    // short, direct 5-speed
         p.shiftAt = 96;       // revs to the limiter
+    } else if (preset == 3) {
+        // City: a kei car for easy everyday driving, after the Daihatsu Mira
+        // Tocot - about 700 kg, front-wheel drive, a 658 cc three-cylinder,
+        // light electric power steering (a 4.4 m turning circle) and soft
+        // suspension on 155/65R14 tyres. The real car is a CVT; this one is
+        // a manual (choosing City turns the manual gearbox on).
+        p.builtIn = p.enabled = true;
+        p.name = L"City";
+        p.force = 70;         // light car, light everything
+        p.weight = 60;        // electric assist: parking-lot light
+        p.caster = 85;        // returns to centre gently, never snaps
+        p.damper = 85;
+        p.stiffness = 80;     // soft and forgiving around the centre
+        p.texture = 75;       // soft suspension filters the road
+        p.steerSpeed = 115;   // quick for junctions and parking
+        p.speedBoost = 60;    // calm at speed
+        p.realLock = false;
+        p.lockDeg = 1000;     // about 2.8 turns lock to lock
+        p.gripLimit = 0.8;    // narrow eco tyres
+        p.gripDrop = 40;      // front-drive: the wheel goes light as it pushes wide
+        p.awdPull = 0;        // front-wheel drive
+        p.selfSteer = 15;     // front-drive: little pull to opposite lock
+        p.engineVib = 120;    // a three-cylinder you can feel at idle
+        p.cylinders = 3;
+        p.jolts = 80;         // soft springs
+        p.shiftKick = 60;     // light, easy shifts
+        p.shiftAt = 85;       // short-shift: city driving, not the redline
     }
     return p;
 }
@@ -3444,7 +3471,7 @@ const GuideStep kGuide[] = {
         "Force feedback, where every effect has its own setting."}, "Overall strength", 0},
     {"Driving feel", {"A feel preset for every car (customise it later in the menu).",
         "Off: your settings as they are.   Elegy: grippy all-wheel drive.",
-        "Futo: light rear-wheel drive, made for drifting."}, "Preset", 0},
+        "Futo: light rear-wheel drive, made for drifting.   City: light, easy, manual."}, "Preset", 0},
     {"Pedals", {"Press each pedal all the way down: its bar should fill.",
         "A bar that does not move, or starts full: see START-HERE.txt.",
         ""}, nullptr, 2},
@@ -3597,6 +3624,10 @@ void changeItem(int dir) {
         if (next == static_cast<int>(g_cfg.feelPreset)) return;
         savePresetValues();
         selectPreset(next);
+        if (next == 3) {   // City is a manual car
+            std::lock_guard<std::mutex> lock(g_cfgLock);
+            g_cfg.gear.manual = true;
+        }
         g_menuDirty = true;
         return;
     }

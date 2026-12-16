@@ -16,7 +16,7 @@ It's for players who want driving in GTA to feel like a sim, without leaving the
 | **Steering and pedals** | A virtual gamepad inside the game, no extra drivers; quick, direct steering with speed-sensitive boost |
 | **Force feedback** | Cornering weight, tyre limit, road texture, bumps, slides that pull into counter-steer, crash kicks |
 | **Gearbox** | Manual with clutch, H-shifter or paddles, neutral start, stalls, engine on its own button |
-| **Driving feel presets** | Elegy (grippy AWD) and Futo (light RWD drift), customisable, for any car |
+| **Driving feel presets** | Elegy (grippy AWD), Futo (light RWD drift) and City (light, easy, manual), customisable, for any car |
 | **On screen** | Speedometer skins with your own portrait, telemetry with g-meter and drift meter, MOZA RPM LEDs |
 | **In-game menu** | `\` key, in two themes (Racing and Neon): every setting with an explanation and its default, a first-run setup guide |
 
@@ -103,10 +103,11 @@ Forces are built from what the car is doing:
 
 ### Driving feel presets
 - **All the driving feel works in every car:** tyre limit, engine hum, bumps and landings, shift kick, counter-steer, impact kick and the rest.
-- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy** or **Futo**. It applies to whatever you drive.
+- **Presets on top, for any car:** pick one in the menu under **Driving feel preset**: Off (your settings as they are), **Elegy**, **Futo** or **City**. It applies to whatever you drive.
 - **Customisable:** the values under the preset (weight, return to center, damping, road texture, steering ratio, speed boost, grip limit, AWD pull, counter-steer, engine hum and cylinders, bumps, shift kick, shift point, real steering lock) change the chosen preset and are saved with it. Strength-like values are % of your own settings (100% = the same), so your taste stays the base.
 - **Elegy:** a grippy all-wheel-drive sports car feel, tuned after the R32 Skyline GT-R: a heavier hydraulic rack and nose, firm unwinding, a stiff chassis that passes the road through, a smooth straight-six hum, all-wheel drive that pulls the nose straight under power in a slide, a 1.0 g limit with a clear drop-off before it pushes wide, notchy 5-speed shift kicks and a late shift point at 95%.
 - **Futo:** a light rear-wheel-drive drift feel, tuned after the AE86: a light, quick rack with lots of road feel, low damping so the wheel spins freely into opposite lock, a strong counter-steer pull the moment the tail steps out, little high-speed steering boost (a predictable rack for drifting), skinny-tyre grip (0.85 g), a buzzy high-revving four, a solid-axle chassis that passes every bump, short direct shift kicks and a shift point at 96%.
+- **City:** a light, easy everyday feel, tuned after a kei car (Daihatsu Mira Tocot): parking-lot-light electric steering that is quick for junctions and calm at speed, a gentle return to centre, soft suspension that filters the road, narrow eco tyres (0.8 g) and front-drive understeer where the wheel goes light, a three-cylinder hum, light shifts and an early shift point at 85%. Choosing it turns the manual gearbox on.
 
 ### Setup guide
 - **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).
