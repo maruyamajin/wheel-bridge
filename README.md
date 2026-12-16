@@ -22,7 +22,7 @@ Wheel Bridge is a free mod that makes the game understand your wheel. Turn the w
 ## See it in action
 
 <!-- Video: edit this file on GitHub and drag an .mp4 (under 100 MB) onto this line; GitHub turns it into a player. -->
-*A driving video is coming soon.* Meanwhile, the in-game menu:
+*A driving video is coming soon.* Meanwhile, the menu and the speedometer:
 
 <p>
   <img src="docs/menu-preview.png" alt="The in-game menu" width="49%">
