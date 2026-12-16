@@ -49,6 +49,10 @@
   neutral and back (it flickered on and off while the game stuttered).
 - Loading the plugin (or Insert) while sitting in a running car no longer
   switches its engine off. Engine button presses are logged.
+- Cars recognised by their position: after the first car found the usual way,
+  the plugin learns where a car keeps its position next to its gearbox
+  ([Learned] CarPositionOffset) and from then on recognises a car the moment
+  you sit in it, traffic or not, pedal or not.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

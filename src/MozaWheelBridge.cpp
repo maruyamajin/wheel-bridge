@@ -85,6 +85,7 @@ constexpr uint64_t kGetVehiclePedIsUsing = 0xE5D157829F6B52FEull;
 constexpr uint64_t kGetPedInVehicleSeat = 0x8F49AC9944BF22DDull;
 constexpr uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 constexpr uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;      // degrees
+constexpr uint64_t kGetEntityCoords = 0x6C660BB25792A0F9ull;       // (entity, alive) -> x, y, z
 constexpr uint64_t kGetEntitySpeedVector = 0x95BE623A0D24F67Eull;  // (entity, relative): x,y in cell 0
 constexpr uint64_t kSetVehicleEngineOn = 0x3465D18749B305EBull;    // (vehicle, on, instantly, disableAutoStart)
 // Car functions (ids from the ViceHook SDK for build 1.0.2.1).
@@ -2237,6 +2238,74 @@ void forgetPlayerGearbox(bool keepForSameCar = false) {
     g_playerGb = nullptr;
     g_playerGbPub.store(nullptr);
     g_candLock.clear(std::memory_order_release);
+}
+
+// Finding the car by its position: the car object (holding its gearbox) also
+// holds where the car is. Once the distance from the gearbox to that position
+// is learned (from a car found the slow way), a new car is recognised the
+// moment you sit in it: the gearbox whose car stands exactly where yours does.
+// Script thread. Reads game memory only on pages that are mapped and readable.
+int g_posOff = INT32_MIN;      // bytes from the gearbox to the car's x, y, z ([Learned] CarPositionOffset)
+bool readableAt(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
+    const DWORD pr = mbi.Protect & 0xFF;
+    if (!(pr == PAGE_READONLY || pr == PAGE_READWRITE || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_READ || pr == PAGE_EXECUTE_READWRITE))
+        return false;
+    return reinterpret_cast<const uint8_t*>(p) + n <= reinterpret_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+bool posAt(const uint8_t* p, const float pos[3], float tol) {
+    if (!readableAt(p, 12)) return false;
+    float v[3]; std::memcpy(v, p, 12);
+    return std::fabs(v[0] - pos[0]) < tol && std::fabs(v[1] - pos[1]) < tol && std::fabs(v[2] - pos[2]) < tol;
+}
+void carPositionProbe(const float pos[3]) {
+    uint8_t* mine = g_playerGbPub.load();
+    if (mine) {
+        // Found (any way): learn or check the gearbox -> position distance.
+        static uint8_t* checked = nullptr;
+        if (mine == checked) return;
+        if (g_posOff != INT32_MIN && posAt(mine + g_posOff, pos, 0.3f)) { checked = mine; return; }
+        constexpr int kSpan = 0x10000;
+        int best = INT32_MIN;
+        // Page by page (one memory check per 4 KiB), nearest match wins.
+        for (int off = -kSpan; off <= kSpan - 12; ) {
+            const uint8_t* p = mine + off;
+            const uintptr_t pageEnd = (reinterpret_cast<uintptr_t>(p) & ~uintptr_t(4095)) + 4096;
+            const int run = static_cast<int>(std::min<uintptr_t>(pageEnd - reinterpret_cast<uintptr_t>(p), uintptr_t(kSpan - off)));
+            if (readableAt(p, static_cast<size_t>(std::max(run, 12)))) {
+                for (int k = 0; k + 12 <= run; k += 4) {
+                    float v[3]; std::memcpy(v, p + k, 12);
+                    if (std::fabs(v[0] - pos[0]) < 0.05f && std::fabs(v[1] - pos[1]) < 0.05f && std::fabs(v[2] - pos[2]) < 0.05f &&
+                        (best == INT32_MIN || std::abs(off + k) < std::abs(best)))
+                        best = off + k;
+                }
+            }
+            off += std::max(run, 4);
+        }
+        checked = mine;
+        if (best == INT32_MIN) { log(L"Gearbox: the car's position was not found near its gearbox (recognising by throttle only)."); return; }
+        if (best != g_posOff) {
+            log(fmt(L"Gearbox: learned where a car keeps its position (gearbox %+d bytes); next cars are recognised at once.", best));
+            g_posOff = best;
+            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", std::to_wstring(best).c_str(), (g_dir + L"MozaWheelBridge.ini").c_str());
+        }
+        return;
+    }
+    if (g_posOff == INT32_MIN) return;
+    // Not found yet: the gearbox whose car is where yours is.
+    uint8_t* gbs[24]; int n = 0;
+    const uint64_t now = GetTickCount64();
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    for (const GbCandidate& k : g_cands) if (k.gb && now - k.seenAt < 1000 && n < 24) gbs[n++] = k.gb;
+    g_candLock.clear(std::memory_order_release);
+    uint8_t* hit = nullptr; int hits = 0;
+    for (int k = 0; k < n; ++k) if (posAt(gbs[k] + g_posOff, pos, 0.3f)) { hit = gbs[k]; ++hits; }
+    if (hits == 1) {
+        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+        if (!g_playerGb) foundPlayerGearbox(hit, L"by its position");
+        g_candLock.clear(std::memory_order_release);
+    }
 }
 
 // Called by the entry thunk for every vehicle's gearbox update.
@@ -4680,6 +4749,12 @@ struct Natives {
         uint64_t* r = run(kGetPedInVehicleSeat, {veh.a, veh.b, cell});
         return r ? Entity{r[0], r[1]} : Entity{};
     }
+    bool coords(const Entity& e, float out[3]) {
+        uint64_t* r = run(kGetEntityCoords, {e.a, e.b, 0});
+        if (!r) return false;
+        std::memcpy(out, r, 3 * sizeof(float));
+        return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+    }
     float heading(const Entity& e) {
         uint64_t* r = run(kGetEntityHeading, {e.a, e.b});
         float f = 0; if (r) std::memcpy(&f, r, sizeof(f));
@@ -5123,6 +5198,16 @@ void scriptMain() {
                         g_carModel = model;
                         log(fmt(L"Car: model %016llX%ls.", static_cast<unsigned long long>(model),
                                 model == kModelElegy ? L" (Elegy)" : (model == kModelFuto ? L" (Futo)" : L"")));
+                    }
+                    if (driving) {
+                        static bool posLoaded = false;
+                        if (!posLoaded) {
+                            posLoaded = true;
+                            const double off = iniDouble(L"Learned", L"CarPositionOffset", -1e9);
+                            if (off > -1e8) g_posOff = static_cast<int>(off);
+                        }
+                        float pos[3];
+                        if (natives.has(kGetEntityCoords) && natives.coords(veh, pos)) carPositionProbe(pos);
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);
