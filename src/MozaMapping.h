@@ -364,8 +364,13 @@ inline void nitroStep(NitroModel& n, double dt, bool held, double throttle, doub
     else n.firingAcc += (n.acc - n.firingAcc) * (1.0 - std::exp(-dt / 1.5));
     const bool dropped = n.acc < n.firingAcc - kNitroDrop && throttle > 0.6 && !shifting;
     n.lowFor = dropped ? n.lowFor + dt : 0.0;
-    if (n.lowFor >= 0.25) {
-        if (n.fireLevel >= 0.5) n.learnedBurn = std::clamp((n.fireTime - n.lowFor) / n.fireLevel, 1.0, 30.0);
+    // Ran out: the push has been gone for 0.6 s while you still hold the
+    // button (a short dip, a bump or the speed climbing is not running out).
+    // Only a long use (2 s or more from a well-filled bottle) teaches the
+    // bottle size.
+    if (n.lowFor >= 0.6) {
+        const double used = n.fireTime - n.lowFor;
+        n.learnedBurn = (n.fireLevel >= 0.7 && used >= 2.0) ? std::clamp(used / n.fireLevel, 2.0, 30.0) : 0.0;
         n.level = 0.0;
         n.firing = false;
         n.event = 2;

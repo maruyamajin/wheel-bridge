@@ -34,6 +34,10 @@
   when the wheel takes over again).
 - A new car is recognised without pressing the pedal when it is the only car
   updating nearby (for example sitting in it with the engine off).
+- No more false impact kicks: a yaw jump only counts as a hit when the car
+  also loses speed (revving at the limit or wheelspin jerked the wheel).
+- Nitro: "ran out" needs the push gone for 0.6 s while still held, and only a
+  long use (2 s+) teaches the bottle size, a quarter step at a time.
 - Menu (\\ key) is easier to find your way around:
   - Long pages scroll (no more running off the screen), with "more above /
     below" hints and a "7 / 27" position.

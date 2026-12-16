@@ -4693,6 +4693,9 @@ void loadUi() {
 struct Natives;
 Natives* g_natives{};      // the script thread's natives (for the reload handler)
 Entity g_reloadVeh{};      // the player's car, for the reload handler
+uint64_t g_kickPendingAt = 0;      // a yaw jump waiting for a speed loss to count as a hit
+double g_kickPendingEv = 0, g_kickPendingAcc = 0;
+bool g_kickPendingRight = false;
 struct Natives {
     NativeInit init{}; NativePush push{}; NativeCall call{}; NativeExists exists{};
     bool ok = false;
@@ -5176,6 +5179,29 @@ void scriptMain() {
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
+                        // Recent top speed (0.4 s), and a pending yaw jump confirmed by
+                        // a speed loss of 1.2 m/s (4 km/h) or more, or dropped.
+                        {
+                            static float spd[24] = {};
+                            static uint64_t spdAt[24] = {};
+                            static int spdI = 0;
+                            spd[spdI] = speed; spdAt[spdI] = now; spdI = (spdI + 1) % 24;
+                            float top = speed;
+                            for (int k = 0; k < 24; ++k) if (now - spdAt[k] < 400 && spd[k] > top) top = spd[k];
+                            if (g_kickPendingAt) {
+                                if (top - speed >= 1.2f) {
+                                    const double ev = g_kickPendingEv;
+                                    g_kickEvent.store(static_cast<float>(g_kickPendingRight ? ev : -ev));
+                                    g_kickAt.store(GetTickCount64());
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2, lost %.0f km/h).", ev,
+                                                g_kickPendingRight ? L"right" : L"left", g_kickPendingAcc, (top - speed) * 3.6));
+                                    g_kickPendingAt = 0;
+                                } else if (now - g_kickPendingAt > 300) {
+                                    g_kickPendingAt = 0;   // no speed lost: not a hit
+                                }
+                            }
+                        }
                         // Impact kick: a hit shoves the nose sideways and the yaw rate
                         // jumps. Timed with the high-resolution clock (the tick count
                         // moves in 16 ms steps, far too coarse for this).
@@ -5193,13 +5219,15 @@ void scriptMain() {
                                 kickRate += (r - kickRate) * 0.5;   // light smoothing against frame jitter
                                 const double ev = moza::impactKick(acc);
                                 static uint64_t lastKick = 0;
-                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350) {
+                                // A yaw jump alone is not a hit (frame jitter, revving at the
+                                // limit, wheelspin): it waits up to 0.3 s for the speed to
+                                // fall too, as it does when you really hit something.
+                                if (ev > 0.0 && speed > 3.0f && !g_airborne.load() && now - lastKick > 350 && !g_kickPendingAt) {
                                     lastKick = now;
-                                    const bool right = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
-                                    g_kickEvent.store(static_cast<float>(right ? ev : -ev));
-                                    g_kickAt.store(GetTickCount64());
-                                    if (g_cfg.feelLog)
-                                        log(fmt(L"Feel: impact kick %.2f %ls (yaw jump %.0f deg/s2).", ev, right ? L"right" : L"left", std::fabs(acc)));
+                                    g_kickPendingAt = now;
+                                    g_kickPendingEv = ev;
+                                    g_kickPendingRight = acc * (yawSign ? yawSign : kYawPrior) > 0.0;   // the nose shoved right
+                                    g_kickPendingAcc = std::fabs(acc);
                                 }
                             } else if (sample) {
                                 kickRate = 0.0;
@@ -5340,10 +5368,11 @@ void scriptMain() {
                                         log(L"Nitro: pressed at full throttle with no extra push - the bar now reads empty.");
                                     else if (nitro.event == 2) {
                                         if (nitro.learnedBurn > 0.0) {
-                                            const double burn = std::round((g_cfg.hud.nitroBurn + nitro.learnedBurn) * 5.0) / 10.0;   // average, 0.1 s
+                                            // Moves a quarter of the way each time, so one odd use cannot wreck it.
+                                            const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + nitro.learnedBurn * 0.25) * 10.0) / 10.0;
                                             {
                                                 std::lock_guard<std::mutex> lock(g_cfgLock);
-                                                g_cfg.hud.nitroBurn = std::clamp(burn, 1.0, 30.0);
+                                                g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
                                             }
                                             wchar_t buf[16];
                                             swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
