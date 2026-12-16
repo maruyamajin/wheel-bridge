@@ -3793,6 +3793,12 @@ std::string narrow(const wchar_t* w) {
 
 // Wheel status popup, top center: on every wheel button press, and when the
 // wheel connects or disconnects.
+// Themed versions (defined with the menu artwork further down); false when
+// the artwork is missing, and the plain boxes are drawn instead.
+bool drawStatusStyled(const std::string& line, bool bad);
+bool drawGearStyled(const char* text, bool alert, bool clutch);
+bool drawGuideStyled();
+
 void drawWheelStatus() {
     // Only while the menu's Button test page is open.
     if (!g_ui.ok || !g_menuOpen || g_category < 0 || std::strcmp(g_items[g_category].label, "Button test") != 0) return;
@@ -3816,6 +3822,7 @@ void drawWheelStatus() {
     } else {
         return;
     }
+    if (drawStatusStyled(line, accent != 0x2AA050FF)) return;
     const float w = 0.34f, x = 0.5f - w / 2, y = 0.03f;
     g_ui.rect(x, y, w, 0.04f, 0x0E1116E0);
     g_ui.rect(x, y, 0.006f, 0.04f, accent);
@@ -3834,6 +3841,7 @@ void drawGear() {
     else if (gear < 0) std::snprintf(text, sizeof(text), "%s N", manual ? "M" : "A");
     else std::snprintf(text, sizeof(text), "%s %d", manual ? "M" : "A", gear);
     if (g_stalled.load()) std::snprintf(text, sizeof(text), "STALL");
+    if (drawGearStyled(text, refused || g_stalled.load(), g_clutchIn.load())) return;
     g_ui.rect(0.905f, 0.86f, 0.075f, 0.055f, (refused || g_stalled.load()) ? 0xC02020D0 : 0x0E1116C0);
     g_ui.text(text, 0.9425f, 0.866f, 0.038f, g_clutchIn.load() ? 0xFFD040FF : 0xFFFFFFFF, 1);
 }
@@ -4460,6 +4468,7 @@ void drawTelemetry() {
 
 std::string itemValue(const Item& it, bool learning);
 void drawGuide() {
+    if (drawGuideStyled()) return;
     const int step = std::clamp(g_guideStep, 0, kGuideSteps - 1);
     const GuideStep& gs = kGuide[step];
     const float w = 0.48f, x = 0.5f - w / 2, top = 0.22f, h = 0.40f;
@@ -4666,6 +4675,104 @@ void drawToastStyled(MenuArt& art, float a) {
     g_hudApi.image(art.toast, 0.5f - w / 2, y, w, h, 0.97f * fade);
     const float size = h * 0.5f;
     drawGlyphText(*art.text, g_toast, 0.5f, y + (h - size) / 2, size, size / a, 1, fade);
+}
+
+
+// ---- Themed small pieces: the status line, the gear badge and the guide ----
+
+bool drawStatusStyled(const std::string& line, bool bad) {
+    MenuArt& art = menuArt();
+    if (!art.ok || art.toast < 0) return false;
+    const float a = windowAspect();
+    const float w = 0.34f, h = w * a * 80.0f / 900.0f, y = 0.03f;
+    g_hudApi.image(art.toast, 0.5f - w / 2, y, w, h, 0.97f);
+    const float size = h * 0.42f;
+    drawGlyphText(bad ? *art.accent : *art.text, line, 0.5f, y + (h - size) / 2, size, size / a, 1, 1.0f);
+    return true;
+}
+
+bool drawGearStyled(const char* text, bool alert, bool clutch) {
+    MenuArt& art = menuArt();
+    if (!art.ok) return false;
+    const float a = windowAspect();
+    const float w = 0.082f, h = 0.06f, x = 0.975f - w, y = 0.855f;
+    g_hudApi.image(art.body, x, y, w, h, 0.95f);
+    g_ui.rect(x, y, 0.004f, h, art.fill);                     // accent edge
+    if (alert) g_ui.rect(x + 0.004f, y, w - 0.004f, h, (art.fill & 0xFFFFFF00) | 0x55);
+    const float size = h * 0.62f;
+    drawGlyphText((clutch && !alert) ? *art.accent : *art.text, text, x + w / 2 + 0.002f, y + (h - size) / 2, size, size / a, 1, 1.0f);
+    return true;
+}
+
+bool drawGuideStyled() {
+    MenuArt& art = menuArt();
+    if (!art.ok) return false;
+    const float a = windowAspect();
+    const int step = std::clamp(g_guideStep, 0, kGuideSteps - 1);
+    const GuideStep& gs = kGuide[step];
+    auto text = [&](GlyphFont* f, const std::string& t, float tx, float ty, float size, int align, float op = 1.0f) {
+        drawGlyphText(*f, t, tx, ty, size, size / a, align, op);
+    };
+    const float w = 0.48f, x = 0.5f - w / 2, top = 0.20f;
+    const float hh = w * a * 104.0f / 800.0f;
+    const float bodyH = 0.36f, botH = w * a * 40.0f / 800.0f;
+    g_hudApi.image(art.body, x, top + hh - 0.002f, w, bodyH + 0.004f, 1.0f);
+    g_hudApi.image(art.bottom, x, top + hh + bodyH, w, botH, 1.0f);
+    g_hudApi.image(art.header, x, top, w, hh, 1.0f);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Setup  %d / %d", step + 1, kGuideSteps);
+    if (art.title) {
+        text(art.text, gs.title, x + 0.022f, top + 0.018f, 0.030f, 0);
+        text(art.text, buf, x + w - 0.022f, top + 0.022f, 0.018f, 2, 0.85f);
+    } else {
+        std::string t = gs.title;
+        if (art.pageUpper) for (auto& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        text(art.heading, t, x + 0.024f, top + hh * 0.56f, hh * 0.21f, 0);
+        text(art.dim, buf, x + w - 0.022f, top + hh * 0.58f, 0.018f, 2, 0.85f);
+    }
+    float y = top + hh + 0.018f;
+    for (const char* line : gs.lines) {
+        if (line && *line) text(art.text, line, x + 0.026f, y, 0.0205f, 0, 0.9f);
+        y += 0.033f;
+    }
+    y += 0.008f;
+    const float row = 0.044f;
+    const int idx = itemIndex(gs.item);
+    if (idx >= 0) {
+        g_hudApi.image(art.select, x + 0.010f, y, w - 0.020f, row, 1.0f);
+        const float ty = y + (row - 0.022f) / 2;
+        text(art.text, g_items[idx].label, x + 0.032f, ty, 0.022f, 0);
+        text(art.value, "<  " + itemValue(g_items[idx], false) + "  >", x + w - 0.032f, ty, 0.022f, 2);
+        y += row + 0.016f;
+    }
+    if (gs.live == 1) {
+        const float steer = std::clamp(g_steerNorm.load(), -1.0f, 1.0f);
+        const float bx = x + 0.03f, bw = w - 0.06f;
+        g_ui.rect(bx, y + 0.012f, bw, 0.008f, art.track);
+        g_ui.rect(bx + bw / 2 - 0.001f, y + 0.006f, 0.002f, 0.020f, 0x8A90A0FF);
+        const float mx = bx + bw / 2 + bw / 2 * steer;
+        if (art.knob >= 0) { const float ks = 0.03f; g_hudApi.image(art.knob, mx - ks / a / 2, y + 0.016f - ks / 2, ks / a, ks, 1.0f); }
+        std::snprintf(buf, sizeof(buf), "%+.0f deg", steer * g_cfg.wheelRotation / 2.0);
+        text(art.dim, buf, x + w / 2, y + 0.034f, 0.018f, 1);
+    } else if (gs.live == 2) {
+        const float vals[3] = {std::clamp(g_padThrottle.load(), 0.0f, 1.0f), std::clamp(g_padBrake.load(), 0.0f, 1.0f),
+                               std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f)};
+        const char* names[3] = {"Throttle", "Brake", "Clutch"};
+        for (int i = 0; i < 3; ++i) {
+            const float by = y + i * 0.032f;
+            text(art.text, names[i], x + 0.03f, by, 0.019f, 0, 0.9f);
+            g_ui.rect(x + 0.13f, by + 0.007f, w - 0.17f, 0.010f, art.track);
+            g_ui.rect(x + 0.13f, by + 0.007f, (w - 0.17f) * vals[i], 0.010f, art.fill);
+        }
+    } else if (gs.live == 3) {
+        const bool shifter = g_shifter && g_shifterName[0];
+        const std::string line = shifter ? "Shifter found: " + narrow(g_shifterName) + "  (map it: menu > Shifter)"
+                                         : std::string("No shifter connected (plug it in any time).");
+        text(shifter ? art.value : art.dim, line, x + 0.03f, y, 0.019f, 0);
+    }
+    text(art.dim, "Enter next     Backspace back     Left / Right change     Esc skip",
+         x + w / 2, top + hh + bodyH - 0.030f, 0.0165f, 1, 0.9f);
+    return true;
 }
 
 void drawMenuStyled(MenuArt& art) {
