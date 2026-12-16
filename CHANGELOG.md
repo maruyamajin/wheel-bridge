@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Shifter support: a separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift) is found next to the wheel; its buttons work in every mapping (numbers 64 and up).
+- H-pattern gearbox: map gears 1-7 and reverse (menu: Shifter) and the gear follows the stick, neutral when nothing is engaged; over-revving downshifts wait in neutral, reverse only near a stop. Sequential mode hands back to Shift up / Shift down.
+- The shifter's analog handbrake works the game's handbrake (Shifter > Handbrake axis); the Button test page shows shifter buttons and which axis moves.
+
 ## 0.3.1-beta (2026-12-16, pre-release)
 
 - Fix: the car's turning was under-read (often to a fraction of the real rate at high frame rates), so the cornering weight was too light and counter-steer and the impact kick never learned the game's directions. The turn rate is now measured on the game's physics steps with a high-resolution clock.
