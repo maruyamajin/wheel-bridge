@@ -5257,7 +5257,8 @@ struct Natives {
 struct CarState {
     Entity veh;
     int lights = 0;               // 0 the game decides, 2 always on, 1 always off
-    bool highBeam = false, flashing = false;
+    bool highBeam = false, flashing = false, beamSent = false;
+    uint64_t beamAt = 0;
     bool left = false, right = false, hazards = false;
     float signalPeak = 0;         // furthest the wheel turned toward the signalled side
     bool interior = false, windowsDown = false, engineOff = false;
@@ -5301,21 +5302,29 @@ void carFunctions(Natives& n, const Entity& veh) {
 
     if (press(kFnHeadlights)) {
         c.lights = c.lights == 0 ? 2 : c.lights == 2 ? 1 : 0;
+        if (c.lights == 1) c.highBeam = false;  // headlights off takes the high beam too
         n.vehicle(kSetVehicleLights, veh, {static_cast<uint64_t>(c.lights)});
         if (g_ui.notify) g_ui.notify(c.lights == 2 ? "Headlights on" : c.lights == 1 ? "Headlights off" : "Headlights auto");
     }
     if (press(kFnHighBeam)) {
         c.highBeam = !c.highBeam;
-        if (c.highBeam && c.lights == 1) { c.lights = 2; n.vehicle(kSetVehicleLights, veh, {2}); }
-        n.vehicle(kSetVehicleFullbeam, veh, {on(c.highBeam)});
+        if (g_ui.notify) g_ui.notify(c.highBeam ? "High beam on" : "High beam off");
     }
     // Flash: high beam while the button is held.
-    const bool flash = ((held >> kFnFlash) & 1) != 0;
-    if (flash != c.flashing) {
-        c.flashing = flash;
-        if (flash && c.lights == 1) n.vehicle(kSetVehicleLights, veh, {2});
-        if (!flash && c.lights == 1) n.vehicle(kSetVehicleLights, veh, {1});
-        n.vehicle(kSetVehicleFullbeam, veh, {on(flash || c.highBeam)});
+    c.flashing = ((held >> kFnFlash) & 1) != 0;
+    // The game's own light handling for the player's car switches the high
+    // beam back off within a second (and in auto mode by day it keeps the
+    // headlights off, which takes the high beam with them). So while it's
+    // wanted, the headlights are forced on and the high beam is re-applied a
+    // few times a second; when it ends, the headlights go back to the chosen mode.
+    const bool beam = c.highBeam || c.flashing;
+    const uint64_t now = GetTickCount64();
+    if (beam != c.beamSent || (beam && now - c.beamAt >= 250)) {
+        if (beam) n.vehicle(kSetVehicleLights, veh, {2});
+        else if (c.beamSent) n.vehicle(kSetVehicleLights, veh, {static_cast<uint64_t>(c.lights)});
+        n.vehicle(kSetVehicleFullbeam, veh, {on(beam)});
+        c.beamSent = beam;
+        c.beamAt = now;
     }
     // Indicators: one side cancels the other; hazards light both.
     const uint64_t leftId = g_cfg.swapIndicators ? 0 : 1, rightId = g_cfg.swapIndicators ? 1 : 0;

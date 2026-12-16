@@ -23,6 +23,8 @@
 - **Turn signals cancel themselves** once the wheel has turned toward that
   side and comes back, like the game does, so the speedometer's indicator
   light goes off with them.
+- High beam stays on: the game used to switch it off after a second (it now
+  also turns the headlights on with it, even by day in auto mode).
 - The setup guide, the gear badge (bottom right) and the Button test line use
   the menu theme too.
 - **Brand-neutral file names:** `WheelBridge.asi`, `WheelBridge.ini`,
