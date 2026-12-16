@@ -4965,16 +4965,18 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
 // by offset from the gearbox; the same offset across uses, cars and restarts
 // is the nitro amount. Read-only: it never writes game memory.
 struct NitroScan {
-    static constexpr int kSpan = 0x6000;                 // bytes each side of the gearbox
+    static constexpr int kSpan = 0x10000;                // bytes each side of the gearbox (128 KiB)
     static constexpr int kCount = 2 * kSpan / 4;         // floats in the window
     uint8_t* gb = nullptr;
     std::vector<uint8_t> readable;                       // per 4 KiB page of the window
-    std::vector<float> prev, atPress;
-    std::vector<uint16_t> hits, falseHits;               // fell while held / fell while not held
+    std::vector<float> prev, atPress, atRelease;
+    // Per float: fell while nitro pushed / rose in the refill time after a use /
+    // fell or rose with no nitro anywhere near (an ordinary physics value).
+    std::vector<uint16_t> hits, refills, idleMoves;
+    std::vector<uint8_t> roseThisRefill;
     bool held = false, havePrev = false;
     uint64_t pressedAt = 0, releasedAt = 0;
     int uses = 0;
-    std::vector<float> atRelease;
 
     uint8_t* base() const { return gb - kSpan; }
     bool pageOk(uint8_t* page) {
@@ -4986,13 +4988,11 @@ struct NitroScan {
     }
     void reset(uint8_t* g) {
         gb = g; havePrev = held = false; uses = 0;
-        hits.assign(kCount, 0); falseHits.assign(kCount, 0);
+        hits.assign(kCount, 0); refills.assign(kCount, 0); idleMoves.assign(kCount, 0); roseThisRefill.assign(kCount, 0);
         readable.assign(2 * kSpan / 4096 + 2, 0);
-        uint8_t* first = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095));
-        for (size_t i = 0; i < readable.size(); ++i) readable[i] = pageOk(first + i * 4096) ? 1 : 0;
         log(fmt(L"Nitro scan: watching %d KiB around the gearbox at %p.", 2 * kSpan / 1024, static_cast<void*>(g)));
     }
-    bool snap(std::vector<float>& out) {
+    void snap(std::vector<float>& out) {
         out.assign(kCount, NAN);
         const uintptr_t first = reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095);
         // Pages are checked on every read: memory of a car that is gone is never touched.
@@ -5003,23 +5003,22 @@ struct NitroScan {
             float f; std::memcpy(&f, a, 4);
             if (std::isfinite(f) && std::fabs(f) < 1e6f) out[i] = f;
         }
-        return true;
     }
-    void report() {
-        struct Cand { int i; int score; };
-        std::vector<Cand> c;
-        for (int i = 0; i < kCount; ++i)
-            if (hits[i] && atPress.size() == size_t(kCount))
-                c.push_back({i, hits[i] * 4 - falseHits[i] * 3});
-        std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-        log(fmt(L"Nitro scan: use %d, held %.1f s, %d candidate(s):", uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
-        for (size_t k = 0; k < c.size() && k < 15; ++k) {
-            const int i = c[k].i;
+    int score(int i) const { return hits[i] * 4 + refills[i] * 3 - idleMoves[i] * 2; }
+    void report(const std::vector<float>& cur) {
+        std::vector<int> c;
+        for (int i = 0; i < kCount; ++i) if (hits[i] && score(i) > 0) c.push_back(i);
+        std::sort(c.begin(), c.end(), [this](int a, int b) { return score(a) > score(b); });
+        log(fmt(L"Nitro scan: use %d (%.1f s of nitro), %d candidate(s) (score = fell while firing x4 + refilled x3 - moved with no nitro x2):",
+                uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
+        for (size_t k = 0; k < c.size() && k < 12; ++k) {
+            const int i = c[k];
             const long off = static_cast<long>(i * 4) - kSpan;
-            log(fmt(L"  gearbox%+#06lx: %.3f -> %.3f, fell in %d/%d uses, fell %d time(s) without nitro",
-                    off, atPress[i], atRelease[i], hits[i], uses, falseHits[i]));
+            log(fmt(L"  gearbox%+#07lx: %.3f -> %.3f (now %.3f), fell %d/%d, refilled %d, moved without nitro %d, score %d",
+                    off, atPress[i], atRelease[i], cur[i], hits[i], uses, refills[i], idleMoves[i], score(i)));
         }
     }
+    // nitro: nitro is pushing the car right now (or, if that is unknown, held).
     void tick(uint8_t* g, bool nitro, uint64_t now) {
         if (!g) { gb = nullptr; return; }
         if (g != gb) reset(g);
@@ -5027,20 +5026,35 @@ struct NitroScan {
         if (nitro && !held) { held = true; pressedAt = now; atPress = cur; }
         else if (!nitro && held) {
             held = false; releasedAt = now; atRelease = cur;
-            if (now - pressedAt < 300) { prev.swap(cur); return; }  // a horn tap, not nitro
-            ++uses;
-            for (int i = 0; i < kCount; ++i) {
+            if (now - pressedAt >= 400) {
+                ++uses;
+                for (int i = 0; i < kCount; ++i) {
                     const float a = atPress[i], b = cur[i];
-                    if (std::isfinite(a) && std::isfinite(b) && a > 0.0f && b < a * 0.97f && b >= -0.001f) ++hits[i];
+                    // A real fall from a non-zero value (0 -> 0 is no evidence).
+                    if (std::isfinite(a) && std::isfinite(b) && std::fabs(a) > 1e-3f && b < a - std::fabs(a) * 0.03f && hits[i] < 60000) ++hits[i];
+                    roseThisRefill[i] = 0;
+                }
+                report(cur);
             }
-            report();
         }
-        // Not holding nitro, and not in the 3 s after: a value that falls now is not the nitro.
-        if (!held && havePrev && now - releasedAt > 3000)
+        if (!held && havePrev) {
+            const uint64_t since = now - releasedAt;
             for (int i = 0; i < kCount; ++i) {
                 const float a = prev[i], b = cur[i];
-                if (std::isfinite(a) && std::isfinite(b) && b < a * 0.97f && falseHits[i] < 60000) ++falseHits[i];
+                if (!std::isfinite(a) || !std::isfinite(b) || a == b) continue;
+                if (uses && since < 40000) {
+                    // Refill time after a use: rising counts once per use.
+                    if (b > a && !roseThisRefill[i] && atRelease.size() == size_t(kCount) && std::isfinite(atRelease[i]) &&
+                        b > atRelease[i] + std::fabs(atRelease[i]) * 0.02f + 1e-4f) {
+                        roseThisRefill[i] = 1;
+                        if (refills[i] < 60000) ++refills[i];
+                    }
+                    if (b < a * 0.97f && idleMoves[i] < 60000) ++idleMoves[i];   // falling while refilling: not nitro
+                } else if (idleMoves[i] < 60000) {
+                    ++idleMoves[i];                                            // moves with no nitro anywhere near
+                }
             }
+        }
         prev.swap(cur); havePrev = true;
     }
 };
@@ -5174,7 +5188,11 @@ void scriptMain() {
                     if (driving && g_cfg.nitroScan) {
                         static uint64_t lastScan = 0;
                         const uint64_t t = GetTickCount64();
-                        if (t - lastScan >= 100) { lastScan = t; g_nitroScan.tick(g_playerGbPub.load(), g_nitroHeld.load(), t); }
+                        if (t - lastScan >= 100) {
+                            lastScan = t;
+                            // Judged by nitro really pushing the car, not just the button.
+                            g_nitroScan.tick(g_playerGbPub.load(), g_nitroFiring.load(), t);
+                        }
                     }
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
