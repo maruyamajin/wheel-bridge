@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1-beta (in progress)
+## 0.6.1-beta (2026-12-18, pre-release)
 
 - **Wheel, pedals, shifter and handbrake together:** up to three shifters and
   handbrakes are read at once (it was one), for example a TH8A next to a
