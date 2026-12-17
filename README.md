@@ -210,6 +210,7 @@ Forces are built from what the car is doing:
 - **Cute font:** skin text uses Fredoka, drawn from letter images, so a skin can use any font.
 - **Off by default:** turn it on in the menu under Speedometer.
 - **Settings:** km/h or mph, size, position, opacity, shift light point, hide in first person.
+- **Gets out of the way:** fades out on loading screens and when the phone comes up for a call or a message (or dims: With the phone out), and is hidden in the pause menu instead of staying frozen on screen.
 - **NOS bar:** the game does not report nitro, so the bar stays full and lit. Turn on **Nitro bar follows nitro** for an estimate measured in game (3 s of nitro, 30 s to refill).
 - **Make your own skin:** a skin is a folder in `mods\WheelBridge\skins` with images and a `skin.ini` describing layers. See `skins/default/skin.ini` for the format, and `tools/make-skins.py` for how the included skins are drawn.
 

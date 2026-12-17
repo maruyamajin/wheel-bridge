@@ -12,6 +12,10 @@
   device and axis moves.
 - Shifters and handbrakes are found when plugged in later, and found again
   together after one is unplugged.
+- **The speedometer gets out of the way:** it fades out on loading screens,
+  fades to black and character switches, and when the phone comes up for a
+  call or a message (or dims instead: Speedometer > With the phone out). In the
+  pause menu it no longer stays frozen on screen (Hide when paused).
 
 ## 0.6.0-beta (2026-12-17)
 

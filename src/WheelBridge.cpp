@@ -104,6 +104,10 @@ constexpr uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9ull;   // (ped) -> int
 constexpr uint64_t kIsFirstPersonVehicleCam = 0x7A1B32DF74B52D9Aull; // IS_CINEMATIC_FIRST_PERSON_VEHICLE_INTERIOR_CAM_RENDERING
 constexpr uint64_t kGetEntityModel = 0x6DEF2C9A2589560Cull;          // GET_ENTITY_MODEL (entity): 64-bit model key
 constexpr uint64_t kIsEntityInAir = 0xB68DFF497791C813ull;           // IS_ENTITY_IN_AIR (entity)
+constexpr uint64_t kIsLoadingScreenActive = 0x6F9A64F38E2B40A7ull;   // GET_IS_LOADING_SCREEN_ACTIVE ()
+constexpr uint64_t kIsScreenFadedOut = 0x20D007B80AB8D37Full;        // IS_SCREEN_FADED_OUT ()
+constexpr uint64_t kIsPlayerSwitching = 0xAD6886E212DF34E0ull;       // IS_PLAYER_SWITCH_IN_PROGRESS ()
+constexpr uint64_t kIsPedUsingPhone = 0x7D0DA88AD501AD08ull;         // IS_PED_RUNNING_MOBILE_PHONE_TASK (ped, bool)
 constexpr uint64_t kModelElegy = 0xD3A19CECE719C563ull;              // "elegy": every '90 Annis Elegy
 constexpr uint64_t kModelFuto = 0x4C4015FEB328AF2Cull;               // "futo": the '85 Karin Futo
 
@@ -303,6 +307,9 @@ struct Config {
         std::wstring skin = L"default";
         bool logRevs = false;    // [Debug] HudLog: revs and redline once a second
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
+        double phoneMode = 2;    // with the phone out: 0 stays, 1 dimmed, 2 hidden
+        double phoneDim = 30;    // % opacity when dimmed
+        bool hideOnPause = true; // hide the overlay while the game is paused (it would stay frozen on screen)
         bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
         bool nitroLive = false;  // nitro bar follows nitro use (off: always full and lit)
         double nitroBurn = 3;    // estimated nitro bar: seconds from full to empty
@@ -463,6 +470,8 @@ std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the cl
 std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
 std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
 std::atomic<uint64_t> g_driftEndAt{0};
+std::atomic<bool> g_hudBlocked{false};    // a loading screen, a fade to black or a character switch
+std::atomic<bool> g_phoneUp{false};       // the player has the phone out (a call, a message)
 std::atomic<int> g_shAxisDev{0};          // Button test: the extra device whose axis moved last
 std::atomic<int> g_shAxisMoved{-1};       // Button test: the shifter axis that moved last
 std::atomic<int> g_shAxisPct{0};
@@ -771,6 +780,9 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
+    c.hud.phoneMode = std::clamp(std::round(iniDouble(L"HUD", L"PhoneMode", 2.0)), 0.0, 2.0);
+    c.hud.phoneDim = std::clamp(iniDouble(L"HUD", L"PhoneDim", 30.0), 0.0, 90.0);
+    c.hud.hideOnPause = iniBool(L"HUD", L"HideOnPause", true);
     c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
     c.hud.nitroLive = iniBool(L"HUD", L"NitroLive", false);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 3.0), 1.0, 30.0);
@@ -2193,6 +2205,64 @@ DWORD WINAPI wheelThread(void*) {
     FreeLibraryAndExitThread(g_module, 0);
 }
 
+// ---------------------------------------------------------------------------
+// Pause menu and loading screens stop the game's ticks. ViceHook redraws its
+// overlay only on a tick, so the last picture (speedometer, telemetry) would
+// stay frozen on top of the pause menu. This watcher hides ViceHook's overlay
+// window once the ticks stop and shows it again when they come back.
+std::vector<HWND> g_pausedOverlays;
+HANDLE g_pauseThread{};
+
+BOOL CALLBACK findOverlay(HWND w, LPARAM out) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w)) return TRUE;
+    wchar_t cls[64] = L"";
+    GetClassNameW(w, cls, 64);
+    if (wcscmp(cls, L"ViceHookOverlay") == 0) reinterpret_cast<std::vector<HWND>*>(out)->push_back(w);
+    return TRUE;
+}
+
+void showPausedOverlays() {
+    for (HWND w : g_pausedOverlays) {
+        if (!IsWindow(w)) continue;
+        // Only over the game in front (not over another program after an alt-tab).
+        HWND owner = GetWindow(w, GW_OWNER);
+        if (!owner || GetForegroundWindow() == owner) ShowWindow(w, SW_SHOWNOACTIVATE);
+    }
+    g_pausedOverlays.clear();
+}
+
+DWORD WINAPI pauseWatch(void*) {
+    for (;;) {
+        Sleep(50);
+        if (supersededByReload()) break;
+        const uint64_t beat = g_heartbeat.load();
+        if (!beat) continue;
+        const uint64_t age = GetTickCount64() - beat;
+        if (g_pausedOverlays.empty()) {
+            if (age > 400 && g_cfg.hud.hideOnPause) {
+                EnumWindows(findOverlay, reinterpret_cast<LPARAM>(&g_pausedOverlays));
+                for (HWND w : g_pausedOverlays) ShowWindow(w, SW_HIDE);
+                if (!g_pausedOverlays.empty()) log(L"Game paused: overlay hidden until it runs again.");
+            }
+        } else if (age < 150) {
+            showPausedOverlays();
+            log(L"Game running again: overlay shown.");
+        }
+    }
+    showPausedOverlays();
+    FreeLibraryAndExitThread(g_module, 0);
+}
+
+void ensurePauseWatch() {
+    if (g_pauseThread) return;
+    HMODULE self{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&pauseWatch), &self)) return;
+    g_pauseThread = CreateThread(nullptr, 0, pauseWatch, nullptr, 0, nullptr);
+    if (!g_pauseThread) FreeLibrary(self);
+}
+
 void ensureWheelThread() {
     if (g_workerThread) {
         if (WaitForSingleObject(g_workerThread, 0) != WAIT_OBJECT_0) return;
@@ -2819,6 +2889,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
     {"Hide in first person", "Hides the speedometer while the first-person camera is on (VODKA's F7 view)."},
+    {"With the phone out", "When a call or a message brings the phone up: hide the speedometer, dim it, or leave it."},
+    {"Dimmed opacity", "How see-through the speedometer gets with the phone out, when set to Dimmed."},
+    {"Hide when paused", "The pause menu and loading screens stop the game, which would leave the speedometer frozen on screen. This hides it until the game runs again."},
     {"Nitro bar follows nitro", "Off: the nitro bar is always full and lit (the game does not report nitro). On: it drains while you use nitro and refills (an estimate, 3 s of nitro and 30 s to refill)."},
     {"Nitro bar: full burn", "Seconds a full bottle lasts. The bar reads nitro from the car's push and learns this by itself when a bottle runs out."},
     {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
@@ -3070,6 +3143,9 @@ void buildMenu() {
         num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
         num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
+        num("With the phone out", L"HUD", L"PhoneMode", &c.hud.phoneMode, 1, 0, 2, 1, "", 0),
+        num("Dimmed opacity", L"HUD", L"PhoneDim", &c.hud.phoneDim, 1, 0, 90, 5, "%", 0),
+        tog("Hide when paused", L"HUD", L"HideOnPause", &c.hud.hideOnPause),
         sub("Size and place"),
         num("Size", L"HUD", L"Size", &c.hud.size, 1, 10, 70, 2, "%", 0),
         num("Position left / right", L"HUD", L"X", &c.hud.x, 1, 0, 100, 1, "%", 0),
@@ -3261,6 +3337,10 @@ std::string itemValue(const Item& it, bool learning) {
         return names[i];
     }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
+    if (it.value == &g_cfg.hud.phoneMode) {
+        const int m = static_cast<int>(g_cfg.hud.phoneMode);
+        return m == 0 ? "Stays" : m == 1 ? "Dimmed" : "Hidden";
+    }
     if (it.value == &g_cfg.ffb.style) {
         const int st = static_cast<int>(g_cfg.ffb.style);
         return st == 1 ? "Classic spring" : st == 2 ? "Off" : "Realistic";
@@ -4070,6 +4150,7 @@ void drawGear() {
     const int gear = g_gearShown.load();
     if (!g_ui.ok || gear == -2 || !g_driving.load() || !g_cfg.gear.display) return;
     if (hudVisible()) return;  // the speedometer shows the gear
+    if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 1.5)) return;
     const bool manual = g_manualActive.load();
     const bool refused = GetTickCount64() - g_refusedAt.load() < 600;
     char text[16];
@@ -4418,8 +4499,16 @@ double hudValue(const std::string& v) {
 }
 
 bool hudVisible() {
-    return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty() &&
-           !(g_cfg.hud.hideFirstPerson && g_firstPerson.load());
+    return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty() && !g_hudBlocked.load() &&
+           !(g_cfg.hud.hideFirstPerson && g_firstPerson.load()) &&
+           !(g_phoneUp.load() && g_cfg.hud.phoneMode > 1.5);
+}
+
+// How far in the speedometer is faded: 1 shown, the dimmed level with the phone out.
+double hudTarget() {
+    if (!hudVisible()) return 0.0;
+    if (g_phoneUp.load() && g_cfg.hud.phoneMode > 0.5) return g_cfg.hud.phoneDim / 100.0;
+    return 1.0;
 }
 
 void drawHud() {
@@ -4435,9 +4524,10 @@ void drawHud() {
     {
         const double t = hudSeconds();
         const double dt = hs.lastDraw > 0 && t > hs.lastDraw ? std::min(t - hs.lastDraw, 0.1) : 0.0;
-        const bool show = hudVisible();
-        hs.fade = std::clamp(hs.fade + (show ? 1.0 : -1.0) * dt / 0.2, 0.0, 1.0);
-        if (!show && hs.fade <= 0.0) { hs.lastDraw = t; return; }
+        const double target = hudTarget();
+        const double step = dt / 0.2;
+        hs.fade = hs.fade < target ? std::min(target, hs.fade + step) : std::max(target, hs.fade - step);
+        if (target <= 0.0 && hs.fade <= 0.0) { hs.lastDraw = t; return; }
         if (g_skin.layers.empty()) { hs.lastDraw = t; return; }
     }
     loadSkinTextures(24);
@@ -4584,6 +4674,7 @@ void drawTelemetry() {
     const Config::Telemetry& c = g_cfg.tele;
     if (!g_ui.ok || !c.enabled || !g_driving.load()) return;
     if (g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
+    if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 0.5)) return;
     const uint64_t now = GetTickCount64();
     const float thr = std::clamp(g_padThrottle.load(), 0.0f, 1.0f), brk = std::clamp(g_padBrake.load(), 0.0f, 1.0f);
     const float clu = std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f), steer = g_steerNorm.load();
@@ -4771,7 +4862,7 @@ std::string menuHelpText() {
         const Item& it = g_items[g_menuSel];
         double def;
         const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
-                           it.value == &g_cfg.shifterHbDevice ||
+                           it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.menuTheme;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
             char d[64];
@@ -4902,7 +4993,7 @@ const char* pageIcon(const char* label) {
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
     return it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
-           it.value == &g_cfg.shifterHbDevice ||
+           it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.menuTheme;
 }
@@ -5894,6 +5985,39 @@ void scriptMain() {
         if (supersededByReload()) { waitMs(500); continue; }
         if (natives.ok) {
             const Entity ped = natives.playerPed();
+            // Loading screens, fades to black and character switches hide the
+            // speedometer; so does the phone (a call, a message).
+            {
+                auto on = [&](uint64_t id) {
+                    if (!natives.has(id)) return false;
+                    uint64_t* r = natives.run(id, {});
+                    return r && (r[0] & 0xFF) != 0;
+                };
+                bool blocked = on(kIsLoadingScreenActive) || on(kIsScreenFadedOut) || on(kIsPlayerSwitching);
+                // Guard: "loading" while the car is clearly being driven for 3 s
+                // means the check is wrong on this build: it is ignored from then on.
+                static uint64_t movingBlockedSince = 0;
+                static bool ignoreBlocked = false;
+                const uint64_t tnow = GetTickCount64();
+                if (blocked && g_driving.load() && g_speedMs.load() > 3.0f) {
+                    if (!movingBlockedSince) movingBlockedSince = tnow;
+                    else if (!ignoreBlocked && tnow - movingBlockedSince > 3000) {
+                        ignoreBlocked = true;
+                        log(L"The loading-screen check says loading while driving: it is ignored from now on.");
+                    }
+                } else {
+                    movingBlockedSince = 0;
+                }
+                if (ignoreBlocked) blocked = false;
+                if (blocked != g_hudBlocked.exchange(blocked))
+                    log(blocked ? L"Loading or fade: speedometer hidden." : L"Loading over: speedometer back.");
+                bool phone = false;
+                if (ped.valid() && natives.has(kIsPedUsingPhone)) {
+                    uint64_t* r = natives.run(kIsPedUsingPhone, {ped.a, ped.b, 0});
+                    phone = r && (r[0] & 0xFF) != 0;
+                }
+                if (phone != g_phoneUp.exchange(phone)) log(phone ? L"Phone out." : L"Phone away.");
+            }
             bool driving = false;
             float speed = 0.0f;
             if (ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped) && !natives.flag(kIsPedOnFoot, ped)) {
@@ -6318,6 +6442,7 @@ void scriptMain() {
         }
         g_heartbeat.store(GetTickCount64());
         ensureWheelThread();
+        ensurePauseWatch();
         static int brandSeen = 0;
         if (g_ui.ok && g_wheelBrandVersion.load() != brandSeen) {
             // A wheel (maybe another brand) connected: its own button layout.
