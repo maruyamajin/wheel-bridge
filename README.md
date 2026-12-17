@@ -192,10 +192,10 @@ Forces are built from what the car is doing:
 - **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).
 
 ### Shifter (H-pattern and sequential)
-- **A separate shifter / handbrake** (tested target: Turtle Beach VelocityOne Multi-Shift) is found by itself next to the wheel. Its buttons work in every button mapping (numbered 64 and up).
+- **Shifters and handbrakes, up to three at once** (tested: Turtle Beach VelocityOne Multi-Shift; Thrustmaster TH8A) are found by themselves next to the wheel, so a wheel, pedals, an H-shifter and a separate handbrake all work together. Their buttons work in every button mapping: the first device's are numbered 64 and up, the second's 128 and up, the third's 192 and up, always in the same order.
 - **H-pattern:** map each gear (1-7 and reverse) in the menu under **Shifter**, turn on the manual gearbox, and the gear follows the stick: nothing engaged is neutral. A downshift that would over-rev waits in neutral until the revs drop; reverse engages only when (nearly) stopped. Cars with fewer gears stay in their top gear in 6th and 7th.
 - **Sequential:** map Shift up / Shift down to the shifter's sequential buttons; switching the shifter to sequential mode hands the gear back to up/down shifting.
-- **Analog handbrake:** set its axis under Shifter > Handbrake axis (the Button test page shows which axis moves when you pull it). It works the game's handbrake.
+- **Analog handbrake:** a separate USB handbrake (named like one) works with no setup: pulling it applies the game's handbrake. For a shifter with a handbrake mode (VelocityOne), set its axis under Shifter > Handbrake axis; the Button test page shows which device and axis moves when you pull it. Shifter > Handbrake device picks the device by hand if needed. A handbrake that works as a button can be mapped to "A - handbrake".
 - **Clutch to shift (optional):** gears go in only with the clutch pressed; without it they grind (a buzz through the wheel). A downshift that would over-rev buzzes while it waits for the revs to drop.
 
 ### Car functions on wheel buttons

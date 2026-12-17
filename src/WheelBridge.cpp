@@ -276,7 +276,8 @@ struct Config {
     // Button numbers 64 and up are the shifter's buttons (64 = its button 0).
     DeviceMatch shifter;         // [Shifter]; empty = any controller named like a shifter
     int shifterGear[8];          // H-pattern: [0] reverse, [1..7] gears; button numbers, -1 = none
-    double shifterHbAxis = 0;    // its analog handbrake axis: 0 none, 1 X .. 8 S1
+    double shifterHbDevice = 0;  // which extra device has the handbrake: 0 automatic, 1..3
+    double shifterHbAxis = 0;    // its analog handbrake axis: 0 none (any axis on a device named like a handbrake), 1 X .. 8 S1
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
     bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
     bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
@@ -335,6 +336,7 @@ struct Live {
     bool povDpad = false;
     int shifterGear[8];
     int shifterHbAxis = 0;
+    int shifterHbDevice = 0;
     double shifterHbAt = 30;
 };
 
@@ -447,8 +449,13 @@ std::atomic<int> g_clutchSetAxis{kSlider0};
 std::atomic<long> g_clutchSetRest{0}, g_clutchSetFull{65535};
 std::atomic<float> g_clutchPct{0.0f};
 std::atomic<uint64_t> g_buttonsDown{0};   // wheel buttons 0..63
-std::atomic<uint64_t> g_shifterDown{0};   // shifter buttons 0..63 (button numbers 64..127)
-std::atomic<uint64_t> g_ignoreShifter{0}; // shifter buttons ignored until released (just assigned)
+// Extra devices next to the wheel: shifters and handbrakes, up to three.
+// Device k's buttons are numbered 64 + 64*k .. (the first keeps 64..127, as before).
+constexpr int kExtraMax = 3;
+constexpr int kButtonLimit = 64 + 64 * kExtraMax;
+inline int extraSlot(int button) { return button >= 64 && button < kButtonLimit ? (button - 64) / 64 : -1; }
+std::atomic<uint64_t> g_extraDown[kExtraMax]{};   // each extra device's buttons 0..63
+std::atomic<uint64_t> g_ignoreExtra[kExtraMax]{}; // their buttons ignored until released (just assigned)
 std::atomic<int> g_hGear{-2};             // H-pattern: -2 not in use, -1 neutral, 0 reverse, 1..7 gear
 std::atomic<bool> g_clutchToShift{false}; // H-pattern needs the clutch (copied from the settings)
 std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the clutch
@@ -456,6 +463,7 @@ std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the cl
 std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
 std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
 std::atomic<uint64_t> g_driftEndAt{0};
+std::atomic<int> g_shAxisDev{0};          // Button test: the extra device whose axis moved last
 std::atomic<int> g_shAxisMoved{-1};       // Button test: the shifter axis that moved last
 std::atomic<int> g_shAxisPct{0};
 std::atomic<uint64_t> g_shAxisAt{0};
@@ -478,11 +486,15 @@ SDLJoystick* g_pad{};
 IDirectInput8W* g_di{};
 IDirectInputDevice8W* g_wheel{};
 IDirectInputDevice8W* g_pedals{};
-IDirectInputDevice8W* g_shifter{};       // separate shifter / handbrake, if any
+IDirectInputDevice8W* g_extra[kExtraMax]{};  // shifters / handbrakes next to the wheel
+GUID g_extraGuid[kExtraMax]{};
+bool g_extraHandbrake[kExtraMax]{};          // named like a handbrake
+int g_extraCount = 0;
+bool g_extraRescan = false;                  // open them all again at the next scan
 IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watched only to pause the wheel
 std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
 std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
-wchar_t g_shifterName[128] = L"";
+wchar_t g_extraName[kExtraMax][128]{};
 HANDLE g_inputEvent{};
 HWND g_ownWindow{};
 bool g_padNeutral = false;
@@ -677,6 +689,7 @@ void loadConfig(Config& c = g_cfg) {
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
+    c.shifterHbDevice = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeDevice", 0.0)), 0.0, 3.0);
     c.shifterHbAt = std::clamp(iniDouble(L"Shifter", L"HandbrakeAt", 30.0), 5.0, 90.0);
     c.shifterClutch = iniBool(L"Shifter", L"ClutchToShift", false);
     c.steeringAxis = iniAxis(L"Steering", L"Axis", kX);
@@ -692,7 +705,7 @@ void loadConfig(Config& c = g_cfg) {
     c.brake = readPedal(L"Brake");
     for (int i = 0; i < kPadButtonCount; ++i) {
         const long v = iniLong(L"Buttons", kPadButtonNames[i], -1);
-        c.buttonSource[i] = (v >= 0 && v < 128) ? static_cast<int>(v) : -1;
+        c.buttonSource[i] = (v >= 0 && v < kButtonLimit) ? static_cast<int>(v) : -1;
     }
     for (int& b : c.carButton) b = -1;  // set from the button layout
     c.swapIndicators = iniBool(L"CarFunctions", L"SwapIndicators", false);
@@ -1301,13 +1314,24 @@ IDirectInputDevice8W* openDevice(const Candidate& c, HWND window, bool wantFfb) 
     return d;
 }
 
+void releaseExtras() {
+    for (int k = 0; k < kExtraMax; ++k) {
+        if (g_extra[k]) { g_extra[k]->Unacquire(); g_extra[k]->Release(); g_extra[k] = nullptr; }
+        g_extraName[k][0] = 0;
+        g_extraGuid[k] = GUID{};
+        g_extraHandbrake[k] = false;
+        g_extraDown[k].store(0);
+    }
+    g_extraCount = 0;
+    g_hGear.store(-2);
+}
+
 void releaseDevices() {
     releaseEffects();
+    g_extraRescan = true;   // the wheel comes back with its shifters and handbrakes opened again
     if (g_pedals) { g_pedals->Unacquire(); g_pedals->Release(); g_pedals = nullptr; }
-    if (g_shifter) { g_shifter->Unacquire(); g_shifter->Release(); g_shifter = nullptr; }
+    releaseExtras();
     if (g_gamepadDev) { g_gamepadDev->Unacquire(); g_gamepadDev->Release(); g_gamepadDev = nullptr; }
-    g_shifterDown.store(0);
-    g_hGear.store(-2);
     if (g_wheel) {
         g_wheel->Unacquire();
         g_wheel->SetEventNotification(nullptr);
@@ -1321,11 +1345,65 @@ GUID g_wheelGuid{}, g_pedalGuid{};   // the wheel and pedals in use (not a shift
 
 // A shifter / handbrake: the controller [Shifter] names, or else any whose
 // name says shifter or handbrake, or a Turtle Beach one (VelocityOne Multi-Shift).
+bool namedHandbrake(const Candidate& c) {
+    const std::wstring n = lower(c.name);
+    return n.find(L"handbrake") != std::wstring::npos || n.find(L"hand brake") != std::wstring::npos ||
+           n.find(L"hbp") != std::wstring::npos;
+}
+
 bool isShifter(const Candidate& c) {
     const DeviceMatch& m = g_cfg.shifter;
-    if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m);
+    if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m) || namedHandbrake(c);
     const std::wstring n = lower(c.name);
-    return n.find(L"shift") != std::wstring::npos || n.find(L"handbrake") != std::wstring::npos || c.vid == 0x10F5;
+    return n.find(L"shift") != std::wstring::npos || n.find(L"sequential") != std::wstring::npos ||
+           namedHandbrake(c) || c.vid == 0x10F5;
+}
+
+// Every shifter and handbrake next to the wheel, up to three, in a fixed order
+// (vendor, product, name) so their button numbers stay the same from one
+// session to the next, whichever was plugged in first.
+std::vector<Candidate> extraCandidates(const std::vector<Candidate>& all) {
+    std::vector<Candidate> out;
+    for (const auto& c : all)
+        if (!IsEqualGUID(c.instance, g_wheelGuid) && !IsEqualGUID(c.instance, g_pedalGuid) && isShifter(c)) out.push_back(c);
+    std::stable_sort(out.begin(), out.end(), [](const Candidate& x, const Candidate& y) {
+        if (x.vid != y.vid) return x.vid < y.vid;
+        if (x.pid != y.pid) return x.pid < y.pid;
+        return x.name < y.name;
+    });
+    if (out.size() > static_cast<size_t>(kExtraMax)) out.resize(kExtraMax);
+    return out;
+}
+
+// Opens the extra devices; with a new set (one plugged in or removed) all of
+// them are opened again in order, so the numbering follows the fixed order.
+void openExtras(const std::vector<Candidate>& all, HWND window, bool announce) {
+    const std::vector<Candidate> want = extraCandidates(all);
+    // Nothing new since the last try (also when one of them could not be
+    // opened): keep the ones that work instead of reopening them every scan.
+    static std::vector<GUID> tried;
+    bool same = !g_extraRescan && want.size() == tried.size() && (g_extraCount > 0) == !want.empty();
+    g_extraRescan = false;
+    for (size_t k = 0; same && k < want.size(); ++k) same = IsEqualGUID(want[k].instance, tried[k]);
+    if (same) return;
+    tried.clear();
+    for (const auto& c : want) tried.push_back(c.instance);
+    releaseExtras();
+    int k = 0;
+    for (const auto& c : want) {
+        IDirectInputDevice8W* d = openDevice(c, window, false);
+        if (!d) continue;
+        g_extra[k] = d;
+        g_extraGuid[k] = c.instance;
+        g_extraHandbrake[k] = namedHandbrake(c);
+        wcsncpy_s(g_extraName[k], c.name.c_str(), _TRUNCATE);
+        d->Acquire();
+        log(fmt(L"%ls %d: '%ls' VID=0x%04X PID=0x%04X (its buttons are %d and up%ls).",
+                announce ? L"Connected: extra device" : L"Extra device", k + 1, c.name.c_str(), c.vid, c.pid, 64 + 64 * k,
+                g_extraHandbrake[k] ? L", a handbrake" : L""));
+        ++k;
+    }
+    g_extraCount = k;
 }
 
 bool openDevices(bool verbose) {
@@ -1376,36 +1454,21 @@ bool openDevices(bool verbose) {
     }
     g_wheelGuid = wheel->instance;
     g_pedalGuid = pedalGuid;
-    for (const auto& c : all) {
-        if (IsEqualGUID(c.instance, wheel->instance) || IsEqualGUID(c.instance, pedalGuid) || !isShifter(c)) continue;
-        if ((g_shifter = openDevice(c, window, false))) {
-            wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
-            log(fmt(L"Shifter: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
-            break;
-        }
-    }
     g_wheel->Acquire();
     if (g_pedals) g_pedals->Acquire();
-    if (g_shifter) g_shifter->Acquire();
+    openExtras(all, window, false);
     return true;
 }
 
-// A shifter plugged in after the wheel was found: looked for every few seconds.
+// Shifters and handbrakes plugged in or removed after the wheel was found:
+// looked for every few seconds.
 void lookForShifter() {
-    if (g_shifter || !g_di || !g_wheel) return;
+    if (!g_di || !g_wheel) return;
     std::vector<Candidate> all;
     g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY);
     const HWND window = cooperativeWindow();
     if (!window) return;
-    for (const auto& c : all) {
-        if (IsEqualGUID(c.instance, g_wheelGuid) || IsEqualGUID(c.instance, g_pedalGuid) || !isShifter(c)) continue;
-        if ((g_shifter = openDevice(c, window, false))) {
-            wcsncpy_s(g_shifterName, c.name.c_str(), _TRUNCATE);
-            g_shifter->Acquire();
-            log(fmt(L"Shifter connected: '%ls' VID=0x%04X PID=0x%04X (its buttons are 64 and up).", c.name.c_str(), c.vid, c.pid));
-            return;
-        }
-    }
+    openExtras(all, window, true);
 }
 
 // A gamepad: DualSense / DualShock / Xbox and other controllers (not the
@@ -1644,6 +1707,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
             std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
             g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
+            g_live.shifterHbDevice = static_cast<int>(g_cfg.shifterHbDevice);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
             g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
@@ -1651,7 +1715,7 @@ void runWheel() {
     }
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
-    uint64_t drivingSince = 0, lastButtons = 0, lastShifter = 0;
+    uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
     bool hActive = true;    // the H-pattern shifter decides the gear (until a sequential shift)
     unsigned joltSeen = g_joltSeq.load();
     int kickGear = -2;
@@ -1670,6 +1734,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.buttonSource), std::end(g_cfg.buttonSource), std::begin(g_live.buttonSource));
             std::copy(std::begin(g_cfg.shifterGear), std::end(g_cfg.shifterGear), std::begin(g_live.shifterGear));
             g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
+            g_live.shifterHbDevice = static_cast<int>(g_cfg.shifterHbDevice);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
             g_clutchToShift.store(g_cfg.shifterClutch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
@@ -1740,7 +1805,7 @@ void runWheel() {
         // if there is none yet, look for one every 5 s (plugged in later).
         {
             static uint64_t shifterLookAt = 0;
-            if (!g_shifter && g_wheel && now - shifterLookAt > 2000) { shifterLookAt = now; lookForShifter(); }
+            if (g_extraCount < kExtraMax && g_wheel && now - shifterLookAt > 3000) { shifterLookAt = now; lookForShifter(); }
         }
         // A gamepad picked up pauses the wheel; anything done on the wheel
         // (turn, pedal, button, shifter) takes over again. Both are judged by
@@ -1791,7 +1856,8 @@ void runWheel() {
                     static uint64_t lastButtons = 0, lastShifter = 0;
                     uint64_t buttons = 0;
                     for (int bt = 0; bt < 64; ++bt) if (ws.rgbButtons[bt] & 0x80) buttons |= 1ull << bt;
-                    const uint64_t shifter = g_shifterDown.load();
+                    uint64_t shifter = 0;
+                    for (int k = 0; k < kExtraMax; ++k) shifter ^= g_extraDown[k].load() * (k + 1);
                     if (haveWheel && (buttons != lastButtons || shifter != lastShifter)) wheelUsed = true;
                     lastButtons = buttons; lastShifter = shifter;
                 }
@@ -1814,39 +1880,54 @@ void runWheel() {
                 }
             }
         }
-        DIJOYSTATE2 ss{};
-        const bool haveShifter = g_shifter && readDevice(g_shifter, ss);
+        // Extra devices (shifters, handbrakes): optional. One that stops answering
+        // for 2 s (unplugged, USB power saving, a reset) is let go and the rest
+        // are found again in order.
+        DIJOYSTATE2 ss[kExtraMax]{};
+        bool haveExtra[kExtraMax]{};
         {
-            // A shifter that stops answering for 2 s (unplugged, USB power saving, a
-            // reset) is let go, so it is found again when it comes back.
-            static uint64_t shFailSince = 0;
-            if (!g_shifter || haveShifter) {
-                shFailSince = 0;
-            } else if (!shFailSince) {
-                shFailSince = now;
-            } else if (now - shFailSince > 2000) {
-                log(L"Shifter stopped answering; looking for it again.");
-                g_shifter->Unacquire();
-                g_shifter->Release();
-                g_shifter = nullptr;
-                g_shifterDown.store(0);
-                g_hGear.store(-2);
-                shFailSince = 0;
+            static uint64_t failSince[kExtraMax]{};
+            bool lost = false;
+            for (int k = 0; k < kExtraMax; ++k) {
+                haveExtra[k] = g_extra[k] && readDevice(g_extra[k], ss[k]);
+                if (!g_extra[k] || haveExtra[k]) { failSince[k] = 0; continue; }
+                if (!failSince[k]) failSince[k] = now;
+                else if (now - failSince[k] > 2000) { lost = true; failSince[k] = 0; }
+            }
+            if (lost) {
+                log(L"A shifter or handbrake stopped answering; looking for them again.");
+                releaseExtras();
+                g_extraRescan = true;
+                for (bool& h : haveExtra) h = false;
             }
         }
+        // The handbrake axis: on the chosen device (Handbrake device), or by
+        // itself on any device named like a handbrake (any axis pulled), or the
+        // set axis on the others.
         bool shHandbrake = false;
-        if (haveShifter) {
-            static long shRest[kAxisIdCount];
-            static IDirectInputDevice8W* shRestOf = nullptr;
-            if (shRestOf != g_shifter) {            // where its axes rest, read once when it is opened
-                for (int a = 0; a < kAxisIdCount; ++a) shRest[a] = axisValue(ss, static_cast<AxisId>(a));
-                shRestOf = g_shifter;
-            }
+        {
+            static long shRest[kExtraMax][kAxisIdCount];
+            static IDirectInputDevice8W* shRestOf[kExtraMax]{};
+            bool anyNamed = false;
+            for (int k = 0; k < kExtraMax; ++k) anyNamed = anyNamed || (g_extra[k] && g_extraHandbrake[k]);
             const double span = static_cast<double>(wb::kAxisMax - wb::kAxisMin);
-            for (int a = 0; a < kAxisIdCount; ++a) {
-                const double moved = std::fabs(static_cast<double>(axisValue(ss, static_cast<AxisId>(a)) - shRest[a])) / span * 100.0;
-                if (moved > 15.0) { g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now); }
-                if (a + 1 == g_live.shifterHbAxis && moved >= g_live.shifterHbAt) shHandbrake = true;
+            for (int k = 0; k < kExtraMax; ++k) {
+                if (!haveExtra[k]) continue;
+                if (shRestOf[k] != g_extra[k]) {     // where its axes rest, read once when it is opened
+                    for (int a = 0; a < kAxisIdCount; ++a) shRest[k][a] = axisValue(ss[k], static_cast<AxisId>(a));
+                    shRestOf[k] = g_extra[k];
+                }
+                const int dev = g_live.shifterHbDevice;
+                const bool chosen = dev > 0 ? dev - 1 == k : (anyNamed ? g_extraHandbrake[k] : true);
+                for (int a = 0; a < kAxisIdCount; ++a) {
+                    const double moved =
+                        std::fabs(static_cast<double>(axisValue(ss[k], static_cast<AxisId>(a)) - shRest[k][a])) / span * 100.0;
+                    if (moved > 15.0) {
+                        g_shAxisDev.store(k); g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now);
+                    }
+                    if (!chosen || moved < g_live.shifterHbAt) continue;
+                    if (g_live.shifterHbAxis > 0 ? a + 1 == g_live.shifterHbAxis : g_extraHandbrake[k]) shHandbrake = true;
+                }
             }
         }
         if (g_wheel && !ok) {
@@ -1907,8 +1988,9 @@ void runWheel() {
                 }
                 for (int b = 0; b < kPadButtonCount; ++b) {
                     const int src = g_live.buttonSource[b];
+                    const int xs = extraSlot(src);
                     bool down = src >= 0 && (src < 64 ? (ws.rgbButtons[src] & 0x80) != 0
-                                                       : (haveShifter && src < 128 && (ss.rgbButtons[src - 64] & 0x80) != 0));
+                                                       : (xs >= 0 && haveExtra[xs] && (ss[xs].rgbButtons[(src - 64) % 64] & 0x80) != 0));
                     if (b >= 11) down = down || pov[b - 11];  // dpup, dpdown, dpleft, dpright
                     if (b == 0) down = down || handbrake || shHandbrake;   // A: handbrake (also the shifter's)
                     if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
@@ -1934,24 +2016,27 @@ void runWheel() {
                 g_lastButton.store(b);
                 g_lastButtonAt.store(now);
             }
-            // Shifter buttons: numbers 64 and up.
-            uint64_t shBits = 0;
-            if (haveShifter) for (int b = 0; b < 64; ++b) if (ss.rgbButtons[b] & 0x80) shBits |= (1ull << b);
-            const uint64_t shIgnore = g_ignoreShifter.load() & shBits;
-            g_ignoreShifter.store(shIgnore);
-            const uint64_t shPressed = shBits & ~lastShifter & ~shIgnore;
-            lastShifter = shBits;
-            g_shifterDown.store(shBits, std::memory_order_relaxed);
-            if (shPressed && !pressed) {
-                int b = 0;
-                while (!((shPressed >> b) & 1)) ++b;
-                g_lastButton.store(64 + b);
-                g_lastButtonAt.store(now);
+            // Shifter and handbrake buttons: numbers 64 and up (64 per device).
+            uint64_t shBits[kExtraMax]{}, shPressed[kExtraMax]{};
+            for (int k = 0; k < kExtraMax; ++k) {
+                if (haveExtra[k]) for (int b = 0; b < 64; ++b) if (ss[k].rgbButtons[b] & 0x80) shBits[k] |= (1ull << b);
+                const uint64_t shIgnore = g_ignoreExtra[k].load() & shBits[k];
+                g_ignoreExtra[k].store(shIgnore);
+                shPressed[k] = shBits[k] & ~lastShifter[k] & ~shIgnore;
+                lastShifter[k] = shBits[k];
+                g_extraDown[k].store(shBits[k], std::memory_order_relaxed);
+                if (shPressed[k] && !pressed) {
+                    int b = 0;
+                    while (!((shPressed[k] >> b) & 1)) ++b;
+                    g_lastButton.store(64 + 64 * k + b);
+                    g_lastButtonAt.store(now);
+                }
             }
-            auto hit = [pressed, shPressed](int button) {
+            auto hit = [pressed, &shPressed](int button) {
                 if (button < 0) return false;
                 if (button < 64) return ((pressed >> button) & 1) != 0;
-                return button < 128 && ((shPressed >> (button - 64)) & 1) != 0;
+                const int xs = extraSlot(button);
+                return xs >= 0 && ((shPressed[xs] >> ((button - 64) % 64)) & 1) != 0;
             };
             // H-pattern: the gear the stick sits in (or neutral). A sequential
             // shift (up/down buttons) hands the gear back to sequential shifting.
@@ -1960,9 +2045,9 @@ void runWheel() {
                 bool mapped = false;
                 for (int gi = 0; gi < 8; ++gi) {
                     const int src = g_live.shifterGear[gi];
-                    if (src < 0 || src >= 128) continue;
+                    if (src < 0 || src >= kButtonLimit) continue;
                     mapped = true;
-                    const bool down = src < 64 ? ((bits >> src) & 1) != 0 : ((shBits >> (src - 64)) & 1) != 0;
+                    const bool down = src < 64 ? ((bits >> src) & 1) != 0 : ((shBits[extraSlot(src)] >> ((src - 64) % 64)) & 1) != 0;
                     if (down) engaged = gi;   // 0 = reverse
                 }
                 // Between gates the stick lets go of every gear contact for a moment
@@ -1975,7 +2060,7 @@ void runWheel() {
                 if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
                 // A connected, mapped shifter decides from the start: its stick in
                 // the middle is neutral (it used to wait for a first gear).
-                const int hNow = mapped && hActive && (g_shifter || engaged >= 0) ? engaged : -2;
+                const int hNow = mapped && hActive && (g_extraCount > 0 || engaged >= 0) ? engaged : -2;
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
                 static int hLogged = -3;
@@ -2716,7 +2801,7 @@ int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
 int g_learning = -1;             // menu item waiting for a wheel button
 uint64_t g_learnBaseline = 0;    // buttons already down when learning began
-uint64_t g_learnShBaseline = 0;  // shifter buttons already down when learning began
+uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Steering", "How the wheel turns into steering."},
@@ -2769,7 +2854,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Gear 6", "Press Enter, then put the shifter in 6th. Cars with fewer gears stay in their top gear."},
     {"Gear 7", "Press Enter, then put the shifter in 7th. Cars with fewer gears stay in their top gear."},
     {"Reverse", "Press Enter, then put the shifter in reverse. It engages only when (nearly) stopped."},
-    {"Handbrake axis", "The shifter's analog handbrake (handbrake mode). Pull it on the Button test page to see its axis number."},
+    {"Handbrake device", "Which shifter or handbrake has the analog handbrake. Auto: a device named like a handbrake, or else the shifter. Pull it on the Button test page to see its device number."},
+    {"Handbrake axis", "The analog handbrake's axis. Auto works for a separate handbrake: pulling any of its axes applies it. For a shifter with a handbrake mode, pull it on the Button test page and set the axis shown."},
     {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
     {"Clutch to shift", "H-pattern: a gear goes in only with the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel). Needs a clutch pedal."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
@@ -2960,6 +3046,7 @@ void buildMenu() {
         btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
         btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
         sub("Handbrake and clutch"),
+        num("Handbrake device", L"Shifter", L"HandbrakeDevice", &c.shifterHbDevice, 1, 0, 3, 1, "", 0),
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
@@ -3154,9 +3241,16 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "Button %d: %s", b, buttonRole(b).c_str());
         return buf;
     }
+    if (it.value == &g_cfg.shifterHbDevice) {
+        const int i = std::clamp(static_cast<int>(g_cfg.shifterHbDevice), 0, kExtraMax);
+        if (i == 0) return "Auto";
+        const std::string n = g_extraName[i - 1][0] ? narrow(g_extraName[i - 1]) : std::string("not connected");
+        std::snprintf(buf, sizeof(buf), "%d: %s", i, n.c_str());
+        return buf;
+    }
     if (it.value == &g_cfg.shifterHbAxis) {
         const int i = std::clamp(static_cast<int>(g_cfg.shifterHbAxis), 0, 8);
-        if (i == 0) return "None";
+        if (i == 0) return "Auto (handbrake devices)";
         std::snprintf(buf, sizeof(buf), "%d: %ls", i, kAxisNames[i - 1]);
         return buf;
     }
@@ -3188,7 +3282,9 @@ std::string itemValue(const Item& it, bool learning) {
     if (it.kind == ItemKind::Button) {
         if (learning) return "Press a button...";
         if (*it.button < 0) return "Not set";
-        if (*it.button >= 64) std::snprintf(buf, sizeof(buf), "Shifter %d", *it.button - 64);
+        const int xs = extraSlot(*it.button);
+        if (xs == 0) std::snprintf(buf, sizeof(buf), "Shifter %d", *it.button - 64);
+        else if (xs > 0) std::snprintf(buf, sizeof(buf), "%s%d %d", g_extraHandbrake[xs] ? "Handbrake" : "Device", xs + 1, (*it.button - 64) % 64);
         else std::snprintf(buf, sizeof(buf), "Button %d", *it.button);
         return buf;
     }
@@ -3223,7 +3319,7 @@ void loadButtonLayout(const std::wstring& section) {
         const wchar_t* from = exists ? section.c_str() : (legacy ? it.section : nullptr);
         if (it.kind == ItemKind::Button) {
             const long v = from ? iniLong(from, it.key, -1) : -1;
-            *it.button = (v >= 0 && v < 128) ? static_cast<int>(v) : -1;
+            *it.button = (v >= 0 && v < kButtonLimit) ? static_cast<int>(v) : -1;
         } else {
             *it.flag = from ? iniBool(from, it.key, false) : false;
         }
@@ -3717,7 +3813,7 @@ void changeItem(int dir) {
     if (it.kind == ItemKind::Button && dir > 0) {
         g_learning = g_menuSel;
         g_learnBaseline = g_buttonsDown.load();
-        g_learnShBaseline = g_shifterDown.load();
+        for (int k = 0; k < kExtraMax; ++k) g_learnShBaseline[k] = g_extraDown[k].load();
         return;
     }
     if (it.value == &g_cfg.feelPreset) {
@@ -3769,16 +3865,21 @@ void learnButton() {
     const uint64_t down = g_buttonsDown.load();
     g_learnBaseline &= down;  // released buttons can count again
     const uint64_t fresh = down & ~g_learnBaseline;
-    const uint64_t shDown = g_shifterDown.load();
-    g_learnShBaseline &= shDown;
-    const uint64_t shFresh = shDown & ~g_learnShBaseline;
-    if (!fresh && !shFresh) return;
+    uint64_t shFresh[kExtraMax]{};
+    int shDev = -1;
+    for (int k = 0; k < kExtraMax; ++k) {
+        const uint64_t shDown = g_extraDown[k].load();
+        g_learnShBaseline[k] &= shDown;
+        shFresh[k] = shDown & ~g_learnShBaseline[k];
+        if (shFresh[k] && shDev < 0) shDev = k;
+    }
+    if (!fresh && shDev < 0) return;
     int b = 0;
     if (fresh) {
         while (!((fresh >> b) & 1)) ++b;
     } else {
-        while (!((shFresh >> b) & 1)) ++b;
-        b += 64;   // a shifter button
+        while (!((shFresh[shDev] >> b) & 1)) ++b;
+        b += 64 + 64 * shDev;   // a shifter / handbrake button
     }
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
@@ -3789,7 +3890,7 @@ void learnButton() {
         *g_items[g_learning].button = b;
     }
     if (b < 64) g_ignoreButtons.fetch_or(1ull << b);  // this press does nothing else
-    else g_ignoreShifter.fetch_or(1ull << (b - 64));
+    else g_ignoreExtra[extraSlot(b)].fetch_or(1ull << ((b - 64) % 64));
     // Button layouts are saved straight away, so a mapping is never lost to
     // a reload or a menu closed without saving.
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
@@ -3945,12 +4046,14 @@ void drawWheelStatus() {
         if (!on) accent = 0xC03030FF;
     } else if (pressedAt && now - pressedAt < 1500) {
         const int b = g_lastButton.load();
-        line = b >= 64 ? narrow(g_shifterName) + "   Shifter button " + std::to_string(b - 64) + "  >  " + buttonRole(b)
+        const int xs = extraSlot(b);
+        line = xs >= 0 ? narrow(g_extraName[xs]) + "   " + (xs == 0 ? std::string("Shifter") : "Device " + std::to_string(xs + 1)) +
+                             " button " + std::to_string((b - 64) % 64) + "  >  " + buttonRole(b)
                        : narrow(g_wheelName) + "   Button " + std::to_string(b) + "  >  " + buttonRole(b);
     } else if (g_shAxisAt.load() && now - g_shAxisAt.load() < 1500) {
         // Which shifter axis moves: set it as Shifter > Handbrake axis.
-        const int a = g_shAxisMoved.load();
-        line = narrow(g_shifterName) + "   Axis " + narrow(kAxisNames[std::clamp(a, 0, kAxisIdCount - 1)]) + " (" +
+        const int a = g_shAxisMoved.load(), dv = std::clamp(g_shAxisDev.load(), 0, kExtraMax - 1);
+        line = narrow(g_extraName[dv]) + "   Device " + std::to_string(dv + 1) + "  Axis " + narrow(kAxisNames[std::clamp(a, 0, kAxisIdCount - 1)]) + " (" +
                std::to_string(a + 1) + ") at " + std::to_string(g_shAxisPct.load()) + "%";
     } else {
         return;
@@ -4648,8 +4751,10 @@ void drawGuide() {
             g_ui.rect(x + 0.12f, by + 0.004f, (w - 0.16f) * vals[i], 0.014f, colors[i]);
         }
     } else if (gs.live == 3) {
-        const bool shifter = g_shifter && g_shifterName[0];
-        const std::string line = shifter ? "Shifter found: " + narrow(g_shifterName) + "  (map it: menu > Shifter)"
+        std::string found;
+        for (int k = 0; k < g_extraCount; ++k) found += (found.empty() ? "" : ", ") + narrow(g_extraName[k]);
+        const bool shifter = !found.empty();
+        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Shifter)"
                                          : std::string("No shifter connected (plug it in any time).");
         g_ui.text(line.c_str(), x + 0.03f, y, 0.017f, shifter ? 0x2EE66BFF : 0xC8CCD4FF, 0);
     }
@@ -4666,6 +4771,7 @@ std::string menuHelpText() {
         const Item& it = g_items[g_menuSel];
         double def;
         const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+                           it.value == &g_cfg.shifterHbDevice ||
                            it.value == &g_cfg.menuTheme;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
             char d[64];
@@ -4796,6 +4902,7 @@ const char* pageIcon(const char* label) {
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
     return it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+           it.value == &g_cfg.shifterHbDevice ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.menuTheme;
 }
@@ -4898,8 +5005,10 @@ bool drawGuideStyled() {
             g_ui.rect(x + 0.13f, by + 0.007f, (w - 0.17f) * vals[i], 0.010f, art.fill);
         }
     } else if (gs.live == 3) {
-        const bool shifter = g_shifter && g_shifterName[0];
-        const std::string line = shifter ? "Shifter found: " + narrow(g_shifterName) + "  (map it: menu > Shifter)"
+        std::string found;
+        for (int k = 0; k < g_extraCount; ++k) found += (found.empty() ? "" : ", ") + narrow(g_extraName[k]);
+        const bool shifter = !found.empty();
+        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Shifter)"
                                          : std::string("No shifter connected (plug it in any time).");
         text(shifter ? art.value : art.dim, line, x + 0.03f, y, 0.019f, 0);
     }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.1-beta (in progress)
+
+- **Wheel, pedals, shifter and handbrake together:** up to three shifters and
+  handbrakes are read at once (it was one), for example a TH8A next to a
+  separate USB handbrake. Their buttons are numbered 64+, 128+ and 192+ in a
+  fixed order, so existing mappings for a single shifter stay the same.
+- **Separate handbrakes work without setup:** a device named like a handbrake
+  applies the game's handbrake when you pull it. New setting Shifter >
+  Handbrake device picks the device by hand; the Button test page shows which
+  device and axis moves.
+- Shifters and handbrakes are found when plugged in later, and found again
+  together after one is unplugged.
+
 ## 0.6.0-beta (2026-12-17)
 
 - **New look for the menu, in two themes** (Speedometer > Menu look > Menu
