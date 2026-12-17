@@ -40,7 +40,8 @@ https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 |---|---|---|
 | MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
 | Logitech | G29, G920, G923, G27, G25, Driving Force GT | Detected, **untested** |
-| Thrustmaster | DirectInput wheels (vendor ID 044F) | Detected, **untested** |
+| Thrustmaster | T300 RS GT with T3PA GT pedals and TH8A shifter | **Tested by a user** ([#2](../../issues/2)): steering, pedals, clutch, force feedback, shifter |
+| Thrustmaster | Other DirectInput wheels (vendor ID 044F) | Detected, untested |
 | Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
 
 Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
@@ -277,7 +278,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 | Issue | Details |
 |---|---|
-| Only one wheel tested | Logitech, Thrustmaster and Fanatec wheels are detected and have pedal profiles, but haven't been tested yet. Reports are very welcome. |
+| Few wheels tested | MOZA R5 and Thrustmaster T300 RS GT are tested. Logitech and Fanatec wheels are detected and have pedal profiles, but haven't been tested yet. Reports are very welcome. |
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
@@ -291,7 +292,7 @@ The default values are a tested starting point. All of them can be changed in th
 ## Roadmap
 
 **To 1.0**
-- **More wheels tested:** reports from Logitech, Thrustmaster and Fanatec owners ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
+- **More wheels tested:** reports from Logitech and Fanatec owners (Thrustmaster T300 done) ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
 - **Setup guide, more:** warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended".
 
 **After 1.0**
