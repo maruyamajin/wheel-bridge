@@ -2,16 +2,11 @@
 
 ## 0.7.1-beta (in progress)
 
-- **A car parked with its engine off stays off when you get in**, even with
-  the throttle held, until your Engine button (with "Engine only with its
-  button"). Running engines are left running. Decided from the car's first
-  real engine reading, not guessed before it; until that reading (usually
-  under a second) the throttle is held back so the game cannot start it.
-  While you are still getting in, the car's gearbox is watched (through the
-  car link): a running engine (idling cars too) is left on; a parked one
-  (engine at 0, or its gearbox asleep) is set off before you sit, so the game
-  does not turn the key by itself. Your own cars are remembered when you get
-  out, running or off.
+- **Engine memory without guessing:** getting in never switches an engine off
+  by itself (standby cars keep idling). A car you switched off with the
+  Engine button stays off when you come back to it, held off while you get
+  in so the game does not turn its key; your cars are remembered when you
+  get out, running or off.
 
 ## 0.7.0-beta (2026-12-19)
 
