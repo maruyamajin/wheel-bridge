@@ -2832,12 +2832,17 @@ struct WatchedGb { uint8_t* gb; uint64_t regs[8]; float engine; uint64_t seenAt;
 WatchedGb g_watch[32];
 int g_watchCount = 0;
 std::atomic_flag g_watchLock = ATOMIC_FLAG_INIT;
-std::atomic<bool> g_watchOn{false};
+std::atomic<bool> g_watchOn{false};       // the engine probe (research log)
+std::atomic<int> g_engineWatch{0};        // the getting-in engine check
 void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
     if (g_watchLock.test_and_set(std::memory_order_acquire)) return;   // never wait in the game's thread
     WatchedGb* w = nullptr;
     for (int i = 0; i < g_watchCount; ++i) if (g_watch[i].gb == gb) { w = &g_watch[i]; break; }
     if (!w && g_watchCount < 32) w = &g_watch[g_watchCount++];
+    if (!w) {   // full: replace the one silent the longest
+        w = &g_watch[0];
+        for (int i = 1; i < 32; ++i) if (g_watch[i].seenAt < w->seenAt) w = &g_watch[i];
+    }
     if (w) {
         w->gb = gb;
         std::memcpy(w->regs, regs, sizeof(w->regs));
@@ -2853,7 +2858,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     noteCallSite(r->ret);
-    if (regs && g_watchOn.load(std::memory_order_relaxed)) {
+    if (regs && (g_watchOn.load(std::memory_order_relaxed) || g_engineWatch.load(std::memory_order_relaxed) > 0)) {
         float engineNow = 0.0f;
         std::memcpy(&engineNow, wb::hook::stackArg(r, 4), sizeof(engineNow));
         watchGearbox(gb, regs, engineNow);
@@ -6742,19 +6747,77 @@ bool engineButtonOnly() {
 // the key by itself): a parked car (empty, standing, not one you left
 // running) gets its engine set off with no auto start, so it waits for your
 // Engine button instead of cranking for a moment and being stopped.
+// The engine speed (rad/s) of the gearbox updating at `veh`'s position
+// right now, from the getting-in watch; false if none is seen.
+bool watchedEngine(Natives& n, const Entity& veh, float& engine) {
+    float pos[3];
+    if (!n.coords(veh, pos)) return false;
+    WatchedGb copy[32];
+    int count = 0;
+    while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+    count = g_watchCount;
+    std::memcpy(copy, g_watch, sizeof(WatchedGb) * static_cast<size_t>(count));
+    g_watchLock.clear(std::memory_order_release);
+    const uint64_t now = GetTickCount64();
+    bool seen = false;
+    for (int i = 0; i < count; ++i) {
+        if (ageMs(now, copy[i].seenAt) > 300) continue;
+        float q[3];
+        if (!wb::link::evalPath(g_link.mem, copy[i].regs, g_link.path, q) || wb::link::dist3(q, pos) > 1.5f) continue;
+        engine = seen ? std::max(engine, copy[i].engine) : copy[i].engine;
+        seen = true;
+    }
+    return seen;
+}
+
 void engineWhileEntering(Natives& n, const Entity& ped) {
-    // Only a car you switched off (remembered) is held off before you sit,
-    // so the game does not turn its key. Any other car is left as the game
-    // has it: its engine state cannot be read reliably before you drive it.
-    static Entity handled;
-    if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load() || !n.has(kGetVehiclePedIsEntering)) return;
-    const Entity veh = n.vehicleEntering(ped);
-    if (!veh.valid()) { handled = {}; return; }
-    if (veh == handled) return;
-    handled = veh;
-    if (recallEngine(veh) != 1) return;
-    n.engineOn(veh, false, true, true);
-    log(L"Getting in: you switched this car off; it stays off until the Engine button.");
+    // While you get in, the car's gearbox (found through the car link)
+    // already reports its engine: about 100 rad/s idling, 0 when off (measured
+    // 2026-12-19). Running: left on. Off: held off before you sit, so the game
+    // does not turn the key; it waits for your Engine button. No reading in
+    // 0.8 s, or a moving car: left as the game has it.
+    static Entity handled, watching;
+    static uint64_t watchSince = 0, zeroSince = 0;
+    const bool can = engineButtonOnly() && n.engineControl && !g_wheelPaused.load() &&
+                     n.has(kGetVehiclePedIsEntering) && g_link.path.valid() && g_thunkRegs.load();
+    const Entity veh = can ? n.vehicleEntering(ped) : Entity{};
+    if (!veh.valid() || veh == handled) {
+        if (!veh.valid()) handled = {};
+        if (watching.valid()) { watching = {}; g_engineWatch.fetch_sub(1); }
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (!(veh == watching)) {
+        if (watching.valid()) g_engineWatch.fetch_sub(1);
+        watching = veh;
+        watchSince = now;
+        zeroSince = 0;
+        while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+        g_watchCount = 0;   // start clean for this car
+        g_watchLock.clear(std::memory_order_release);
+        g_engineWatch.fetch_add(1);
+        return;
+    }
+    auto done = [&] { handled = veh; watching = {}; g_engineWatch.fetch_sub(1); };
+    if (std::fabs(n.speed(veh)) > 0.5f) { done(); return; }           // moving: a carjack, left alone
+    float engine = -1.0f;
+    if (!watchedEngine(n, veh, engine)) {
+        if (now - watchSince > 800) done();                            // no reading: left as it is
+        return;
+    }
+    if (engine > 30.0f) {
+        done();
+        rememberEngine(veh, false);
+        log(fmt(L"Getting in: engine running (%.0f rad/s), left on.", engine));
+        return;
+    }
+    if (!zeroSince) zeroSince = now;
+    if (now - zeroSince >= 200) {                                      // off for a few readings
+        done();
+        n.engineOn(veh, false, true, true);
+        rememberEngine(veh, true);
+        log(L"Getting in: engine off; it stays off until the Engine button.");
+    }
 }
 
 // Engine probe (research, changes nothing): from the moment you start
@@ -7236,7 +7299,7 @@ void scriptMain() {
             float speed = 0.0f;
             if (ped.valid()) {
                 const bool sat = natives.flag(kIsPedSittingInAnyVehicle, ped);
-                engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
+                if (g_cfg.gearboxLog) engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
             }
             if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) {
                 // Just got out: remember whether this car's engine was left

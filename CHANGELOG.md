@@ -2,11 +2,12 @@
 
 ## 0.7.1-beta (in progress)
 
-- **Engine memory without guessing:** getting in never switches an engine off
-  by itself (standby cars keep idling). A car you switched off with the
-  Engine button stays off when you come back to it, held off while you get
-  in so the game does not turn its key; your cars are remembered when you
-  get out, running or off.
+- **The engine is read before you sit** (with "Engine only with its
+  button"): while you get in, the car's gearbox already reports its engine
+  (about 100 rad/s idling, 0 when off). A running car, idling standby cars
+  included, is left running; a car that is off stays off, held off before
+  you sit so the game does not turn its key, until your Engine button.
+  Your cars are also remembered when you get out.
 
 ## 0.7.0-beta (2026-12-19)
 
