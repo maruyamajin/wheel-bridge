@@ -173,7 +173,7 @@ Forces are built from what the car is doing:
   - The engine can stall if you dump the clutch, stop in gear, or lug the engine at very low revs.
   - Restart by pressing the clutch and throttle, or with the Engine button.
 - **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
-- **Affects only your car.** Traffic and other cars keep their automatic gearboxes. On your first drive Wheel Bridge learns how the game links a car to its gearbox and where the car stands (checked on other cars, then saved). From then on a car is recognised as soon as its gearbox starts, and keeps its manual gearbox when the game swaps the gearbox mid-drive. Getting back into the same car is instant too.
+- **Affects only your car.** Traffic and other cars keep their automatic gearboxes. Wheel Bridge knows how the game links a car to its gearbox and where the car stands (and checks it on every car), so a car is recognised as soon as its gearbox starts, and keeps its manual gearbox when the game swaps the gearbox mid-drive. Getting back into the same car is instant too.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
 ### Driving feel presets
@@ -286,7 +286,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar stays full and lit by default. Speedometer > Nitro bar follows nitro turns on an estimate (3 s of nitro, 30 s to refill). |
-| Car recognition | The car link is learned on your first drive: it needs a stop, a second stop at least 3 m away, and some traffic around to check it on other cars (the log says "Car link: learned"). Until then, or for a vehicle type where it does not hold, a car is found from your throttle, which can take a few seconds in traffic. Getting back into the same car is instant. |
+| Car recognition | The car link for game build 1.0.2.1 is built in and checked on every car; if it ever stops holding, it is learned again on a drive (a stop, a second stop at least 3 m away, some traffic around). Meanwhile, or for a vehicle type where it does not hold, a car is found from your throttle, which can take a few seconds in traffic. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
 

@@ -2902,6 +2902,9 @@ struct CarLink {
     uint8_t* posMatch = nullptr;
 };
 CarLink g_link;
+// Learned on build 1.0.2.1 and checked on other cars (2026-12-19).
+const wchar_t* const kDefaultGearboxLink = L"r14+0x2A8";
+const wchar_t* const kDefaultCarPositionLink = L"r14+0x290";
 
 // Other cars' registers: a new collection when the last one is 10 s old.
 void askOthers(CarLink& L, uint64_t now, bool restart = false) {
@@ -3199,18 +3202,24 @@ void carLinkTick(const float* pos, double speed) {
         uint64_t back = 0;
         L.readsOk = L.mem.get(reinterpret_cast<uint64_t>(&probe), &back, 8) && back == probe;
         if (!L.readsOk) log(L"Car link: off (reading game memory does not work here).");
+        // Saved values win; with none saved, the ones learned on build
+        // 1.0.2.1 (checked on every car all the same). "none" = relearn.
         int reg = -1, off = 0;
-        if (wb::link::parseOwner(iniString(L"Learned", L"GearboxLink", L""), reg, off)) {
+        std::wstring owner = iniString(L"Learned", L"GearboxLink", L"");
+        if (owner.empty()) owner = kDefaultGearboxLink;
+        if (wb::link::parseOwner(owner, reg, off)) {
             g_ownerOff.store(off);
             g_ownerReg.store(reg);
         }
         wb::link::PosPath p;
-        if (wb::link::parsePath(iniString(L"Learned", L"CarPositionLink", L""), p)) L.path = p;
+        std::wstring where = iniString(L"Learned", L"CarPositionLink", L"");
+        if (where.empty()) where = kDefaultCarPositionLink;
+        if (wb::link::parsePath(where, p)) L.path = p;
         // The old way (a position near the gearbox) never held: drop its key.
         if (!iniString(L"Learned", L"CarPositionOffset", L"").empty())
             WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", nullptr, iniFile().c_str());
         if (reg >= 0 || L.path.valid())
-            log(fmt(L"Car link: known from before: gearbox %ls, position %ls.",
+            log(fmt(L"Car link: known: gearbox %ls, position %ls.",
                     reg >= 0 ? wb::link::regOff(reg, off).c_str() : L"not yet",
                     L.path.valid() ? wb::link::pathText(L.path).c_str() : L"not yet"));
     }
@@ -3292,7 +3301,7 @@ void carLinkTick(const float* pos, double speed) {
                 g_ownerOkGb.store(nullptr);
                 g_mineOwner.store(0);
                 g_lastOwner.store(0);
-                WritePrivateProfileStringW(L"Learned", L"GearboxLink", nullptr, iniFile().c_str());
+                WritePrivateProfileStringW(L"Learned", L"GearboxLink", L"none", iniFile().c_str());
                 L.ownerBad = 0;
                 L.ownerFails = 0;
                 L.ownerStage = 0;
@@ -3315,7 +3324,7 @@ void carLinkTick(const float* pos, double speed) {
                 log(fmt(L"Car link: %ls did not give the car's position on 3 cars in a row; learning it again.",
                         wb::link::pathText(L.path).c_str()));
                 L.path = {};
-                WritePrivateProfileStringW(L"Learned", L"CarPositionLink", nullptr, iniFile().c_str());
+                WritePrivateProfileStringW(L"Learned", L"CarPositionLink", L"none", iniFile().c_str());
                 L.pathBad = 0;
                 L.posFails = 0;
                 L.posStage = 0;

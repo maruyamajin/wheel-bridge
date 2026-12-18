@@ -13,6 +13,10 @@
   car keeps its position (found at one stop, checked at another and on other
   cars; `[Learned] CarPositionLink`). A car you get into is then recognised
   at its first gearbox update, with no need to press the throttle.
+- **No learning drive needed:** the link learned on build 1.0.2.1
+  (`r14+0x2A8`, `r14+0x290`) ships as the default, so cars are recognised
+  at once from the first drive. It is still checked on every car, and
+  learned again if it ever stops holding.
 - Getting back into the car you left, after its gearbox was swapped while
   parked, takes it at once too.
 - Fixed a rare false "the car's gearbox stopped updating" (two threads'
