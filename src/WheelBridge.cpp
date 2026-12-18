@@ -1966,9 +1966,14 @@ void runWheel() {
                     uint64_t shifter = 0;
                     for (int k = 0; k < kExtraMax; ++k) shifter ^= g_extraDown[k].load() * (k + 1);
                     const bool paused = g_wheelPaused.load();
-                    if (paused && !wasPaused) {
-                        baseSteer = steer; baseThr = thr; baseBrk = brk; baseClutch = clu;
-                    } else if (paused) {
+                    // Not paused, the same test runs against where the wheel was
+                    // up to half a second ago: force feedback (centering, road
+                    // texture, rumble) jiggles the rim, which must not count as
+                    // you using it, or the controller could never take over.
+                    static uint64_t baseAt = 0;
+                    if ((paused && !wasPaused) || (!paused && now - baseAt > 500)) {
+                        baseSteer = steer; baseThr = thr; baseBrk = brk; baseClutch = clu; baseAt = now;
+                    } else {
                         const double rot = std::max(90.0, static_cast<double>(g_live.wheelRotation));
                         auto pressed = [&](long v, long base) {
                             // Further from the rest (either way) by a quarter of travel.
@@ -1989,15 +1994,24 @@ void runWheel() {
                 if (!haveWheel || wheelUsed || now - wheelRefAt > 200) {
                     lastSteer = steer; lastThr = thr; lastBrk = brk; lastClutch = clu; wheelRefAt = now; haveWheel = true;
                 }
-                if (wheelUsed) wheelUsedAt = now;
+                static const wchar_t* lastWhy = L"";
+                if (why) { wheelUsedAt = now; lastWhy = why; }
                 if (!g_wheelPaused.load()) {
-                    // Pause only when the pad moves and the wheel has been left alone for a moment.
+                    // Pause when the pad is used and the wheel has not been used
+                    // on purpose for a second.
                     if (padUsed && g_driving.load() && now - wheelUsedAt > 1000) {
                         g_wheelPaused.store(true);
                         g_pauseNotice.store(1);
                         log(L"Controller picked up: wheel paused (touch the wheel, a pedal or a button to take over).");
+                    } else if (padUsed && g_driving.load()) {
+                        static uint64_t blockedLog = 0;
+                        if (now - blockedLog > 5000) {
+                            blockedLog = now;
+                            log(fmt(L"Controller used, but the wheel was used %llu ms ago (%ls): wheel stays.",
+                                    static_cast<unsigned long long>(now - wheelUsedAt), lastWhy));
+                        }
                     }
-                } else if (why) {
+                } else if (why && g_wheelPaused.load()) {
                     g_wheelPaused.store(false);
                     g_pauseNotice.store(2);
                     wheelUsedAt = now;
