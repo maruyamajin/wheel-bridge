@@ -2825,12 +2825,39 @@ void noteCallSite(uint64_t ret) {
     }
 }
 
+// Getting in: which nearby gearboxes update, and how fast their engines
+// turn, so the car you are getting into can be told running or parked
+// before you sit. Filled by the hook only while the script asks.
+struct WatchedGb { uint8_t* gb; uint64_t regs[8]; float engine; uint64_t seenAt; };
+WatchedGb g_watch[32];
+int g_watchCount = 0;
+std::atomic_flag g_watchLock = ATOMIC_FLAG_INIT;
+std::atomic<bool> g_watchOn{false};
+void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
+    if (g_watchLock.test_and_set(std::memory_order_acquire)) return;   // never wait in the game's thread
+    WatchedGb* w = nullptr;
+    for (int i = 0; i < g_watchCount; ++i) if (g_watch[i].gb == gb) { w = &g_watch[i]; break; }
+    if (!w && g_watchCount < 32) w = &g_watch[g_watchCount++];
+    if (w) {
+        w->gb = gb;
+        std::memcpy(w->regs, regs, sizeof(w->regs));
+        w->engine = engine;
+        w->seenAt = GetTickCount64();
+    }
+    g_watchLock.clear(std::memory_order_release);
+}
+
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
 void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     noteCallSite(r->ret);
+    if (regs && g_watchOn.load(std::memory_order_relaxed)) {
+        float engineNow = 0.0f;
+        std::memcpy(&engineNow, wb::hook::stackArg(r, 4), sizeof(engineNow));
+        watchGearbox(gb, regs, engineNow);
+    }
     // Put back the game's drive state that the clutch/neutral replaced last
     // update, however long ago (the game may have been paused meanwhile).
     if (g_clutchGb.load(std::memory_order_relaxed) == gb) {
@@ -6716,18 +6743,72 @@ bool engineButtonOnly() {
 // running) gets its engine set off with no auto start, so it waits for your
 // Engine button instead of cranking for a moment and being stopped.
 void engineWhileEntering(Natives& n, const Entity& ped) {
-    static Entity handled;
-    if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load() || !n.has(kGetVehiclePedIsEntering)) return;
-    const Entity veh = n.vehicleEntering(ped);
-    if (!veh.valid()) { handled = {}; return; }
+    static Entity handled, watching;
+    static uint64_t watchSince = 0;
+    auto stopWatch = [] {
+        g_watchOn.store(false);
+        while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+        g_watchCount = 0;
+        g_watchLock.clear(std::memory_order_release);
+    };
+    const Entity veh = (engineButtonOnly() && n.engineControl && !g_wheelPaused.load() && n.has(kGetVehiclePedIsEntering) &&
+                        g_link.path.valid() && g_thunkRegs.load())
+                           ? n.vehicleEntering(ped) : Entity{};
+    if (!veh.valid()) {
+        handled = {};
+        if (watching.valid()) { watching = {}; stopWatch(); }
+        return;
+    }
     if (veh == handled) return;
-    handled = veh;
-    if (recallEngine(veh) == 0) return;                 // you left it running
-    if (n.driverOf(veh).valid()) return;                // someone is driving it (a carjack)
-    if (std::fabs(n.speed(veh)) > 0.5f) return;         // moving
-    n.engineOn(veh, false, true, true);
-    rememberEngine(veh, true);
-    log(L"Getting in: parked car, engine stays off until the Engine button.");
+    if (!(veh == watching)) {
+        // A new car: decide only from what is known, else watch its gearbox.
+        if (recallEngine(veh) >= 0 || n.driverOf(veh).valid() || std::fabs(n.speed(veh)) > 0.5f) {
+            handled = veh;   // remembered, someone drives it, or moving: left as it is
+            return;
+        }
+        stopWatch();
+        watching = veh;
+        watchSince = GetTickCount64();
+        g_watchOn.store(true);
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    float pos[3];
+    if (!n.coords(veh, pos)) return;
+    // Gearboxes updating now whose car stands where this car does.
+    bool seen = false, running = false;
+    float engine = 0.0f;
+    WatchedGb copy[32];
+    int count = 0;
+    while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+    count = g_watchCount;
+    std::memcpy(copy, g_watch, sizeof(WatchedGb) * static_cast<size_t>(count));
+    g_watchLock.clear(std::memory_order_release);
+    for (int i = 0; i < count; ++i) {
+        if (ageMs(now, copy[i].seenAt) > 300) continue;
+        float q[3];
+        if (!wb::link::evalPath(g_link.mem, copy[i].regs, g_link.path, q) || wb::link::dist3(q, pos) > 1.0f) continue;
+        seen = true;
+        engine = std::max(engine, copy[i].engine);
+        if (copy[i].engine > 30.0f) running = true;
+    }
+    // Running: seen turning. Parked: seen at 0, or not updating at all for
+    // 0.6 s (a parked car's gearbox sleeps).
+    if (running) {
+        handled = veh;
+        watching = {};
+        stopWatch();
+        rememberEngine(veh, false);
+        log(fmt(L"Getting in: engine running (%.0f rad/s), left on.", engine));
+    } else if ((seen && now - watchSince >= 150) || now - watchSince >= 600) {
+        handled = veh;
+        watching = {};
+        stopWatch();
+        n.engineOn(veh, false, true, true);
+        rememberEngine(veh, true);
+        log(seen ? L"Getting in: engine off (0 rad/s), stays off until the Engine button."
+                 : L"Getting in: parked car (its gearbox sleeps), engine stays off until the Engine button.");
+    }
 }
 
 void carFunctions(Natives& n, const Entity& veh) {
