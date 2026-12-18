@@ -6783,12 +6783,24 @@ void engineProbe(Natives& n, const Entity& ped, const Entity& seatedIn) {
         car = e;
         startAt = now;
         lastLog = 0;
-        line = L"entering";
+        {
+            uint64_t model = 0;
+            if (n.has(kGetEntityModel)) { uint64_t* r = n.run(kGetEntityModel, {e.a, e.b}); if (r) model = r[0]; }
+            line = fmt(L"car %016llX entering", static_cast<unsigned long long>(model));
+        }
         g_watchOn.store(true);
         return;
     }
     if (seatedIn.valid() && !seatedAt) { seatedAt = now; line += fmt(L" | SAT at +%.1fs", (now - startAt) / 1000.0); }
-    if (!seatedIn.valid() && !n.vehicleEntering(ped).valid()) { finish(L"stopped getting in"); return; }
+    // Between the last frame of getting in and the first of sitting, neither
+    // may show: only a second without either ends it.
+    static uint64_t lostAt = 0;
+    if (!seatedIn.valid() && !n.vehicleEntering(ped).valid()) {
+        if (!lostAt) lostAt = now;
+        else if (now - lostAt > 1000) { lostAt = 0; finish(L"stopped getting in"); return; }
+    } else {
+        lostAt = 0;
+    }
     if (seatedAt && now - seatedAt > 2000) { finish(L"2 s after sitting"); return; }
     if (now - startAt > 8000) { finish(L"8 s"); return; }
     if (now - lastLog < 100) return;
