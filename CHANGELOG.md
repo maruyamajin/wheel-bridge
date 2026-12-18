@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.2-beta (in progress)
+
+- **Fixed freezes of up to 6 s while driving with "Hide when paused" on**
+  (#4). Hiding and showing the overlay no longer waits for the game's window,
+  and it only reacts after 1.5 s without the game running (it was 0.4 s, which
+  a normal hitch could reach). The setting is now off by default while it is
+  tested.
+- **Turtle Beach VelocityOne Race wheel is recognised as the wheel** (#3). Every
+  Turtle Beach device used to count as a shifter; now only the Multi-Shift does.
+- A shifter or handbrake of a wheel brand (such as a Thrustmaster TH8A) is
+  never picked as the wheel, and a device named "Wheel & Pedals" is not skipped
+  as pedals.
+
 ## 0.6.1-beta (2026-12-18, pre-release)
 
 - **Wheel, pedals, shifter and handbrake together:** up to three shifters and

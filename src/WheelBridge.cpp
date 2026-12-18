@@ -309,7 +309,7 @@ struct Config {
         bool hideFirstPerson = false;   // hidden while the first-person camera is on
         double phoneMode = 2;    // with the phone out: 0 stays, 1 dimmed, 2 hidden
         double phoneDim = 30;    // % opacity when dimmed
-        bool hideOnPause = true; // hide the overlay while the game is paused (it would stay frozen on screen)
+        bool hideOnPause = false; // hide the overlay while the game is paused (it would stay frozen on screen)
         bool animatePortrait = true;    // portrait bobs with the revs, hops on shifts, shakes on hits
         bool nitroLive = false;  // nitro bar follows nitro use (off: always full and lit)
         double nitroBurn = 3;    // estimated nitro bar: seconds from full to empty
@@ -782,7 +782,7 @@ void loadConfig(Config& c = g_cfg) {
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.phoneMode = std::clamp(std::round(iniDouble(L"HUD", L"PhoneMode", 2.0)), 0.0, 2.0);
     c.hud.phoneDim = std::clamp(iniDouble(L"HUD", L"PhoneDim", 30.0), 0.0, 90.0);
-    c.hud.hideOnPause = iniBool(L"HUD", L"HideOnPause", true);
+    c.hud.hideOnPause = iniBool(L"HUD", L"HideOnPause", false);
     c.hud.animatePortrait = iniBool(L"HUD", L"AnimatePortrait", true);
     c.hud.nitroLive = iniBool(L"HUD", L"NitroLive", false);
     c.hud.nitroBurn = std::clamp(iniDouble(L"HUD", L"NitroSeconds", 3.0), 1.0, 30.0);
@@ -1198,6 +1198,7 @@ const KnownWheel kKnownWheels[] = {
     {0x046D, 0xC294, L"Logitech"},  // Driving Force / Pro
     {0x044F, 0, L"Thrustmaster"},
     {0x0EB7, 0, L"Fanatec"},
+    {0x10F5, 0, L"TurtleBeach"},   // VelocityOne Race (the Multi-Shift is a shifter, below)
 };
 
 const KnownWheel* knownWheel(const Candidate& c) {
@@ -1208,7 +1209,11 @@ const KnownWheel* knownWheel(const Candidate& c) {
 
 bool excluded(const Candidate& c, const DeviceMatch& m) {
     const std::wstring n = lower(c.name);
-    for (const auto& ex : m.excludeNames) if (n.find(ex) != std::wstring::npos) return true;
+    for (const auto& ex : m.excludeNames) {
+        // "Wheel & Pedals" in one device is still the wheel.
+        if (ex == L"pedal" && n.find(L"wheel") != std::wstring::npos) continue;
+        if (n.find(ex) != std::wstring::npos) return true;
+    }
     return false;
 }
 
@@ -1356,7 +1361,7 @@ void releaseDevices() {
 GUID g_wheelGuid{}, g_pedalGuid{};   // the wheel and pedals in use (not a shifter)
 
 // A shifter / handbrake: the controller [Shifter] names, or else any whose
-// name says shifter or handbrake, or a Turtle Beach one (VelocityOne Multi-Shift).
+// name says shifter or handbrake, or the Turtle Beach VelocityOne Multi-Shift.
 bool namedHandbrake(const Candidate& c) {
     const std::wstring n = lower(c.name);
     return n.find(L"handbrake") != std::wstring::npos || n.find(L"hand brake") != std::wstring::npos ||
@@ -1368,7 +1373,7 @@ bool isShifter(const Candidate& c) {
     if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m) || namedHandbrake(c);
     const std::wstring n = lower(c.name);
     return n.find(L"shift") != std::wstring::npos || n.find(L"sequential") != std::wstring::npos ||
-           namedHandbrake(c) || c.vid == 0x10F5;
+           namedHandbrake(c) || (c.vid == 0x10F5 && c.pid == 0x7096);
 }
 
 // Every shifter and handbrake next to the wheel, up to three, in a fixed order
@@ -1437,7 +1442,11 @@ bool openDevices(bool verbose) {
     // With no name or ID set in [Wheel], take the first known racing wheel.
     const bool autoPick = g_cfg.wheel.nameContains.empty() && !g_cfg.wheel.vendorId && !g_cfg.wheel.productId;
     for (const auto& c : all) {
-        if (autoPick ? (knownWheel(c) && !excluded(c, g_cfg.wheel)) : matches(c, g_cfg.wheel)) { wheel = &c; break; }
+        // A shifter or handbrake of a wheel brand (a TH8A next to a T300) is never the wheel.
+        if (autoPick ? (knownWheel(c) && !isShifter(c) && !excluded(c, g_cfg.wheel)) : matches(c, g_cfg.wheel)) {
+            wheel = &c;
+            break;
+        }
     }
     if (!wheel) { if (verbose) log(L"No racing wheel found (or none matches [Wheel]). Will keep looking."); return false; }
     g_wheel = openDevice(*wheel, window, g_live.ffb.enabled);
@@ -2228,7 +2237,9 @@ void showPausedOverlays() {
         if (!IsWindow(w)) continue;
         // Only over the game in front (not over another program after an alt-tab).
         HWND owner = GetWindow(w, GW_OWNER);
-        if (!owner || GetForegroundWindow() == owner) ShowWindow(w, SW_SHOWNOACTIVATE);
+        // Async: ShowWindow on another thread's window waits for that thread,
+        // which can stall the game (#4).
+        if (!owner || GetForegroundWindow() == owner) ShowWindowAsync(w, SW_SHOWNOACTIVATE);
     }
     g_pausedOverlays.clear();
 }
@@ -2241,9 +2252,10 @@ DWORD WINAPI pauseWatch(void*) {
         if (!beat) continue;
         const uint64_t age = GetTickCount64() - beat;
         if (g_pausedOverlays.empty()) {
-            if (age > 400 && g_cfg.hud.hideOnPause) {
+            // 1.5 s: a hitch or streaming stall is shorter; the pause menu stays.
+            if (age > 1500 && g_cfg.hud.hideOnPause) {
                 EnumWindows(findOverlay, reinterpret_cast<LPARAM>(&g_pausedOverlays));
-                for (HWND w : g_pausedOverlays) ShowWindow(w, SW_HIDE);
+                for (HWND w : g_pausedOverlays) ShowWindowAsync(w, SW_HIDE);
                 if (!g_pausedOverlays.empty()) log(L"Game paused: overlay hidden until it runs again.");
             }
         } else if (age < 150) {
@@ -5941,7 +5953,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.6.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.6.2-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
