@@ -6687,7 +6687,25 @@ bool engineButtonOnly() {
 
 void carFunctions(Natives& n, const Entity& veh) {
     CarState& c = g_car;
-    if (!(c.veh == veh)) { c = {}; c.veh = veh; }
+    if (!(c.veh == veh)) {
+        // Engine memory: a car you switched off with the Engine button stays
+        // off when you come back to it; any other car keeps the engine as the
+        // game has it. The last 16 cars are remembered.
+        struct EngineMemory { Entity veh; bool off; };
+        static EngineMemory memory[16];
+        static int next = 0;
+        if (c.veh.valid()) {
+            bool stored = false;
+            for (auto& m : memory) if (m.veh == c.veh) { m.off = c.engineOff; stored = true; break; }
+            if (!stored) { memory[next] = {c.veh, c.engineOff}; next = (next + 1) % 16; }
+        }
+        bool off = false;
+        for (const auto& m : memory) if (m.veh == veh) { off = m.off; break; }
+        c = {};
+        c.veh = veh;
+        c.engineOff = off;
+        if (off) log(L"Got in: this car's engine was switched off; it stays off until the Engine button.");
+    }
     const uint32_t pressed = g_carFnPressed.exchange(0);
     const uint32_t held = g_carFnHeld.load();
     auto on = [](bool b) -> uint64_t { return b ? 1u : 0u; };
@@ -6757,8 +6775,19 @@ void carFunctions(Natives& n, const Entity& veh) {
         if (c.windowsDown) n.vehicle(kRollDownWindows, veh, {});
         else for (uint64_t w = 0; w < 4; ++w) n.vehicle(kRollUpWindow, veh, {w});
     }
-    if (press(kFnEngine) && n.engineControl) {
-        if (g_stalled.load() || c.engineOff) {
+    // Engine button: starts an engine that is not running, stops one that is.
+    // Decided from the engine's revs when known (not from the last press), and
+    // presses while it cranks (1.5 s after starting) are ignored, so a second
+    // press during cranking no longer switches it straight back off.
+    static uint64_t startedAt = 0;
+    const uint64_t tNow = GetTickCount64();
+    const bool revsKnown = g_playerGbPub.load() && ageMs(tNow, g_revsAt.load()) < 300;
+    const bool running = revsKnown ? g_engineRadS.load() > 30.0 : !(g_stalled.load() || c.engineOff);
+    if (press(kFnEngine) && n.engineControl && tNow - startedAt < 1500 && !c.engineOff && !g_stalled.load()) {
+        log(L"Engine button: still starting, press ignored.");
+    } else if (press(kFnEngine) && n.engineControl) {
+        if (g_stalled.load() || c.engineOff || !running) {
+            startedAt = tNow;
             n.engineOn(veh, true, false, false);
             c.engineOff = false;
             g_stalled.store(false);
@@ -6787,20 +6816,10 @@ void carFunctions(Natives& n, const Entity& veh) {
                 toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
             }
         } else {
-            const bool revsKnown = g_playerGbPub.load() && now - g_revsAt.load() < 300;
-            const bool running = revsKnown && g_engineRadS.load() > 30.0;
-            // Getting in: the engine is off until the Engine button, unless it
-            // is known to be running already (your car, left running).
-            if (!checked && now - enteredAt > 300) {
-                checked = true;
-                if (!c.engineOff && !g_stalled.load() && !running && std::fabs(g_speedMs.load()) < 2.0) {
-                    c.engineOff = true;
-                    n.engineOn(veh, false, true, true);
-                    log(L"Got in: engine off until the Engine button.");
-                    toast("Press your Engine button to start");
-                }
-            }
-            // Off (button, stall, or getting in): kept off, whatever is pressed.
+            // Getting in no longer switches the engine off: it stays as the
+            // game (or your last Engine button press in this car) left it.
+            checked = true;
+            // Off (button, stall, or remembered for this car): kept off, whatever is pressed.
             if ((c.engineOff || g_stalled.load()) && now - lastForce > 300) {
                 lastForce = now;
                 n.engineOn(veh, false, true, true);

@@ -31,6 +31,13 @@
   toward opposite lock, but on a softer spring, so it no longer parks the rim
   at 10 or 2 o'clock in a drift or a U-turn; it fades out at low speed.
 
+- **The engine remembers:** getting in no longer switches the engine off. A
+  car you switched off with the Engine button stays off when you come back
+  to it; others keep the engine as the game left it.
+- **Engine button starts reliably:** it starts an engine that is not running
+  and stops one that is (read from the revs), and a second press while the
+  engine cranks no longer switches it straight back off.
+
 ### Setup and devices
 - **Calibrate pedals** from the main menu or the guide. Press each pedal
   once, review the axes and save. Works with inverted travel and an optional
