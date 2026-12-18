@@ -5,7 +5,8 @@
 - **A car parked with its engine off stays off when you get in**, even with
   the throttle held, until your Engine button (with "Engine only with its
   button"). Running engines are left running. Decided from the car's first
-  real engine reading, not guessed before it.
+  real engine reading, not guessed before it; until that reading (usually
+  under a second) the throttle is held back so the game cannot start it.
 
 ## 0.7.0-beta (2026-12-19)
 

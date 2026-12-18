@@ -431,6 +431,9 @@ std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
 std::atomic<float> g_padThrottle{0.0f};   // driver's pedal before clutch modulation
 std::atomic<float> g_driveThrottle{0.0f}; // sent to game, for gearbox identification
+// Just got in, engine state not decided yet: the throttle is held back so
+// the game cannot start an engine that was off before we know (<= 4 s).
+std::atomic<bool> g_engineUndecided{false};
 
 // Latency meter: how long from the throttle Wheel Bridge sends to the game
 // using it (the throttle the game's gearbox update receives). A sharp press
@@ -2195,6 +2198,7 @@ void runWheel() {
                 // "brake reverses"), translate the pedals so the brake only
                 // brakes and the throttle drives the way the gear points.
                 const int gearNo = g_heldGearNo.load(std::memory_order_relaxed);
+                if (g_engineUndecided.load(std::memory_order_relaxed)) throttle = 0.0;
                 if (g_setup.clutchEnabled && gearNo >= 0 && g_manualActive.load() && g_playerGbPub.load())
                     throttle = wb::clutchDrive(throttle, clutch, bite, g_live.gear.engagement / 100.0);
                 g_driveThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
@@ -6811,6 +6815,7 @@ void carFunctions(Natives& n, const Entity& veh) {
         // car, or Insert): leave the engine as it is.
         if (firstCall) { firstCall = false; checked = true; }
         if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load()) {
+            g_engineUndecided.store(false);   // never hold the throttle outside this mode
             if (!checked && !tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && now - enteredAt > 1500) {
                 tipShown = true;   // once a session
                 toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
@@ -6822,10 +6827,12 @@ void carFunctions(Natives& n, const Entity& veh) {
             // (the gearbox update gives its speed; it is known within a moment
             // of getting in), never guessed before it: no reading in 4 s =
             // left as the game has it.
+            g_engineUndecided.store(!checked);
             if (!checked) {
                 const bool revsKnown = g_playerGbPub.load() && ageMs(now, g_revsAt.load()) < 300;
                 if (revsKnown) {
                     checked = true;
+                    g_engineUndecided.store(false);
                     const double radS = g_engineRadS.load();
                     if (radS < 30.0 && !c.engineOff && !g_stalled.load() && std::fabs(g_speedMs.load()) < 2.0) {
                         c.engineOff = true;
@@ -6835,6 +6842,7 @@ void carFunctions(Natives& n, const Entity& veh) {
                     }
                 } else if (now - enteredAt > 4000) {
                     checked = true;
+                    g_engineUndecided.store(false);
                 }
             }
             // Off (button, stall, or remembered for this car): kept off, whatever is pressed.
@@ -7531,6 +7539,7 @@ void scriptMain() {
                 lastHeadingT = 0.0; yawRate = slip = bounce = 0.0; haveVz = false;
                 g_airborne.store(false);
                 driftFeedback = {};
+                g_engineUndecided.store(false);
                 g_csAmount.store(0.0f);
                 g_load.store(0.0f); g_grip.store(1.0f); g_rough.store(0.0f);
             }
