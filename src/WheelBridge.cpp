@@ -6667,6 +6667,7 @@ struct CarState {
     bool doorOpen[6] = {};        // when the game cannot report a door
 };
 CarState g_car;
+bool g_carExitSaved = false;   // its engine state was remembered on getting out
 extern Entity g_stalledVeh;
 
 const char* const kCarFnNames[kCarFnCount] = {
@@ -7159,7 +7160,17 @@ void scriptMain() {
             }
             bool driving = false;
             float speed = 0.0f;
-            if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) engineWhileEntering(natives, ped);
+            if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) {
+                // Just got out: remember whether this car's engine was left
+                // running or off (for getting back in).
+                if (g_car.veh.valid() && !g_carExitSaved) {
+                    rememberEngine(g_car.veh, g_car.engineOff || g_stalled.load());
+                    g_carExitSaved = true;
+                }
+                engineWhileEntering(natives, ped);
+            } else {
+                g_carExitSaved = false;
+            }
             if (ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped) && !natives.flag(kIsPedOnFoot, ped)) {
                 const Entity veh = natives.vehicleUsing(ped);
                 if (veh.valid()) {
