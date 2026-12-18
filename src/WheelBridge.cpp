@@ -2559,11 +2559,27 @@ void forgetPlayerGearbox(bool keepForSameCar = false, bool keepGearbox = true) {
     g_candLock.clear(std::memory_order_release);
 }
 
+// Where the game calls its gearbox update from (return addresses), logged
+// with the code before each call: how the caller finds the gearbox, read
+// from the game's own code. A few lock-free slots, each filled once.
+std::atomic<uint64_t> g_callSites[8];
+uintptr_t g_gameBase = 0;
+void noteCallSite(uint64_t ret) {
+    for (auto& slot : g_callSites) {
+        uint64_t v = slot.load(std::memory_order_relaxed);
+        if (v == ret) return;
+        if (!v) {
+            if (slot.compare_exchange_strong(v, ret) || v == ret) return;
+        }
+    }
+}
+
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
 void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
+    noteCallSite(r->ret);
     // Put back the game's drive state that the clutch/neutral replaced last
     // update, however long ago (the game may have been paused meanwhile).
     if (g_clutchGb.load(std::memory_order_relaxed) == gb) {
@@ -2744,6 +2760,7 @@ bool installGearHook() {
     auto gameBase = hook ? proc<GetGameBase>(hook, "getGameBase") : nullptr;
     const uintptr_t base = gameBase ? reinterpret_cast<uintptr_t>(gameBase()) : 0;
     if (!base) return fail(L"the game's address is unknown; manual gearbox unavailable.");
+    g_gameBase = base;
     const uintptr_t entry = base + kGearboxUpdateRva;
     if (entry % 8) return fail(L"unexpected function alignment; manual gearbox unavailable.");
     uint8_t now[8];
@@ -2873,6 +2890,7 @@ struct CarLink {
     uint64_t stillSince = 0, posNext = 0, posStageAt = 0, lastTick = 0;
     uint32_t pathCheckedGen = 0, farCheckedGen = 0;
     bool readsOk = true;
+    int sitesLogged = 0;
     bool pathOkLogged = false;
     uint8_t* scanGb = nullptr;
     uint64_t scanRegs[8] = {};
@@ -3197,6 +3215,24 @@ void carLinkTick(const float* pos, double speed) {
                     L.path.valid() ? wb::link::pathText(L.path).c_str() : L"not yet"));
     }
     if (!L.readsOk) return;
+    // New call sites: logged once each, with the 128 bytes of code before
+    // the return address (the call and how its gearbox argument is loaded).
+    for (int i = L.sitesLogged; i < 8; ++i) {
+        const uint64_t ret = g_callSites[i].load();
+        if (!ret) break;
+        uint8_t code[128];
+        std::wstring hex;
+        if (L.mem.get(ret - sizeof(code), code, sizeof(code))) {
+            static const wchar_t digits[] = L"0123456789ABCDEF";
+            for (uint8_t b : code) { hex += digits[b >> 4]; hex += digits[b & 15]; }
+        } else {
+            hex = L"(not readable)";
+        }
+        const bool inGame = g_gameBase && ret > g_gameBase && ret - g_gameBase < 0x40000000ull;
+        log(fmt(L"Gearbox caller %d: returns to %ls0x%llX; code before: %ls", i + 1, inGame ? L"game+" : L"",
+                static_cast<unsigned long long>(inGame ? ret - g_gameBase : ret), hex.c_str()));
+        L.sitesLogged = i + 1;
+    }
     if (!g_thunkRegs.load()) {
         if (!L.offLogged && g_hookState.load() == 1) {
             L.offLogged = true;
