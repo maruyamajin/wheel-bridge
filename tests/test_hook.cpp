@@ -8,6 +8,7 @@
 
 #define MSABI __attribute__((ms_abi))
 extern "C" char fake_update[], fake_update_end[];
+extern "C" void call_known(void* fn, void* gb, uint64_t* after);
 using namespace wb::hook;
 
 static int failures = 0;
@@ -18,6 +19,7 @@ static thread_local uint64_t t_ret = 0;
 static thread_local uint8_t* t_gb = nullptr;
 static int g_before = 0, g_after = 0;
 static float g_seenThrottle = 0, g_seenEngine = 0, g_seenTop = 0;
+static uint64_t g_seenCallee[kCalleeCount] = {};
 
 extern "C" MSABI void before(Regs* r) {
     ++g_before;
@@ -25,6 +27,7 @@ extern "C" MSABI void before(Regs* r) {
     g_seenThrottle = savedXmm(r, 1);
     g_seenTop = savedXmm(r, 3);
     std::memcpy(&g_seenEngine, stackArg(r, 4), 4);
+    std::memcpy(g_seenCallee, calleeSaved(r), sizeof(g_seenCallee));
     int32_t three = 3;
     std::memcpy(gb + 0xd8, &three, 4);
     std::memcpy(gb + 0xdc, &three, 4);
@@ -98,6 +101,31 @@ int main() {
     CHECK(g_seenThrottle == 0.75f && fnThrottle == 0.75f);
     CHECK(g_seenTop == 628.3f && fnTop == 628.3f);
     CHECK(g_seenEngine == 512.0f && fnEngine == 512.0f);
+
+    // The caller's own registers: seen by the routine, and the function still
+    // gets (and its caller keeps) them unchanged.
+    const uint64_t known[kCalleeCount] = {0x1111111111111111ull, 0x2222222222222222ull, 0x3333333333333333ull,
+                                          0x4444444444444444ull, 0x5555555555555555ull, 0x6666666666666666ull,
+                                          0x7777777777777777ull, 0x0123456789ABCDEFull};
+    uint64_t after[kCalleeCount] = {};
+    call_known(fn, gb, after);
+    for (int i = 0; i < kCalleeCount; ++i) {
+        CHECK(g_seenCallee[i] == known[i]);
+        CHECK(after[i] == known[i]);
+    }
+    CHECK(g_before == 5 && g_after == 5);
+    std::memcpy(&fnThrottle, gb + 0x108, 4); std::memcpy(&fnTop, gb + 0x10c, 4); std::memcpy(&fnEngine, gb + 0x110, 4);
+    CHECK(fnThrottle == 0.25f && fnTop == 628.3f && fnEngine == 400.0f);
+    CHECK(g_seenThrottle == 0.25f && g_seenEngine == 400.0f);
+
+    // Layout detection: this thunk, an older one (frame 0x88), something else.
+    CHECK(thunkLayout(block + kBlockCodeOffset) == 2);
+    std::vector<uint8_t> old(kThunkPushes, kThunkPushes + 12);
+    old.insert(old.end(), {0x48, 0x81, 0xEC, 0x88, 0, 0, 0, 0xF3, 0x0F, 0x7F, 0x44, 0x24, 0x20});
+    CHECK(thunkLayout(old.data()) == 1);
+    old[15] = 0xC8;
+    CHECK(thunkLayout(old.data()) == 0);       // frame 0xC8 without the register saves
+    CHECK(thunkLayout(fn) == 0);
 
     if (failures == 0) std::puts("hook tests passed");
     return failures ? 1 : 0;

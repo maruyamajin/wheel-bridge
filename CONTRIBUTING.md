@@ -12,6 +12,7 @@ Windows with CMake (MSVC or MinGW), or MinGW from Linux; see [Building](README.m
 
 ```sh
 g++ -std=c++17 -O2 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
+g++ -std=c++17 -O2 -Isrc tests/test_link.cpp -o test_link && ./test_link
 ```
 
 ## Code layout
@@ -19,7 +20,7 @@ g++ -std=c++17 -O2 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mappin
 | Path | What it is |
 |---|---|
 | `src/` | The plugin (one translation unit), the pure math (mapping, force feedback, gearbox) and the gearbox hook |
-| `tests/` | Unit tests for the math and the hook |
+| `tests/` | Unit tests for the math, the hook and the car link |
 | `config/` | The default settings shipped in the release |
 | `skins/` | Speedometer skins and the Fredoka glyph fonts |
 | `tools/` | Scripts that draw the skins, menu artwork and banner (Python, `pip install cairocffi`) |

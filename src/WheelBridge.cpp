@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "WheelHook.h"
+#include "WheelLink.h"
 #include "WheelMapping.h"
 
 namespace {
@@ -416,6 +417,10 @@ std::atomic<bool> g_stopWorker{false};
 std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, installed)
 std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
 std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
+
+// Milliseconds since `t`, a GetTickCount64 stamp written by another thread:
+// it can be one tick newer than `now`, which must count as 0, not wrap.
+inline uint64_t ageMs(uint64_t now, uint64_t t) { return now > t ? now - t : 0; }
 
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
@@ -1769,7 +1774,7 @@ void runWheel() {
             appliedStrength = g_live.ffb.strength;
         }
         const uint64_t now = GetTickCount64();
-        const uint64_t age = now - g_heartbeat.load();
+        const uint64_t age = ageMs(now, g_heartbeat.load());
         if (supersededByReload()) { log(L"A reloaded copy took over: this copy lets the wheel go and ends."); break; }
         if (age > kHeartbeatExitMs) { log(L"No game ticks for 7 s; wheel thread closing."); break; }
         const bool live = age <= kHeartbeatLiveMs;
@@ -2336,7 +2341,8 @@ std::atomic<uint64_t> g_clutchSetAt{0};
 
 // Finding the player's gearbox: the one whose throttle follows ours.
 struct GbCandidate { uint8_t* gb; int score; float lastPad; float lastGame = 0; int agree = 0, disagree = 0;
-                     uint64_t firstAt = 0, seenAt = 0; int updates = 0; };
+                     uint64_t firstAt = 0, seenAt = 0; int updates = 0;
+                     uint64_t regs[8] = {}; bool hasRegs = false; };  // the caller's registers, last update
 GbCandidate g_cands[24];
 std::atomic_flag g_candLock = ATOMIC_FLAG_INIT;
 uint8_t* g_playerGb = nullptr;
@@ -2348,51 +2354,162 @@ std::atomic<uint8_t*> g_lastCarGb{nullptr};
 std::atomic<uint64_t> g_lookingSince{0};   // when the search for this car's gearbox began
 std::atomic<const wchar_t*> g_foundHow{nullptr};
 std::atomic<uint64_t> g_foundAfterMs{0};
+
+// The car's own object (WheelLink.h): which of the gearbox update caller's
+// registers points into it, and where it keeps the car's gearbox pointer.
+// Learned once and saved. The hook then takes the gearbox the game gives
+// the same car (same object) at once, but only after the link was checked
+// on this car (g_ownerOkGb).
+std::atomic<bool> g_thunkRegs{false};          // the hook in place saves the caller's registers
+std::atomic<int> g_ownerReg{-1};               // 0-7 (rbx, rbp, rsi, rdi, r12-r15), -1 = not known
+std::atomic<int> g_ownerOff{0};
+std::atomic<uint64_t> g_mineOwner{0};          // that register with the player's gearbox
+std::atomic<uint8_t*> g_ownerOkGb{nullptr};    // the player's gearbox the link was checked on
+std::atomic<uint64_t> g_lastOwner{0};          // the object of the car the player stepped out of
+std::atomic<uint8_t*> g_followedGb{nullptr};   // the gearbox taken as the car's new one
+std::atomic<uint64_t> g_followGapMs{0};
+const wchar_t* const kHowFollowed = L"(the game gave the car a new one)";
+std::atomic<uint32_t> g_foundGen{0};           // +1 each time the player's gearbox is (re)found
+
+// For learning, on request of the script thread, filled by the hook under
+// g_candLock (it never waits for it): the caller's registers with the
+// player's gearbox, and with a few other cars' gearboxes.
+std::atomic<bool> g_wantMineRegs{false};
+uint8_t* g_mineRegsGb = nullptr;
+uint64_t g_mineRegs[8] = {};
+constexpr int kOtherMax = 6;
+struct OtherRegs { uint8_t* gb; uint64_t regs[8]; };
+OtherRegs g_others[kOtherMax];
+int g_otherCount = 0;
+std::atomic<bool> g_wantOthers{false};
+// Probe: does another car's gearbox come with the same register value as ours?
+std::atomic<bool> g_probeOn{false};
+std::atomic<uint64_t> g_probeVal[8];
+std::atomic<int> g_probeClash[8];
+std::atomic<int> g_probeOthers{0};
+
 void foundPlayerGearbox(uint8_t* gb, const wchar_t* how) {
     g_playerGb = gb;
+    g_foundGen.fetch_add(1);
     g_playerGbPub.store(gb);
     g_playerSeenAt.store(GetTickCount64());
+    g_mineOwner.store(0);          // set again by the gearbox's own next update
     // Logged later by the wheel thread: this runs on the game's own thread.
     const uint64_t since = g_lookingSince.exchange(0);
     g_foundAfterMs.store(since ? GetTickCount64() - since : 0);
     g_foundHow.store(how);
 }
-bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
-    if (gb == g_playerGbPub.load(std::memory_order_relaxed)) {
-        g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
+
+// Hook: the snapshots and the probe the learning asked for.
+void noteRegs(uint8_t* gb, const uint64_t* regs, bool mine) {
+    if (mine) {
+        if (!g_wantMineRegs.load(std::memory_order_relaxed) || g_candLock.test_and_set(std::memory_order_acquire)) return;
+        if (g_wantMineRegs.load(std::memory_order_relaxed)) {
+            g_mineRegsGb = gb;
+            std::memcpy(g_mineRegs, regs, sizeof(g_mineRegs));
+            g_wantMineRegs.store(false, std::memory_order_relaxed);
+        }
+        g_candLock.clear(std::memory_order_release);
+        return;
+    }
+    if (g_probeOn.load(std::memory_order_relaxed)) {
+        g_probeOthers.fetch_add(1, std::memory_order_relaxed);
+        for (int j = 0; j < 8; ++j) {
+            const uint64_t v = g_probeVal[j].load(std::memory_order_relaxed);
+            if (v && regs[j] == v) g_probeClash[j].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    if (g_wantOthers.load(std::memory_order_relaxed) && !g_candLock.test_and_set(std::memory_order_acquire)) {
+        bool known = false;
+        for (int i = 0; i < g_otherCount; ++i) if (g_others[i].gb == gb) { known = true; break; }
+        if (!known && g_otherCount < kOtherMax) {
+            g_others[g_otherCount].gb = gb;
+            std::memcpy(g_others[g_otherCount].regs, regs, sizeof(g_mineRegs));
+            if (++g_otherCount == kOtherMax) g_wantOthers.store(false, std::memory_order_relaxed);
+        }
+        g_candLock.clear(std::memory_order_release);
+    }
+}
+
+// Hook: true when gb is the player's gearbox, or the one the game just gave
+// the same car: the same car object (link checked on this car) while ours
+// has been silent for 150 ms. `mine` is the player's gearbox (not null).
+bool followPlayerGearbox(uint8_t* gb, uint8_t* mine, uint64_t owner, uint64_t now) {
+    if (gb == mine) {
+        g_playerSeenAt.store(now, std::memory_order_relaxed);
+        if (owner) g_mineOwner.store(owner, std::memory_order_relaxed);
         return true;
     }
-    if (g_playerGbPub.load(std::memory_order_relaxed)) return false;  // already found another
-    if (gb == g_lastCarGb.load(std::memory_order_relaxed)) {
+    if (!owner || owner != g_mineOwner.load(std::memory_order_relaxed) || g_ownerOkGb.load(std::memory_order_relaxed) != mine)
+        return false;
+    const uint64_t seen = g_playerSeenAt.load(std::memory_order_relaxed);
+    if (now < seen + 150) return false;
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    const bool take = g_playerGb == mine;
+    if (take) {
+        g_followGapMs.store(now - seen);
+        g_followedGb.store(gb);
+        foundPlayerGearbox(gb, kHowFollowed);
+        g_mineOwner.store(owner);
+    }
+    g_candLock.clear(std::memory_order_release);
+    return take;
+}
+
+bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds, const uint64_t* regs) {
+    const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
+    const uint64_t owner = oj >= 0 ? regs[oj] : 0;
+    uint8_t* const mine = g_playerGbPub.load(std::memory_order_relaxed);
+    if (regs) noteRegs(gb, regs, gb == mine);
+    if (mine) return followPlayerGearbox(gb, mine, owner, GetTickCount64());
+    // Getting back into the car you just left: the same car object, or (not
+    // knowing objects) the same gearbox.
+    const uint64_t lastOwner = g_lastOwner.load(std::memory_order_relaxed);
+    const bool byOwner = owner && lastOwner;
+    if (byOwner ? owner == lastOwner : gb == g_lastCarGb.load(std::memory_order_relaxed)) {
         while (g_candLock.test_and_set(std::memory_order_acquire)) {}
-        if (!g_playerGb) foundPlayerGearbox(gb, L"again (same car)");
-        const bool mine = g_playerGb == gb;
+        if (!g_playerGb) {
+            foundPlayerGearbox(gb, L"again (same car)");
+            // By the car's object: checked like a followed gearbox.
+            if (byOwner) g_followedGb.store(gb);
+        }
+        const bool isMine = g_playerGb == gb;
         g_candLock.clear(std::memory_order_release);
-        return mine;
+        return isMine;
     }
     const double pad = g_padThrottle.load(std::memory_order_relaxed);
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    // Read after taking the lock: every stamp in the table is then <= now.
+    const uint64_t now = GetTickCount64();
     GbCandidate* c = nullptr;
     for (GbCandidate& k : g_cands) if (k.gb == gb) { c = &k; break; }
     if (!c) {
-        GbCandidate* worst = &g_cands[0];
-        for (GbCandidate& k : g_cands) if (!k.gb || k.score < worst->score) { worst = &k; if (!k.gb) break; }
-        if (worst->gb && worst->score > 0) {
-            const bool mine = gb == g_playerGb;
-            g_candLock.clear(std::memory_order_release);
-            return mine;
+        // A free slot, else the car silent the longest (gone or parked), else
+        // the lowest score if it is not above 0.
+        for (GbCandidate& k : g_cands) if (!k.gb) { c = &k; break; }
+        if (!c)
+            for (GbCandidate& k : g_cands)
+                if (now - k.seenAt > 1000 && (!c || k.seenAt < c->seenAt)) c = &k;
+        if (!c) {
+            GbCandidate* worst = &g_cands[0];
+            for (GbCandidate& k : g_cands) if (k.score < worst->score) worst = &k;
+            if (worst->score <= 0) c = worst;
         }
-        *worst = {gb, 0, -1.0f};
-        c = worst;
+        if (!c) {
+            const bool isMine = gb == g_playerGb;
+            g_candLock.clear(std::memory_order_release);
+            return isMine;
+        }
+        *c = {gb, 0, -1.0f};
     }
+    if (regs) { std::memcpy(c->regs, regs, sizeof(c->regs)); c->hasRegs = true; }
     // Agreement only counts once our throttle has moved since the last time
     // it counted, so an AI car holding the same steady throttle as the
     // player cannot build up a score; disagreement always counts.
     int evidence = wb::throttleEvidence(pad, gameThrottle, gameHolds);
     c->lastGame = gameThrottle;
-    const uint64_t nowMs = GetTickCount64();
-    if (!c->firstAt) c->firstAt = nowMs;
-    c->seenAt = nowMs;
+    if (!c->firstAt) c->firstAt = now;
+    c->seenAt = now;
     ++c->updates;
     if (evidence > 0) ++c->agree; else if (evidence < 0) ++c->disagree;
     if (evidence > 0) {
@@ -2411,24 +2528,30 @@ bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds) {
     // (your own car always updates while you sit in it; this finds it with
     // the pedal at rest, or while the engine is off or starting, when the
     // game's throttle does not follow yours yet).
-    if (!g_playerGb && c->updates >= 30 && nowMs - c->firstAt >= 750 && c->agree >= 3 * c->disagree) {
+    if (!g_playerGb && c->updates >= 30 && now - c->firstAt >= 750 && c->agree >= 3 * c->disagree) {
         bool alone = true;
         for (const GbCandidate& k : g_cands)
-            if (&k != c && k.gb && nowMs - k.seenAt < 1500) { alone = false; break; }
+            if (&k != c && k.gb && now - k.seenAt < 1500) { alone = false; break; }
         if (alone) foundPlayerGearbox(gb, L"(the only car updating)");
     }
-    const bool mine = g_playerGb == gb;
-    if (c->score <= -8 && !mine) *c = {nullptr, 0, -1.0f};
+    const bool isMine = g_playerGb == gb;
+    if (c->score <= -8 && !isMine) *c = {nullptr, 0, -1.0f};
     g_candLock.clear(std::memory_order_release);
-    return mine;
+    return isMine;
 }
 
-// keepForSameCar: the player only stepped out; remember the gearbox for
-// getting back in. A different car, or a gearbox that stopped updating,
-// forgets it for good.
-void forgetPlayerGearbox(bool keepForSameCar = false) {
+// keepForSameCar: the player only stepped out (or the gearbox went silent
+// while the car may get a new one); remember the car's object, if the link
+// was checked on it, and (keepGearbox) the gearbox itself, for taking the
+// same car back at once. A different car forgets both for good.
+void forgetPlayerGearbox(bool keepForSameCar = false, bool keepGearbox = true) {
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
-    g_lastCarGb.store(keepForSameCar ? g_playerGb : nullptr);
+    const bool checked = g_playerGb && g_ownerOkGb.load() == g_playerGb;
+    g_lastCarGb.store(keepForSameCar && keepGearbox ? g_playerGb : nullptr);
+    g_lastOwner.store(keepForSameCar && checked ? g_mineOwner.load() : 0);
+    g_mineOwner.store(0);
+    g_ownerOkGb.store(nullptr);
+    g_followedGb.store(nullptr);
     g_lookingSince.store(0);
     for (GbCandidate& k : g_cands) k = {nullptr, 0, -1.0f};
     g_playerGb = nullptr;
@@ -2436,76 +2559,9 @@ void forgetPlayerGearbox(bool keepForSameCar = false) {
     g_candLock.clear(std::memory_order_release);
 }
 
-// Finding the car by its position: the car object (holding its gearbox) also
-// holds where the car is. Once the distance from the gearbox to that position
-// is learned (from a car found the slow way), a new car is recognised the
-// moment you sit in it: the gearbox whose car stands exactly where yours does.
-// Script thread. Reads game memory only on pages that are mapped and readable.
-int g_posOff = INT32_MIN;      // bytes from the gearbox to the car's x, y, z ([Learned] CarPositionOffset)
-bool readableAt(const void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (!VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
-    const DWORD pr = mbi.Protect & 0xFF;
-    if (!(pr == PAGE_READONLY || pr == PAGE_READWRITE || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_READ || pr == PAGE_EXECUTE_READWRITE))
-        return false;
-    return reinterpret_cast<const uint8_t*>(p) + n <= reinterpret_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
-}
-bool posAt(const uint8_t* p, const float pos[3], float tol) {
-    if (!readableAt(p, 12)) return false;
-    float v[3]; std::memcpy(v, p, 12);
-    return std::fabs(v[0] - pos[0]) < tol && std::fabs(v[1] - pos[1]) < tol && std::fabs(v[2] - pos[2]) < tol;
-}
-void carPositionProbe(const float pos[3]) {
-    uint8_t* mine = g_playerGbPub.load();
-    if (mine) {
-        // Found (any way): learn or check the gearbox -> position distance.
-        static uint8_t* checked = nullptr;
-        if (mine == checked) return;
-        if (g_posOff != INT32_MIN && posAt(mine + g_posOff, pos, 0.3f)) { checked = mine; return; }
-        constexpr int kSpan = 0x10000;
-        int best = INT32_MIN;
-        // Page by page (one memory check per 4 KiB), nearest match wins.
-        for (int off = -kSpan; off <= kSpan - 12; ) {
-            const uint8_t* p = mine + off;
-            const uintptr_t pageEnd = (reinterpret_cast<uintptr_t>(p) & ~uintptr_t(4095)) + 4096;
-            const int run = static_cast<int>(std::min<uintptr_t>(pageEnd - reinterpret_cast<uintptr_t>(p), uintptr_t(kSpan - off)));
-            if (readableAt(p, static_cast<size_t>(std::max(run, 12)))) {
-                for (int k = 0; k + 12 <= run; k += 4) {
-                    float v[3]; std::memcpy(v, p + k, 12);
-                    if (std::fabs(v[0] - pos[0]) < 0.05f && std::fabs(v[1] - pos[1]) < 0.05f && std::fabs(v[2] - pos[2]) < 0.05f &&
-                        (best == INT32_MIN || std::abs(off + k) < std::abs(best)))
-                        best = off + k;
-                }
-            }
-            off += std::max(run, 4);
-        }
-        checked = mine;
-        if (best == INT32_MIN) { log(L"Gearbox: the car's position was not found near its gearbox (recognising by throttle only)."); return; }
-        if (best != g_posOff) {
-            log(fmt(L"Gearbox: learned where a car keeps its position (gearbox %+d bytes); next cars are recognised at once.", best));
-            g_posOff = best;
-            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", std::to_wstring(best).c_str(), (iniFile()).c_str());
-        }
-        return;
-    }
-    if (g_posOff == INT32_MIN) return;
-    // Not found yet: the gearbox whose car is where yours is.
-    uint8_t* gbs[24]; int n = 0;
-    const uint64_t now = GetTickCount64();
-    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
-    for (const GbCandidate& k : g_cands) if (k.gb && now - k.seenAt < 1000 && n < 24) gbs[n++] = k.gb;
-    g_candLock.clear(std::memory_order_release);
-    uint8_t* hit = nullptr; int hits = 0;
-    for (int k = 0; k < n; ++k) if (posAt(gbs[k] + g_posOff, pos, 0.3f)) { hit = gbs[k]; ++hits; }
-    if (hits == 1) {
-        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
-        if (!g_playerGb) foundPlayerGearbox(hit, L"by its position");
-        g_candLock.clear(std::memory_order_release);
-    }
-}
-
-// Called by the entry thunk for every vehicle's gearbox update.
-void gearBefore(wb::hook::Regs* r) {
+// Called by the entry thunk for every vehicle's gearbox update. `regs`: the
+// caller's own registers (null with a hook block that does not save them).
+void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     // Put back the game's drive state that the clutch/neutral replaced last
@@ -2518,8 +2574,12 @@ void gearBefore(wb::hook::Regs* r) {
     if (!g_driving.load(std::memory_order_relaxed)) return;
     if (g_wheelPaused.load(std::memory_order_relaxed)) {
         // Controller in use: the game drives its own gearbox, but the car is
-        // still known (so the wheel takes over again without a new search).
-        if (gb == g_playerGbPub.load(std::memory_order_relaxed)) g_playerSeenAt.store(GetTickCount64(), std::memory_order_relaxed);
+        // still known (so the wheel takes over again without a new search),
+        // also when the game gives it a new gearbox meanwhile.
+        if (uint8_t* mine = g_playerGbPub.load(std::memory_order_relaxed)) {
+            const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
+            followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64());
+        }
         return;
     }
 
@@ -2531,7 +2591,7 @@ void gearBefore(wb::hook::Regs* r) {
     const int count = gbInt(gb, kGbCount), first = gbInt(gb, kGbFirst), reverse = gbInt(gb, kGbReverse);
     if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
     const bool gameHolds = engaged != wanted || (top > 0 && engine >= 0.95f * top);
-    if (!isPlayerGearbox(gb, throttle, gameHolds)) return;
+    if (!isPlayerGearbox(gb, throttle, gameHolds, regs)) return;
     g_engineRadS.store(engine, std::memory_order_relaxed);
     g_topRadS.store(top, std::memory_order_relaxed);
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -2636,6 +2696,11 @@ void gearBefore(wb::hook::Regs* r) {
     r->ret = g_afterStub;
 }
 
+// The routines a hook block calls: this version's thunk saves the caller's
+// registers; an older block left by an earlier copy (a reload) does not.
+void gearBefore(wb::hook::Regs* r) { gearCore(r, wb::hook::calleeSaved(r)); }
+void gearBeforeNoRegs(wb::hook::Regs* r) { gearCore(r, nullptr); }
+
 // Called by the after-stub when the player's gearbox update returns.
 uint64_t gearAfter() {
     CallSlot* slot = mySlot();
@@ -2716,14 +2781,38 @@ bool installGearHook() {
     const uint64_t routine = reinterpret_cast<uint64_t>(&gearBefore);
 
     if (existing) {
-        reinterpret_cast<std::atomic<uint64_t>*>(existing + wb::hook::kBlockRoutineOffset)->store(routine);
-        log(L"Gearbox: took over the hook left by an earlier copy (reload).");
+        auto* slot = reinterpret_cast<std::atomic<uint64_t>*>(existing + wb::hook::kBlockRoutineOffset);
+        const int layout = wb::hook::thunkLayout(existing + wb::hook::kBlockCodeOffset);
+        if (layout == 2) {
+            slot->store(routine);
+            g_thunkRegs.store(true);
+            log(L"Gearbox: took over the hook left by an earlier copy (reload).");
+            g_hookState.store(1);
+            return true;
+        }
+        // An older block: calls already in it get the routine that does not
+        // read the caller's registers (it does not save them).
+        slot->store(reinterpret_cast<uint64_t>(&gearBeforeNoRegs));
+        if (layout != 1) {
+            log(L"Gearbox: took over the hook left by an earlier copy (reload; unknown version, car link off).");
+            g_hookState.store(1);
+            return true;
+        }
+        // A copy from before the car link: put this version's hook in front
+        // of it (the old block stays in place for calls already in it).
+        log(L"Gearbox: the hook left by an earlier copy (reload) is from an older version; replacing it.");
+    }
+    // Replacing an older hook: if the new one cannot be put in place, the
+    // older one keeps working (with this copy's routine), only without the car link.
+    auto failNew = [&](const std::wstring& why) {
+        if (!existing) return fail(why);
+        log(L"Gearbox: could not replace the earlier hook (" + why + L"); keeping it (car link off).");
         g_hookState.store(1);
         return true;
-    }
+    };
 
     uint8_t* block = allocateNear(entry, 4096);
-    if (!block) return fail(L"no memory near the game's code for the hook.");
+    if (!block) return failNew(L"no memory near the game's code for the hook.");
     std::memcpy(block, &wb::hook::kBlockMagic, 8);
     std::memcpy(block + wb::hook::kBlockRoutineOffset, &routine, 8);
     auto thunk = wb::hook::entryThunk(reinterpret_cast<uint64_t>(block), kGearboxPrologue, 8, entry + 8);
@@ -2731,19 +2820,518 @@ bool installGearHook() {
     FlushInstructionCache(GetCurrentProcess(), block, 4096);
     uint8_t jump[8];
     if (!wb::hook::entryJump(entry, reinterpret_cast<uint64_t>(block + wb::hook::kBlockCodeOffset), jump))
-        return fail(L"hook memory out of reach.");
+        return failNew(L"hook memory out of reach.");
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(entry), 8, PAGE_EXECUTE_READWRITE, &old))
-        return fail(L"could not unprotect the game's code.");
+        return failNew(L"could not unprotect the game's code.");
     // One aligned 8-byte write: no thread ever sees half a jump.
     LONG64 value;
     std::memcpy(&value, jump, 8);
     InterlockedExchange64(reinterpret_cast<volatile LONG64*>(entry), value);
     VirtualProtect(reinterpret_cast<void*>(entry), 8, old, &old);
     FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(entry), 8);
+    g_thunkRegs.store(true);
     log(fmt(L"Gearbox: hooked the game's gearbox at game+0x%llX.", static_cast<unsigned long long>(kGearboxUpdateRva)));
     g_hookState.store(1);
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Car link (script thread). Learns from the gearbox update's caller the car's
+// own object, which holds its gearbox, and where the car's position is
+// (WheelLink.h); checks what was learned on each new gearbox; recognises a
+// car by its position at its gearbox's first update. Game memory is read
+// only with ReadProcessMemory: an address that is gone fails, never crashes.
+bool readGame(uint64_t addr, void* out, size_t n, void*) {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(addr), out, n, &got) && got == n;
+}
+
+struct CarLink {
+    wb::link::Mem mem{&readGame, nullptr};
+    bool loaded = false, offLogged = false;
+    // The latest look at the caller's registers with the player's gearbox.
+    uint8_t* snapGb = nullptr;
+    uint64_t snapRegs[8] = {};
+    uint64_t snapAt = 0, askedAt = 0;
+    uint64_t othersAt = 0;          // other cars' registers: collected since
+    // Learning the car's object.
+    struct OwnerHit { int reg, off; };
+    std::vector<OwnerHit> ownerHits;
+    int ownerStage = 0, ownerFails = 0, ownerTries = 0;
+    uint64_t ownerStageAt = 0, ownerNext = 0;
+    uint8_t* ownerGb = nullptr;
+    uint64_t ownerRegs[8] = {};
+    // Checking it on each gearbox found (by find, not address: the game reuses addresses).
+    uint32_t ownerCheckedGen = 0;
+    int ownerBad = 0;
+    bool ownerOkLogged = false;
+    // The car's position.
+    wb::link::PosPath path;
+    std::vector<wb::link::PosPath> posHits;
+    int posStage = 0, posFails = 0, pathBad = 0;
+    uint64_t stillSince = 0, posNext = 0, posStageAt = 0, lastTick = 0;
+    uint32_t pathCheckedGen = 0, farCheckedGen = 0;
+    bool readsOk = true;
+    bool pathOkLogged = false;
+    uint8_t* scanGb = nullptr;
+    uint64_t scanRegs[8] = {};
+    float scanPos[3] = {}, lastStop[3] = {};
+    int scanReg = 0;
+    size_t scanNext = 0;
+    std::vector<std::pair<int, uint64_t>> scanPtrs;  // (offset from the register, pointer found there)
+    // Recognising a car by its position: the same single match twice in a row.
+    uint8_t* posMatch = nullptr;
+};
+CarLink g_link;
+
+// Other cars' registers: a new collection when the last one is 10 s old.
+void askOthers(CarLink& L, uint64_t now, bool restart = false) {
+    if (!restart && L.othersAt && now - L.othersAt < 10000) return;
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    g_otherCount = 0;
+    g_candLock.clear(std::memory_order_release);
+    g_wantOthers.store(true);
+    L.othersAt = now;
+}
+std::vector<OtherRegs> takeOthers() {
+    std::vector<OtherRegs> out;
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    out.assign(g_others, g_others + g_otherCount);
+    g_candLock.clear(std::memory_order_release);
+    return out;
+}
+
+// Other cars whose own register value (not ours) holds their gearbox at reg + off.
+int ownerSupport(const CarLink& L, const std::vector<OtherRegs>& others, int reg, int off, uint64_t ours) {
+    int n = 0;
+    for (const OtherRegs& o : others) {
+        const uint64_t v = o.regs[reg];
+        uint64_t held = 0;
+        if (v != ours && wb::link::plausiblePtr(v) && L.mem.get(v + static_cast<int64_t>(off), &held, 8) &&
+            held == reinterpret_cast<uint64_t>(o.gb))
+            ++n;
+    }
+    return n;
+}
+
+// Other cars for which the path gives a position of their own: in the
+// world, away from the player's car, and different from each other.
+int pathSupport(const CarLink& L, const std::vector<OtherRegs>& others, const wb::link::PosPath& p, const float mine[3]) {
+    struct P3 { float v[3]; };
+    std::vector<P3> seen;
+    for (const OtherRegs& o : others) {
+        P3 q;
+        if (!wb::link::evalPath(L.mem, o.regs, p, q.v) || wb::link::dist3(q.v, mine) < 1.5f) continue;
+        bool same = false;
+        for (const P3& s : seen) if (wb::link::dist3(s.v, q.v) < 0.5f) { same = true; break; }
+        if (!same) seen.push_back(q);
+    }
+    return static_cast<int>(seen.size());
+}
+
+// Simpler first: right at the register, then the nearest places.
+bool betterPath(const wb::link::PosPath& a, const wb::link::PosPath& b) {
+    if (a.depth != b.depth) return a.depth < b.depth;
+    return std::abs(a.a) + std::abs(a.b) < std::abs(b.a) + std::abs(b.b);
+}
+
+void addPosHit(CarLink& L, const wb::link::PosPath& p) {
+    if (L.posHits.size() >= 256) return;
+    for (const auto& h : L.posHits) if (h == p) return;
+    L.posHits.push_back(p);
+}
+
+void stopProbe() {
+    g_probeOn.store(false);
+    for (auto& v : g_probeVal) v.store(0);
+}
+
+// The car's object: which register leads to the player's gearbox, checked
+// with other cars (their own value, never ours; theirs holds their gearbox).
+void learnOwner(CarLink& L, uint8_t* mine, bool fresh, uint64_t now) {
+    if (L.ownerStage == 0) {
+        if (!fresh || now < L.ownerNext) return;
+        L.ownerHits.clear();
+        for (int j = 0; j < 8; ++j) {
+            const uint64_t v = L.snapRegs[j];
+            if (!wb::link::plausiblePtr(v)) continue;
+            std::vector<int> offs;
+            wb::link::findQword(L.mem, v, 0x4000, reinterpret_cast<uint64_t>(mine), offs);
+            for (int off : offs) if (L.ownerHits.size() < 32) L.ownerHits.push_back({j, off});
+        }
+        if (L.ownerHits.empty()) {
+            L.ownerNext = now + 5000;
+            if (++L.ownerFails == 3)
+                log(L"Car link: no register of the game's caller leads to the gearbox (cars are found by throttle).");
+            return;
+        }
+        L.ownerGb = mine;
+        std::memcpy(L.ownerRegs, L.snapRegs, sizeof(L.ownerRegs));
+        for (int j = 0; j < 8; ++j) { g_probeVal[j].store(0); g_probeClash[j].store(0); }
+        for (const auto& h : L.ownerHits) g_probeVal[h.reg].store(L.ownerRegs[h.reg]);
+        g_probeOthers.store(0);
+        g_probeOn.store(true);
+        askOthers(L, now, true);
+        L.ownerStage = 1;
+        L.ownerStageAt = now;
+        L.ownerNext = now + 1500;
+        if (++L.ownerTries <= 3) {
+            std::wstring where;
+            for (size_t i = 0; i < L.ownerHits.size() && i < 6; ++i)
+                where += (i ? L", " : L"") + wb::link::regOff(L.ownerHits[i].reg, L.ownerHits[i].off);
+            log(fmt(L"Car link: %d place(s) lead to the gearbox (%ls); checking them on other cars.",
+                    static_cast<int>(L.ownerHits.size()), where.c_str()));
+        }
+        return;
+    }
+    // Stage 1: the same gearbox, other cars' updates for at least 1.5 s;
+    // looked at twice a second.
+    if (mine != L.ownerGb) { stopProbe(); L.ownerStage = 0; L.ownerNext = now + 1000; return; }
+    if (now < L.ownerNext || !fresh) return;
+    L.ownerNext = now + 500;
+    const int othersSeen = g_probeOthers.load();
+    const std::vector<OtherRegs> others = takeOthers();
+    int best = -1, bestSupport = 0;
+    for (size_t i = 0; i < L.ownerHits.size(); ++i) {
+        const auto& h = L.ownerHits[i];
+        const uint64_t v = L.ownerRegs[h.reg];
+        uint64_t held = 0;
+        // Ours: the same value at every update, still holding the gearbox,
+        // and never the value of another car's update.
+        if (L.snapRegs[h.reg] != v || !L.mem.get(v + static_cast<int64_t>(h.off), &held, 8) ||
+            held != reinterpret_cast<uint64_t>(mine) || g_probeClash[h.reg].load() != 0)
+            continue;
+        const int support = ownerSupport(L, others, h.reg, h.off, v);
+        if (best < 0 || support > bestSupport ||
+            (support == bestSupport && std::abs(h.off) < std::abs(L.ownerHits[best].off))) {
+            best = static_cast<int>(i);
+            bestSupport = support;
+        }
+    }
+    if (best < 0) {
+        stopProbe();
+        L.ownerStage = 0;
+        L.ownerNext = now + 5000;
+        log(L"Car link: those places did not hold (they change, or other cars share them); trying again.");
+        return;
+    }
+    if (bestSupport >= 2 && othersSeen >= 30) {
+        const auto h = L.ownerHits[best];
+        stopProbe();
+        L.ownerStage = 0;
+        g_ownerOff.store(h.off);
+        g_mineOwner.store(L.ownerRegs[h.reg]);
+        g_ownerOkGb.store(mine);          // checked on this car just now
+        g_ownerReg.store(h.reg);          // last: the hook starts using it
+        L.ownerCheckedGen = g_foundGen.load();
+        L.ownerBad = 0;
+        L.ownerOkLogged = true;
+        WritePrivateProfileStringW(L"Learned", L"GearboxLink", wb::link::regOff(h.reg, h.off).c_str(), iniFile().c_str());
+        log(fmt(L"Car link: learned: %ls holds the car's gearbox (checked on this car and %d others). "
+                L"A new gearbox the game gives your car is now followed at once.",
+                wb::link::regOff(h.reg, h.off).c_str(), bestSupport));
+        return;
+    }
+    if (now - L.ownerStageAt > 20000) {
+        stopProbe();
+        L.ownerStage = 0;
+        L.ownerNext = now + 10000;
+        if (L.ownerTries <= 3)
+            log(fmt(L"Car link: not confirmed yet (other cars: %d updates, %d checked); trying again.", othersSeen, bestSupport));
+    }
+}
+
+// Where the car's position is: looked for while standing still, kept if it
+// holds at a later stop (3 m or more away, any car) and gives other cars a
+// position of their own.
+void learnPosition(CarLink& L, uint8_t* mine, bool fresh, bool still, const float* pos, uint64_t now) {
+    using namespace wb::link;
+    switch (L.posStage) {
+    case 0:
+        if (!fresh || !still || !pos || now < L.posNext) return;
+        L.scanGb = mine;
+        std::memcpy(L.scanRegs, L.snapRegs, sizeof(L.scanRegs));
+        std::memcpy(L.scanPos, pos, sizeof(L.scanPos));
+        L.scanReg = 0;
+        L.scanNext = 0;
+        L.scanPtrs.clear();
+        L.posHits.clear();
+        L.posStage = 1;
+        return;
+    case 1: {
+        // A little each tick, while the car stands exactly where it was.
+        if (!still || !pos || mine != L.scanGb || dist3(pos, L.scanPos) > 0.02f) {
+            L.posStage = 0;
+            L.posNext = now + 2000;
+            return;
+        }
+        if (L.scanReg >= 8) { L.posStage = 2; return; }
+        const uint64_t v = L.scanRegs[L.scanReg];
+        if (!plausiblePtr(v)) { ++L.scanReg; L.scanNext = 0; L.scanPtrs.clear(); return; }
+        if (L.scanNext == 0 && L.scanPtrs.empty()) {
+            // At the register itself, and the pointers near it (each once).
+            std::vector<int> offs;
+            findPos(L.mem, v, -0x4000, 0x4000, L.scanPos, 0.02f, offs);
+            for (int a : offs) addPosHit(L, {L.scanReg, 0, a, 0});
+            forEachRun(L.mem, v, -0x800 - static_cast<int>(v & 7), 0x800, [&](int off, const uint8_t* p, int n) {
+                for (int k = 0; k + 8 <= n; k += 8) {
+                    uint64_t q;
+                    std::memcpy(&q, p + k, 8);
+                    if (plausiblePtr(q)) L.scanPtrs.push_back({off + k, q});
+                }
+            });
+            std::stable_sort(L.scanPtrs.begin(), L.scanPtrs.end(), [](const auto& x, const auto& y) {
+                return x.second != y.second ? x.second < y.second : std::abs(x.first) < std::abs(y.first);
+            });
+            L.scanPtrs.erase(std::unique(L.scanPtrs.begin(), L.scanPtrs.end(),
+                                         [](const auto& x, const auto& y) { return x.second == y.second; }),
+                             L.scanPtrs.end());
+            if (L.scanPtrs.empty()) ++L.scanReg;
+            return;
+        }
+        const size_t end = std::min(L.scanPtrs.size(), L.scanNext + 24);
+        for (; L.scanNext < end; ++L.scanNext) {
+            const auto& pq = L.scanPtrs[L.scanNext];
+            std::vector<int> offs;
+            findPos(L.mem, pq.second, -0x100, 0x1000, L.scanPos, 0.02f, offs);
+            for (int b : offs) addPosHit(L, {L.scanReg, 1, pq.first, b});
+        }
+        if (L.scanNext >= L.scanPtrs.size()) { ++L.scanReg; L.scanNext = 0; L.scanPtrs.clear(); }
+        return;
+    }
+    case 2:
+        if (L.posHits.empty()) {
+            L.posStage = 0;
+            L.posNext = now + 30000;
+            if (++L.posFails == 2)
+                log(L"Car link: the car's position was not found from the game's registers (new cars are found by throttle).");
+            return;
+        }
+        std::memcpy(L.lastStop, L.scanPos, sizeof(L.lastStop));
+        log(fmt(L"Car link: %d place(s) hold the car's position (first: %ls); checking them at your next stop and on other cars.",
+                static_cast<int>(L.posHits.size()), pathText(L.posHits[0]).c_str()));
+        L.posStage = 3;
+        L.posStageAt = now;
+        return;
+    case 3: {
+        if (!fresh || !still || !pos || dist3(pos, L.lastStop) < 3.0f) return;
+        std::vector<PosPath> keep;
+        for (const PosPath& h : L.posHits) {
+            float q[3];
+            if (evalPath(L.mem, L.snapRegs, h, q) && dist3(q, pos) < 0.05f) keep.push_back(h);
+        }
+        L.posHits.swap(keep);
+        if (L.posHits.empty()) {
+            L.posStage = 0;
+            L.posNext = now + 30000;
+            log(L"Car link: those places did not hold at the next stop; looking again later.");
+            return;
+        }
+        // The simplest 64 are plenty.
+        std::stable_sort(L.posHits.begin(), L.posHits.end(), betterPath);
+        if (L.posHits.size() > 64) L.posHits.resize(64);
+        std::memcpy(L.lastStop, pos, sizeof(L.lastStop));
+        askOthers(L, now, true);
+        L.posStage = 4;
+        L.posStageAt = now;
+        L.posNext = now + 1000;
+        return;
+    }
+    case 4: {
+        // Once a second: other cars' registers come in as they update.
+        if (!pos || now < L.posNext) return;
+        L.posNext = now + 1000;
+        const std::vector<OtherRegs> others = takeOthers();
+        const PosPath* best = nullptr;
+        int bestSupport = 0;
+        for (const PosPath& h : L.posHits) {
+            const int support = pathSupport(L, others, h, pos);
+            if (!best || support > bestSupport || (support == bestSupport && betterPath(h, *best))) {
+                best = &h;
+                bestSupport = support;
+            }
+        }
+        if (best && bestSupport >= 2) {
+            L.path = *best;
+            L.posStage = 0;
+            L.pathCheckedGen = g_foundGen.load();
+            L.pathOkLogged = true;
+            WritePrivateProfileStringW(L"Learned", L"CarPositionLink", pathText(L.path).c_str(), iniFile().c_str());
+            log(fmt(L"Car link: learned where the car's position is (%ls; checked at two stops and on %d other cars). "
+                    L"New cars are now recognised as soon as their gearbox starts.",
+                    pathText(L.path).c_str(), bestSupport));
+        } else if (now - L.posStageAt > 15000) {
+            askOthers(L, now, true);   // too few other cars around so far: collect again
+            L.posStageAt = now;
+        }
+        return;
+    }
+    }
+}
+
+// Every tick while driving: pos = the car's position (null if unknown).
+void carLinkTick(const float* pos, double speed) {
+    CarLink& L = g_link;
+    const uint64_t now = GetTickCount64();
+    if (!L.loaded) {
+        L.loaded = true;
+        // Reading memory works here at all (or nothing below can be learned).
+        static const uint64_t probe = 0x4B4E494C52414300ull;
+        uint64_t back = 0;
+        L.readsOk = L.mem.get(reinterpret_cast<uint64_t>(&probe), &back, 8) && back == probe;
+        if (!L.readsOk) log(L"Car link: off (reading game memory does not work here).");
+        int reg = -1, off = 0;
+        if (wb::link::parseOwner(iniString(L"Learned", L"GearboxLink", L""), reg, off)) {
+            g_ownerOff.store(off);
+            g_ownerReg.store(reg);
+        }
+        wb::link::PosPath p;
+        if (wb::link::parsePath(iniString(L"Learned", L"CarPositionLink", L""), p)) L.path = p;
+        // The old way (a position near the gearbox) never held: drop its key.
+        if (!iniString(L"Learned", L"CarPositionOffset", L"").empty())
+            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", nullptr, iniFile().c_str());
+        if (reg >= 0 || L.path.valid())
+            log(fmt(L"Car link: known from before: gearbox %ls, position %ls.",
+                    reg >= 0 ? wb::link::regOff(reg, off).c_str() : L"not yet",
+                    L.path.valid() ? wb::link::pathText(L.path).c_str() : L"not yet"));
+    }
+    if (!L.readsOk) return;
+    if (!g_thunkRegs.load()) {
+        if (!L.offLogged && g_hookState.load() == 1) {
+            L.offLogged = true;
+            log(L"Car link: off (the hook in place does not see the game's registers; restart the game).");
+        }
+        return;
+    }
+    const uint32_t gen = g_foundGen.load();
+    uint8_t* const mine = g_playerGbPub.load();
+    const bool live = mine && ageMs(now, g_playerSeenAt.load()) < 300;
+    // The latest look at our registers, asked for every 250 ms.
+    while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+    if (g_mineRegsGb) {
+        L.snapGb = g_mineRegsGb;
+        std::memcpy(L.snapRegs, g_mineRegs, sizeof(L.snapRegs));
+        L.snapAt = now;
+        g_mineRegsGb = nullptr;
+    }
+    g_candLock.clear(std::memory_order_release);
+    if (live && now - L.askedAt >= 250 && !g_wantMineRegs.load()) {
+        g_wantMineRegs.store(true);
+        L.askedAt = now;
+    }
+    const bool fresh = live && L.snapGb == mine && now - L.snapAt < 400;
+    // Standing still: only counted across ticks in a row (not from a stop
+    // before you got out).
+    if (now - L.lastTick > 250) L.stillSince = 0;
+    L.lastTick = now;
+    if (pos && std::fabs(speed) < 0.15) { if (!L.stillSince) L.stillSince = now; }
+    else L.stillSince = 0;
+    const bool still = L.stillSince && now - L.stillSince >= 750;
+
+    // The car's object: check it on each new gearbox, or learn it.
+    const int oreg = g_ownerReg.load();
+    if (oreg >= 0 && fresh && L.ownerCheckedGen != gen) {
+        L.ownerCheckedGen = gen;
+        const int off = g_ownerOff.load();
+        const uint64_t v = L.snapRegs[oreg];
+        uint64_t held = 0;
+        if (wb::link::plausiblePtr(v) && L.mem.get(v + static_cast<int64_t>(off), &held, 8) &&
+            held == reinterpret_cast<uint64_t>(mine)) {
+            g_ownerOkGb.store(mine);
+            L.ownerBad = 0;
+            if (!L.ownerOkLogged) {
+                L.ownerOkLogged = true;
+                log(fmt(L"Car link: checked on this car (%ls holds its gearbox).", wb::link::regOff(oreg, off).c_str()));
+            }
+        } else {
+            if (mine == g_followedGb.load()) {
+                log(L"Car link: the gearbox taken as the car's new one is not held by the car; looking for the car again.");
+                forgetPlayerGearbox();
+            }
+            if (++L.ownerBad >= 3) {
+                log(fmt(L"Car link: %ls did not hold the gearbox on 3 cars in a row; learning it again.",
+                        wb::link::regOff(oreg, off).c_str()));
+                g_ownerReg.store(-1);
+                g_ownerOkGb.store(nullptr);
+                g_mineOwner.store(0);
+                g_lastOwner.store(0);
+                WritePrivateProfileStringW(L"Learned", L"GearboxLink", nullptr, iniFile().c_str());
+                L.ownerBad = 0;
+                L.ownerFails = 0;
+                L.ownerStage = 0;
+                L.ownerOkLogged = false;
+            }
+        }
+    } else if (oreg < 0) {
+        learnOwner(L, mine, fresh, now);
+    }
+
+    // The car's position: check it once per gearbox at a stop, or learn it.
+    if (L.path.valid()) {
+        if (fresh && still && pos && L.pathCheckedGen != gen) {
+            L.pathCheckedGen = gen;
+            float q[3];
+            if (wb::link::evalPath(L.mem, L.snapRegs, L.path, q) && wb::link::dist3(q, pos) < 0.15f) {
+                L.pathBad = 0;
+                if (!L.pathOkLogged) { L.pathOkLogged = true; log(L"Car link: the car's position checked on this car."); }
+            } else if (++L.pathBad >= 3) {
+                log(fmt(L"Car link: %ls did not give the car's position on 3 cars in a row; learning it again.",
+                        wb::link::pathText(L.path).c_str()));
+                L.path = {};
+                WritePrivateProfileStringW(L"Learned", L"CarPositionLink", nullptr, iniFile().c_str());
+                L.pathBad = 0;
+                L.posFails = 0;
+                L.posStage = 0;
+                L.pathOkLogged = false;
+            }
+        }
+    } else if (mine) {
+        learnPosition(L, mine, fresh, still, pos, now);
+    }
+
+    // A car found another way standing far from yours: logged (to learn
+    // whether the throttle search ever takes the wrong car), never acted on.
+    if (L.path.valid() && fresh && pos && L.farCheckedGen != gen) {
+        L.farCheckedGen = gen;
+        float q[3];
+        if (wb::link::evalPath(L.mem, L.snapRegs, L.path, q)) {
+            const float d = wb::link::dist3(q, pos);
+            if (d > 3.0f) log(fmt(L"Car link: the gearbox in use belongs to a car %.1f m from yours (not yours?).", d));
+        }
+    }
+
+    // Recognising a car by its position, the moment its gearbox updates.
+    if (L.path.valid() && !mine && pos) {
+        struct Seen { uint8_t* gb; uint64_t regs[8]; };
+        Seen list[24];
+        int n = 0;
+        while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+        for (const GbCandidate& k : g_cands)
+            if (k.gb && k.hasRegs && ageMs(now, k.seenAt) < 400 && n < 24) {
+                list[n].gb = k.gb;
+                std::memcpy(list[n].regs, k.regs, sizeof(k.regs));
+                ++n;
+            }
+        g_candLock.clear(std::memory_order_release);
+        uint8_t* hit = nullptr;
+        int hits = 0;
+        const float tol = 0.6f + 0.1f * static_cast<float>(std::fabs(speed));
+        for (int i = 0; i < n; ++i) {
+            float q[3];
+            if (wb::link::evalPath(L.mem, list[i].regs, L.path, q) && wb::link::dist3(q, pos) < tol) { hit = list[i].gb; ++hits; }
+        }
+        if (hits == 1 && hit == L.posMatch) {
+            while (g_candLock.test_and_set(std::memory_order_acquire)) {}
+            if (!g_playerGb) foundPlayerGearbox(hit, L"by its position");
+            g_candLock.clear(std::memory_order_release);
+            L.posMatch = nullptr;
+        } else {
+            L.posMatch = hits == 1 ? hit : nullptr;
+        }
+    } else {
+        L.posMatch = nullptr;
+    }
 }
 
 void toast(const char* text);
@@ -2802,22 +3390,29 @@ void updateGearMode(bool driving) {
     {
         static uint64_t lastLook = 0;
         const uint64_t since = g_lookingSince.load();
-        if (driving && !g_playerGbPub.load() && since && now - since > 8000 && now - lastLook > 10000) {
+        if (driving && !g_playerGbPub.load() && since && ageMs(now, since) > 8000 && now - lastLook > 10000) {
             lastLook = now;
             int used = 0; const GbCandidate* best = nullptr;
             for (const GbCandidate& k : g_cands) if (k.gb) { ++used; if (!best || k.score > best->score) best = &k; }
             if (best)
                 log(fmt(L"Gearbox: still looking after %.0f s: %d cars watched; best score %d of 6 "
                         L"(agreed %d, disagreed %d; its throttle %.2f, ours %.2f).",
-                        (now - since) / 1000.0, used, best->score, best->agree, best->disagree,
+                        ageMs(now, since) / 1000.0, used, best->score, best->agree, best->disagree,
                         best->lastGame, g_padThrottle.load()));
         }
     }
-    if (const wchar_t* how = g_foundHow.exchange(nullptr))
-        log(fmt(L"Gearbox: found the car's gearbox %ls (%.1f s after the first try).", how, g_foundAfterMs.load() / 1000.0));
-    if (driving && g_playerGbPub.load() && now - g_playerSeenAt.load() > 2000) {
+    if (const wchar_t* how = g_foundHow.exchange(nullptr)) {
+        if (how == kHowFollowed)
+            log(fmt(L"Gearbox: the game gave the car a new gearbox; followed it (%.2f s without updates).",
+                    g_followGapMs.load() / 1000.0));
+        else
+            log(fmt(L"Gearbox: found the car's gearbox %ls (%.1f s after the first try).", how, g_foundAfterMs.load() / 1000.0));
+    }
+    if (driving && g_playerGbPub.load() && ageMs(now, g_playerSeenAt.load()) > 2000) {
         log(L"Gearbox: the car's gearbox stopped updating; looking for the car again.");
-        forgetPlayerGearbox();
+        // The same car's next gearbox is taken at once if the car link knows
+        // the car (not by the old gearbox's address: the game reuses those).
+        forgetPlayerGearbox(true, false);
     }
     if (!driving) {
         g_held.store(-1);
@@ -6060,14 +6655,9 @@ void scriptMain() {
                                 model == kModelElegy ? L" (Elegy)" : (model == kModelFuto ? L" (Futo)" : L"")));
                     }
                     if (driving) {
-                        static bool posLoaded = false;
-                        if (!posLoaded) {
-                            posLoaded = true;
-                            const double off = iniDouble(L"Learned", L"CarPositionOffset", -1e9);
-                            if (off > -1e8) g_posOff = static_cast<int>(off);
-                        }
                         float pos[3];
-                        if (natives.has(kGetEntityCoords) && natives.coords(veh, pos)) carPositionProbe(pos);
+                        const bool havePos = natives.has(kGetEntityCoords) && natives.coords(veh, pos);
+                        carLinkTick(havePos ? pos : nullptr, speed);
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh);

@@ -2,6 +2,23 @@
 
 ## 0.6.2-beta (in progress)
 
+- **The car keeps its manual gearbox when the game swaps the gearbox.** The
+  game gives a car a new gearbox now and then while you drive (measured by
+  trevorkinzer in #4), and Wheel Bridge lost the car for 2 to 20 s each time
+  (stock automatic, dead clutch). Now, on your first drive, it learns which
+  part of the car holds its gearbox, from the game code that updates it,
+  checks that on other cars and saves it (`[Learned] GearboxLink`). After
+  that, the car's new gearbox is taken over in about 0.15 s.
+- **Cars recognised as soon as their gearbox starts.** It also learns where a
+  car keeps its position (found at one stop, checked at another and on other
+  cars; `[Learned] CarPositionLink`). A car you get into is then recognised
+  at its first gearbox update, with no need to press the throttle.
+- Getting back into the car you left, after its gearbox was swapped while
+  parked, takes it at once too.
+- Fixed a rare false "the car's gearbox stopped updating" (two threads'
+  clocks). The old position-near-the-gearbox probe is removed: it never
+  found anything.
+
 - **Fixed freezes of up to 6 s while driving with "Hide when paused" on**
   (#4). Hiding and showing the overlay no longer waits for the game's window,
   and it only reacts after 1.5 s without the game running (it was 0.4 s, which

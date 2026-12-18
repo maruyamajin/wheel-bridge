@@ -173,7 +173,7 @@ Forces are built from what the car is doing:
   - The engine can stall if you dump the clutch, stop in gear, or lug the engine at very low revs.
   - Restart by pressing the clutch and throttle, or with the Engine button.
 - **Gear display:** current gear (R, N, 1, 2 ...) and mode (M/A) at the bottom right. It can be turned off.
-- **Affects only your car.** Traffic and other cars keep their automatic gearboxes. Your car is recognised by where it stands (learned once from the first car you drive), so the gearbox is yours the moment you sit down; getting back into the same car is instant too.
+- **Affects only your car.** Traffic and other cars keep their automatic gearboxes. On your first drive Wheel Bridge learns how the game links a car to its gearbox and where the car stands (checked on other cars, then saved). From then on a car is recognised as soon as its gearbox starts, and keeps its manual gearbox when the game swaps the gearbox mid-drive. Getting back into the same car is instant too.
 - **Natural shifting:** the game's own gearbox does the actual shifting, so shift timing, the rev limiter and engine sounds stay natural.
 
 ### Driving feel presets
@@ -286,7 +286,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
 | RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar stays full and lit by default. Speedometer > Nitro bar follows nitro turns on an estimate (3 s of nitro, 30 s to refill). |
-| Car recognition | The plugin finds your car's gearbox by where the car stands, learned from the first car you drive. Until it has learned that (or if a vehicle type keeps its position elsewhere), a car is found from your throttle, which can take a few seconds in traffic. Getting back into the same car is always instant. |
+| Car recognition | The car link is learned on your first drive: it needs a stop, a second stop at least 3 m away, and some traffic around to check it on other cars (the log says "Car link: learned"). Until then, or for a vehicle type where it does not hold, a car is found from your throttle, which can take a few seconds in traffic. Getting back into the same car is instant. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
 | Exclusive wheel access | Force feedback needs exclusive access to the wheel, so other programs can't send force feedback to it while the game runs. |
 
@@ -336,6 +336,7 @@ Tests (the mapping math on any platform; the hook machine code on x86-64 Linux):
 ```sh
 g++ -std=c++17 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
 g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook && ./test_hook
+g++ -std=c++17 -O2 -Isrc tests/test_link.cpp -o test_link && ./test_link
 ```
 
 **Project layout:**
@@ -345,8 +346,9 @@ g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook &&
 | `src/WheelBridge.cpp` | The plugin: game script, wheel thread, force feedback, menu, gearbox hook |
 | `src/WheelMapping.h` | Steering, pedal, force feedback and gearbox math, with no Windows dependency |
 | `src/WheelHook.h` | Machine code for the gearbox function hook |
+| `src/WheelLink.h` | Finding a car's gearbox and position from the hook's caller (the car link) |
 | `config/WheelBridge.ini` | Default settings shipped in the release |
-| `tests/` | Unit tests for the math and the hook |
+| `tests/` | Unit tests for the math, the hook and the car link |
 | `tools/input-probe/` | Standalone tool that shows a wheel's live axes and buttons |
 
 ## License
