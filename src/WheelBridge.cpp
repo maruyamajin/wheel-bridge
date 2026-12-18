@@ -6230,7 +6230,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.7.0");
+        else std::snprintf(pos, sizeof(pos), "v0.7.1");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -6816,9 +6816,27 @@ void carFunctions(Natives& n, const Entity& veh) {
                 toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
             }
         } else {
-            // Getting in no longer switches the engine off: it stays as the
-            // game (or your last Engine button press in this car) left it.
-            checked = true;
+            // Getting in: an engine that was off stays off (the game would
+            // start it at the first touch of the throttle), one that runs is
+            // left alone. Decided from the car's first real engine reading
+            // (the gearbox update gives its speed; it is known within a moment
+            // of getting in), never guessed before it: no reading in 4 s =
+            // left as the game has it.
+            if (!checked) {
+                const bool revsKnown = g_playerGbPub.load() && ageMs(now, g_revsAt.load()) < 300;
+                if (revsKnown) {
+                    checked = true;
+                    const double radS = g_engineRadS.load();
+                    if (radS < 30.0 && !c.engineOff && !g_stalled.load() && std::fabs(g_speedMs.load()) < 2.0) {
+                        c.engineOff = true;
+                        n.engineOn(veh, false, true, true);
+                        log(fmt(L"Got in: the engine was off (%.0f rad/s); it stays off until the Engine button.", radS));
+                        toast("Engine off - press your Engine button to start");
+                    }
+                } else if (now - enteredAt > 4000) {
+                    checked = true;
+                }
+            }
             // Off (button, stall, or remembered for this car): kept off, whatever is pressed.
             if ((c.engineOff || g_stalled.load()) && now - lastForce > 300) {
                 lastForce = now;
@@ -7021,7 +7039,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.7.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.7.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));

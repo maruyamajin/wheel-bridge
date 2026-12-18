@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.7.0-beta (in progress)
+## 0.7.1-beta (in progress)
+
+- **A car parked with its engine off stays off when you get in**, even with
+  the throttle held, until your Engine button (with "Engine only with its
+  button"). Running engines are left running. Decided from the car's first
+  real engine reading, not guessed before it.
+
+## 0.7.0-beta (2026-12-19)
 
 ### Your car, found at once
 - **The car keeps its manual gearbox when the game swaps the gearbox.** The
