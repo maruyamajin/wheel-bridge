@@ -47,6 +47,10 @@
   press a button or change gear. Pedal noise and a settling rim no longer take
   it back (the log names what did).
 
+- **Latency meter:** the log shows how long a sharp throttle press takes to
+  reach the game ("Latency: ..."), measured where the game's gearbox
+  receives it, with a summary every 10 presses.
+
 ### Fixes
 - **Fixed freezes of up to 6 s while driving with "Hide when paused" on**
   (#4). Hiding and showing the overlay no longer waits for the game's window,

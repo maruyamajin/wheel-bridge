@@ -431,6 +431,87 @@ std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
 std::atomic<float> g_padThrottle{0.0f};   // driver's pedal before clutch modulation
 std::atomic<float> g_driveThrottle{0.0f}; // sent to game, for gearbox identification
+
+// Latency meter: how long from the throttle Wheel Bridge sends to the game
+// using it (the throttle the game's gearbox update receives). A sharp press
+// from rest is timed at 10% and 50%; the gearbox hook stamps when the game's
+// throttle reaches the same. QueryPerformanceCounter ticks.
+std::atomic<int64_t> g_latArm{0};     // when our throttle passed 10% (0 = not measuring)
+std::atomic<int64_t> g_latFirst{0};   // when the game's passed 10%
+std::atomic<int64_t> g_latHalf{0};    // when the game's passed 50%
+inline int64_t qpcNow() { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q.QuadPart; }
+inline double qpcMs(int64_t ticks) {
+    static const double perMs = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f.QuadPart / 1000.0; }();
+    return ticks / perMs;
+}
+// Wheel thread, after sending the throttle: arms a measurement on a sharp
+// press from rest (10% to 50% within 150 ms) and logs the results.
+void log(const std::wstring& message);
+std::wstring fmt(const wchar_t* format, ...);
+void latencyWheel(double rt) {
+    static int64_t restSince = 0, t10 = 0, t50 = 0;
+    static std::vector<double> firsts, halves;
+    static int timeouts = 0;
+    const int64_t now = qpcNow();
+    const int64_t arm = g_latArm.load();
+    if (arm) {
+        if (!t50 && rt >= 0.5) {
+            t50 = now;
+            if (qpcMs(t50 - t10) > 150) { g_latArm.store(0); t10 = t50 = 0; return; }  // not a sharp press
+        }
+        const int64_t half = g_latHalf.load(), first = g_latFirst.load();
+        if (t50 && half) {
+            const double h = qpcMs(half - t50), f = first ? qpcMs(first - t10) : -1;
+            g_latArm.store(0);
+            t10 = t50 = 0;
+            if (h >= 0 && h < 500) {
+                halves.push_back(h);
+                if (f >= 0) firsts.push_back(f);
+                if (halves.size() <= 3)
+                    log(fmt(L"Latency: throttle to the game in %.1f ms (first response %.1f ms).", h, f));
+                if (halves.size() % 10 == 0) {
+                    auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v.empty() ? -1.0 : v[v.size() / 2]; };
+                    std::vector<double> last(halves.end() - 10, halves.end());
+                    std::sort(last.begin(), last.end());
+                    log(fmt(L"Latency over %d presses: median %.1f ms (best %.1f, worst %.1f); first response median %.1f ms; %d not seen.",
+                            static_cast<int>(halves.size()), med(halves), last.front(), last.back(), med(firsts), timeouts));
+                }
+            }
+        } else if (qpcMs(now - arm) > 500) {
+            if (t50) ++timeouts;   // a sharp press the game's throttle never followed (clutch, neutral, limiter...)
+            g_latArm.store(0);
+            t10 = t50 = 0;
+        }
+        return;
+    }
+    if (rt < 0.03) {
+        if (!restSince) restSince = now;
+        return;
+    }
+    // Armed only after 0.3 s at rest, so the game's throttle starts at zero.
+    if (rt >= 0.1 && restSince && qpcMs(now - restSince) >= 300) {
+        g_latFirst.store(0);
+        g_latHalf.store(0);
+        t10 = now;
+        t50 = rt >= 0.5 ? now : 0;
+        g_latArm.store(now);
+    }
+    restSince = 0;
+}
+
+// Hook: the game's throttle for the player's car. 8-bit triggers round a
+// little down, hence 9% and 48%.
+inline void latencyGame(float gameThrottle) {
+    if (!g_latArm.load(std::memory_order_relaxed)) return;
+    if (gameThrottle >= 0.09f && !g_latFirst.load(std::memory_order_relaxed)) {
+        int64_t none = 0;
+        g_latFirst.compare_exchange_strong(none, qpcNow());
+    }
+    if (gameThrottle >= 0.48f && !g_latHalf.load(std::memory_order_relaxed)) {
+        int64_t none = 0;
+        g_latHalf.compare_exchange_strong(none, qpcNow());
+    }
+}
 std::atomic<float> g_padBrake{0.0f};      // brake we send, 0..1
 std::atomic<bool> g_neutral{false};       // manual gearbox in neutral
 std::atomic<bool> g_brakeReverses{false};
@@ -2133,6 +2214,7 @@ void runWheel() {
                 }
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
+                latencyWheel(rt);
                 // D-pad from the wheel's POV hat (centidegrees, 0 = up, clockwise).
                 bool pov[4] = {false, false, false, false};  // up, down, left, right
                 if (g_live.povDpad && LOWORD(ws.rgdwPOV[0]) != 0xFFFF) {
@@ -2772,6 +2854,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
     const bool gameHolds = engaged != wanted || (top > 0 && engine >= 0.95f * top);
     if (!isPlayerGearbox(gb, throttle, gameHolds, regs)) return;
+    latencyGame(throttle);
     g_engineRadS.store(engine, std::memory_order_relaxed);
     g_topRadS.store(top, std::memory_order_relaxed);
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
