@@ -2825,12 +2825,39 @@ void noteCallSite(uint64_t ret) {
     }
 }
 
+// Getting in: which nearby gearboxes update, and how fast their engines
+// turn, so the car you are getting into can be told running or parked
+// before you sit. Filled by the hook only while the script asks.
+struct WatchedGb { uint8_t* gb; uint64_t regs[8]; float engine; uint64_t seenAt; };
+WatchedGb g_watch[32];
+int g_watchCount = 0;
+std::atomic_flag g_watchLock = ATOMIC_FLAG_INIT;
+std::atomic<bool> g_watchOn{false};
+void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
+    if (g_watchLock.test_and_set(std::memory_order_acquire)) return;   // never wait in the game's thread
+    WatchedGb* w = nullptr;
+    for (int i = 0; i < g_watchCount; ++i) if (g_watch[i].gb == gb) { w = &g_watch[i]; break; }
+    if (!w && g_watchCount < 32) w = &g_watch[g_watchCount++];
+    if (w) {
+        w->gb = gb;
+        std::memcpy(w->regs, regs, sizeof(w->regs));
+        w->engine = engine;
+        w->seenAt = GetTickCount64();
+    }
+    g_watchLock.clear(std::memory_order_release);
+}
+
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
 void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     noteCallSite(r->ret);
+    if (regs && g_watchOn.load(std::memory_order_relaxed)) {
+        float engineNow = 0.0f;
+        std::memcpy(&engineNow, wb::hook::stackArg(r, 4), sizeof(engineNow));
+        watchGearbox(gb, regs, engineNow);
+    }
     // Put back the game's drive state that the clutch/neutral replaced last
     // update, however long ago (the game may have been paused meanwhile).
     if (g_clutchGb.load(std::memory_order_relaxed) == gb) {
@@ -6730,6 +6757,60 @@ void engineWhileEntering(Natives& n, const Entity& ped) {
     log(L"Getting in: you switched this car off; it stays off until the Engine button.");
 }
 
+// Engine probe (research, changes nothing): from the moment you start
+// getting into a car until 2 s after you sit, logs the engine speed its
+// gearbox reports (found through the car link), about every 100 ms. Tells
+// how a running and a parked car look before and after you sit.
+void engineProbe(Natives& n, const Entity& ped, const Entity& seatedIn) {
+    static Entity car;
+    static uint64_t startAt = 0, seatedAt = 0, lastLog = 0;
+    static std::wstring line;
+    const uint64_t now = GetTickCount64();
+    auto finish = [&](const wchar_t* why) {
+        if (car.valid() && !line.empty()) log(L"Engine probe: " + line + L" (" + why + L").");
+        car = {};
+        line.clear();
+        seatedAt = 0;
+        g_watchOn.store(false);
+        while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+        g_watchCount = 0;
+        g_watchLock.clear(std::memory_order_release);
+    };
+    if (!g_link.path.valid() || !g_thunkRegs.load() || !n.has(kGetVehiclePedIsEntering)) return;
+    if (!car.valid()) {
+        const Entity e = seatedIn.valid() ? Entity{} : n.vehicleEntering(ped);
+        if (!e.valid()) return;
+        car = e;
+        startAt = now;
+        lastLog = 0;
+        line = L"entering";
+        g_watchOn.store(true);
+        return;
+    }
+    if (seatedIn.valid() && !seatedAt) { seatedAt = now; line += fmt(L" | SAT at +%.1fs", (now - startAt) / 1000.0); }
+    if (!seatedIn.valid() && !n.vehicleEntering(ped).valid()) { finish(L"stopped getting in"); return; }
+    if (seatedAt && now - seatedAt > 2000) { finish(L"2 s after sitting"); return; }
+    if (now - startAt > 8000) { finish(L"8 s"); return; }
+    if (now - lastLog < 100) return;
+    lastLog = now;
+    float pos[3];
+    if (!n.coords(car, pos)) return;
+    WatchedGb copy[32];
+    int count = 0;
+    while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+    count = g_watchCount;
+    std::memcpy(copy, g_watch, sizeof(WatchedGb) * static_cast<size_t>(count));
+    g_watchLock.clear(std::memory_order_release);
+    std::wstring at;
+    for (int i = 0; i < count; ++i) {
+        if (ageMs(now, copy[i].seenAt) > 300) continue;
+        float q[3];
+        if (!wb::link::evalPath(g_link.mem, copy[i].regs, g_link.path, q) || wb::link::dist3(q, pos) > 1.5f) continue;
+        at += fmt(L"%ls%.0f", at.empty() ? L"" : L"/", copy[i].engine);
+    }
+    line += fmt(L" +%.1fs:%ls", (now - startAt) / 1000.0, at.empty() ? L"-" : at.c_str());
+}
+
 void carFunctions(Natives& n, const Entity& veh) {
     CarState& c = g_car;
     if (!(c.veh == veh)) {
@@ -7141,6 +7222,10 @@ void scriptMain() {
             }
             bool driving = false;
             float speed = 0.0f;
+            if (ped.valid()) {
+                const bool sat = natives.flag(kIsPedSittingInAnyVehicle, ped);
+                engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
+            }
             if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) {
                 // Just got out: remember whether this car's engine was left
                 // running or off (for getting back in).
