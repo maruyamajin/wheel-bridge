@@ -9,6 +9,41 @@ static int failures = 0;
 
 int main() {
     using namespace wb;
+    {
+        CHECK(clutchDrive(.8, .8, .5, .3) == .8); // free rev
+        CHECK(clutchDrive(.8, .4, .5, 0) == .8);
+        CHECK(std::fabs(clutchDrive(.8, .35, .5, .3) - .4) < 1e-8);
+        CHECK(clutchDrive(0, .25, .5, .3) == 0);
+        for (double bite : {.05, .50, .95}) {
+            double previous = 0;
+            for (int i = 100; i >= 0; --i) {
+                const double c = clutchCoupling(i / 100., bite, .30);
+                CHECK(c >= previous && c <= 1);
+                previous = c;
+            }
+            CHECK(previous == 1);
+        }
+        for (int fps : {30, 60, 120}) {
+            DriftFeedback left, right, spin, slow;
+            const double dt = 1. / fps;
+            for (int i = 0; i < fps; ++i) {
+                left.step(-5, 15, .8, dt);
+                right.step(5, 15, -.8, dt);
+                spin.step(30, 7, -1, dt);
+                slow.step(3, 2.5, -.2, dt);
+            }
+            CHECK(left.amount > .99 && left.target < -14);
+            CHECK(std::fabs(left.target + right.target) < 1e-8);
+            CHECK(left.amount == right.amount && spin.amount == 0 && slow.amount < .05);
+            for (int i = 0; i < fps / 5; ++i) {
+                left.step(5, 15, -.8, dt);
+                right.step(0, 15, 0, dt);
+            }
+            CHECK(left.target > 10 && right.amount < .05 && right.target < .2);
+            left.step(5, -5, 0, dt);
+            CHECK(left.target == 0 && left.amount == 0);
+        }
+    }
     SteeringConfig s;
     CHECK(steeringToStick(32768, s) == 0);
     {   // High-speed boost: base gain at rest, full boost at and above boostFullKmh.

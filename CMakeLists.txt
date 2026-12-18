@@ -5,7 +5,7 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Wheel Bridge must be built for Windows x64.")
 endif()
 
-add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h)
+add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h src/PedalLearn.h)
 target_compile_features(WheelBridge PRIVATE cxx_std_17)
 target_compile_definitions(WheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(WheelBridge PRIVATE dinput8 dxguid user32 setupapi advapi32 psapi)

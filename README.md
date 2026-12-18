@@ -6,7 +6,7 @@
 
 Wheel Bridge is a free mod that makes the game understand your wheel. Turn the wheel and the car steers, press the pedals to drive, and feel the road, the corners and the tyres through the wheel. Shift gears yourself with a clutch if you like. Everything is set up from a menu inside the game: no remapping tools or extra drivers. You still need the VODKA runtime with ViceHook, and your wheel's own software (such as MOZA Pit House or Logitech G HUB) for basic wheel settings; see [Supported hardware](#supported-hardware). Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
 
-> **Status: 0.6.1-beta (pre-release), on the way to 1.0.** Tested on a MOZA R5 with a Turtle Beach VelocityOne Multi-Shift; other wheels are detected but need testers ([report how yours works](../../issues/new/choose)). Unofficial, single-player only, use at your own risk.
+> **Development build 0.7.0-beta** · [Published releases](../../releases). Calibration, clutch and drift changes need hardware testing. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
 
 ### What it does
 
@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 | Thrustmaster | T300 RS GT with T3PA GT pedals and TH8A shifter | **Tested by a user** ([#2](../../issues/2)): steering, pedals, clutch, force feedback, shifter |
 | Thrustmaster | Other DirectInput wheels (vendor ID 044F) | Detected, untested |
 | Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
+| Turtle Beach | VelocityOne Race wheelbase | Detection added in development. [Hardware confirmation pending](../../issues/3) |
 
 Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
 
@@ -165,7 +166,8 @@ Forces are built from what the car is doing:
 ### Manual gearbox (optional)
 - **Sequential shifting** on two wheel buttons, in the order R - N - 1 - 2 - 3 - ...
 - **Neutral** really disconnects the engine: the car coasts and the engine can rev freely.
-- **Clutch pedal:** pressing it disconnects drive, and shifting is possible at any clutch position. A *Detect clutch pedal* tool finds the clutch axis for you.
+- **Clutch pedal** disconnects drive at the bite point. With the default 50% bite and 30% travel, release the pedal through 50% for first contact, 35% for half throttle transmission and 20% for full drive. Set **Clutch travel** to 0 for switch behavior. This approximates clutch slip by scaling throttle in manual gears. It does not model flywheel inertia or add idle creep.
+- **Drift feedback** uses estimated rear slip to build counter-steer pull and front axle motion to aim it. The pull fades at very low forward speed and in a spin. Adjust Counter-steer in the driving preset. The game still controls tyre grip.
 - **The brake only brakes.** To reverse, shift to R and use the throttle. Optional *Brake reverses (stock)* mode brings back the original brake-to-reverse behaviour.
 - **Over-rev protection:** a downshift that would push the engine far past its redline is refused.
 - **Starts in neutral:** getting into a car leaves it in N until you pick a gear.
@@ -189,10 +191,17 @@ Forces are built from what the car is doing:
 - **SUV:** a full-size SUV or pickup: slow, light steering (3.6 turns) with a lot of mass behind it, soft long-travel suspension that filters the road, tall all-season tyres (0.75 g) that push wide, four-wheel drive, a lazy V8 and smooth shifts at 85%.
 
 ### Setup guide
+
+- **Calibrate pedals** opens the pedal page directly. You can also use **Setup guide → Pedals**. Steering and pedal bars work on foot. Wheel output is muted on the pedal page, so park before opening it.
+- **Release all pedals and press Right.** Fully press and release throttle, brake and clutch one at a time. Pause briefly after each release. The guide learns the axis, direction and travel. If two inputs move together, release both and retry. Each pedal needs its own axis.
+- **Two pedals:** Press Enter at the clutch prompt to disable clutch input for this profile. Run calibration again or use **Detect clutch pedal** to restore it.
+- **Review:** Check the bars and axis names. Release the pedals and press Enter to save, Right to restart, or Esc to cancel. A disconnect cancels unfinished calibration. The active brand profile takes effect without a restart.
+- **Separate USB pedals:** First select your pedal controller under `[Pedals]` with `SeparateDevice=1` and a matching `NameContains`, then reload. Axis X is available to pedals when steering comes from another device.
+
 - **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).
 
 ### Shifter (H-pattern and sequential)
-- **Shifters and handbrakes, up to three at once** (tested: Turtle Beach VelocityOne Multi-Shift; Thrustmaster TH8A) are found by themselves next to the wheel, so a wheel, pedals, an H-shifter and a separate handbrake all work together. Their buttons work in every button mapping: the first device's are numbered 64 and up, the second's 128 and up, the third's 192 and up, always in the same order.
+- **Shifters and handbrakes, up to three at once** (tested: Turtle Beach VelocityOne Multi-Shift; Thrustmaster TH8A) are detected alongside the wheel and pedals. Their button ranges start at 64, 128 and 192. Devices are sorted at startup. During play, newly connected devices take a free slot so the other devices keep their button numbers.
 - **H-pattern:** map each gear (1-7 and reverse) in the menu under **Shifter**, turn on the manual gearbox, and the gear follows the stick: nothing engaged is neutral. A downshift that would over-rev waits in neutral until the revs drop; reverse engages only when (nearly) stopped. Cars with fewer gears stay in their top gear in 6th and 7th.
 - **Sequential:** map Shift up / Shift down to the shifter's sequential buttons; switching the shifter to sequential mode hands the gear back to up/down shifting.
 - **Analog handbrake:** a separate USB handbrake (named like one) works with no setup: pulling it applies the game's handbrake. For a shifter with a handbrake mode (VelocityOne), set its axis under Shifter > Handbrake axis; the Button test page shows which device and axis moves when you pull it. Shifter > Handbrake device picks the device by hand if needed. A handbrake that works as a button can be mapped to "A - handbrake".

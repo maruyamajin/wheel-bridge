@@ -286,6 +286,45 @@ inline double slideAmount(double slipDeg) {
     return t * t * (3.0 - 2.0 * t);
 }
 
+inline double smoothFraction(double x) {
+    x = std::clamp(x, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
+
+// Pedal 1 = pressed. Bite marks the start of contact on release.
+inline double clutchCoupling(double pedal, double bite, double travel) {
+    if (travel <= 0) return pedal < bite ? 1.0 : 0.0;
+    return smoothFraction((bite - pedal) / std::min(bite, travel));
+}
+
+// A disconnected gearbox can free-rev. Only scale the connected portion.
+inline double clutchDrive(double throttle, double pedal, double bite, double travel) {
+    return pedal >= bite ? throttle : throttle * clutchCoupling(pedal, bite, travel);
+}
+
+// Approximate axle velocities by rigid body rotation around the centre.
+// A loaded rear axle sliding outward calls for opposite lock. Reduce the
+// pull as the front washes out, or as the car rotates past recovery.
+struct DriftFeedback {
+    double target = 0, amount = 0;
+    void step(double side, double forward, double yaw, double dt) {
+        if (!(dt > 0 && dt < 0.25) || !std::isfinite(side) ||
+            !std::isfinite(forward) || !std::isfinite(yaw) || forward <= 2) {
+            *this = {};
+            return;
+        }
+        const double front = counterSteerDeg(side, forward, yaw);
+        const double rear = std::atan2(side - 1.4 * yaw, forward) * 57.295779513;
+        const double speedFade = smoothFraction((forward - 2) / 4);
+        const double frontGrip = 1 - smoothFraction((std::fabs(front) - 40) / 35);
+        const double wanted = slideAmount(rear) * speedFade * frontGrip;
+        // Shed old lock faster during a transition than we build it.
+        const double tau = front * target < 0 || std::fabs(front) < std::fabs(target) ? 0.042 : 0.080;
+        target += (front - target) * (1 - std::exp(-dt / tau));
+        amount += (wanted - amount) * (1 - std::exp(-dt / (wanted < amount ? 0.065 : 0.105)));
+    }
+};
+
 // The wheel position (fraction of half the rotation, right positive) that
 // steers the front wheels `steerDeg`, with full lock at `lockDeg`, through
 // the current steering mapping (gain at this speed, inner deadzone).

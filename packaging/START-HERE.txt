@@ -1,9 +1,19 @@
-Wheel Bridge 0.6.0-beta - racing wheels for GTA VI under VODKA
+Wheel Bridge 0.7.0-beta for Windows x64
 ===============================================================
 
-Unofficial, single-player only, use at your own risk. Tested on a MOZA R5.
+Unofficial, single-player only, use at your own risk. This preview needs wheel testing.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
+
+FROM 0.6.x
+Close the game and back up your current WheelBridge.asi outside mods.
+Replace only WheelBridge.asi. Keep the INI. Restore the backup to roll back.
+Calibrate the clutch, enable Manual gearbox and try first gear with light gas.
+At the default settings drive starts just below 50% pedal and reaches full
+strength at 20%. Set Clutch travel to 0 for the old switch response.
+Try the Drift preset at low wheel strength first, with room for the rim to turn.
+The preview changes throttle response and steering feedback. It does not
+change the game's tyre physics or add automatic throttle.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
@@ -18,6 +28,19 @@ INSTALL
      WheelBridge\         (menu, speedometer skins and fonts)
 3. In the launcher's Mods page, make sure WheelBridge.asi is on.
 4. Start the game with your feet off the pedals.
+
+CALIBRATE PEDALS
+Park the car or stand on foot. Press backslash and choose Calibrate pedals,
+or go to Pedals in the setup guide. Driving input is muted on this page.
+For separate USB pedals, select them in [Pedals] first (SeparateDevice=1
+and NameContains matching the pedal controller), then reload the plugin.
+
+1. Release all pedals. Press the Right arrow.
+2. Fully press and release throttle, then brake, then clutch. Pause briefly
+   between pedals. If you have two pedals, press Enter at the clutch prompt.
+3. Check the bars. Release the pedals. Enter saves the profile. Esc cancels
+   before saving. Using two pedals disables clutch input for this profile.
+4. Press Enter again to continue. Each pedal needs its own axis.
 
 UPDATING FROM 0.5 OR OLDER (files called MozaWheelBridge.*)
 Copy WheelBridge.asi and the WheelBridge folder in (not WheelBridge.ini),

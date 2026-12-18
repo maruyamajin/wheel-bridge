@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.6.2-beta (in progress)
+## 0.7.0-beta (in progress)
 
+### Your car, found at once
 - **The car keeps its manual gearbox when the game swaps the gearbox.** The
   game gives a car a new gearbox now and then while you drive (measured by
   trevorkinzer in #4), and Wheel Bridge lost the car for 2 to 20 s each time
@@ -23,6 +24,30 @@
   clocks). The old position-near-the-gearbox probe is removed: it never
   found anything.
 
+### Driving
+- Manual clutch travel scales throttle through the bite zone. Lug stalls require at least 85% engagement. Clutch dumps can still stall the engine.
+- Counter-steer feedback uses estimated rear slip and front axle travel. Pull fades at low forward speed and extreme angles, with quicker release during transitions.
+- **Drift pull guides instead of holding.** In a slide the wheel still pulls
+  toward opposite lock, but on a softer spring, so it no longer parks the rim
+  at 10 or 2 o'clock in a drift or a U-turn; it fades out at low speed.
+
+### Setup and devices
+- **Calibrate pedals** from the main menu or the guide. Press each pedal
+  once, review the axes and save. Works with inverted travel and an optional
+  clutch. Steering and pedal previews also work on foot.
+- Separate pedals, shifters, handbrakes and controllers can wake the input
+  worker directly. The fallback interval for active devices that require
+  polling is 4 ms. Optional controllers share a discovery scan.
+- Reconnecting an accessory leaves the other open devices in their current
+  button slots. Added recognition for E-Brake and EBrake device names.
+- Gearbox position matches require two distinct updates. A timeout rechecks
+  the current car and its last update before restarting the search.
+- **Picking up a controller keeps the wheel paused** until you use the wheel
+  on purpose: turn the rim 10 degrees, press a pedal a quarter of the way,
+  press a button or change gear. Pedal noise and a settling rim no longer take
+  it back (the log names what did).
+
+### Fixes
 - **Fixed freezes of up to 6 s while driving with "Hide when paused" on**
   (#4). Hiding and showing the overlay no longer waits for the game's window,
   and it only reacts after 1.5 s without the game running (it was 0.4 s, which
