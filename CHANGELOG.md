@@ -7,6 +7,9 @@
   button"). Running engines are left running. Decided from the car's first
   real engine reading, not guessed before it; until that reading (usually
   under a second) the throttle is held back so the game cannot start it.
+  A parked car (empty, standing, not one you left running) has its engine
+  set off while you are still getting in, so the game no longer turns the key
+  for a moment by itself.
 
 ## 0.7.0-beta (2026-12-19)
 

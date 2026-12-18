@@ -86,6 +86,7 @@ constexpr uint64_t kIsPedSittingInAnyVehicle = 0x124601077D955A79ull;
 constexpr uint64_t kIsPedOnFoot = 0x4C80A64DFE011982ull;
 constexpr uint64_t kGetVehiclePedIsUsing = 0xE5D157829F6B52FEull;
 constexpr uint64_t kGetPedInVehicleSeat = 0x8F49AC9944BF22DDull;
+constexpr uint64_t kGetVehiclePedIsEntering = 0x27C85A0306D96E51ull;  // (ped) -> vehicle being entered
 constexpr uint64_t kGetEntitySpeed = 0x5ACC207E04945AEFull;
 constexpr uint64_t kGetEntityHeading = 0x91D0AAF83DCF226Aull;      // degrees
 constexpr uint64_t kGetEntityCoords = 0x6C660BB25792A0F9ull;       // (entity, alive) -> x, y, z
@@ -6598,6 +6599,10 @@ struct Natives {
         uint64_t* r = run(kGetVehiclePedIsUsing, {ped.a, ped.b, 0});
         return r ? Entity{r[0], r[1]} : Entity{};
     }
+    Entity vehicleEntering(const Entity& ped) {
+        uint64_t* r = run(kGetVehiclePedIsEntering, {ped.a, ped.b, 0});
+        return r ? Entity{r[0], r[1]} : Entity{};
+    }
     Entity driverOf(const Entity& veh) {
         const int seat = -1;  // the driver seat
         uint64_t cell = 0; std::memcpy(&cell, &seat, sizeof(seat));
@@ -6685,26 +6690,52 @@ double carLightValue(const std::string& v) {
 
 // The Engine button is the only way to start or stop the engine: the option
 // is on and an Engine button is set (without one you could not start it).
+// Engine memory: per car, whether you left its engine off (true) or running
+// (false), for the last 16 cars. -1 = not known.
+struct EngineMemory { Entity veh; bool off; };
+EngineMemory g_engineMem[16];
+int g_engineMemNext = 0;
+void rememberEngine(const Entity& veh, bool off) {
+    if (!veh.valid()) return;
+    for (auto& m : g_engineMem) if (m.veh == veh) { m.off = off; return; }
+    g_engineMem[g_engineMemNext] = {veh, off};
+    g_engineMemNext = (g_engineMemNext + 1) % 16;
+}
+int recallEngine(const Entity& veh) {
+    for (const auto& m : g_engineMem) if (m.veh == veh) return m.off ? 1 : 0;
+    return -1;
+}
+
 bool engineButtonOnly() {
     return g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] >= 0;
+}
+
+// While you are getting into a car (before you sit, before the game turns
+// the key by itself): a parked car (empty, standing, not one you left
+// running) gets its engine set off with no auto start, so it waits for your
+// Engine button instead of cranking for a moment and being stopped.
+void engineWhileEntering(Natives& n, const Entity& ped) {
+    static Entity handled;
+    if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load() || !n.has(kGetVehiclePedIsEntering)) return;
+    const Entity veh = n.vehicleEntering(ped);
+    if (!veh.valid()) { handled = {}; return; }
+    if (veh == handled) return;
+    handled = veh;
+    if (recallEngine(veh) == 0) return;                 // you left it running
+    if (n.driverOf(veh).valid()) return;                // someone is driving it (a carjack)
+    if (std::fabs(n.speed(veh)) > 0.5f) return;         // moving
+    n.engineOn(veh, false, true, true);
+    rememberEngine(veh, true);
+    log(L"Getting in: parked car, engine stays off until the Engine button.");
 }
 
 void carFunctions(Natives& n, const Entity& veh) {
     CarState& c = g_car;
     if (!(c.veh == veh)) {
-        // Engine memory: a car you switched off with the Engine button stays
-        // off when you come back to it; any other car keeps the engine as the
-        // game has it. The last 16 cars are remembered.
-        struct EngineMemory { Entity veh; bool off; };
-        static EngineMemory memory[16];
-        static int next = 0;
-        if (c.veh.valid()) {
-            bool stored = false;
-            for (auto& m : memory) if (m.veh == c.veh) { m.off = c.engineOff; stored = true; break; }
-            if (!stored) { memory[next] = {c.veh, c.engineOff}; next = (next + 1) % 16; }
-        }
-        bool off = false;
-        for (const auto& m : memory) if (m.veh == veh) { off = m.off; break; }
+        // Engine memory: a car you switched off (or that was parked off) stays
+        // off when you come back to it; one you left running keeps running.
+        rememberEngine(c.veh, c.engineOff || g_stalled.load());
+        const bool off = recallEngine(veh) == 1;
         c = {};
         c.veh = veh;
         c.engineOff = off;
@@ -7128,6 +7159,7 @@ void scriptMain() {
             }
             bool driving = false;
             float speed = 0.0f;
+            if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) engineWhileEntering(natives, ped);
             if (ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped) && !natives.flag(kIsPedOnFoot, ped)) {
                 const Entity veh = natives.vehicleUsing(ped);
                 if (veh.valid()) {
