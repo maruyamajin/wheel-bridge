@@ -17,6 +17,11 @@ its wheel turns against the road. Found and checked on a rear-wheel-drive
 - Each car model's grip is learned as you drive and kept, so the second
   drive in a car feels right from the first corner.
 - Any car whose tyres cannot be read (or a bike) uses the estimates as before.
+  Losing the tyre values for a moment (a jump, a glitch) stops the lock-up
+  and wheelspin cues at once and eases the weight back to the estimates in
+  about 0.15 s; getting them back eases in again, with no step either way.
+- Grip is only learned from rolling tyres (never from a locked or spinning
+  one, nor across a gap), and each car keeps its own.
 - **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
   green to yellow to red, blue while it locks, orange while it spins.
 - `tools/tyre_replay.cpp` replays a research recording through the model.

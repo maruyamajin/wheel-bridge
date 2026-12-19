@@ -137,3 +137,17 @@ values, waits out jumps), `tools/tyre_replay.cpp` (replays a recording
 through the model: all 1,506 on-the-road samples of both cars accepted).
 Grip learned per car model in `[Learned] TyreGrip.<model>`. Needs in-game
 tuning: TyreLimitLight, the 80% full-weight point, the lock-up lightness (60%).
+
+### Codex review of 63d57b3 (2026-12-20), all five points fixed
+1. Stale effects: tyre values are live only on a fresh sample this tick; lock-up
+   and wheelspin cues clear at once; weight and grip cross over to the
+   estimates in ~0.15 s (`tyre::Blend`, tested: no step over 12% a frame).
+2. Locked braking inflating mu: a separate learning filter fed only with
+   eligible samples (rolling, fronts |slip| < 0.1, no gap), reset otherwise,
+   0.3 s before it may raise mu. Tested at 30, 60 and 120 Hz. Recordings learn
+   the same grip as before (Cheetah 1.19 / 1.60 / 1.15, Elegy 1.19).
+3. Same address, another car: the car identity is cleared on leaving and a
+   new car model resets the model even at the same object address.
+4. Automatic gearbox with HUD, LEDs and engine vibration off: tyre force
+   feedback now asks for the (read-only) gearbox hook itself.
+5. tools/tyre_replay.cpp includes <cstdlib> and builds with CMake.

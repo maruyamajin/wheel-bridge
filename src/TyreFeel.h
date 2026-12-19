@@ -87,7 +87,11 @@ struct Feel {
 struct Model {
     static constexpr double kStartMu = 1.15;  // a typical road car until this one is known
     double mu = kStartMu;         // peak |force| / load of the fronts, learned upward
-    double filtered = 0.0;        // the fronts' |force| / load, smoothed (0.25 s)
+    // Learning: a filter fed only with samples a peak can be read from
+    // (rolling, fronts neither locked nor spinning, no gap); it starts over
+    // after anything else, and must run 0.3 s before it may raise mu.
+    double learn = 0.0;           // the fronts' |force| / load, smoothed (0.25 s)
+    double learnFor = 0.0;        // seconds of eligible samples in a row
     double frontRest = 0.0;       // front load when not braking, accelerating or cornering
     bool started = false;
 
@@ -108,14 +112,20 @@ struct Model {
         const double h0 = std::hypot(s.lat[0], s.lon[0]), h1 = std::hypot(s.lat[1], s.lon[1]);
         const bool moving = std::fabs(speedMs) > 3.0;
         const double k0 = slipRatio(s.road[0], s.spin[0]), k1 = slipRatio(s.road[1], s.spin[1]);
-        const bool frontLocking = std::min(k0, k1) < -0.1;
 
-        // The grip this car's front tyres reach (from what they deliver, not
-        // while locked: a sliding tyre is not its peak).
+        // The grip this car's front tyres reach, from what they deliver while
+        // rolling (a locked or spinning tyre slides: that is not its peak).
         const double raw = (h0 + h1) / frontFz;
-        const double a = (dt > 0.0 && dt < 0.5) ? 1.0 - std::exp(-dt / 0.25) : 1.0;
-        filtered += (raw - filtered) * (started ? a : 1.0);
-        if (moving && !frontLocking && filtered > mu) mu = std::min(filtered, 2.2);
+        const bool eligible = moving && dt > 0.0 && dt < 0.3 &&
+                              std::fabs(k0) < 0.1 && std::fabs(k1) < 0.1;
+        if (!eligible) {
+            learnFor = 0.0;                      // start over: nothing carried across
+        } else {
+            if (learnFor <= 0.0) learn = raw;
+            else learn += (raw - learn) * (1.0 - std::exp(-dt / 0.25));
+            learnFor += dt;
+            if (learnFor >= 0.3 && learn > mu) mu = std::min(learn, 2.2);
+        }
 
         // Front load at rest (no big forces): the reference for weight transfer.
         const bool calm = std::fabs(sumLat) < 0.08 * totalFz && std::fabs(sumLon) < 0.08 * totalFz;
@@ -151,6 +161,22 @@ struct Model {
         f.mu = mu;
         return f;
     }
+};
+
+// Switching between the tyre feel and the estimates: the tyre values count
+// only while fresh (lock-up and wheelspin cues stop at once without them),
+// and the weight crosses over in about 0.15 s either way, so losing the
+// data (a jump, a glitch) or getting it back never steps the wheel.
+struct Blend {
+    double mix = 0.0;   // 0 the estimates, 1 the tyres
+    // live: this tick has a good sample. dt: seconds since the last call.
+    double step(bool live, double dt) {
+        if (dt > 1.0) mix = 0.0;   // a long gap (paused, a new seat): ease in again
+        const double a = (dt > 0.0 && dt <= 1.0) ? 1.0 - std::exp(-dt / 0.15) : 0.0;
+        mix += ((live ? 1.0 : 0.0) - mix) * a;
+        return mix;
+    }
+    static double mixValue(double estimate, double tyre, double mix) { return estimate + (tyre - estimate) * mix; }
 };
 
 }  // namespace tyre

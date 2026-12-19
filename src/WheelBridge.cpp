@@ -4142,6 +4142,7 @@ struct TyreFeelState {
     wb::tyre::Feel feel;
     uint64_t obj = 0, carObj = 0, lastAt = 0, badSince = 0, logAt = 0, savedAt = 0;
     uint64_t muModel = 0;          // the car model whose grip the model holds
+    uint64_t loggedModel = 0;      // the car the messages were given for (once per car)
     double savedMu = 0.0;
     bool live = false, loggedLive = false, loggedBad = false;
 };
@@ -4167,7 +4168,13 @@ void tyreTick(bool driving, double speed) {
     uint8_t* const mine = g_playerGbPub.load();
     const int oreg = g_ownerReg.load();
     if (!driving || !g_cfg.ffb.tyreData || !mine || oreg < 0 || !g_thunkRegs.load()) {
-        if (!driving) { saveTyreGrip(t); t.obj = 0; }
+        if (!driving) {
+            saveTyreGrip(t);
+            t.obj = t.carObj = 0;     // the next car starts clean, even at the same address
+            t.muModel = 0;
+            t.loggedModel = 0;
+            t.loggedLive = t.loggedBad = false;
+        }
         off();
         return;
     }
@@ -4181,8 +4188,8 @@ void tyreTick(bool driving, double speed) {
     if (t.obj && !holdsMine(t.obj)) t.obj = 0;
     if (!t.obj && L.snapGb == mine && holdsMine(L.snapRegs[oreg])) t.obj = L.snapRegs[oreg];
     if (!t.obj) { off(); return; }
-    if (t.obj != t.carObj) {
-        // Another car: its model's grip, if learned before.
+    if (t.obj != t.carObj || g_carModel != t.muModel) {
+        // Another car (by object or by model): its model's grip, if learned before.
         saveTyreGrip(t);
         t.carObj = t.obj;
         t.muModel = g_carModel;
@@ -4193,7 +4200,9 @@ void tyreTick(bool driving, double speed) {
         t.savedMu = t.model.mu;
         t.lastAt = 0;
         t.badSince = 0;
-        t.loggedLive = t.loggedBad = false;
+        // The game can move a car to another object while you sit in it:
+        // the messages are once per car, not per object.
+        if (t.loggedModel != t.muModel) { t.loggedModel = t.muModel; t.loggedLive = t.loggedBad = false; }
     }
     // Three reads: the forces, the loads, the wheel speeds.
     namespace ty = wb::tyre;
@@ -4211,20 +4220,23 @@ void tyreTick(bool driving, double speed) {
             smp.spin[w] = wheels[w * ty::kWheelStride / 4 + 1];
         }
         // In the air the tyres carry nothing: wait for the landing (the
-        // airborne lightness takes care of the feel meanwhile).
-        if (!ty::plausible(smp) && ty::unloaded(smp) && g_airborne.load()) { t.badSince = 0; return; }
+        // airborne lightness takes care of the feel meanwhile). A parked car
+        // can also show unloaded tyres until it settles: wait for it too.
+        if (!ty::plausible(smp) && ty::unloaded(smp) && (g_airborne.load() || std::fabs(speed) < 1.0)) {
+            t.badSince = 0;
+            off();                    // the weight eases back to the estimates (the air lightness stays)
+            return;
+        }
         ok = ty::plausible(smp);
     }
     if (!ok) {
-        // A moment of odd values is skipped; a second of them: this car's
-        // tyres are not where this build keeps them. Back to the estimates.
+        // No fresh values: nothing is felt from old ones (the weight eases
+        // back to the estimates). After a second of them, it is said once.
+        off();
         if (!t.badSince) t.badSince = now;
-        if (now - t.badSince > 1000) {
-            if (!t.loggedBad) {
-                t.loggedBad = true;
-                log(L"Tyres: this car's tyre values could not be read; force feedback uses its estimates.");
-            }
-            off();
+        if (now - t.badSince > 1000 && !t.loggedBad) {
+            t.loggedBad = true;
+            log(L"Tyres: this car's tyre values could not be read; force feedback uses its estimates.");
         }
         return;
     }
@@ -4274,10 +4286,11 @@ void updateGearMode(bool driving) {
     // it only reads.
     static bool hudHooked = false;
     // The RPM LEDs and the engine vibration need the revs too.
+    // Tyre force feedback finds the car through the same hook (read only).
     if (!hudHooked && driving && (g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.ffb.engineVib > 0.0 ||
-                                  g_cfg.carButton[kFnEngine] >= 0) && !want) {
+                                  g_cfg.carButton[kFnEngine] >= 0 || (g_cfg.ffb.enabled && g_cfg.ffb.tyreData)) && !want) {
         hudHooked = true;
-        if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs or engine vibration).");
+        if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs, engine vibration or tyre force feedback).");
     }
     if (want && !g_manualActive.load()) {
         if (installGearHook()) {
@@ -8362,9 +8375,18 @@ void scriptMain() {
                         // Tyre force feedback: the weight and grip from the car's own
                         // tyres instead of the estimates from its turning and sliding
                         // (the fronts say themselves when they are at their limit).
-                        if (g_tyres.live) {
-                            g_load.store(static_cast<float>(g_tyres.feel.load));
-                            g_grip.store(static_cast<float>(g_tyres.feel.grip));
+                        {
+                            // Crossing over between the estimates and the tyres in
+                            // about 0.15 s, both ways (TyreFeel.h Blend).
+                            static wb::tyre::Blend blend;
+                            static uint64_t blendAt = 0;
+                            const double bdt = blendAt ? (now - blendAt) / 1000.0 : 2.0;
+                            blendAt = now;
+                            const double mix = blend.step(g_tyres.live, bdt);
+                            if (mix > 0.0) {
+                                g_load.store(static_cast<float>(wb::tyre::Blend::mixValue(g_load.load(), g_tyres.feel.load, mix)));
+                                g_grip.store(static_cast<float>(wb::tyre::Blend::mixValue(g_grip.load(), g_tyres.feel.grip, mix)));
+                            }
                         }
                         if (cs > 0.0) g_load.store(std::max(g_load.load(), static_cast<float>(0.7 * cs)));
                         g_csTarget.store(static_cast<float>(csTarget));

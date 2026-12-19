@@ -24,3 +24,8 @@ foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake la
   target_compile_features(test_${suite} PRIVATE cxx_std_17)
   add_test(NAME ${suite} COMMAND test_${suite})
 endforeach()
+
+# Offline: replays a wheel research recording through the tyre model.
+add_executable(tyre_replay tools/tyre_replay.cpp)
+target_include_directories(tyre_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(tyre_replay PRIVATE cxx_std_17)

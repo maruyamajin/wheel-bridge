@@ -146,6 +146,60 @@ static void wheelspin() {
     assert(m.step(burnout, 0.016, 0, 0.5).spin > 0.99);
 }
 
+// Codex review, point 2: locked braking must not teach the model a higher grip,
+// at any tick rate, including the first free-rolling frames afterwards.
+static void lockedBrakingDoesNotLearn() {
+    for (double hz : {30.0, 60.0, 120.0}) {
+        const double dt = 1.0 / hz;
+        Model m;
+        Sample lockS = rolling(20);
+        for (int w = 0; w < 4; ++w) { lockS.load[w] = 4000; lockS.lon[w] = -6400; lockS.lat[w] = 0; }
+        lockS.spin[0] = lockS.spin[1] = lockS.road[0] * 0.3;
+        for (int i = 0; i < static_cast<int>(hz); ++i) m.step(lockS, dt, 20, 0.5);
+        Sample freeS = rolling(20);
+        for (int w = 0; w < 4; ++w) { freeS.load[w] = 4000; freeS.lon[w] = 0; freeS.lat[w] = 0; }
+        for (int i = 0; i < static_cast<int>(hz); ++i) m.step(freeS, dt, 20, 0.5);
+        assert(std::fabs(m.mu - Model::kStartMu) < 1e-9);
+    }
+    // A front wheel spinning (AWD wheelspin) is not a peak either.
+    Model sp;
+    Sample spinS = corner(20, 1.0, 1.6);
+    spinS.spin[0] = spinS.road[0] * 1.5;
+    for (int i = 0; i < 120; ++i) sp.step(spinS, 1.0 / 60, 20, 0.5);
+    assert(std::fabs(sp.mu - Model::kStartMu) < 1e-9);
+    // A short burst (under 0.3 s) does not teach it, and a gap starts over.
+    Model b;
+    for (int i = 0; i < 10; ++i) b.step(corner(15, 1.0, 1.6), 1.0 / 60, 15, 0.5);
+    b.step(corner(15, 1.0, 1.6), 0.6, 15, 0.5);                    // a gap
+    for (int i = 0; i < 10; ++i) b.step(corner(15, 1.0, 1.6), 1.0 / 60, 15, 0.5);
+    assert(std::fabs(b.mu - Model::kStartMu) < 1e-9);
+    // Sustained real grip still teaches it, at every rate.
+    for (double hz : {30.0, 60.0, 120.0}) {
+        Model g;
+        for (int i = 0; i < static_cast<int>(hz); ++i) g.step(corner(15, 1.0, 1.5), 1.0 / hz, 15, 0.5);
+        assert(g.mu > 1.4 && g.mu < 1.52);
+    }
+}
+
+// Codex review, point 1: losing the data fades to the estimates, getting it
+// back fades in, a long gap starts from the estimates, and no step either way.
+static void blending() {
+    Blend b;
+    double mix = 0.0, prev = 0.0, maxStep = 0.0;
+    for (int i = 0; i < 60; ++i) { mix = b.step(true, 1.0 / 60); maxStep = std::max(maxStep, mix - prev); prev = mix; }
+    assert(mix > 0.99 && maxStep < 0.12);
+    prev = mix;
+    for (int i = 0; i < 12; ++i) { mix = b.step(false, 1.0 / 60); assert(prev - mix < 0.12); prev = mix; }
+    assert(mix < 0.35);                                  // mostly gone in 0.2 s
+    for (int i = 0; i < 60; ++i) mix = b.step(false, 1.0 / 60);
+    assert(mix < 0.01);
+    mix = b.step(true, 1.0 / 60);
+    assert(mix < 0.12);                                  // back without a jump
+    for (int i = 0; i < 60; ++i) b.step(true, 1.0 / 60);
+    assert(b.step(true, 2.0) == 0.0);                    // after a long gap: from the estimates
+    assert(std::fabs(Blend::mixValue(0.2, 0.8, 0.5) - 0.5) < 1e-12);
+}
+
 int main() {
     plausibility();
     slip();
@@ -153,6 +207,8 @@ int main() {
     learning();
     braking();
     wheelspin();
+    lockedBrakingDoesNotLearn();
+    blending();
     std::puts("Tyre feel tests passed.");
     return 0;
 }
