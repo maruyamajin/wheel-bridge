@@ -76,6 +76,20 @@ static void shifts() {
     off.onGear(1, 0, 0.9, 0.0, false, false);
     assert(off.onGear(2, 100, 0.9, 0.0, false, false) == 1);
     assert(off.apply(0.9, 110, 0.0) == 0.9);
+    for (int next : {-2, -1, 0, 3}) {
+        ShiftAssist pulse;
+        pulse.onGear(3, 100, 0, 0, true, true);
+        pulse.onGear(2, 150, 0, 0, true, true);
+        assert(pulse.apply(0, 160, 0) > 0);
+        pulse.onGear(next, 170, 0, 0, true, true);
+        assert(pulse.apply(0, 180, 0) == 0);
+    }
+    ShiftAssist interrupted;
+    interrupted.onGear(3, 100, 0, 0, true, true);
+    interrupted.onGear(2, 150, 0, 0, true, true);
+    interrupted.onGear(2, 160, 0, 0.2, true, true);
+    interrupted.onGear(2, 170, 0, 0, true, true);
+    assert(interrupted.apply(0, 180, 0) == 0);
 }
 
 static void launch() {

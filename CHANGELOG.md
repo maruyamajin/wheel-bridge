@@ -1,79 +1,76 @@
 # Changelog
 
-## 0.9.0-beta (in progress)
-
-### Tyre force feedback: the game's own tyre data
-Wheel Bridge now reads each tyre's forces straight from the car: how hard it
-pushes sideways and forward or back, how much weight it carries, and how fast
-its wheel turns against the road. Found and checked on a rear-wheel-drive
-(Cheetah) and an all-wheel-drive car (Elegy); see `docs/research/TYRES.md`.
-- **The weight comes from the front tyres**, not from an estimate of the
-  car's turning: it builds as they work and is full at 80% of their grip.
-- **Understeer goes light**: as the fronts reach their limit the wheel lets
-  go (`TyreLimitLight`, 50%).
-- **Braking loads the fronts** and the wheel gets heavier; **locking them**
-  makes it light, and the rim judders with the real lock-up (`AbsPulse`).
-- **Wheelspin rumble** from the real wheel speeds: a short one as the tyres
-  break loose, fading within a second, quiet through drifts
-  (`WheelspinRumble`, 10%).
-- Each car model's grip is learned as you drive and kept, so the second
-  drive in a car feels right from the first corner.
-- Any car whose tyres cannot be read (or a bike) uses the estimates as before.
-  Losing the tyre values for a moment (a jump, a glitch) stops the lock-up
-  and wheelspin cues at once and eases the weight back to the estimates in
-  about 0.15 s; getting them back eases in again, with no step either way.
-- Grip is only learned in settled cornering on rolling tyres (never from a
-  launch, a stop, a locked or spinning tyre, nor across a gap), in three
-  speed bands (grip grows with speed: the Elegy ~1.2 below 60 km/h, ~1.4 to
-  110, ~1.56 above), and each car keeps its own (`[Learned] TyreSideGrip.*`;
-  the older `TyreGrip.*` values are ignored).
-- **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
-  green to yellow to red, blue while it locks, orange while it spins.
-- `tools/tyre_replay.cpp` replays a research recording through the model.
-
-### Wheels other than MOZA (Codex hardware review)
-- **No more MOZA port scans on other wheels.** With RPM LEDs on (the
-  default), Wheel Bridge looked for a MOZA serial port every 5 s on the
-  input thread whatever the wheel was (seen on the G923 in #6). It now looks
-  only when the wheel is a MOZA; other wheels get one log line and the
-  on-screen shift light.
-- **The RPM LEDs have their own thread**: a slow or stuck port can no
-  longer delay steering, and only the latest state is ever sent. A failed
-  write no longer counts as sent.
-- **A device swap is noticed** even when the number of devices stays the
-  same (one unplugged, another plugged in).
-- Button assignments on extra devices name the device and its own button
-  number ("Extra device 2 ('VirtualMeter-Shift') button 0 ... saved as 128").
-
-## 0.8.0-beta (in progress)
+## 0.8.0-beta (2026-12-20)
 
 ### Driving assists (menu > Driving assists, ini [Assists])
-- **Creep** (off by default): with the manual gearbox, the engine running
-  and the clutch out, the car rolls off at walking pace in 1st, 2nd and
-  reverse. The game has no idle torque, so the stand-in throttle also revs
-  the engine a little. Any brake stops it; creeping is not lugging.
-- **Ignition cut on upshifts:** upshifting with the throttle held cuts it
-  for 80 ms, so the next gear goes in cleanly (flat shifting).
-- **Auto-blip on downshifts:** off the brake, a downshift gets a short blip
-  of throttle (only as far as the clutch is out, so it never pushes the car
-  with the clutch in), and no shift kick in the rim.
 - **Launch control:** stopped in 1st, hold the clutch (or the brake) and
   floor the throttle: it arms. Let go: the revs are held at a launch target
   (65% of the redline, adjustable) so the tyres bite instead of spinning up,
   until 2nd gear, 60 km/h, a lift or a brake.
-- **Counter-steer assist** (off by default): in a slide, part of the way to
-  opposite lock is added to your steering. It only ever adds counter-steer.
+- **Ignition cut on upshifts:** upshifting with the throttle held cuts it
+  for 80 ms, so the next gear goes in cleanly (flat shifting).
+- **Auto-blip on downshifts:** off the brake, a downshift gets a short blip
+  of throttle (only as far as the clutch is out, so it never pushes the car
+  with the clutch in), and no shift kick in the rim. It is cancelled by any
+  gear change, braking or leaving forward gears, and never sent while the
+  engine button keeps a parked car's pedals blocked.
 - **Cruise control** (needs a button): holds the speed you set it at, from
   20 km/h. The brake or the clutch switches it off; the throttle can always
   ask for more.
 - **Speed limiter** (needs a button): caps your speed at the set limit
   (50 km/h by default).
+- **Counter-steer assist** (off by default): in a slide, part of the way to
+  opposite lock is added to your steering. It only ever adds counter-steer.
+- **Creep** (off by default): with the manual gearbox, the engine running
+  and the clutch out, the car rolls off at walking pace in 1st, 2nd and
+  reverse. The game has no idle torque, so the stand-in throttle also revs
+  the engine a little.
 - Speedometer skins can show `cruise`, `limiter` and `launch` lights.
 
 ### Force feedback
 - **ABS pulse:** braking hard at speed pulses the rim (30%, adjustable).
 - **Standstill weight:** the wheel is heavier to turn when stopped (the
   tyres scrubbing) and lightens as you roll, gone by 12 km/h (30%).
+
+### Tyre force feedback (EXPERIMENTAL, off by default)
+Wheel Bridge can now read each tyre's forces straight from the car: how hard
+it pushes sideways and forward or back, how much weight it carries, and how
+fast its wheel turns against the road (found and checked on a rear-wheel-drive
+Cheetah and an all-wheel-drive Elegy; `docs/research/TYRES.md`). It is still
+being tuned: switch it on in the menu (Force feedback > Tyre force feedback)
+or with `TyreData=1`, and tell us how it feels.
+- The weight comes from the front tyres: it builds as they work and goes
+  light as they reach their limit (understeer) or lock; braking loads them
+  and the wheel gets heavier.
+- Lock-up judder and a short wheelspin rumble from the real wheel speeds
+  (wheels off the ground ignored).
+- Each car model's grip is learned in settled cornering, in three speed
+  bands (grip grows with speed), and kept (`[Learned] TyreSideGrip.*`).
+- Losing the tyre values (a jump, a glitch) stops the cues at once and eases
+  back to the usual feel; any car whose tyres cannot be read, or a bike,
+  uses the usual feel.
+- **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
+  green to yellow to red, blue while it locks, orange while it spins.
+
+### Wheels other than MOZA
+- **No more MOZA port scans on other wheels.** With RPM LEDs on (the
+  default), Wheel Bridge looked for a MOZA serial port every 5 s on the
+  input thread whatever the wheel was (seen on the G923 in #6). It now looks
+  only when the wheel is a MOZA; other wheels get one log line and the
+  on-screen shift light.
+- **The RPM LEDs have their own thread**: a slow or stuck port can no
+  longer delay steering, only the latest state is ever sent, and a failed
+  write no longer counts as sent.
+- **A device swap is noticed** even when the number of devices stays the
+  same (one unplugged, another plugged in).
+- Button assignments on extra devices name the device and its own button
+  number ("Extra device 2 ('VirtualMeter-Shift') button 0 ... saved as 128").
+
+### For developers
+- `tools/tyre_replay.cpp` replays a wheel research recording through the
+  tyre model; `tests/test_assists.cpp` and `tests/test_tyres.cpp` added.
+- Reviewed by Codex (OpenAI) before release: the blip fix and tests are
+  Codex's patch; the tyre, LED and device findings were fixed from its audits.
 
 ## 0.7.3-beta (2026-12-20)
 

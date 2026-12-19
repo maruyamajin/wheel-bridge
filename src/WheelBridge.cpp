@@ -242,7 +242,7 @@ struct FfbConfig {
     double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
-    bool tyreData = true;        // the feel from the game's own tyre forces, when the car's are found
+    bool tyreData = false;       // experimental in 0.8: the feel from the game's own tyre forces (opt-in)
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
     double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
 };
@@ -1001,7 +1001,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
     c.ffb.absPulse = pct(L"ForceFeedback", L"AbsPulse", 30);
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
-    c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
+    c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", false);   // opt-in while it is tuned
     c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
     c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 10);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
@@ -2104,8 +2104,13 @@ void ledsApply(uint64_t now) {
     g_leds.lastSend = now;
 }
 
+// One LED thread at a time. It holds its own reference to this module (it
+// may outlive the wheel thread if a write is slow when the wheel thread ends),
+// and a new one starts only once the old one has ended, so two never share
+// the port state. The event is made once and never closed.
 std::atomic<bool> g_ledStop{false};
-DWORD WINAPI ledThread(void*) {
+HANDLE g_ledThread{};
+DWORD WINAPI ledThread(void* module) {
     while (!g_ledStop.load()) {
         WaitForSingleObject(g_ledEvent, 40);
         ledsApply(GetTickCount64());
@@ -2114,17 +2119,46 @@ DWORD WINAPI ledThread(void*) {
         if (g_leds.lastMask) ledsSend(0, static_cast<int>((g_ledWant.load() >> 28) & 3));
         ledsClose();
     }
-    return 0;
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
+}
+
+// Wheel thread, every pass: an LED thread runs (started when none does,
+// including after an old one, still finishing a slow write, has ended).
+void ensureLedThread() {
+    if (g_ledThread) {
+        if (WaitForSingleObject(g_ledThread, 0) != WAIT_OBJECT_0) return;   // running, or an old one finishing
+        CloseHandle(g_ledThread);
+        g_ledThread = nullptr;
+    }
+    if (!g_ledEvent) g_ledEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_ledEvent) return;
+    HMODULE self{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&ledThread), &self)) return;
+    g_ledStop.store(false);
+    g_ledThread = CreateThread(nullptr, 0, ledThread, self, 0, nullptr);
+    if (!g_ledThread) FreeLibrary(self);
+}
+
+// Wheel thread, when it ends: the LEDs off and the thread asked to end. If a
+// slow write keeps it past 2 s it is left to end on its own (nothing of it is
+// closed or reused meanwhile).
+void stopLedThread() {
+    g_ledWant.store(0);
+    g_ledStop.store(true);
+    if (!g_ledThread) return;
+    SetEvent(g_ledEvent);
+    if (WaitForSingleObject(g_ledThread, 2000) == WAIT_OBJECT_0) {
+        CloseHandle(g_ledThread);
+        g_ledThread = nullptr;
+    } else {
+        log(L"RPM LEDs: the LED thread is still finishing a write; it ends on its own.");
+    }
 }
 
 void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    // The LED thread lives inside the wheel thread's life (which holds this
-    // module): started here, joined before it ends.
     g_ledWant.store(0);
-    g_ledStop.store(false);
-    g_ledEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    HANDLE ledWorker = g_ledEvent ? CreateThread(nullptr, 0, ledThread, nullptr, 0, nullptr) : nullptr;
+    ensureLedThread();
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
@@ -2555,7 +2589,7 @@ void runWheel() {
                     throttle = std::max(throttle, creep);
                     // Shift cut and blip.
                     static wb::ShiftAssist shifts;
-                    if (shifts.onGear(manualOn ? gearNo : -2, now, pedalThrottle, brake, gc.ignitionCut, gc.autoBlip) < 0 &&
+                    if (shifts.onGear(manualOn && !block ? gearNo : -2, now, pedalThrottle, brake, gc.ignitionCut, gc.autoBlip) < 0 &&
                         shifts.blippedRecently(now))
                         g_blipAt.store(now);
                     throttle = shifts.apply(throttle, now, brake, coupling);
@@ -2571,6 +2605,7 @@ void runWheel() {
                             : std::wstring(L"Launch control off."));
                     }
                 }
+                if (block) throttle = 0.0;  // Final authority after all assists, before trigger mapping.
                 g_driveThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
                 double rt = throttle, lt = brake;
                 bool handbrake = false;
@@ -2806,6 +2841,7 @@ void runWheel() {
             }
         }
 
+        ensureLedThread();
         updateLeds(driving, now);
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
@@ -2815,14 +2851,7 @@ void runWheel() {
                                   FALSE, timeout, QS_ALLINPUT);
     }
 
-    g_ledWant.store(0);
-    g_ledStop.store(true);
-    if (ledWorker) {
-        SetEvent(g_ledEvent);
-        if (WaitForSingleObject(ledWorker, 2000) != WAIT_OBJECT_0) log(L"RPM LEDs: the LED thread did not stop in time.");
-        CloseHandle(ledWorker);
-    }
-    if (g_ledEvent) { CloseHandle(g_ledEvent); g_ledEvent = nullptr; }
+    stopLedThread();
     releaseDevices();
     destroyVirtualPad();
     if (g_di) { g_di->Release(); g_di = nullptr; }
@@ -4724,7 +4753,7 @@ void buildMenu() {
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
         sub("Tyres (the game's own tyre forces)"),
-        tog("Tyre force feedback", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
+        tog("Tyre force feedback (experimental)", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
         num("Light at the grip limit", L"ForceFeedback", L"TyreLimitLight", &c.ffb.tyreLimitLight, 1, 0, 100, 5, "%", 0),
         num("Wheelspin rumble", L"ForceFeedback", L"WheelspinRumble", &c.ffb.wheelspinRumble, 1, 0, 100, 5, "%", 0),
         sub("Rumble"),
@@ -7004,7 +7033,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.0");
+        else std::snprintf(pos, sizeof(pos), "v0.8.0");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -8006,7 +8035,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -8581,7 +8610,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.0-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.8.0-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

@@ -49,6 +49,11 @@ struct ShiftAssist {
     // seen, -1 for a downshift, 0 otherwise.
     int onGear(int gear, uint64_t now, double throttle, double brake, bool cutOn, bool blipOn) {
         int shift = 0;
+        // Cancel pending pulses when leaving forward drive or changing gear.
+        // Keep lastForward through neutral for H-pattern shift detection.
+        if (gear < 1 || gear != lastForward) cutUntil = blipUntil = 0;
+        if (!cutOn) cutUntil = 0;
+        if (!blipOn || brake >= 0.05) blipUntil = 0;
         if (gear >= 1) {
             const bool recent = lastForward >= 1 && (leftAt == 0 || now - leftAt <= kShiftWindowMs);
             if (recent && gear > lastForward) {

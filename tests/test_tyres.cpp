@@ -270,6 +270,24 @@ static void sixtyHertz() {
     assert(std::fabs(b.muBand[1] - Model::kStartMu) < 1e-9);
 }
 
+// A wheel off the ground (a kerb, three wheels down) gives no lock-up or
+// wheelspin cue, whatever it turns at (Codex audit, 0.8).
+static void liftedWheel() {
+    Model m;
+    Sample s = rolling(20);
+    s.load[0] = 0;                       // front left in the air, stopped
+    s.spin[0] = 0;
+    const Feel f = m.step(s, 1.0 / 60, 20, 0.5);
+    assert(plausible(s) && f.lock == 0.0);
+    Sample r = rolling(20);
+    r.load[3] = 50;                      // rear right barely touching, spinning up
+    r.spin[3] = r.road[3] * 2.0;
+    assert(m.step(r, 1.0 / 60, 20, 0.5).spin == 0.0);
+    Sample both = rolling(20);           // a real lock-up on the ground still counts
+    both.spin[1] = both.road[1] * 0.4;
+    assert(m.step(both, 1.0 / 60, 20, 0.5).lock > 0.99);
+}
+
 int main() {
     plausibility();
     slip();
@@ -281,6 +299,7 @@ int main() {
     blending();
     speedBands();
     sixtyHertz();
+    liftedWheel();
     std::puts("Tyre feel tests passed.");
     return 0;
 }

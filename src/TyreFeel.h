@@ -194,11 +194,18 @@ struct Model {
         const double rise = std::clamp(xLat / 0.8, 0.0, 1.0);
         f.load = rise * (1.0 - std::clamp(limitLight, 0.0, 1.0) * smoothstep(0.8, 1.0, f.frontUse));
 
-        // Locked fronts give nothing: the wheel goes light.
-        f.lock = moving ? smoothstep(0.1, 0.4, -std::min(k0, k1)) : 0.0;
-        // Wheelspin: any wheel turning faster than the road (or a burnout).
+        // Locked fronts give nothing: the wheel goes light. Only a wheel on
+        // the ground counts: one lifted off a kerb stops or spins freely
+        // without meaning anything (Codex audit, 0.8).
+        constexpr double kOnGround = 300.0;   // N
+        double frontSlip = 0.0;
+        for (int w = 0; w < 2; ++w)
+            if (s.load[w] > kOnGround) frontSlip = std::min(frontSlip, w == 0 ? k0 : k1);
+        f.lock = moving ? smoothstep(0.1, 0.4, -frontSlip) : 0.0;
+        // Wheelspin: any wheel on the ground turning faster than the road (or a burnout).
         double spin = 0.0;
         for (int w = 0; w < 4; ++w) {
+            if (s.load[w] <= kOnGround) continue;
             const double r = std::fabs(s.road[w]);
             const double k = r >= 2.0 ? (std::fabs(s.spin[w]) - r) / r : (std::fabs(s.spin[w]) > 12.0 ? 1.0 : 0.0);
             spin = std::max(spin, k);
