@@ -55,6 +55,8 @@
 #include "Assists.h"
 #include "TyreFeel.h"
 #include "PadMenu.h"
+#include "FfbLimits.h"
+#include "LogiLeds.h"
 
 namespace {
 
@@ -246,6 +248,8 @@ struct FfbConfig {
     bool tyreData = true;        // the feel from the game's own tyre forces (menu: Force feedback > Tyre force feedback)
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
     double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
+    double softClip = 80;        // % of the limit where strong forces start to bend instead of clipping (0 = off)
+    double endstop = 60;         // % push back past the car's steering lock (0 = off)
 };
 
 // A car's own feel, on top of your settings. Strength-like values are % of
@@ -350,6 +354,7 @@ struct Config {
         double from = 70, full = 94;   // % of the redline where the strip starts / is full
         bool flash = true;             // flash past "full"
         double protocol = 0;           // 0 both, 1 older firmware (base), 2 newer firmware (wheel)
+        bool logitech = false;         // Logitech G27 / G29 / G923 (PlayStation/PC) rev lights (opt-in test)
     } leds;
     struct Telemetry {
         bool enabled = false;
@@ -423,6 +428,7 @@ std::atomic<float> g_rough{0.0f};        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
+std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
 // Driving assists (wheel thread; the script shows their messages).
 std::atomic<int> g_cruiseToggle{0}, g_limiterToggle{0};   // button presses waiting
 std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
@@ -1010,6 +1016,8 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
     c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
     c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 10);
+    c.ffb.softClip = pct(L"ForceFeedback", L"SoftClip", 80);
+    c.ffb.endstop = pct(L"ForceFeedback", L"Endstop", 60);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
@@ -1033,6 +1041,7 @@ void loadConfig(Config& c = g_cfg) {
     c.leds.full = std::clamp(iniDouble(L"RpmLeds", L"FullAt", 94.0), 1.0, 100.0);
     c.leds.flash = iniBool(L"RpmLeds", L"Flash", true);
     c.leds.protocol = std::clamp(iniDouble(L"RpmLeds", L"Protocol", 0.0), 0.0, 2.0);
+    c.leds.logitech = iniBool(L"RpmLeds", L"Logitech", false);
     c.tele.enabled = iniBool(L"Telemetry", L"Enabled", false);
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
@@ -1225,6 +1234,7 @@ void releaseEffects() {
         if (*e) { (*e)->Stop(); (*e)->Release(); *e = nullptr; }
     g_constantSent = 0;
     g_ffbRunning = false;
+    g_vibOut.store(0.0f);
 }
 
 void stopForces() {
@@ -1232,6 +1242,7 @@ void stopForces() {
     for (IDirectInputEffect* e : {g_spring, g_constant, g_damper, g_vibration, g_engine, g_jolt}) if (e) e->Stop();
     g_constantSent = 0;
     g_ffbRunning = false;
+    g_vibOut.store(0.0f);
 }
 
 bool createEffects() {
@@ -1323,7 +1334,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     // In a slide the pull guides the rim toward opposite lock but does not
     // hold it there: a softer spring you can steer past or back to centre.
     if (cs > 0.0) strength *= 1.0 - 0.6 * std::clamp(cs, 0.0, 1.0);
-    const bool clipping = std::fabs(dir) >= 0.98 && strength > 0.05;
+    double force = dir * strength;
     // Impact kick: a hit that shoves the nose sideways yanks the rim the same
     // way for a moment (fading over about 0.1 s), on top of the centering.
     const uint64_t kickAge = now - g_kickAt.load(std::memory_order_relaxed);
@@ -1332,10 +1343,37 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
                       std::exp(-static_cast<double>(kickAge) / 90.0) * std::clamp(fade, 0.0, 1.0);
         if ((g_kickEvent.load() < 0.0) != g_live.steering.invert) kick = -kick;   // steering right -> axis direction
         if (f.invert) kick = -kick;                                               // same device rule as centering
-        const double force = std::clamp(dir * strength + kick, -1.0, 1.0);
-        dir = force >= 0.0 ? 1.0 : -1.0;
-        strength = std::fabs(force);
+        force += kick;
     }
+    // Soft clipping: strong forces bend toward the limit instead of hitting
+    // it flat, and leave room for the vibrations the wheel adds on top.
+    static uint64_t limitAt = 0;
+    const double limitDt = limitAt ? static_cast<double>(now - limitAt) / 1000.0 : 1.0;
+    limitAt = now;
+    const double requested = std::fabs(force);
+    double ceiling = 1.0;
+    if (f.softClip > 0.0) {
+        static double headroom = 0.0;
+        headroom += (g_vibOut.load(std::memory_order_relaxed) - headroom) * (1.0 - std::exp(-limitDt / 0.3));
+        ceiling = wb::vibrationCeiling(headroom);
+        force = wb::softClip(force, f.softClip / 100.0, ceiling);
+    } else {
+        force = std::clamp(force, -1.0, 1.0);
+    }
+    const bool clipping = requested > 0.05 && requested >= 0.98 * ceiling;
+    // Endstop at the car's steering lock: where more wheel steers no further
+    // (the stick is at full lock for this speed's steering gain).
+    static wb::LockGlide lockGlide;
+    const double lock = lockGlide.step(wb::lockFraction(wb::steeringGainAtSpeed(g_live.steering,
+                                           g_speedMs.load(std::memory_order_relaxed) * 3.6)), limitDt);
+    if (f.endstop > 0.0 && g_live.wheelRotation > 1.0) {
+        const double pos = std::clamp((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, -1.0, 1.0);
+        double stop = wb::endstopForce(pos, lock, 6.0 / (g_live.wheelRotation / 2.0), f.endstop / 100.0) * std::clamp(fade, 0.0, 1.0);
+        if (f.invert) stop = -stop;                                               // same device rule as centering
+        force = std::clamp(force + stop, -1.0, 1.0);
+    }
+    dir = force >= 0.0 ? 1.0 : -1.0;
+    strength = std::fabs(force);
     // Low-pass the spring's center point (30 ms) so it glides instead of
     // stepping; steps feel like grain and feed oscillation.
     static double smoothed = 0.0;
@@ -1372,6 +1410,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     return std::fabs(dir) * strength;
 }
 
+long g_vibShake = 0, g_vibEngine = 0;   // wheel thread: last vibration magnitudes sent (0..10000)
 void updateForces(bool renewDamper, bool refreshWaves) {
     if (!createEffects()) return;
     const FfbConfig& f = g_live.ffb;
@@ -1411,6 +1450,7 @@ void updateForces(bool renewDamper, bool refreshWaves) {
         // Wheelspin (tyre data): a fine rumble while the tyres spin up.
         const long fromSpin = tyres ? wb::ffbMagnitude(f.wheelspinRumble, 0.4 * g_tyreSpin.load(std::memory_order_relaxed)) : 0;
         const long strongest = std::max({fromRumble, fromRoad, fromAbs, fromSpin});
+        g_vibShake = strongest;
         wave.dwMagnitude = static_cast<DWORD>(strongest);
         // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: fine
         // grain buzzes at 45 Hz, rough ground thuds down to 18 Hz. Lock-up:
@@ -1433,6 +1473,7 @@ void updateForces(bool renewDamper, bool refreshWaves) {
             b = wb::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
                                  g_padThrottle.load(std::memory_order_relaxed), eng > top * 0.03);
         const long mag = wb::ffbMagnitude(f.engineVib, b.magnitude);
+        g_vibEngine = mag;
         if (mag > 0 && b.hz > 0.0) {
             DIPERIODIC hum{};
             hum.dwMagnitude = static_cast<DWORD>(mag);
@@ -1443,6 +1484,9 @@ void updateForces(bool renewDamper, bool refreshWaves) {
             g_engine->Stop();
         }
     }
+    // Vibration on top of the steering force (the wheel adds them): soft
+    // clipping keeps this much room free. Master strength applies to both.
+    if (refreshWaves) g_vibOut.store(static_cast<float>(std::min(1.0, (g_vibShake + g_vibEngine) / 10000.0)), std::memory_order_relaxed);
     g_ffbRunning = true;
 }
 
@@ -1952,8 +1996,8 @@ void pumpMessages() {
 // GPL-3.0). Only one program can hold the port: if MOZA Pit House has it
 // open, the LEDs stay off (logged once).
 // The port is only looked for when the wheel is a MOZA (VID 346E): other
-// wheels get no scans (their LEDs are not supported yet; the on-screen shift
-// light works with any wheel). The port and its writes live on their own
+// wheels get no scans (Logitech G27 / G29 / G923 PlayStation have their own
+// opt-in path below; the on-screen shift light works with any wheel). The port and its writes live on their own
 // thread (ledThread), so a slow port never holds up steering: the wheel
 // thread only publishes the latest wanted state (g_ledWant), never a queue.
 struct MozaLeds {
@@ -1964,9 +2008,10 @@ struct MozaLeds {
     bool loggedBusy = false, loggedNone = false, loggedOther = false;
 } g_leds;   // LED thread only
 // The wanted LED state: bit 31 on (enabled, wheel connected), bit 30 the
-// wheel is a MOZA, bits 28-29 the message type, bits 0-9 the lit LEDs.
+// wheel is a MOZA, bit 27 a Logitech with Logitech lights chosen, bits
+// 28-29 the MOZA message type, bits 0-9 the lit LEDs.
 std::atomic<uint32_t> g_ledWant{0};
-constexpr uint32_t kLedOn = 1u << 31, kLedMoza = 1u << 30;
+constexpr uint32_t kLedOn = 1u << 31, kLedMoza = 1u << 30, kLedLogi = 1u << 27;
 constexpr uint16_t kVidMoza = 0x346E;
 
 // The "Ports (COM & LPT)" device class.
@@ -2059,6 +2104,134 @@ bool ledsSend(uint16_t mask, int proto) {
     return true;
 }
 
+// Logitech rev lights (LED thread). The wheel's HID interface takes an
+// output report (LogiLeds.h). hid.dll is loaded when first needed, so the
+// build links nothing new. Opened shared: G HUB and DirectInput keep it.
+struct HidCaps { USHORT usage, usagePage, inLen, outLen, featLen, rest[17 + 10]; };
+using HidGetAttributes = BOOLEAN (__stdcall*)(HANDLE, void*);
+using HidGetPreparsed = BOOLEAN (__stdcall*)(HANDLE, void**);
+using HidFreePreparsed = BOOLEAN (__stdcall*)(void*);
+using HidGetCaps = LONG (__stdcall*)(void*, HidCaps*);
+using HidSetOutput = BOOLEAN (__stdcall*)(HANDLE, void*, ULONG);
+struct LogiLeds {
+    HANDLE dev = INVALID_HANDLE_VALUE;
+    size_t outLen = 0;
+    uint16_t pid = 0;
+    uint64_t lastTry = 0, lastSend = 0;
+    int lastMask = -1;
+    bool loggedNone = false, loggedOther = false, loggedFail = false, loggedOk = false;
+    HMODULE hid{};
+    HidGetPreparsed getPreparsed{}; HidFreePreparsed freePreparsed{}; HidGetCaps getCaps{}; HidSetOutput setOutput{};
+} g_logi;   // LED thread only
+
+// The interface GUID of HID devices (HidD_GetHidGuid).
+const GUID kHidClass = {0x4d1e55b2, 0xf16f, 0x11cf, {0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+
+void logiClose() {
+    if (g_logi.dev != INVALID_HANDLE_VALUE) { CloseHandle(g_logi.dev); g_logi.dev = INVALID_HANDLE_VALUE; }
+    g_logi.lastMask = -1;
+}
+
+bool logiOpen(uint64_t now) {
+    if (g_logi.dev != INVALID_HANDLE_VALUE) return true;
+    if (g_logi.lastTry && now - g_logi.lastTry < 5000) return false;
+    g_logi.lastTry = now;
+    if (!g_logi.hid) {
+        g_logi.hid = LoadLibraryW(L"hid.dll");
+        if (!g_logi.hid) return false;
+        g_logi.getPreparsed = proc<HidGetPreparsed>(g_logi.hid, "HidD_GetPreparsedData");
+        g_logi.freePreparsed = proc<HidFreePreparsed>(g_logi.hid, "HidD_FreePreparsedData");
+        g_logi.getCaps = proc<HidGetCaps>(g_logi.hid, "HidP_GetCaps");
+        g_logi.setOutput = proc<HidSetOutput>(g_logi.hid, "HidD_SetOutputReport");
+    }
+    if (!g_logi.getPreparsed || !g_logi.freePreparsed || !g_logi.getCaps) return false;
+    HDEVINFO set = SetupDiGetClassDevsW(&kHidClass, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) return false;
+    int otherPid = 0;
+    SP_DEVICE_INTERFACE_DATA itf{}; itf.cbSize = sizeof(itf);
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &kHidClass, i, &itf) && g_logi.dev == INVALID_HANDLE_VALUE; ++i) {
+        DWORD need = 0;
+        SetupDiGetDeviceInterfaceDetailW(set, &itf, nullptr, 0, &need, nullptr);
+        if (need < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) || need > 4096) continue;
+        std::vector<uint8_t> buf(need);
+        auto* detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(buf.data());
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+        if (!SetupDiGetDeviceInterfaceDetailW(set, &itf, detail, need, nullptr, nullptr)) continue;
+        std::wstring path = detail->DevicePath;
+        for (auto& ch : path) ch = static_cast<wchar_t>(towlower(ch));
+        if (path.find(L"vid_046d&pid_") == std::wstring::npos) continue;
+        const size_t at = path.find(L"pid_") + 4;
+        const uint16_t pid = static_cast<uint16_t>(wcstoul(path.substr(at, 4).c_str(), nullptr, 16));
+        const int kind = wb::logiLedKind(pid);
+        if (kind == 2) otherPid = pid;
+        if (kind != 1) continue;
+        HANDLE h = CreateFileW(detail->DevicePath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        void* pre = nullptr;
+        HidCaps caps{};
+        if (g_logi.getPreparsed(h, &pre) && pre) {
+            if (g_logi.getCaps(pre, &caps) != 0x00110000) caps.outLen = 0;   // HIDP_STATUS_SUCCESS
+            g_logi.freePreparsed(pre);
+        }
+        if (caps.outLen >= 8 && caps.outLen <= 64) {   // the interface that takes commands
+            g_logi.dev = h; g_logi.outLen = caps.outLen; g_logi.pid = pid;
+        } else {
+            CloseHandle(h);
+        }
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    if (g_logi.dev == INVALID_HANDLE_VALUE) {
+        if (otherPid && !g_logi.loggedOther) {
+            g_logi.loggedOther = true;
+            log(fmt(L"Logitech rev lights: this wheel (046D:%04X) uses another kind of command; not supported yet.", otherPid));
+        } else if (!otherPid && !g_logi.loggedNone) {
+            g_logi.loggedNone = true;
+            log(L"Logitech rev lights: no G27, G29 or G923 (PlayStation/PC) found that takes them.");
+        }
+        return false;
+    }
+    log(fmt(L"Logitech rev lights: using the wheel 046D:%04X (report %u bytes).", g_logi.pid, static_cast<unsigned>(g_logi.outLen)));
+    return true;
+}
+
+// True when the lights got the command. A failed write closes the device;
+// it is opened again 5 s later.
+bool logiSend(uint8_t mask5) {
+    uint8_t buf[64];
+    const size_t n = wb::logiLedReport(mask5, buf, g_logi.outLen);
+    if (!n) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(g_logi.dev, buf, static_cast<DWORD>(n), &written, nullptr) && written == n;
+    if (!ok && g_logi.setOutput) ok = g_logi.setOutput(g_logi.dev, buf, static_cast<ULONG>(n)) != 0;
+    if (!ok) {
+        if (!g_logi.loggedFail) {
+            g_logi.loggedFail = true;
+            log(fmt(L"Logitech rev lights: the wheel did not take the command (error %lu); trying again later.", GetLastError()));
+        }
+        logiClose();
+        return false;
+    }
+    if (!g_logi.loggedOk) { g_logi.loggedOk = true; log(L"Logitech rev lights: the first command went out."); }
+    return true;
+}
+
+void logiApply(uint32_t want, uint64_t now) {
+    const uint8_t mask = (want & kLedOn) ? wb::logiMaskFrom10(static_cast<uint16_t>(want & 0x3FF)) : 0;
+    if (!(want & kLedOn) || !(want & kLedLogi)) {
+        if (g_logi.dev != INVALID_HANDLE_VALUE) {
+            if (g_logi.lastMask > 0) logiSend(0);
+            logiClose();
+        }
+        return;
+    }
+    if (now - g_logi.lastSend < 33) return;               // 30 updates a second at most
+    if (mask == g_logi.lastMask && now - g_logi.lastSend < 1000) return;
+    if (!logiOpen(now)) return;
+    if (!logiSend(mask)) return;
+    g_logi.lastMask = mask;
+    g_logi.lastSend = now;
+}
+
 // Wheel thread: what the LEDs should show now (no I/O here).
 HANDLE g_ledEvent{};
 void updateLeds(bool driving, uint64_t now) {
@@ -2067,6 +2240,7 @@ void updateLeds(bool driving, uint64_t now) {
     if (c.enabled && g_wheelConnected.load()) {
         want = kLedOn | (static_cast<uint32_t>(std::clamp(static_cast<int>(c.protocol), 0, 2)) << 28);
         if (g_wheelVid.load() == kVidMoza) want |= kLedMoza;
+        else if (g_wheelVid.load() == wb::kVidLogitech && c.logitech) want |= kLedLogi;
     }
     uint16_t mask = 0;
     const bool fresh = now - g_revsAt.load() < 500;
@@ -2089,6 +2263,11 @@ void updateLeds(bool driving, uint64_t now) {
 // (ledsOpen waits 5 s between tries).
 void ledsApply(uint64_t now) {
     const uint32_t want = g_ledWant.load();
+    logiApply(want, now);
+    if (want & kLedLogi) {
+        if (g_leds.port != INVALID_HANDLE_VALUE) ledsClose();
+        return;
+    }
     if (!(want & kLedOn)) {
         if (g_leds.port != INVALID_HANDLE_VALUE) {
             if (g_leds.lastMask) ledsSend(0, static_cast<int>((want >> 28) & 3));
@@ -2099,7 +2278,9 @@ void ledsApply(uint64_t now) {
     if (!(want & kLedMoza)) {
         if (!g_leds.loggedOther) {
             g_leds.loggedOther = true;
-            log(L"RPM LEDs: this wheel's LEDs are not supported yet (MOZA only); the on-screen shift light works with any wheel.");
+            log(g_wheelVid.load() == wb::kVidLogitech
+                    ? L"RPM LEDs: Logitech rev lights are a test option: RPM LEDs > Logitech rev lights (test). The on-screen shift light works with any wheel."
+                    : L"RPM LEDs: this wheel's LEDs are not supported yet (MOZA and some Logitech wheels); the on-screen shift light works with any wheel.");
         }
         if (g_leds.port != INVALID_HANDLE_VALUE) ledsClose();
         return;
@@ -2128,6 +2309,10 @@ DWORD WINAPI ledThread(void* module) {
     if (g_leds.port != INVALID_HANDLE_VALUE) {   // off when the wheel thread ends (reload, game paused)
         if (g_leds.lastMask) ledsSend(0, static_cast<int>((g_ledWant.load() >> 28) & 3));
         ledsClose();
+    }
+    if (g_logi.dev != INVALID_HANDLE_VALUE) {
+        if (g_logi.lastMask > 0) logiSend(0);
+        logiClose();
     }
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
@@ -4617,6 +4802,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"LEDs full at", "All LEDs are lit at this % of the redline: your shift point."},
     {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
     {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
+    {"Logitech rev lights (test)", "Lights the rev LEDs on a Logitech G27, G29 or G923 for PlayStation/PC. New, please tell us if they work. G920 and G923 for Xbox: not yet."},
+    {"Soft clipping from", "Strong forces bend smoothly from this share of the limit instead of hitting a flat wall, and leave room for road and kerb shakes. 0 = off."},
+    {"Steering lock endstop", "Past the car's full steering lock, turning further does nothing; the rim pushes back here like a rack at its end. 0 = off."},
     {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none."},
     {"Return when rolling", "Realistic style: how strongly the wheel unwinds to center once the car rolls (caster); none at a standstill."},
     {"Mute rumble when hurt", "The game rumbles a heartbeat when you are badly hurt. This keeps it off the wheel; crashes still rumble."},
@@ -4779,6 +4967,9 @@ void buildMenu() {
         num("Full force at angle", L"ForceFeedback", L"FullForceAngle", &c.ffb.fullForceAngle, 1, 20, 300, 5, " deg", 0),
         num("Spring stiffness", L"ForceFeedback", L"Stiffness", &c.ffb.stiffness, 1, 5, 100, 5, "%", 0),
         num("Damper (anti-bounce)", L"ForceFeedback", L"Damper", &c.ffb.damper, 1, 0, 100, 5, "%", 0),
+        sub("Limits"),
+        num("Soft clipping from", L"ForceFeedback", L"SoftClip", &c.ffb.softClip, 1, 0, 95, 5, "%", 0),
+        num("Steering lock endstop", L"ForceFeedback", L"Endstop", &c.ffb.endstop, 1, 0, 100, 5, "%", 0),
         sub("Road and grip"),
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
@@ -4902,6 +5093,7 @@ void buildMenu() {
         num("LEDs full at", L"RpmLeds", L"FullAt", &c.leds.full, 1, 1, 100, 1, "%", 0),
         tog("Flash at the shift point", L"RpmLeds", L"Flash", &c.leds.flash),
         num("LED message type", L"RpmLeds", L"Protocol", &c.leds.protocol, 1, 0, 2, 1, "", 0),
+        tog("Logitech rev lights (test)", L"RpmLeds", L"Logitech", &c.leds.logitech),
         head("Telemetry"),
         sub("What to show"),
         tog("Telemetry on", L"Telemetry", L"Enabled", &c.tele.enabled),
@@ -7084,7 +7276,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.8.0");
+        else std::snprintf(pos, sizeof(pos), "v0.8.1");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -8113,7 +8305,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -8688,7 +8880,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.8.0-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.8.1-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

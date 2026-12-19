@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.1-beta (in progress)
+
+### Force feedback limits (menu > Force feedback > Limits)
+- **Soft clipping (on, from 80%):** strong forces bend smoothly toward the
+  limit instead of stopping at a flat wall, so a hard corner still builds a
+  little and the rim never goes dead at the top. It also keeps room for the
+  road, kerb, ABS and engine shakes the wheel adds on top (up to 30%), so
+  they still come through when you're leaning on the tyres. `SoftClip=0`
+  turns it off. The telemetry force bar now turns red only when the force
+  you asked for reaches the limit.
+- **Steering lock endstop (on, 60%):** past the car's full steering lock
+  (where turning further does nothing for your steering speed and the
+  current high-speed boost), the rim pushes back like a steering rack at its
+  end. It firms up over 6 degrees and glides as speed changes the lock.
+  Only with a steering speed above 1x. `Endstop=0` turns it off.
+
+### Logitech rev lights (test, off by default)
+- **RPM LEDs > Logitech rev lights (test):** lights the five rev-light steps
+  on a Logitech G27, G29 or G923 for PlayStation/PC, following the same
+  start, full and flash settings as MOZA. Wheel Bridge sends the wheel's own
+  rev-light command through its USB connection; G HUB can stay open. The
+  G920 and the G923 for Xbox/PC use a different command and aren't
+  supported yet. Please tell us if it works on your wheel.
+
 ## 0.8.0-beta (2026-12-20)
 
 Our biggest update yet: tyre force feedback from the game's own tyre data,
