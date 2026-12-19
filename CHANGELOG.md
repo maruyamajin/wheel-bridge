@@ -2,6 +2,11 @@
 
 ## 0.7.1-beta (in progress)
 
+- **Fixed force feedback and control cutting out every few seconds** with
+  some drivers (Logitech G923 with G HUB, #6). Wheel Bridge looked for newly
+  plugged-in devices every 3 s by listing all controllers, which can take
+  about a second with those drivers and stalled the wheel meanwhile. It now
+  lists them only when the set of connected devices changes.
 - **The engine is read before you sit** (with "Engine only with its
   button"): while you get in, the car's gearbox already reports its engine
   (about 100 rad/s idling, 0 when off). A running car, idling standby cars

@@ -1679,14 +1679,16 @@ void openGamepad(const std::vector<Candidate>& all, HWND window) {
 }
 
 // Share a single enumeration and window lookup for all optional devices.
-void scanOptionalDevices(bool needPad) {
-    if (!g_di || !g_wheel) return;
-    std::vector<Candidate> all;
-    if (FAILED(g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY))) return;
+// False when it could not look (no game window yet): try again later.
+bool scanOptionalDevices(bool needPad) {
+    if (!g_di || !g_wheel) return false;
     const HWND window = cooperativeWindow();
-    if (!window) return;
+    if (!window) return false;
+    std::vector<Candidate> all;
+    if (FAILED(g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY))) return false;
     if (g_extraCount < kExtraMax) openExtras(all, window, true);
     if (needPad) openGamepad(all, window);
+    return true;
 }
 
 bool readDevice(IDirectInputDevice8W* d, DIJOYSTATE2& s) {
@@ -1982,10 +1984,25 @@ void runWheel() {
         DIJOYSTATE2 ws{}, ps{};
         const bool ok = g_wheel && readDevice(g_wheel, ws) && (!g_pedals || readDevice(g_pedals, ps));
         const bool needPad = ok && g_cfg.pauseForController && !g_gamepadDev;
+        // Looking for a shifter, handbrake or gamepad plugged in later: only
+        // when the set of connected devices changed. Listing DirectInput
+        // devices can take about a second with some drivers (Logitech G HUB),
+        // stalling this thread and cutting force feedback and input every few
+        // seconds (#6); counting raw input devices takes microseconds.
         if (g_wheel && (g_extraCount < kExtraMax || needPad) && now - lastOptionalScan >= 3000) {
             lastOptionalScan = now;
-            scanOptionalDevices(needPad);
-            if (needPad) padReads = 0;
+            static UINT lastDeviceCount = UINT_MAX;
+            UINT deviceCount = 0;
+            GetRawInputDeviceList(nullptr, &deviceCount, sizeof(RAWINPUTDEVICELIST));
+            if (deviceCount != lastDeviceCount) {
+                lastDeviceCount = deviceCount;
+                const uint64_t t0 = GetTickCount64();
+                if (!scanOptionalDevices(needPad)) lastDeviceCount = UINT_MAX;   // look again next time
+                const uint64_t took = GetTickCount64() - t0;
+                if (took > 100) log(fmt(L"Devices: the device scan took %llu ms (only repeated when devices change).",
+                                        static_cast<unsigned long long>(took)));
+                if (needPad) padReads = 0;
+            }
         }
         // A gamepad picked up pauses the wheel; anything done on the wheel
         // (turn, pedal, button, shifter) takes over again. Both are judged by
