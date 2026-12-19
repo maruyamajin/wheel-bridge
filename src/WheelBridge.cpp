@@ -53,6 +53,7 @@
 #include "DriverInput.h"
 #include "ForceTiming.h"
 #include "Assists.h"
+#include "TyreFeel.h"
 
 namespace {
 
@@ -241,6 +242,9 @@ struct FfbConfig {
     double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
+    bool tyreData = true;        // the feel from the game's own tyre forces, when the car's are found
+    double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
+    double wheelspinRumble = 20; // % rumble from the tyres spinning (tyre data)
 };
 
 // A car's own feel, on top of your settings. Strength-like values are % of
@@ -348,7 +352,7 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = true, gmeter = true, graph = true, drift = true;
+        bool inputs = true, gmeter = true, graph = true, drift = true, tyres = true;
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
@@ -424,6 +428,11 @@ std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
 std::atomic<float> g_cruiseKmh{0.0f};
 std::atomic<int> g_launchState{0};       // 0 off, 1 armed, 2 launching
 std::atomic<uint64_t> g_blipAt{0};       // a downshift was blipped (no shift kick for it)
+// Tyre force feedback (0.9): the car's own tyre values (the script reads them,
+// the wheel thread and the telemetry use them).
+std::atomic<bool> g_tyreLive{false};
+std::atomic<float> g_tyreLock{0.0f}, g_tyreSpin{0.0f}, g_tyreMu{0.0f};
+std::atomic<float> g_tyreUse[4]{}, g_tyreSlip[4]{};
 // Impact kick: 0..1 strength, signed by the steering direction the nose was shoved (right +).
 std::atomic<float> g_kickEvent{0.0f};
 std::atomic<uint64_t> g_kickAt{0};
@@ -991,6 +1000,9 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
     c.ffb.absPulse = pct(L"ForceFeedback", L"AbsPulse", 30);
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
+    c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
+    c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
+    c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 20);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
@@ -1019,6 +1031,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
     c.tele.graph = iniBool(L"Telemetry", L"Graph", true);
     c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
+    c.tele.tyres = iniBool(L"Telemetry", L"Tyres", true);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
@@ -1380,14 +1393,23 @@ void updateForces(bool renewDamper, bool refreshWaves) {
         // No road under the tyres in the air.
         const double rough = g_airborne.load(std::memory_order_relaxed) ? 0.0 : g_rough.load(std::memory_order_relaxed);
         const long fromRoad = wb::ffbMagnitude(f.roadTexture, rough);
-        // ABS: braking hard at speed pulses the rim (half force at most).
-        const long fromAbs = wb::ffbMagnitude(f.absPulse, 0.5 * wb::absPulse(g_padBrake.load(std::memory_order_relaxed),
-                                                                         g_speedMs.load(std::memory_order_relaxed),
-                                                                         g_airborne.load(std::memory_order_relaxed)));
-        wave.dwMagnitude = static_cast<DWORD>(std::max({fromRumble, fromRoad, fromAbs}));
+        // Lock-up: with tyre data, the fronts' real lock-up judders the rim;
+        // without, braking hard at speed pulses it (ABS). Half force at most.
+        const bool tyres = f.tyreData && g_tyreLive.load(std::memory_order_relaxed);
+        const double lockNow = tyres ? g_tyreLock.load(std::memory_order_relaxed)
+                                     : wb::absPulse(g_padBrake.load(std::memory_order_relaxed),
+                                                    g_speedMs.load(std::memory_order_relaxed),
+                                                    g_airborne.load(std::memory_order_relaxed));
+        const long fromAbs = wb::ffbMagnitude(f.absPulse, 0.5 * lockNow);
+        // Wheelspin (tyre data): a fine rumble while the tyres spin up.
+        const long fromSpin = tyres ? wb::ffbMagnitude(f.wheelspinRumble, 0.4 * g_tyreSpin.load(std::memory_order_relaxed)) : 0;
+        const long strongest = std::max({fromRumble, fromRoad, fromAbs, fromSpin});
+        wave.dwMagnitude = static_cast<DWORD>(strongest);
         // Game rumble: low motor 20 Hz, high motor 40 Hz. Road texture: fine
-        // grain buzzes at 45 Hz, rough ground thuds down to 18 Hz. ABS: 14 Hz.
-        wave.dwPeriod = fromAbs >= std::max(fromRumble, fromRoad) && fromAbs > 0 ? static_cast<DWORD>(1e6 / wb::kAbsHz)
+        // grain buzzes at 45 Hz, rough ground thuds down to 18 Hz. Lock-up:
+        // 14 Hz. Wheelspin: 32 Hz.
+        wave.dwPeriod = strongest > 0 && fromAbs == strongest ? static_cast<DWORD>(1e6 / wb::kAbsHz)
+                      : strongest > 0 && fromSpin == strongest ? static_cast<DWORD>(1e6 / 32.0)
                       : fromRoad > fromRumble ? static_cast<DWORD>(1e6 / wb::surfaceHz(rough))
                                               : ((low >= high) ? 50000 : 25000);
         DIEFFECT e = makeEffect(&axis, &direction, &wave, sizeof(wave));
@@ -4109,6 +4131,133 @@ void carLinkTick(const float* pos, double speed) {
 void toast(const char* text);
 
 // Script fiber, every tick: toggles, mode changes.
+// ---------------------------------------------------------------------------
+// Tyre force feedback (0.9): each tick in the driver seat, the car's own tyre
+// forces, loads and wheel speeds, read from its object (TyreFeel.h). The
+// object is the one the car link found, checked on every read: it must hold
+// the player's gearbox (standing still the registers can show other objects).
+// The grip each car model reaches is learned and kept ([Learned] TyreGrip.*).
+struct TyreFeelState {
+    wb::tyre::Model model;
+    wb::tyre::Feel feel;
+    uint64_t obj = 0, carObj = 0, lastAt = 0, badSince = 0, logAt = 0, savedAt = 0;
+    uint64_t muModel = 0;          // the car model whose grip the model holds
+    double savedMu = 0.0;
+    bool live = false, loggedLive = false, loggedBad = false;
+};
+TyreFeelState g_tyres;
+
+void saveTyreGrip(TyreFeelState& t) {
+    if (!t.muModel || !t.model.started) return;
+    if (std::fabs(t.model.mu - t.savedMu) < 0.01) return;
+    t.savedMu = t.model.mu;
+    const std::wstring key = fmt(L"TyreGrip.%016llX", static_cast<unsigned long long>(t.muModel));
+    iniWrite(L"Learned", key.c_str(), fmt(L"%.3f", t.model.mu).c_str(), iniFile().c_str());
+}
+
+void tyreTick(bool driving, double speed) {
+    TyreFeelState& t = g_tyres;
+    const uint64_t now = GetTickCount64();
+    auto off = [&] {
+        t.live = false;
+        g_tyreLive.store(false);
+        g_tyreLock.store(0.0f);
+        g_tyreSpin.store(0.0f);
+    };
+    uint8_t* const mine = g_playerGbPub.load();
+    const int oreg = g_ownerReg.load();
+    if (!driving || !g_cfg.ffb.tyreData || !mine || oreg < 0 || !g_thunkRegs.load()) {
+        if (!driving) { saveTyreGrip(t); t.obj = 0; }
+        off();
+        return;
+    }
+    CarLink& L = g_link;
+    const int ooff = g_ownerOff.load();
+    auto holdsMine = [&](uint64_t o) {
+        uint64_t held = 0;
+        return wb::link::plausiblePtr(o) && L.mem.get(o + static_cast<int64_t>(ooff), &held, 8) &&
+               held == reinterpret_cast<uint64_t>(mine);
+    };
+    if (t.obj && !holdsMine(t.obj)) t.obj = 0;
+    if (!t.obj && L.snapGb == mine && holdsMine(L.snapRegs[oreg])) t.obj = L.snapRegs[oreg];
+    if (!t.obj) { off(); return; }
+    if (t.obj != t.carObj) {
+        // Another car: its model's grip, if learned before.
+        saveTyreGrip(t);
+        t.carObj = t.obj;
+        t.muModel = g_carModel;
+        double known = 0.0;
+        if (t.muModel)
+            known = iniDouble(L"Learned", fmt(L"TyreGrip.%016llX", static_cast<unsigned long long>(t.muModel)).c_str(), 0.0);
+        t.model.reset(known);
+        t.savedMu = t.model.mu;
+        t.lastAt = 0;
+        t.badSince = 0;
+        t.loggedLive = t.loggedBad = false;
+    }
+    // Three reads: the forces, the loads, the wheel speeds.
+    namespace ty = wb::tyre;
+    float force[16], loads[(ty::kLoadStride * 3 + 4) / 4], wheels[(ty::kWheelStride * 3 + 8) / 4];
+    ty::Sample smp;
+    bool ok = L.mem.get(t.obj + ty::kForceOff, force, sizeof(force)) &&
+              L.mem.get(t.obj + ty::kLoadOff, loads, sizeof(loads)) &&
+              L.mem.get(t.obj + ty::kRoadOff, wheels, sizeof(wheels));
+    if (ok) {
+        for (int w = 0; w < 4; ++w) {
+            smp.lat[w] = force[w * ty::kForceStride / 4];
+            smp.lon[w] = force[w * ty::kForceStride / 4 + 1];
+            smp.load[w] = loads[w * ty::kLoadStride / 4];
+            smp.road[w] = wheels[w * ty::kWheelStride / 4];
+            smp.spin[w] = wheels[w * ty::kWheelStride / 4 + 1];
+        }
+        // In the air the tyres carry nothing: wait for the landing (the
+        // airborne lightness takes care of the feel meanwhile).
+        if (!ty::plausible(smp) && ty::unloaded(smp) && g_airborne.load()) { t.badSince = 0; return; }
+        ok = ty::plausible(smp);
+    }
+    if (!ok) {
+        // A moment of odd values is skipped; a second of them: this car's
+        // tyres are not where this build keeps them. Back to the estimates.
+        if (!t.badSince) t.badSince = now;
+        if (now - t.badSince > 1000) {
+            if (!t.loggedBad) {
+                t.loggedBad = true;
+                log(L"Tyres: this car's tyre values could not be read; force feedback uses its estimates.");
+            }
+            off();
+        }
+        return;
+    }
+    t.badSince = 0;
+    const double dt = t.lastAt ? (now - t.lastAt) / 1000.0 : 0.0;
+    t.lastAt = now;
+    t.feel = t.model.step(smp, dt, speed, g_cfg.ffb.tyreLimitLight / 100.0);
+    t.live = true;
+    g_tyreLock.store(static_cast<float>(t.feel.lock));
+    g_tyreSpin.store(static_cast<float>(t.feel.spin));
+    g_tyreMu.store(static_cast<float>(t.feel.mu));
+    for (int w = 0; w < 4; ++w) {
+        g_tyreUse[w].store(static_cast<float>(t.feel.use[w]));
+        g_tyreSlip[w].store(static_cast<float>(ty::slipRatio(smp.road[w], smp.spin[w])));
+    }
+    g_tyreLive.store(true);
+    if (!t.loggedLive) {
+        t.loggedLive = true;
+        double total = 0.0;
+        for (double l : smp.load) total += l;
+        log(fmt(L"Tyres: reading this car's tyres (%.0f kg on the wheels, grip %.2f%ls).", total / 9.81, t.model.mu,
+                t.savedMu != ty::Model::kStartMu ? L" learned before" : L" to be learned"));
+    }
+    if (now - t.savedAt > 10000) { t.savedAt = now; saveTyreGrip(t); }
+    if (g_cfg.feelLog && now - t.logAt >= 2000) {
+        t.logAt = now;
+        log(fmt(L"Tyres: weight %.0f%%, grip factor %.2f, fronts using %.0f%% of their grip (%.2f), lock-up %.0f%%, "
+                L"wheelspin %.0f%%; FL %.0f%% FR %.0f%% RL %.0f%% RR %.0f%%.",
+                t.feel.load * 100.0, t.feel.grip, t.feel.frontUse * 100.0, t.feel.mu, t.feel.lock * 100.0, t.feel.spin * 100.0,
+                t.feel.use[0] * 100.0, t.feel.use[1] * 100.0, t.feel.use[2] * 100.0, t.feel.use[3] * 100.0));
+    }
+}
+
 void updateGearMode(bool driving) {
     if (g_toggleReq.exchange(0) & 1) {
         std::lock_guard<std::mutex> lock(g_cfgLock);
@@ -4466,6 +4615,10 @@ void buildMenu() {
         num("Counter-steer pull", L"ForceFeedback", L"CounterSteer", &c.ffb.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
+        sub("Tyres (the game's own tyre forces)"),
+        tog("Tyre force feedback", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
+        num("Light at the grip limit", L"ForceFeedback", L"TyreLimitLight", &c.ffb.tyreLimitLight, 1, 0, 100, 5, "%", 0),
+        num("Wheelspin rumble", L"ForceFeedback", L"WheelspinRumble", &c.ffb.wheelspinRumble, 1, 0, 100, 5, "%", 0),
         sub("Rumble"),
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
@@ -4574,6 +4727,7 @@ void buildMenu() {
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
         tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
+        tog("Tyres", L"Telemetry", L"Tyres", &c.tele.tyres),
         sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -6318,6 +6472,31 @@ void drawTelemetry() {
         T(buf, 50, 86, 10);
         x0 += 104 * ux;
     }
+    if (c.tyres) {
+        // Tyres (tyre data): each tyre filled by how much of its grip it uses,
+        // green, then yellow from 70%, red at the limit; blue while it
+        // locks, orange while it spins.
+        R(0, 0, 100, 100, bg);
+        T("TYRES", 50, 4, 11);
+        R(34, 18, 32, 66, 0x1C2028FF);                          // the car
+        const bool live = g_tyreLive.load();
+        const float tx[4] = {16, 70, 16, 70}, ty[4] = {18, 18, 54, 54};
+        for (int w = 0; w < 4; ++w) {
+            R(tx[w], ty[w], 14, 30, track);
+            if (!live) continue;
+            const float use = std::clamp(g_tyreUse[w].load(), 0.0f, 1.0f), slip = g_tyreSlip[w].load();
+            uint32_t colour = use < 0.7f ? 0x2EE66BFF : (use < 0.95f ? 0xFFD23AFF : 0xFF3A4AFF);
+            if (slip < -0.15f) colour = 0x3D8BFFFF;
+            else if (slip > 0.15f) colour = 0xFF8A1AFF;
+            const float h = std::max(2.0f, 30.0f * use);
+            R(tx[w], ty[w] + 30 - h, 14, h, colour);
+        }
+        char buf[24];
+        if (live) std::snprintf(buf, sizeof(buf), "GRIP %.2f", g_tyreMu.load());
+        else std::snprintf(buf, sizeof(buf), "NO TYRE DATA");
+        T(buf, 50, 88, 10);
+        x0 += 104 * ux;
+    }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
         R(0, 0, W, 100, bg);
@@ -6709,7 +6888,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.8.0");
+        else std::snprintf(pos, sizeof(pos), "v0.9.0");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -7711,7 +7890,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.0-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -7830,6 +8009,7 @@ void scriptMain() {
                         const bool havePos = natives.has(kGetEntityCoords) && natives.coords(veh, pos);
                         carLinkTick(havePos ? pos : nullptr, speed);
                     }
+                    tyreTick(driving, speed);
                     if (driving && g_stalled.load() && !(g_stalledVeh == veh)) {
                         // A direct switch can skip the on-foot cleanup tick.
                         g_stalled.store(false);
@@ -8179,6 +8359,13 @@ void scriptMain() {
                         const double grip = wb::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
                                                                 g_padThrottle.load(std::memory_order_relaxed));
                         g_grip.store(static_cast<float>(grip + (1.0 - grip) * cs));
+                        // Tyre force feedback: the weight and grip from the car's own
+                        // tyres instead of the estimates from its turning and sliding
+                        // (the fronts say themselves when they are at their limit).
+                        if (g_tyres.live) {
+                            g_load.store(static_cast<float>(g_tyres.feel.load));
+                            g_grip.store(static_cast<float>(g_tyres.feel.grip));
+                        }
                         if (cs > 0.0) g_load.store(std::max(g_load.load(), static_cast<float>(0.7 * cs)));
                         g_csTarget.store(static_cast<float>(csTarget));
                         g_csAmount.store(static_cast<float>(cs));
@@ -8207,6 +8394,7 @@ void scriptMain() {
             if (!driving && g_driving.load()) {
                 g_driverSession.store(0);
                 if (g_cruiseOn.exchange(false)) log(L"Cruise control off (left the driver seat).");
+                tyreTick(false, 0.0);
                 g_launchState.store(0);
                 g_creeping.store(false);
                 rememberEngine(g_car.veh, g_car.ignition.off || g_stalled.load());
@@ -8268,7 +8456,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.8.0-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.0-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

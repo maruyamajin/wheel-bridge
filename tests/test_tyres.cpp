@@ -1,0 +1,158 @@
+// Tyre force feedback model (TyreFeel.h), with synthetic tyre samples built
+// like the game's (Cheetah-like car, 1,650 kg).
+#include "TyreFeel.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+
+using namespace wb::tyre;
+
+static Sample rolling(double speedMs) {
+    Sample s;
+    const double loads[4] = {3425, 3425, 4655, 4655};
+    for (int w = 0; w < 4; ++w) {
+        s.load[w] = loads[w];
+        s.road[w] = speedMs / 0.32;
+        s.spin[w] = speedMs / 0.32;
+        s.lon[w] = w < 2 ? -140 : 300;
+    }
+    return s;
+}
+
+// A corner using `use` of a 1.4 mu car's front grip (lateral only).
+static Sample corner(double speedMs, double use, double mu = 1.4) {
+    Sample s = rolling(speedMs);
+    s.load[0] = 3000; s.load[1] = 3850; s.load[2] = 4100; s.load[3] = 5200;   // outer (right) wheels loaded
+    for (int w = 0; w < 4; ++w) s.lat[w] = -use * mu * s.load[w];
+    return s;
+}
+
+static void plausibility() {
+    assert(plausible(rolling(20)));
+    Sample s = rolling(20);
+    s.load[2] = NAN;
+    assert(!plausible(s));
+    s = rolling(20);
+    for (double& l : s.load) l = 100;          // 40 kg car: not a car
+    assert(!plausible(s));
+    s = rolling(20);
+    s.load[0] = -5000;
+    assert(!plausible(s));
+    s = rolling(20);
+    s.lat[1] = 1e9;
+    assert(!plausible(s));
+    Sample zero;                               // an empty object
+    assert(!plausible(zero));
+    assert(unloaded(zero));                    // (looks like a car in the air)
+    s = rolling(20);
+    s.load[2] = s.load[3] = 0; s.load[0] = s.load[1] = 8000;   // two wheels: a bike
+    assert(!plausible(s) && !unloaded(s));
+    s = rolling(20);
+    s.load[1] = 0;                             // an inside wheel lifted: still a car
+    assert(plausible(s));
+    Sample air = rolling(30);
+    for (double& l : air.load) l = 0;
+    assert(!plausible(air) && unloaded(air));
+}
+
+static void slip() {
+    assert(slipRatio(50, 50) == 0.0);
+    assert(std::fabs(slipRatio(55, 28) + 0.49) < 0.01);   // the Cheetah's locked fronts
+    assert(std::fabs(slipRatio(57.2, 59.1) - 0.033) < 0.01);
+    assert(slipRatio(1.0, 30.0) == 0.0);                    // standing: not a ratio
+    assert(slipRatio(-50, -25) < -0.4);                      // reversing works the same
+}
+
+static void cornering() {
+    Model m;
+    m.reset(1.4);
+    // Straight: no cornering weight.
+    Feel f = m.step(rolling(20), 0.0, 20, 0.5);
+    assert(f.load < 0.05 && f.lock == 0.0 && f.spin == 0.0);
+    // Weight builds with how hard the fronts work...
+    const double l30 = m.step(corner(15, 0.3), 0.016, 15, 0.5).load;
+    const double l60 = m.step(corner(15, 0.6), 0.016, 15, 0.5).load;
+    assert(l30 > 0.3 && l60 > l30 && l60 <= 1.0);
+    // ...is full by 80% of their grip...
+    const double l80 = m.step(corner(15, 0.8), 0.016, 15, 0.5).load;
+    assert(l80 > 0.95);
+    // ...and falls off at the limit (understeer goes light), by the setting.
+    Model n;
+    n.reset(1.4);
+    const double atLimit = n.step(corner(15, 1.0), 0.016, 15, 0.5).load;
+    assert(atLimit < 0.6 && atLimit > 0.4);
+    Model o;
+    o.reset(1.4);
+    assert(o.step(corner(15, 1.0), 0.016, 15, 0.0).load > 0.95);   // 0 = no lightness
+}
+
+static void learning() {
+    // A grippy car: mu learned upward from what its fronts deliver.
+    Model m;
+    assert(std::fabs(m.mu - Model::kStartMu) < 1e-9);
+    for (int i = 0; i < 200; ++i) m.step(corner(15, 1.0, 1.5), 0.016, 15, 0.5);
+    assert(m.mu > 1.45 && m.mu < 1.52);   // (the rolling drag adds a little)
+    // Never from a locked tyre, never while crawling, never past 2.2.
+    Model k;
+    Sample lockS = rolling(20);
+    lockS.spin[0] = lockS.spin[1] = lockS.road[0] * 0.4;
+    lockS.lon[0] = -2.0 * lockS.load[0];
+    for (int i = 0; i < 100; ++i) k.step(lockS, 0.016, 20, 0.5);
+    assert(std::fabs(k.mu - Model::kStartMu) < 1e-9);
+    Model c;
+    for (int i = 0; i < 100; ++i) c.step(corner(1.0, 1.0, 1.8), 0.016, 1.0, 0.5);
+    assert(std::fabs(c.mu - Model::kStartMu) < 1e-9);
+    Model x;
+    for (int i = 0; i < 100; ++i) x.step(corner(20, 1.0, 5.0), 0.016, 20, 0.5);
+    assert(x.mu <= 2.2);
+    // A known car starts from its saved grip; silly saved values are ignored.
+    Model r;
+    r.reset(1.42);
+    assert(std::fabs(r.mu - 1.42) < 1e-9);
+    r.reset(9.0);
+    assert(std::fabs(r.mu - Model::kStartMu) < 1e-9);
+}
+
+static void braking() {
+    Model m;
+    m.reset(1.4);
+    for (int i = 0; i < 300; ++i) m.step(rolling(25), 0.016, 25, 0.5);   // learns the front load at rest
+    // Braking hard without locking: weight moves forward, the wheel gets heavier.
+    Sample b = rolling(25);
+    b.load[0] = b.load[1] = 5300; b.load[2] = b.load[3] = 2980;
+    b.lon[0] = b.lon[1] = -6000; b.lon[2] = b.lon[3] = -3000;
+    Feel f = m.step(b, 0.016, 25, 0.5);
+    assert(f.grip > 1.15 && f.grip <= 1.3 && f.lock == 0.0);
+    // Locking the fronts: light.
+    b.spin[0] = b.spin[1] = b.road[0] * 0.5;
+    f = m.step(b, 0.016, 25, 0.5);
+    assert(f.lock > 0.99 && f.grip < 0.6);
+    // Standing still: no lock-up, whatever the wheels say.
+    Sample st = rolling(0);
+    st.spin[0] = 0;
+    assert(m.step(st, 0.016, 0, 0.5).lock == 0.0);
+}
+
+static void wheelspin() {
+    Model m;
+    Sample s = rolling(15);
+    s.spin[2] = s.spin[3] = s.road[2] * 1.03;     // normal drive slip: nothing
+    assert(m.step(s, 0.016, 15, 0.5).spin == 0.0);
+    s.spin[2] = s.spin[3] = s.road[2] * 1.6;      // spinning up
+    assert(m.step(s, 0.016, 15, 0.5).spin > 0.99);
+    Sample burnout = rolling(0);
+    burnout.spin[2] = burnout.spin[3] = 80;       // standing burnout
+    assert(m.step(burnout, 0.016, 0, 0.5).spin > 0.99);
+}
+
+int main() {
+    plausibility();
+    slip();
+    cornering();
+    learning();
+    braking();
+    wheelspin();
+    std::puts("Tyre feel tests passed.");
+    return 0;
+}

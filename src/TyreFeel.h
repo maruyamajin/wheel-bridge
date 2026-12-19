@@ -1,0 +1,157 @@
+#pragma once
+
+// Tyre force feedback (0.9): the steering feel from the game's own tyre
+// values, read from the car object each tick (offsets in docs/research/TYRES.md,
+// game build 1.0.2.1). Pure logic, no game calls, so it can be tested and
+// replayed against recordings.
+//
+// Wheels: 0 front left, 1 front right, 2 rear left, 3 rear right.
+// Forces and loads in newtons, wheel speeds in rad/s.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace wb {
+namespace tyre {
+
+// Where the values live, from the car object (build 1.0.2.1).
+constexpr int kForceOff = 0x30;       // lateral force at +0, longitudinal at +4, then the next wheel
+constexpr int kForceStride = 0x10;
+constexpr int kLoadOff = 0x368;       // vertical load
+constexpr int kLoadStride = 0x28;
+constexpr int kRoadOff = 0x6DC;       // road speed at the wheel; its own rotation at +4
+constexpr int kWheelStride = 0x70;
+
+struct Sample {
+    double lat[4] = {}, lon[4] = {}, load[4] = {}, road[4] = {}, spin[4] = {};
+};
+
+inline bool finite(double v) { return std::isfinite(v); }
+
+// Values a car could have: loads that add up to a car's weight (300 kg to
+// 8 t), no wheel far below zero, forces within reason. Anything else means
+// the object is not a car (or this build keeps them elsewhere).
+// Car tyres on the ground: the values look like a car's, and at least three
+// wheels carry weight (a bike, or a car on two wheels, is left to the estimates).
+inline bool plausible(const Sample& s) {
+    double total = 0.0;
+    int loaded = 0;
+    for (int w = 0; w < 4; ++w) {
+        if (!finite(s.lat[w]) || !finite(s.lon[w]) || !finite(s.load[w]) || !finite(s.road[w]) || !finite(s.spin[w]))
+            return false;
+        if (s.load[w] < -500.0 || s.load[w] > 60000.0) return false;
+        if (std::fabs(s.lat[w]) > 150000.0 || std::fabs(s.lon[w]) > 150000.0) return false;
+        if (std::fabs(s.road[w]) > 2000.0 || std::fabs(s.spin[w]) > 3000.0) return false;
+        total += s.load[w];
+        if (s.load[w] > 200.0) ++loaded;
+    }
+    return total > 3000.0 && total < 80000.0 && loaded >= 3;
+}
+
+// Every value a number and in range, but no weight on the tyres: in the air.
+inline bool unloaded(const Sample& s) {
+    for (int w = 0; w < 4; ++w) {
+        if (!finite(s.lat[w]) || !finite(s.lon[w]) || !finite(s.load[w]) || !finite(s.road[w]) || !finite(s.spin[w]))
+            return false;
+        if (std::fabs(s.load[w]) > 300.0 || std::fabs(s.road[w]) > 2000.0 || std::fabs(s.spin[w]) > 3000.0) return false;
+    }
+    return true;
+}
+
+// Slip ratio of one wheel: below 0 locking (-1 locked), above 0 spinning.
+// Only meaningful while the wheel rolls over the road.
+inline double slipRatio(double road, double spin) {
+    const double r = std::fabs(road);
+    if (r < 2.0) return 0.0;
+    return (std::fabs(spin) - r) / r;
+}
+
+inline double smoothstep(double a, double b, double x) {
+    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+struct Feel {
+    double load = 0.0;      // cornering weight 0..1 (replaces the estimate from yaw)
+    double grip = 1.0;      // overall weight factor (weight transfer, lock-up lightness)
+    double lock = 0.0;      // front lock-up 0..1
+    double spin = 0.0;      // wheelspin 0..1
+    double frontUse = 0.0;  // how much of the front tyres' grip is in use, 0..1+
+    double use[4] = {};     // each tyre's grip in use, 0..1+ (for the telemetry)
+    double mu = 0.0;        // the grip learned for this car
+};
+
+// One car's tyres over time: learns its grip (mu) and the front load at
+// rest, and turns each sample into the feel.
+struct Model {
+    static constexpr double kStartMu = 1.15;  // a typical road car until this one is known
+    double mu = kStartMu;         // peak |force| / load of the fronts, learned upward
+    double filtered = 0.0;        // the fronts' |force| / load, smoothed (0.25 s)
+    double frontRest = 0.0;       // front load when not braking, accelerating or cornering
+    bool started = false;
+
+    // A new car: starts from what was learned for its model before (0 = unknown).
+    void reset(double knownMu = 0.0) {
+        *this = Model{};
+        if (knownMu >= 0.8 && knownMu <= 2.2) mu = knownMu;
+    }
+
+    // limitLight: how much lighter the wheel gets as the fronts reach their
+    // grip (0..1). speedMs: the car's speed.
+    Feel step(const Sample& s, double dt, double speedMs, double limitLight) {
+        Feel f;
+        const double fz0 = std::max(s.load[0], 1.0), fz1 = std::max(s.load[1], 1.0);
+        const double frontFz = fz0 + fz1;
+        double totalFz = 0.0, sumLat = 0.0, sumLon = 0.0;
+        for (int w = 0; w < 4; ++w) { totalFz += std::max(s.load[w], 0.0); sumLat += s.lat[w]; sumLon += s.lon[w]; }
+        const double h0 = std::hypot(s.lat[0], s.lon[0]), h1 = std::hypot(s.lat[1], s.lon[1]);
+        const bool moving = std::fabs(speedMs) > 3.0;
+        const double k0 = slipRatio(s.road[0], s.spin[0]), k1 = slipRatio(s.road[1], s.spin[1]);
+        const bool frontLocking = std::min(k0, k1) < -0.1;
+
+        // The grip this car's front tyres reach (from what they deliver, not
+        // while locked: a sliding tyre is not its peak).
+        const double raw = (h0 + h1) / frontFz;
+        const double a = (dt > 0.0 && dt < 0.5) ? 1.0 - std::exp(-dt / 0.25) : 1.0;
+        filtered += (raw - filtered) * (started ? a : 1.0);
+        if (moving && !frontLocking && filtered > mu) mu = std::min(filtered, 2.2);
+
+        // Front load at rest (no big forces): the reference for weight transfer.
+        const bool calm = std::fabs(sumLat) < 0.08 * totalFz && std::fabs(sumLon) < 0.08 * totalFz;
+        if (!started || frontRest <= 0.0) frontRest = frontFz;
+        else if (calm) frontRest += (frontFz - frontRest) * ((dt > 0.0 && dt < 0.5) ? 1.0 - std::exp(-dt / 3.0) : 0.0);
+        started = true;
+
+        // Cornering weight: the fronts' sideways force against their grip,
+        // full at 80% of it; past that it falls off as they reach the limit
+        // (the aligning force drops before the grip does).
+        const double xLat = std::fabs(s.lat[0] + s.lat[1]) / (mu * frontFz);
+        f.frontUse = (h0 + h1) / (mu * frontFz);
+        const double rise = std::clamp(xLat / 0.8, 0.0, 1.0);
+        f.load = rise * (1.0 - std::clamp(limitLight, 0.0, 1.0) * smoothstep(0.8, 1.0, f.frontUse));
+
+        // Locked fronts give nothing: the wheel goes light.
+        f.lock = moving ? smoothstep(0.1, 0.4, -std::min(k0, k1)) : 0.0;
+        // Wheelspin: any wheel turning faster than the road (or a burnout).
+        double spin = 0.0;
+        for (int w = 0; w < 4; ++w) {
+            const double r = std::fabs(s.road[w]);
+            const double k = r >= 2.0 ? (std::fabs(s.spin[w]) - r) / r : (std::fabs(s.spin[w]) > 12.0 ? 1.0 : 0.0);
+            spin = std::max(spin, k);
+        }
+        f.spin = smoothstep(0.1, 0.5, spin);
+
+        // Weight transfer: braking loads the fronts and the wheel gets heavier.
+        const double transfer = frontRest > 0.0 ? std::sqrt(frontFz / frontRest) : 1.0;
+        f.grip = std::clamp(transfer, 0.75, 1.3) * (1.0 - 0.6 * f.lock);
+
+        for (int w = 0; w < 4; ++w)
+            f.use[w] = std::hypot(s.lat[w], s.lon[w]) / (mu * std::max(s.load[w], 1.0));
+        f.mu = mu;
+        return f;
+    }
+};
+
+}  // namespace tyre
+}  // namespace wb

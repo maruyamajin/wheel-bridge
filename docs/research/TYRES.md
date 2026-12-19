@@ -127,3 +127,13 @@ front lateral forces (with the self-aligning drop past the grip peak:
 |F| / (mu Fz) near 1), lightness when the fronts lock (slip ratio from the
 wheel speeds), wheelspin and lock-up effects, load transfer felt through the
 rim.
+
+## Step 3 built (Claude, 2026-12-20, 0.9.0-beta)
+
+`src/TyreFeel.h` (model, tests in `tests/test_tyres.cpp`), `tyreTick()` in
+`src/WheelBridge.cpp` (reads each tick, checks the object holds the player's
+gearbox on every read, falls back to the estimates after 1 s of implausible
+values, waits out jumps), `tools/tyre_replay.cpp` (replays a recording
+through the model: all 1,506 on-the-road samples of both cars accepted).
+Grip learned per car model in `[Learned] TyreGrip.<model>`. Needs in-game
+tuning: TyreLimitLight, the 80% full-weight point, the lock-up lightness (60%).

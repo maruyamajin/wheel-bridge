@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.0-beta (in progress)
+
+### Tyre force feedback: the game's own tyre data
+Wheel Bridge now reads each tyre's forces straight from the car: how hard it
+pushes sideways and forward or back, how much weight it carries, and how fast
+its wheel turns against the road. Found and checked on a rear-wheel-drive
+(Cheetah) and an all-wheel-drive car (Elegy); see `docs/research/TYRES.md`.
+- **The weight comes from the front tyres**, not from an estimate of the
+  car's turning: it builds as they work and is full at 80% of their grip.
+- **Understeer goes light**: as the fronts reach their limit the wheel lets
+  go (`TyreLimitLight`, 50%).
+- **Braking loads the fronts** and the wheel gets heavier; **locking them**
+  makes it light, and the rim judders with the real lock-up (`AbsPulse`).
+- **Wheelspin rumble** from the real wheel speeds (`WheelspinRumble`, 20%).
+- Each car model's grip is learned as you drive and kept, so the second
+  drive in a car feels right from the first corner.
+- Any car whose tyres cannot be read (or a bike) uses the estimates as before.
+- **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
+  green to yellow to red, blue while it locks, orange while it spins.
+- `tools/tyre_replay.cpp` replays a research recording through the model.
+
 ## 0.8.0-beta (in progress)
 
 ### Driving assists (menu > Driving assists, ini [Assists])
