@@ -3493,16 +3493,24 @@ void learnPosition(CarLink& L, uint8_t* mine, bool fresh, bool still, const floa
 void wheelResearch(CarLink& L, bool fresh, uint64_t now) {
     static FILE* f = nullptr;
     static uint64_t startAt = 0, lastAt = 0;
-    static int samples = 0;
+    static int samples = 0, recordings = 0;
     static bool done = false;
+    static uint64_t doneObj = 0;
     static std::vector<int> slots;
     static std::wstring path;
     constexpr int kFrom = -0x1000, kLen = 0x8000, kPtrLen = 0x600, kSlotSpan = 0x1000, kMaxPtrs = 96;
-    if (!g_cfg.wheelResearch || done) return;
+    if (!g_cfg.wheelResearch) return;
     const int oreg = g_ownerReg.load();
     if (oreg < 0 || !fresh) return;
     const uint64_t obj = L.snapRegs[oreg];
     if (!wb::link::plausiblePtr(obj)) return;
+    // One recording per car (a different car starts a new one), 4 per session.
+    if (done) {
+        if (obj == doneObj || recordings >= 4) return;
+        done = false;
+        samples = 0;
+        slots.clear();
+    }
     auto readZero = [&](uint64_t at, uint8_t* out, int n) {
         std::memset(out, 0, static_cast<size_t>(n));
         wb::link::forEachRun(L.mem, at, 0, n, [&](int off, const uint8_t* p, int len) { std::memcpy(out + off, p, static_cast<size_t>(len)); });
@@ -3574,7 +3582,9 @@ void wheelResearch(CarLink& L, bool fresh, uint64_t now) {
         std::fclose(f);
         f = nullptr;
         done = true;
-        log(fmt(L"Wheel research: done, %d samples in ", samples) + path + L".");
+        doneObj = obj;
+        ++recordings;
+        log(fmt(L"Wheel research: done, %d samples in ", samples) + path + L". Another car starts a new recording.");
     }
 }
 
