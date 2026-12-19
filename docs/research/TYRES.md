@@ -151,3 +151,11 @@ tuning: TyreLimitLight, the 80% full-weight point, the lock-up lightness (60%).
 4. Automatic gearbox with HUD, LEDs and engine vibration off: tyre force
    feedback now asks for the (read-only) gearbox hook itself.
 5. tools/tyre_replay.cpp includes <cstdlib> and builds with CMake.
+
+### Grip grows with speed (2026-12-20, Elegy recording -050648)
+Front sideways force / front load at the limit: ~1.19 below 60 km/h, ~1.39
+at 60-110, ~1.56 above 110 (likely downforce not counted in the load). A
+launch turning out of a junction read 1.86 while the launch had taken weight
+off the fronts; an AWD launch 1.9 forward. Learning now: settled cornering
+only (sideways force > 2x forward/back, front load within 20% of rest, 0.5 s),
+per speed band, saved as three values.

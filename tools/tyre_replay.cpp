@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
         }
         o = next;
     }
-    std::printf("samples used %d, implausible %d\n", used, implausible);
+    std::printf("samples used %d, implausible %d; grip learned %.2f / %.2f / %.2f (below 60 / to 110 / above 110 km/h)\n",
+                used, implausible, model.muAt(0), model.muAt(1), model.muAt(2));
     return 0;
 }

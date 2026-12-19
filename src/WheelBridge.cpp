@@ -278,7 +278,7 @@ struct GearConfig {
     bool stall = false;          // the engine can stall
     bool display = true;         // gear display at the bottom right
     // Driving assists (Assists.h).
-    bool creep = true;           // idle creep in 1st, 2nd and reverse (manual gearbox)
+    bool creep = false;          // idle creep in 1st, 2nd and reverse (manual gearbox); revs the engine (no idle torque in the game)
     double creepStrength = 15;   // % throttle that stands in for idle torque
     bool autoBlip = true;        // a blip of throttle on downshifts off the brake
     bool ignitionCut = true;     // the throttle cut for a moment on upshifts with it held
@@ -1055,7 +1055,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.brakeReverses = iniBool(L"Gearbox", L"BrakeReverses", false);
     c.gear.stall = iniBool(L"Gearbox", L"EngineStall", false);
     c.gear.display = iniBool(L"Gearbox", L"GearDisplay", true);
-    c.gear.creep = iniBool(L"Assists", L"Creep", true);
+    c.gear.creep = iniBool(L"Assists", L"Creep", false);
     c.gear.creepStrength = std::clamp(iniDouble(L"Assists", L"CreepStrength", 15), 0.0, 40.0);
     c.gear.autoBlip = iniBool(L"Assists", L"AutoBlip", true);
     c.gear.ignitionCut = iniBool(L"Assists", L"IgnitionCut", true);
@@ -4217,24 +4217,30 @@ void toast(const char* text);
 // forces, loads and wheel speeds, read from its object (TyreFeel.h). The
 // object is the one the car link found, checked on every read: it must hold
 // the player's gearbox (standing still the registers can show other objects).
-// The grip each car model reaches is learned and kept ([Learned] TyreGrip.*).
+// The sideways grip each car model reaches is learned and kept
+// ([Learned] TyreSideGrip.*; the older TyreGrip.* also counted launches).
 struct TyreFeelState {
     wb::tyre::Model model;
     wb::tyre::Feel feel;
     uint64_t obj = 0, carObj = 0, lastAt = 0, badSince = 0, logAt = 0, savedAt = 0;
     uint64_t muModel = 0;          // the car model whose grip the model holds
     uint64_t loggedModel = 0;      // the car the messages were given for (once per car)
-    double savedMu = 0.0;
+    double savedMu[wb::tyre::kBands] = {};   // per speed band, as last saved
+    bool knownBefore = false;
     bool live = false, loggedLive = false, loggedBad = false;
 };
 TyreFeelState g_tyres;
 
+// Saved as three numbers: below 60 km/h, 60-110, above 110.
 void saveTyreGrip(TyreFeelState& t) {
     if (!t.muModel || !t.model.started) return;
-    if (std::fabs(t.model.mu - t.savedMu) < 0.01) return;
-    t.savedMu = t.model.mu;
-    const std::wstring key = fmt(L"TyreGrip.%016llX", static_cast<unsigned long long>(t.muModel));
-    iniWrite(L"Learned", key.c_str(), fmt(L"%.3f", t.model.mu).c_str(), iniFile().c_str());
+    bool changed = false;
+    for (int b = 0; b < wb::tyre::kBands; ++b) changed = changed || std::fabs(t.model.muBand[b] - t.savedMu[b]) >= 0.01;
+    if (!changed) return;
+    for (int b = 0; b < wb::tyre::kBands; ++b) t.savedMu[b] = t.model.muBand[b];
+    const std::wstring key = fmt(L"TyreSideGrip.%016llX", static_cast<unsigned long long>(t.muModel));
+    iniWrite(L"Learned", key.c_str(), fmt(L"%.3f %.3f %.3f", t.model.muBand[0], t.model.muBand[1], t.model.muBand[2]).c_str(),
+             iniFile().c_str());
 }
 
 void tyreTick(bool driving, double speed) {
@@ -4274,11 +4280,14 @@ void tyreTick(bool driving, double speed) {
         saveTyreGrip(t);
         t.carObj = t.obj;
         t.muModel = g_carModel;
-        double known = 0.0;
-        if (t.muModel)
-            known = iniDouble(L"Learned", fmt(L"TyreGrip.%016llX", static_cast<unsigned long long>(t.muModel)).c_str(), 0.0);
-        t.model.reset(known);
-        t.savedMu = t.model.mu;
+        double known[wb::tyre::kBands] = {};
+        t.knownBefore = false;
+        if (t.muModel) {
+            const std::wstring v = iniString(L"Learned", fmt(L"TyreSideGrip.%016llX", static_cast<unsigned long long>(t.muModel)).c_str(), L"");
+            t.knownBefore = !v.empty() && swscanf_s(v.c_str(), L"%lf %lf %lf", &known[0], &known[1], &known[2]) == 3;
+        }
+        t.model.reset(t.knownBefore ? known : nullptr);
+        for (int b = 0; b < wb::tyre::kBands; ++b) t.savedMu[b] = t.model.muBand[b];
         t.lastAt = 0;
         t.badSince = 0;
         // The game can move a car to another object while you sit in it:
@@ -4340,8 +4349,8 @@ void tyreTick(bool driving, double speed) {
         t.loggedLive = true;
         double total = 0.0;
         for (double l : smp.load) total += l;
-        log(fmt(L"Tyres: reading this car's tyres (%.0f kg on the wheels, grip %.2f%ls).", total / 9.81, t.model.mu,
-                t.savedMu != ty::Model::kStartMu ? L" learned before" : L" to be learned"));
+        log(fmt(L"Tyres: reading this car's tyres (%.0f kg on the wheels, grip %.2f / %.2f / %.2f below 60 / to 110 / above 110 km/h%ls).",
+                total / 9.81, t.model.muAt(0), t.model.muAt(1), t.model.muAt(2), t.knownBefore ? L", learned before" : L", to be learned"));
     }
     if (now - t.savedAt > 10000) { t.savedAt = now; saveTyreGrip(t); }
     if (g_cfg.feelLog && now - t.logAt >= 2000) {

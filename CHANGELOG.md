@@ -22,8 +22,11 @@ its wheel turns against the road. Found and checked on a rear-wheel-drive
   Losing the tyre values for a moment (a jump, a glitch) stops the lock-up
   and wheelspin cues at once and eases the weight back to the estimates in
   about 0.15 s; getting them back eases in again, with no step either way.
-- Grip is only learned from rolling tyres (never from a locked or spinning
-  one, nor across a gap), and each car keeps its own.
+- Grip is only learned in settled cornering on rolling tyres (never from a
+  launch, a stop, a locked or spinning tyre, nor across a gap), in three
+  speed bands (grip grows with speed: the Elegy ~1.2 below 60 km/h, ~1.4 to
+  110, ~1.56 above), and each car keeps its own (`[Learned] TyreSideGrip.*`;
+  the older `TyreGrip.*` values are ignored).
 - **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
   green to yellow to red, blue while it locks, orange while it spins.
 - `tools/tyre_replay.cpp` replays a research recording through the model.
@@ -45,9 +48,10 @@ its wheel turns against the road. Found and checked on a rear-wheel-drive
 ## 0.8.0-beta (in progress)
 
 ### Driving assists (menu > Driving assists, ini [Assists])
-- **Creep:** with the manual gearbox, the engine running and the clutch out,
-  the car rolls off at walking pace in 1st, 2nd and reverse, like a real car
-  at idle. Any brake stops it; creeping no longer counts as lugging.
+- **Creep** (off by default): with the manual gearbox, the engine running
+  and the clutch out, the car rolls off at walking pace in 1st, 2nd and
+  reverse. The game has no idle torque, so the stand-in throttle also revs
+  the engine a little. Any brake stops it; creeping is not lugging.
 - **Ignition cut on upshifts:** upshifting with the throttle held cuts it
   for 80 ms, so the next gear goes in cleanly (flat shifting).
 - **Auto-blip on downshifts:** off the brake, a downshift gets a short blip

@@ -181,6 +181,14 @@ static void lockedBrakingDoesNotLearn() {
     spinS.spin[0] = spinS.road[0] * 1.5;
     for (int i = 0; i < 120; ++i) sp.step(spinS, 1.0 / 60, 20, 0.5);
     assert(std::fabs(sp.mu - Model::kStartMu) < 1e-9);
+    // A launch (the fronts driving hard, weight moved off them) is not grip.
+    Model l;
+    Sample launch = rolling(8);
+    launch.load[0] = launch.load[1] = 2000; launch.load[2] = launch.load[3] = 5100;
+    launch.lon[0] = launch.lon[1] = 3800; launch.lon[2] = launch.lon[3] = 4500;
+    launch.lat[0] = launch.lat[1] = 150;
+    for (int i = 0; i < 120; ++i) l.step(launch, 1.0 / 60, 8, 0.5);
+    assert(std::fabs(l.mu - Model::kStartMu) < 1e-9);
     // A short burst (under 0.3 s) does not teach it, and a gap starts over.
     Model b;
     for (int i = 0; i < 10; ++i) b.step(corner(15, 1.0, 1.6), 1.0 / 60, 15, 0.5);
@@ -214,6 +222,27 @@ static void blending() {
     assert(std::fabs(Blend::mixValue(0.2, 0.8, 0.5) - 0.5) < 1e-12);
 }
 
+// Grip grows with speed (downforce): each band learns its own, a band not
+// learned yet uses the slower ones', saved values load per band.
+static void speedBands() {
+    assert(speedBand(50 / 3.6) == 0 && speedBand(80 / 3.6) == 1 && speedBand(120 / 3.6) == 2);
+    Model m;
+    for (int i = 0; i < 120; ++i) m.step(corner(12, 1.0, 1.2), 1.0 / 60, 12, 0.5);     // 43 km/h
+    assert(m.muBand[0] > 1.15 && m.muBand[0] < 1.25);
+    assert(m.muAt(2) >= m.muBand[0]);                                                 // unknown fast band: no lower
+    for (int i = 0; i < 120; ++i) m.step(corner(34, 1.0, 1.55), 1.0 / 60, 34, 0.5);   // 122 km/h
+    assert(m.muBand[2] > 1.5 && m.muBand[0] < 1.25);                                  // the slow band kept its own
+    const Feel slow = m.step(corner(12, 1.0, 1.2), 1.0 / 60, 12, 0.5);
+    assert(slow.mu < 1.25 && slow.frontUse > 0.95);                                   // the slow limit is still felt
+    const double saved[kBands] = {1.2, 1.3, 1.5};
+    Model r;
+    r.reset(saved);
+    assert(std::fabs(r.muAt(0) - 1.2) < 1e-9 && std::fabs(r.muAt(2) - 1.5) < 1e-9);
+    const double odd[kBands] = {1.2, 9.0, 0.1};                                       // silly values ignored
+    r.reset(odd);
+    assert(std::fabs(r.muBand[1] - Model::kStartMu) < 1e-9 && std::fabs(r.muAt(2) - 1.2) < 1e-9);
+}
+
 int main() {
     plausibility();
     slip();
@@ -223,6 +252,7 @@ int main() {
     wheelspin();
     lockedBrakingDoesNotLearn();
     blending();
+    speedBands();
     std::puts("Tyre feel tests passed.");
     return 0;
 }

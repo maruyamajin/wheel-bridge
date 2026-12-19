@@ -85,22 +85,47 @@ struct Feel {
 
 // One car's tyres over time: learns its grip (mu) and the front load at
 // rest, and turns each sample into the feel.
+// The grip a car reaches grows with speed (downforce, measured: the Elegy
+// ~1.2 below 60 km/h, ~1.4 around 100, ~1.56 at 118), so it is learned in
+// three speed bands; a band not learned yet uses the slower ones'.
+constexpr int kBands = 3;
+inline int speedBand(double speedMs) {
+    const double kmh = std::fabs(speedMs) * 3.6;
+    return kmh < 60.0 ? 0 : (kmh < 110.0 ? 1 : 2);
+}
+
 struct Model {
     static constexpr double kStartMu = 1.15;  // a typical road car until this one is known
-    double mu = kStartMu;         // peak |force| / load of the fronts, learned upward
+    double muBand[kBands] = {kStartMu, kStartMu, kStartMu};   // learned upward, per band
+    double mu = kStartMu;         // the grip that applies now (this speed band)
     // Learning: a filter fed only with samples a peak can be read from
     // (rolling, fronts neither locked nor spinning, no gap); it starts over
     // after anything else, and must run 0.3 s before it may raise mu.
     double learn = 0.0;           // the fronts' |force| / load, smoothed (0.25 s)
     double learnFor = 0.0;        // seconds of eligible samples in a row
+    int lastBand = -1;
     double frontRest = 0.0;       // front load when not braking, accelerating or cornering
     double spinFor = 0.0;         // seconds the tyres have been spinning
     bool started = false;
 
-    // A new car: starts from what was learned for its model before (0 = unknown).
-    void reset(double knownMu = 0.0) {
+    // A new car: starts from what was learned for its model before
+    // (per band; 0 = unknown, silly values ignored).
+    void reset(const double* known = nullptr) {
         *this = Model{};
-        if (knownMu >= 0.8 && knownMu <= 2.2) mu = knownMu;
+        if (known)
+            for (int b = 0; b < kBands; ++b)
+                if (known[b] >= 0.8 && known[b] <= 2.2) muBand[b] = known[b];
+        mu = muAt(0);
+    }
+    void reset(double knownMu) {   // one value for every band
+        const double k[kBands] = {knownMu, knownMu, knownMu};
+        reset(k);
+    }
+    // The grip for a band: never below the slower bands' (grip grows with speed).
+    double muAt(int band) const {
+        double m = muBand[0];
+        for (int b = 1; b <= band && b < kBands; ++b) m = std::max(m, muBand[b]);
+        return m;
     }
 
     // limitLight: how much lighter the wheel gets as the fronts reach their
@@ -114,11 +139,23 @@ struct Model {
         const double h0 = std::hypot(s.lat[0], s.lon[0]), h1 = std::hypot(s.lat[1], s.lon[1]);
         const bool moving = std::fabs(speedMs) > 3.0;
         const double k0 = slipRatio(s.road[0], s.spin[0]), k1 = slipRatio(s.road[1], s.spin[1]);
+        const int band = speedBand(speedMs);
+        if (band != lastBand) { learnFor = 0.0; lastBand = band; }   // each band learns on its own
 
-        // The grip this car's front tyres reach, from what they deliver while
+        // The sideways grip this car's front tyres reach: learned only while
+        // cornering (the sideways force well above the forward / back one),
         // rolling (a locked or spinning tyre slides: that is not its peak).
-        const double raw = (h0 + h1) / frontFz;
-        const bool eligible = moving && dt > 0.0 && dt < 0.3 &&
+        // A launch or a stop loads them along the car and moves weight off or
+        // onto them: an AWD launch showed 1.9x the front load forward, which
+        // is no cornering grip (Elegy, 2026-12-20).
+        // Also settled: the fronts carrying about their weight at rest (a
+        // launch turning out of a junction read 1.86x a front load the launch
+        // had briefly taken off them), for half a second.
+        const double latF = std::fabs(s.lat[0] + s.lat[1]), lonF = std::fabs(s.lon[0] + s.lon[1]);
+        const double raw = latF / frontFz;
+        const double settled = frontRest > 0.0 ? frontFz / frontRest : 0.0;
+        const bool eligible = moving && started && dt > 0.0 && dt < 0.3 && latF > 2.0 * lonF &&
+                              settled > 0.8 && settled < 1.2 &&
                               std::fabs(k0) < 0.1 && std::fabs(k1) < 0.1;
         if (!eligible) {
             learnFor = 0.0;                      // start over: nothing carried across
@@ -126,8 +163,9 @@ struct Model {
             if (learnFor <= 0.0) learn = raw;
             else learn += (raw - learn) * (1.0 - std::exp(-dt / 0.25));
             learnFor += dt;
-            if (learnFor >= 0.3 && learn > mu) mu = std::min(learn, 2.2);
+            if (learnFor >= 0.5 && learn > muAt(band)) muBand[band] = std::min(learn, 2.2);
         }
+        mu = muAt(band);
 
         // Front load at rest (no big forces): the reference for weight transfer.
         const bool calm = std::fabs(sumLat) < 0.08 * totalFz && std::fabs(sumLon) < 0.08 * totalFz;
