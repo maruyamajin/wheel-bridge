@@ -711,6 +711,66 @@ std::wstring hresult(HRESULT hr) { return fmt(L"0x%08lX", static_cast<unsigned l
 bool g_migratedIni = false;   // MozaWheelBridge.ini was renamed to WheelBridge.ini at this start
 std::wstring iniFile() { return g_dir + L"WheelBridge.ini"; }
 
+// Every ini write goes through here, and a value the file already holds is
+// not written again. Windows rewrites the whole file for each key written,
+// so the in-game menu's auto-save (~150 keys) took up to a second with some
+// disk/antivirus setups and froze the game while it ran (issue #6: "the menu
+// is slow"). What the file holds is read once per section, then kept up to
+// date by our own writes; loading the settings starts over.
+std::mutex g_iniCacheLock;
+std::map<std::wstring, std::map<std::wstring, std::wstring>> g_iniCache;   // lower-case section -> key -> value
+
+std::wstring iniLower(const wchar_t* s) {
+    std::wstring r = s ? s : L"";
+    for (wchar_t& c : r) c = static_cast<wchar_t>(towlower(c));
+    return r;
+}
+
+std::wstring iniTrim(const std::wstring& s) {
+    const size_t a = s.find_first_not_of(L" \t");
+    if (a == std::wstring::npos) return L"";
+    return s.substr(a, s.find_last_not_of(L" \t") - a + 1);
+}
+
+void forgetIniCache() {
+    std::lock_guard<std::mutex> lock(g_iniCacheLock);
+    g_iniCache.clear();
+}
+
+BOOL iniWrite(const wchar_t* section, const wchar_t* key, const wchar_t* value, const wchar_t* file) {
+    if (!section || !key || !file || _wcsicmp(file, iniFile().c_str()) != 0)
+        return WritePrivateProfileStringW(section, key, value, file);
+    std::lock_guard<std::mutex> lock(g_iniCacheLock);
+    const std::wstring sec = iniLower(section), k = iniLower(key);
+    auto found = g_iniCache.find(sec);
+    if (found == g_iniCache.end()) {
+        std::map<std::wstring, std::wstring> keys;
+        std::vector<wchar_t> buf(16384);
+        for (;;) {
+            const DWORD n = GetPrivateProfileSectionW(section, buf.data(), static_cast<DWORD>(buf.size()), file);
+            if (n < buf.size() - 2 || buf.size() >= (1u << 22)) break;
+            buf.assign(buf.size() * 4, L'\0');
+        }
+        for (const wchar_t* line = buf.data(); *line; line += wcslen(line) + 1) {
+            const std::wstring l = line;
+            const size_t eq = l.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            const std::wstring name = iniLower(iniTrim(l.substr(0, eq)).c_str());
+            if (!keys.count(name)) keys[name] = iniTrim(l.substr(eq + 1));   // the first one is the one read
+        }
+        found = g_iniCache.emplace(sec, std::move(keys)).first;
+    }
+    auto& keys = found->second;
+    auto have = keys.find(k);
+    if (value && have != keys.end() && have->second == iniTrim(value)) return TRUE;
+    if (!value && have == keys.end()) return TRUE;
+    const BOOL ok = WritePrivateProfileStringW(section, key, value, file);
+    if (!ok) g_iniCache.erase(found);   // unsure what the file holds now: read it again next time
+    else if (value) keys[k] = iniTrim(value);
+    else keys.erase(k);
+    return ok;
+}
+
 void initPaths() {
     // ViceHook loads plugins from %TEMP% copies but reports the mods-folder
     // path, so the ini and log stay beside the installed plugin.
@@ -817,6 +877,7 @@ double pct(const wchar_t* section, const wchar_t* key, double fallback) {
 // missing: `c` gets the built-in defaults (for the menu's "reset to default").
 thread_local bool g_iniDefaults = false;
 void loadConfig(Config& c = g_cfg) {
+    forgetIniCache();   // the file may have been edited by hand
     const std::wstring ini = iniFile();
     if (!g_iniDefaults && GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES)
         log(L"WheelBridge.ini not found; using built-in defaults.");
@@ -1712,11 +1773,25 @@ long axisValue(const DIJOYSTATE2& s, AxisId a) {
     }
 }
 
-double pedal(const wchar_t* name, const wb::PedalConfig& cfg, PedalState& st, long raw) {
+// An automatic calibration is kept for the session (same pedal device and
+// axis): the devices reopen after every pause, and a pedal held down at that
+// moment must not be taken as its resting end (issue #6: a throttle pressed
+// while unpausing became "rest", so the released pedal read as full throttle).
+struct PedalMemo { const wchar_t* name; long rest, full; AxisId axis; GUID wheel, pedals; };
+PedalMemo g_pedalMemo[3]{};
+
+double pedal(const wchar_t* name, const wb::PedalConfig& cfg, PedalState& st, long raw, AxisId axis) {
     if (!st.ready) {
+        PedalMemo* memo = nullptr;
+        for (PedalMemo& m : g_pedalMemo)
+            if (m.name == name || (!memo && !m.name)) { memo = &m; if (m.name == name) break; }
+        const bool same = memo && memo->name == name && memo->axis == axis &&
+                          IsEqualGUID(memo->wheel, g_wheelGuid) && IsEqualGUID(memo->pedals, g_pedalGuid);
         if (cfg.rest >= 0) { st.rest = cfg.rest; st.full = cfg.full; st.ready = true; }
+        else if (same) { st.rest = memo->rest; st.full = memo->full; st.ready = true; }
         else if (wb::resolveAutoCalibration(raw, st.rest, st.full)) {
             st.ready = true;
+            if (memo) *memo = {name, st.rest, st.full, axis, g_wheelGuid, g_pedalGuid};
             log(fmt(L"%ls auto-calibrated: rest=%ld full=%ld (raw %ld).", name, st.rest, st.full, raw));
         } else {
             return 0.0;
@@ -2198,13 +2273,13 @@ void runWheel() {
             const float wheel = static_cast<float>(std::clamp((steerRaw - 32767.5) / 32767.5, -1.0, 1.0) *
                                                    (g_live.steering.invert ? -1.0 : 1.0));
             const long clutchRaw = axisValue(pedalState, g_setup.clutchAxis);
-            const double clutch = g_setup.clutchEnabled ? pedal(L"Clutch", g_setup.clutch, g_clutchPedal, clutchRaw) : 0.0;
+            const double clutch = g_setup.clutchEnabled ? pedal(L"Clutch", g_setup.clutch, g_clutchPedal, clutchRaw, g_setup.clutchAxis) : 0.0;
             const double bite = g_live.gear.bite / 100.0;
             g_clutchIn.store(driving && clutch >= bite, std::memory_order_relaxed);
             double throttle = 0.0, brake = 0.0;
             if (preview || (driving && g_pad)) {
-                throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis));
-                brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis));
+                throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis), g_setup.throttleAxis);
+                brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis), g_setup.brakeAxis);
             }
             if (driving && g_pad) {
                 wb::SteeringConfig steer = g_live.steering;
@@ -2613,6 +2688,7 @@ std::atomic<uint8_t*> g_ownerOkGb{nullptr};    // the player's gearbox the link 
 std::atomic<uint64_t> g_lastOwner{0};          // the object of the car the player stepped out of
 std::atomic<uint8_t*> g_followedGb{nullptr};   // the gearbox taken as the car's new one
 std::atomic<uint64_t> g_followGapMs{0};
+std::atomic<uint64_t> g_gbCallAt{0}, g_gbRunSince{0};   // gearbox updates: last one, running since
 const wchar_t* const kHowFollowed = L"(the game gave the car a new one)";
 std::atomic<uint32_t> g_foundGen{0};           // +1 each time the player's gearbox is (re)found
 
@@ -2696,6 +2772,11 @@ bool followPlayerGearbox(uint8_t* gb, uint8_t* mine, uint64_t owner, uint64_t no
         return false;
     const uint64_t seen = g_playerSeenAt.load(std::memory_order_relaxed);
     if (now < seen + 150) return false;
+    // After a hitch (the whole game stopped, e.g. a slow file write) ours has
+    // simply not had its turn yet: only follow once cars have been updating
+    // again for 150 ms without it (issue #6 log: right after a menu save the
+    // gearbox "followed" belonged to a car 3.6 m away).
+    if (ageMs(now, g_gbRunSince.load(std::memory_order_relaxed)) < 150) return false;
     while (g_candLock.test_and_set(std::memory_order_acquire)) {}
     const bool take = g_playerGb == mine && g_playerSeenAt.load() == seen &&
                       g_mineOwner.load() == owner && g_ownerOkGb.load() == mine;
@@ -2710,6 +2791,11 @@ bool followPlayerGearbox(uint8_t* gb, uint8_t* mine, uint64_t owner, uint64_t no
 }
 
 bool isPlayerGearbox(uint8_t* gb, float gameThrottle, bool gameHolds, const uint64_t* regs) {
+    {
+        const uint64_t t = GetTickCount64();
+        const uint64_t last = g_gbCallAt.exchange(t, std::memory_order_relaxed);
+        if (ageMs(t, last) > 100) g_gbRunSince.store(t, std::memory_order_relaxed);   // the game had stopped
+    }
     const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
     const uint64_t owner = oj >= 0 ? regs[oj] : 0;
     uint8_t* const mine = g_playerGbPub.load(std::memory_order_relaxed);
@@ -3354,7 +3440,7 @@ void learnOwner(CarLink& L, uint8_t* mine, bool fresh, uint64_t now) {
         L.ownerCheckedGen = g_foundGen.load();
         L.ownerBad = 0;
         L.ownerOkLogged = true;
-        WritePrivateProfileStringW(L"Learned", L"GearboxLink", wb::link::regOff(h.reg, h.off).c_str(), iniFile().c_str());
+        iniWrite(L"Learned", L"GearboxLink", wb::link::regOff(h.reg, h.off).c_str(), iniFile().c_str());
         log(fmt(L"Car link: learned: %ls holds the car's gearbox (checked on this car and %d others). "
                 L"A new gearbox the game gives your car is now followed at once.",
                 wb::link::regOff(h.reg, h.off).c_str(), bestSupport));
@@ -3484,7 +3570,7 @@ void learnPosition(CarLink& L, uint8_t* mine, bool fresh, bool still, const floa
             L.posStage = 0;
             L.pathCheckedGen = g_foundGen.load();
             L.pathOkLogged = true;
-            WritePrivateProfileStringW(L"Learned", L"CarPositionLink", pathText(L.path).c_str(), iniFile().c_str());
+            iniWrite(L"Learned", L"CarPositionLink", pathText(L.path).c_str(), iniFile().c_str());
             log(fmt(L"Car link: learned where the car's position is (%ls; checked at two stops and on %d other cars). "
                     L"New cars are now recognised as soon as their gearbox starts.",
                     pathText(L.path).c_str(), bestSupport));
@@ -3631,7 +3717,7 @@ void carLinkTick(const float* pos, double speed) {
         if (wb::link::parsePath(where, p)) L.path = p;
         // The old way (a position near the gearbox) never held: drop its key.
         if (!iniString(L"Learned", L"CarPositionOffset", L"").empty())
-            WritePrivateProfileStringW(L"Learned", L"CarPositionOffset", nullptr, iniFile().c_str());
+            iniWrite(L"Learned", L"CarPositionOffset", nullptr, iniFile().c_str());
         if (reg >= 0 || L.path.valid())
             log(fmt(L"Car link: known: gearbox %ls, position %ls.",
                     reg >= 0 ? wb::link::regOff(reg, off).c_str() : L"not yet",
@@ -3716,7 +3802,7 @@ void carLinkTick(const float* pos, double speed) {
                 g_ownerOkGb.store(nullptr);
                 g_mineOwner.store(0);
                 g_lastOwner.store(0);
-                WritePrivateProfileStringW(L"Learned", L"GearboxLink", L"none", iniFile().c_str());
+                iniWrite(L"Learned", L"GearboxLink", L"none", iniFile().c_str());
                 L.ownerBad = 0;
                 L.ownerFails = 0;
                 L.ownerStage = 0;
@@ -3739,7 +3825,7 @@ void carLinkTick(const float* pos, double speed) {
                 log(fmt(L"Car link: %ls did not give the car's position on 3 cars in a row; learning it again.",
                         wb::link::pathText(L.path).c_str()));
                 L.path = {};
-                WritePrivateProfileStringW(L"Learned", L"CarPositionLink", L"none", iniFile().c_str());
+                iniWrite(L"Learned", L"CarPositionLink", L"none", iniFile().c_str());
                 L.pathBad = 0;
                 L.posFails = 0;
                 L.posStage = 0;
@@ -4366,11 +4452,11 @@ bool savePedals(const SetupSample& sample, const wb::PedalLearn& learn, bool clu
     if (setupSample().session != learn.session) return false;
     size_t done = 0;
     for (const auto& c : changes) {
-        if (!WritePrivateProfileStringW(c.section.c_str(), c.key.c_str(), c.value.c_str(), ini.c_str())) {
+        if (!iniWrite(c.section.c_str(), c.key.c_str(), c.value.c_str(), ini.c_str())) {
             log(fmt(L"Pedal setup: could not write [%ls] %ls.", c.section.c_str(), c.key.c_str()));
             while (done) {
                 const auto& old = changes[--done];
-                if (!WritePrivateProfileStringW(old.section.c_str(), old.key.c_str(),
+                if (!iniWrite(old.section.c_str(), old.key.c_str(),
                         old.before == L"\x01" ? nullptr : old.before.c_str(), ini.c_str()))
                     log(L"Pedal setup: could not restore an INI key. Check the saved pedal settings.");
             }
@@ -4512,7 +4598,7 @@ void saveButtonLayout(const std::wstring& section) {
         wchar_t buf[16];
         if (it.kind == ItemKind::Button) swprintf_s(buf, L"%d", *it.button);
         else swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
-        WritePrivateProfileStringW(section.c_str(), it.key, buf, ini.c_str());
+        iniWrite(section.c_str(), it.key, buf, ini.c_str());
     }
 }
 
@@ -4761,9 +4847,9 @@ void savePresetValues() {
         if (it.section != g_carSection || it.kind != ItemKind::Number || !it.value) continue;
         wchar_t buf[64];
         swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
-        WritePrivateProfileStringW(it.section, it.key, buf, ini.c_str());
+        iniWrite(it.section, it.key, buf, ini.c_str());
     }
-    WritePrivateProfileStringW(g_carSection, L"RealSteeringLock", g_cfg.car.realLock ? L"1" : L"0", ini.c_str());
+    iniWrite(g_carSection, L"RealSteeringLock", g_cfg.car.realLock ? L"1" : L"0", ini.c_str());
 }
 
 void saveMenu() {
@@ -4776,10 +4862,10 @@ void saveMenu() {
         wchar_t buf[64];
         if (it.kind == ItemKind::Toggle) swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
         else swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
-        WritePrivateProfileStringW(it.section, it.key, buf, ini.c_str());
+        iniWrite(it.section, it.key, buf, ini.c_str());
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
-    WritePrivateProfileStringW(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
+    iniWrite(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
     log(L"Settings saved from the in-game menu.");
 }
 
@@ -4978,7 +5064,7 @@ void endGuide(const char* message) {
     g_guideStep = -1;
     if (g_pedalsOnly) { g_pedalsOnly = false; return; }
     g_menuOpen = false;
-    WritePrivateProfileStringW(L"Menu", L"GuideDone", L"1", (iniFile()).c_str());
+    iniWrite(L"Menu", L"GuideDone", L"1", (iniFile()).c_str());
     toast(message);
 }
 
@@ -5260,7 +5346,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
             return;
         }
         g_menuKey = (key == VK_OEM_5 || key == VK_OEM_102) ? 0 : key;
-        WritePrivateProfileStringW(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (iniFile()).c_str());
+        iniWrite(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (iniFile()).c_str());
         toast(("Menu key is now " + keyName(g_menuKey)).c_str());
         log(L"Menu key set to " + std::wstring(keyName(g_menuKey).begin(), keyName(g_menuKey).end()) + L".");
         return;
@@ -7614,7 +7700,7 @@ void scriptMain() {
                                     }
                                     if (yawNow && yawNow != yawSign) {
                                         yawSign = yawNow;
-                                        WritePrivateProfileStringW(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
+                                        iniWrite(L"Learned", L"YawSign", yawSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
                                         log(fmt(L"Counter-steer: learned that the game's yaw rate is positive turning %ls.", yawSign > 0 ? L"right" : L"left"));
                                     }
                                     if (vy > 3.0 && slip > 12.0 && slip < 60.0 && std::fabs(yawRate) > 15.0) {   // a slide, not a spin
@@ -7625,7 +7711,7 @@ void scriptMain() {
                                     const int sideNow = sideEvidence >= 3.0 ? 1 : (sideEvidence <= -3.0 ? -1 : 0);
                                     if (sideNow && sideNow != sideSign) {
                                         sideSign = sideNow;
-                                        WritePrivateProfileStringW(L"Learned", L"SideSign", sideSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
+                                        iniWrite(L"Learned", L"SideSign", sideSign > 0 ? L"1" : L"-1", (iniFile()).c_str());
                                         log(fmt(L"Counter-steer: learned that the game's sideways speed is positive to the %ls; the wheel now self-steers in slides.",
                                                 sideSign > 0 ? L"right" : L"left"));
                                     }
@@ -7714,7 +7800,7 @@ void scriptMain() {
                                             }
                                             wchar_t buf[16];
                                             swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                            WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
+                                            iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
                                             log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
                                                     nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
                                         } else {
@@ -7752,7 +7838,7 @@ void scriptMain() {
                                                         }
                                                         wchar_t buf[16];
                                                         swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                                        WritePrivateProfileStringW(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
+                                                        iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
                                                         log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
                                                                 overFor, learned, g_cfg.hud.nitroBurn));
                                                     } else {

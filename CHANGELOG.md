@@ -7,6 +7,16 @@
   plugged-in devices every 3 s by listing all controllers, which can take
   about a second with those drivers and stalled the wheel meanwhile. It now
   lists them only when the set of connected devices changes.
+- **The in-game menu no longer freezes the game while it saves** (#6). The
+  menu saves itself shortly after each change, and it rewrote every setting,
+  about 150 full rewrites of WheelBridge.ini each time (up to a second on
+  some PCs). It now writes only the settings that changed.
+- **No more jumping to another car's gearbox after a game freeze** (#6 log):
+  after a hitch, Wheel Bridge could take a nearby car's gearbox as yours
+  before yours had its turn. It now waits until the game is running again.
+- **Pedal calibration is kept for the session** (#6 log): the devices reopen
+  after every pause, and a pedal held down at that moment could be taken as
+  its resting end, so the released throttle read as full throttle.
 - **The engine is read before you sit** (with "Engine only with its
   button"): while you get in, the car's gearbox already reports its engine
   (about 100 rad/s idling, 0 when off). A running car, idling standby cars
