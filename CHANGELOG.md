@@ -1,6 +1,63 @@
 # Changelog
 
-## 0.7.0-beta (in progress)
+## 0.7.3-beta (2026-12-20)
+
+### Logitech wheels (#5, #6)
+- **Fixed force feedback and control cutting out every few seconds** with
+  Logitech wheels on G HUB. Wheel Bridge listed all controllers every 3 s to
+  notice newly plugged-in devices; with G HUB that takes up to a second, and
+  the wheel froze meanwhile. It now lists them only when a device is plugged
+  in or out.
+- **Smoother force feedback on the G920** (experimental): fewer spring
+  updates and effect restarts. `G920SmoothFFB=0` in `[ForceFeedback]` goes
+  back to the old timing. Thanks to @GPTSol6-1 for the report and
+  measurements in #5.
+- **H-shifters plugged into the wheel base** (Logitech Driving Force Shifter
+  on a G29/G920/G923) now report neutral. Paddle shifts still switch to
+  sequential shifting.
+- **Pedal calibration is kept for the whole session.** The devices reopen
+  after every pause, and a pedal held down at that moment could be taken as
+  its resting end, so a released throttle read as full throttle.
+
+### Menu and car recognition
+- **The in-game menu no longer freezes the game while it saves.** It rewrote
+  every setting (about 150 rewrites of WheelBridge.ini) after each change;
+  it now writes only what changed.
+- **No more taking a nearby car's gearbox after a game freeze.** After a
+  hitch, a nearby car could update before yours and be taken as yours. Wheel
+  Bridge now waits until the game is running normally again.
+
+### Engine (with "Engine only with its button")
+- **A car whose engine is off stays off until your Engine button.** While
+  you get in, the car already reports its engine speed: a running car is
+  left running, a car that is off is told not to start by itself. Once
+  seated, an engine confirmed off (or stopped with the button) is kept off,
+  but only while it is really off: a running engine is never cut.
+- **A held Engine button does nothing when you sit down**: release it first.
+  In the first 2 seconds, hold it for half a second to stop the engine, so a
+  tap while getting in never switches a running car off.
+- Cars are remembered on or off when you get out.
+
+### Gearbox and pedals
+- A refused H-pattern downshift is tried again while the stick stays in
+  gear, also when the engine drops to idle with the clutch pressed.
+- Quick clutch releases use your bite point and travel instead of a fixed
+  15%.
+- A USB handbrake keeps its rest position after a reconnect.
+- The latency meter only times normal throttle presses in forward gears.
+
+### For testers
+- `[Debug] WheelResearch=1` records car data for the tyre force-feedback
+  research (changes nothing in the game).
+
+## 0.7.2-beta
+
+- Entering a vehicle no longer issues an engine stop before seating or on a timer. Fresh RPM overrides remembered state even on same-car re-entry.
+- Release a held Engine button after taking the seat. Hold for half a second to stop during the first two seconds, on controller takeover or with stale RPM. A tap still starts a stopped engine.
+- Button-only mode limits pedal input when parked and confirmed off. It no longer fights the game or other controllers by repeatedly shutting down an engine.
+- The log distinguishes key requests, pedal suppression and a loss of RPM after entry.
+
+## 0.7.0-beta (2026-12-19)
 
 ### Your car, found at once
 - **The car keeps its manual gearbox when the game swaps the gearbox.** The

@@ -1,19 +1,29 @@
-Wheel Bridge 0.7.0-beta for Windows x64
+Wheel Bridge 0.7.3-beta for Windows x64
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. This preview needs wheel testing.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
 
-FROM 0.6.x
-Close the game and back up your current WheelBridge.asi outside mods.
-Replace only WheelBridge.asi. Keep the INI. Restore the backup to roll back.
-Calibrate the clutch, enable Manual gearbox and try first gear with light gas.
-At the default settings drive starts just below 50% pedal and reaches full
-strength at 20%. Set Clutch travel to 0 for the old switch response.
-Try the Drift preset at low wheel strength first, with room for the rim to turn.
-The preview changes throttle response and steering feedback. It does not
-change the game's tyre physics or add automatic throttle.
+UPDATING
+Exit the game. Back up WheelBridge.asi, WheelBridge.ini and the WheelBridge
+folder outside mods. Replace the ASI and merge the supplied WheelBridge
+folder. Keep your own INI. Restore the backup to roll back.
+Leave pedals and handbrake released on first connection.
+
+LOGITECH G920 TEST
+1. Assign the stick's gears in Shifter. Turn Manual gearbox on.
+2. Select first, then center the stick. Check for N on the display and
+   "Shifter: neutral." in WheelBridge.log. Repeat without a USB accessory.
+3. Start with low wheel strength. Compare the same slow turn in the same
+   car with G920SmoothFFB=1 (default) and G920SmoothFFB=0 (old timing).
+   This key goes under [ForceFeedback]. Reload after changing it.
+4. Report the setting, wheel model, G HUB version and whether skipping
+   changed. The 300 ms spring and damper duration is unchanged.
+
+IGNITION
+Release Engine before using it after entry. Tap to start. Hold for half
+a second to stop within two seconds of entry or on controller takeover.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
@@ -65,8 +75,8 @@ IN THE GAME
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
 - Car functions: lights, indicators, doors, windows and engine on wheel
-  buttons (menu > Car functions). With an Engine on / off button set, a
-  car's engine starts only with that button.
+  buttons (menu > Car functions). Button-only mode blocks wheel pedal
+  starts in parked cars confirmed off. The game may still start them.
 - Using a DualSense / Xbox pad: picking it up pauses the wheel; touch the
   wheel or a pedal to take over again (Steering > Controller pauses the
   wheel).

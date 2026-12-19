@@ -314,13 +314,14 @@ For optional tyre feedback research, set `WheelResearch=1` under `[Debug]` to re
 <details>
 <summary>Build the Windows x64 plugin and run the tests</summary>
 
-**Source version** · The [0.7.3 release tag](https://github.com/maruyamajin/wheel-bridge/tree/0.7.3-beta-logitech) currently points to source that identifies itself as 0.7.0 beta. To play 0.7.3, use the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip). The commands below build the checked-out source.
+To build **0.7.3 beta**, use the [release source at `0.7.3-beta-logitech`](https://github.com/maruyamajin/wheel-bridge/tree/0.7.3-beta-logitech) (commit [`23df1d8`](https://github.com/maruyamajin/wheel-bridge/commit/23df1d857ccf153a01a120630af82fe8831b8883)). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip).
 
 With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 To cross-compile from Linux with MinGW-w64, use the following command.
