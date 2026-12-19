@@ -20,6 +20,12 @@ Free and open source · ViceHook for VODKA · Windows x64 · Unofficial · Singl
 
 **[Watch the uncut drive on YouTube · 6:37](https://youtu.be/OppZ_-Zfwko)** · [Watch the short clip on GitHub](https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29)
 
+### Night drift on the MOZA R5
+
+[Watch the wheel cam · 14 seconds · MP4](https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4)
+
+A quick freestyle slide in the truck yard. Watch the white stripe on the rim as the rear steps out, then see where I catch it.
+
 ## Drift challenge
 
 **Eight seconds to ×5.** Press `\` to open the menu. Pick **Futo** under **Driving feel preset**, then open **Telemetry** and enable **Telemetry on** and **Drift meter**.
