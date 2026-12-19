@@ -90,3 +90,40 @@ Promising, not decoded yet:
   straight-line braking, a long drift) and a second car.
 - Not found yet: suspension compression, slip angle. Longitudinal slip can be
   computed now from wheel spin x 0.35 m vs speed (wheelspin, lockup).
+
+## Findings 2 (Claude, 2026-12-20): per-tyre forces and loads, confirmed on two cars
+
+Recordings: Cheetah (RWD) `wheels-20261220-042346.bin` (steady circle left at
+~40 km/h, then right), `-042545.bin` (full throttle to 120 km/h, hard brake to
+a stop), `-042301.bin`, `-042213.bin`; Elegy (AWD) `-024115.bin`. Ground truth:
+lateral and longitudinal acceleration from the car's positions (speed from
+positions matches the game's speed, r = 0.996-1.000).
+
+All offsets from the car object O (the car link's owner register). Newtons.
+
+| What | Where | Check |
+|---|---|---|
+| Tyre lateral force, wheel w | O+0x30 + 0x10*w | r = -0.97..-0.98 with lateral g on all four wheels |
+| Tyre longitudinal force | O+0x34 + 0x10*w | full throttle (Cheetah): rears +3,624 each, fronts -140 (rolling); hard brake: fronts -8,385, rears -4,900 |
+| Tyre vertical load | O+0x368 + 0x28*w | sum 16,150 N = 1,650 kg (Cheetah), 14,270 N = 1,455 kg (Elegy, real car 1,450 kg); fronts +56% under braking, outer wheels up in corners |
+| Road speed at the wheel (rad/s) | O+0x6DC + 0x70*w | v / 0.32 m |
+| Wheel rotation (rad/s) | O+0x6E0 + 0x70*w | hard brake: fronts 28 vs road 55 (50% lock-up); full throttle: driven rears 3% faster (wheelspin) |
+
+Wheel order 0 front left, 1 front right, 2 rear left, 3 rear right (rears and
+loads certain from the circles; the two fronts' order is the likely one).
+
+Mass from the forces agrees with mass from the loads (Cheetah: 1,620-1,680 kg
+vs 1,650 kg). Peak |F| / Fz seen: Cheetah 1.57 locked under braking, Elegy
+1.25 in drifts. In a drift the forces are in the car's frame, not the travel
+direction's.
+
+Caveat: when the car stands still the owner register can hold other objects
+(seen as the object jumping between unrelated addresses); the plugin must check
+the object (its position through the car link, plausible loads) before
+reading.
+
+Next (step 3, 0.9): read these at the game's rate; steering weight from the
+front lateral forces (with the self-aligning drop past the grip peak:
+|F| / (mu Fz) near 1), lightness when the fronts lock (slip ratio from the
+wheel speeds), wheelspin and lock-up effects, load transfer felt through the
+rim.
