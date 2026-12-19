@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(WheelBridge VERSION 0.1.0 LANGUAGES CXX)
+project(WheelBridge VERSION 0.7.3 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Wheel Bridge must be built for Windows x64.")
 endif()
 
-add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h src/PedalLearn.h)
+add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h
+  src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/Handbrake.h src/Latency.h)
 target_compile_features(WheelBridge PRIVATE cxx_std_17)
 target_compile_definitions(WheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(WheelBridge PRIVATE dinput8 dxguid user32 setupapi advapi32 psapi)
@@ -16,10 +17,10 @@ else()
   target_link_options(WheelBridge PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
-add_executable(test_mapping tests/test_mapping.cpp)
-target_include_directories(test_mapping PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_features(test_mapping PRIVATE cxx_std_17)
-
-add_executable(test_link tests/test_link.cpp)
-target_include_directories(test_link PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_features(test_link PRIVATE cxx_std_17)
+enable_testing()
+foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency)
+  add_executable(test_${suite} tests/test_${suite}.cpp)
+  target_include_directories(test_${suite} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(test_${suite} PRIVATE cxx_std_17)
+  add_test(NAME ${suite} COMMAND test_${suite})
+endforeach()

@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.7.1-beta (in progress)
+## 0.7.3-beta (local input and gearbox preview)
+
+- Wheelbase-connected H-shifters now report neutral without a separate USB accessory. Paddle shifts still select sequential mode.
+- Experimental Logitech G920 force feedback timing reduces spring updates and effect restarts. The effect lifetime remains 300 ms. Set G920SmoothFFB=0 in [ForceFeedback] to compare with the previous timing.
+- Thanks to @GPTSol6-1 for the G920 report, measurements and suggested fixes in [#5](https://github.com/maruyamajin/wheel-bridge/issues/5).
+- A refused H-pattern downshift is checked again while the stick stays in gear, including when the engine drops to idle with the clutch pressed.
+- Quick clutch releases use the configured bite and travel. A disconnected clutch no longer trips the old fixed 15% threshold.
+- A recognized USB handbrake keeps its rest position across reconnects during a session. Release it before pulling again.
+- The latency meter records quick progressive presses in forward gears and excludes braking and reverse.
+- Tested with simulated inputs on Windows. Physical wheel tests are still needed.
+
+## 0.7.2-beta (local ignition preview)
+
+- Entering a vehicle no longer issues an engine stop before seating or on a timer. Fresh RPM overrides remembered state even on same-car re-entry.
+- Release a held Engine button after taking the seat. Hold for half a second to stop during the first two seconds, on controller takeover or with stale RPM. A tap still starts a stopped engine.
+- Button-only mode limits pedal input when parked and confirmed off. It no longer fights the game or other controllers by repeatedly shutting down an engine.
+- The log distinguishes key requests, pedal suppression and a loss of RPM after entry.
+
+## 0.7.1-beta (previous preview)
 
 - **Fixed force feedback and control cutting out every few seconds** with
   some drivers (Logitech G923 with G HUB, #6). Wheel Bridge looked for newly
