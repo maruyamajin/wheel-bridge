@@ -54,6 +54,7 @@
 #include "ForceTiming.h"
 #include "Assists.h"
 #include "TyreFeel.h"
+#include "PadMenu.h"
 
 namespace {
 
@@ -242,7 +243,7 @@ struct FfbConfig {
     double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
-    bool tyreData = false;       // experimental in 0.8: the feel from the game's own tyre forces (opt-in)
+    bool tyreData = true;        // the feel from the game's own tyre forces (menu: Force feedback > Tyre force feedback)
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
     double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
 };
@@ -593,6 +594,11 @@ std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from
 std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
 std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
 std::atomic<bool> g_menuOpenNow{false};   // the menu is open: wheel buttons don't shift
+std::atomic<bool> g_menuUiNow{false};     // the menu or its setup guide is on screen (the pad drives it)
+std::atomic<uint16_t> g_padVid{0};        // the watched gamepad's vendor (Sony or Xbox-style buttons)
+// Menu keys from the gamepad, for the script thread (key, held repeat).
+std::mutex g_padKeyLock;
+std::vector<std::pair<int, bool>> g_padKeys;
 std::atomic<uint64_t> g_ignoreButtons{0}; // buttons ignored until released (just assigned)
 // Gearbox diagnostics (logged once a second in manual mode).
 std::atomic<int> g_dgEngaged{-1}, g_dgWanted{-1}, g_dgDriveIn{-1}, g_dgDriveOut{-1}, g_dgHeld{-1};
@@ -1001,7 +1007,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
     c.ffb.absPulse = pct(L"ForceFeedback", L"AbsPulse", 30);
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
-    c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", false);   // opt-in while it is tuned
+    c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
     c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
     c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 10);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
@@ -1815,7 +1821,7 @@ bool openDevices(bool verbose) {
     g_wheel->Acquire();
     if (g_pedals) g_pedals->Acquire();
     openExtras(all, window, false);
-    if (g_cfg.pauseForController) openGamepad(all, window);
+    openGamepad(all, window);   // pauses the wheel (if set) and drives the menu
     return true;
 }
 
@@ -1836,7 +1842,11 @@ void openGamepad(const std::vector<Candidate>& all, HWND window) {
         if (!isGamepad(c)) continue;
         if ((g_gamepadDev = openDevice(c, window, false))) {
             g_gamepadDev->Acquire();
-            log(fmt(L"Controller '%ls' watched: using it pauses the wheel.", c.name.c_str()));
+            g_padVid.store(c.vid);
+            const bool sony = c.vid == 0x054C;
+            log(fmt(L"Controller '%ls' watched: %lsit drives the menu (D-pad, %ls select, %ls back; hold %ls to open).",
+                    c.name.c_str(), g_cfg.pauseForController ? L"using it pauses the wheel; " : L"",
+                    sony ? L"Cross" : L"A", sony ? L"Circle" : L"B", sony ? L"the touchpad" : L"View + Menu"));
             return;
         }
     }
@@ -2155,6 +2165,30 @@ void stopLedThread() {
     }
 }
 
+// Wheel thread: the gamepad's D-pad and buttons, as menu keys for the script
+// thread (PadMenu.h). gs null: no pad this pass.
+void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
+    static wb::padmenu::Nav nav;
+    if (!gs) { nav.reset(); return; }
+    const auto lay = wb::padmenu::layoutFor(g_padVid.load());
+    wb::padmenu::Pad p;
+    const DWORD pov = gs->rgdwPOV[0];
+    if (LOWORD(pov) != 0xFFFF) {
+        p.up = pov >= 31500 || pov <= 4500;
+        p.right = pov >= 4500 && pov <= 13500;
+        p.down = pov >= 13500 && pov <= 22500;
+        p.left = pov >= 22500 && pov <= 31500;
+    }
+    p.confirm = (gs->rgbButtons[lay.confirm] & 0x80) != 0;
+    p.back = (gs->rgbButtons[lay.back] & 0x80) != 0;
+    p.toggle = (gs->rgbButtons[lay.toggleA] & 0x80) && (lay.toggleB < 0 || (gs->rgbButtons[lay.toggleB] & 0x80));
+    const auto events = nav.step(p, now, g_menuUiNow.load());
+    if (events.empty()) return;
+    std::lock_guard<std::mutex> lock(g_padKeyLock);
+    for (const auto& e : events)
+        if (g_padKeys.size() < 64) g_padKeys.push_back({static_cast<int>(e.key), e.repeat});
+}
+
 void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_ledWant.store(0);
@@ -2256,7 +2290,7 @@ void runWheel() {
 
         DIJOYSTATE2 ws{}, ps{};
         const bool ok = g_wheel && readDevice(g_wheel, ws) && (!g_pedals || readDevice(g_pedals, ps));
-        const bool needPad = ok && g_cfg.pauseForController && !g_gamepadDev;
+        const bool needPad = ok && !g_gamepadDev;   // for the menu, and the pause if set
         // Looking for a shifter, handbrake or gamepad plugged in later: only
         // when the set of connected devices changed. Listing DirectInput
         // devices can take about a second with some drivers (Logitech G HUB),
@@ -2302,27 +2336,38 @@ void runWheel() {
             static long lastSteer = 0, lastThr = 0, lastBrk = 0, lastClutch = 0;
             static bool haveWheel = false;
             const double span = static_cast<double>(wb::kAxisMax - wb::kAxisMin);
+            // The gamepad: read once a pass, for the menu and the pause.
+            DIJOYSTATE2 gs{};
+            bool padRead = false;
+            if (g_gamepadDev) {
+                if (readDevice(g_gamepadDev, gs)) padRead = ++padReads > 5;   // the first reads may be empty
+                else { closeInputDevice(g_gamepadDev); padReads = 0; }        // unplugged
+            }
+            padMenuTick(padRead ? &gs : nullptr, now);
             if (!g_cfg.pauseForController) {
-                if (g_gamepadDev) { closeInputDevice(g_gamepadDev); padReads = 0; }
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
             } else if (g_wheel && ok) {
                 bool padUsed = false;
-                DIJOYSTATE2 gs{};
-                if (g_gamepadDev) {
-                    if (readDevice(g_gamepadDev, gs)) {
-                        // Ignore the first few reads (the pad may not have sent data yet).
-                        if (++padReads > 5) {
-                            for (int bt = 0; bt < 32 && !padUsed; ++bt) padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
-                            if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
-                            for (int ax = 0; ax < kAxisIdCount && !padUsed; ++ax)
-                                padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
+                if (padRead) {
+                    // The menu's own use of the pad (on screen, or the toggle
+                    // button held to open it) is not picking it up to drive.
+                    const auto lay = wb::padmenu::layoutFor(g_padVid.load());
+                    const bool toggleHeld = (gs.rgbButtons[lay.toggleA] & 0x80) &&
+                                            (lay.toggleB < 0 || (gs.rgbButtons[lay.toggleB] & 0x80));
+                    if (!g_menuUiNow.load()) {
+                        for (int bt = 0; bt < 32 && !padUsed; ++bt) {
+                            if (bt == lay.toggleA && (lay.toggleB < 0 || toggleHeld)) continue;
+                            if (bt == lay.toggleB && toggleHeld) continue;
+                            padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
                         }
-                        // Compare against a slowly refreshed reading so slow stick moves count too.
-                        static uint64_t padLastAt = 0;
-                        if (padUsed || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
-                    } else {
-                        closeInputDevice(g_gamepadDev); padReads = 0;   // unplugged
+                        if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
+                        for (int ax = 0; ax < kAxisIdCount && !padUsed; ++ax)
+                            padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
                     }
+                    // Compare against a slowly refreshed reading so slow stick moves count too
+                    // (kept fresh while the menu has the pad, so closing it is not a pick-up).
+                    static uint64_t padLastAt = 0;
+                    if (padUsed || g_menuUiNow.load() || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
                 }
                 // Anything on the wheel: steering, a pedal, a wheel or shifter button.
                 const DIJOYSTATE2& pst = g_pedals ? ps : ws;
@@ -4753,7 +4798,7 @@ void buildMenu() {
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
         sub("Tyres (the game's own tyre forces)"),
-        tog("Tyre force feedback (experimental)", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
+        tog("Tyre force feedback", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
         num("Light at the grip limit", L"ForceFeedback", L"TyreLimitLight", &c.ffb.tyreLimitLight, 1, 0, 100, 5, "%", 0),
         num("Wheelspin rumble", L"ForceFeedback", L"WheelspinRumble", &c.ffb.wheelspinRumble, 1, 0, 100, 5, "%", 0),
         sub("Rumble"),
@@ -5914,15 +5959,21 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
         case VK_UP: moveSelection(-1); break;
         case VK_DOWN: moveSelection(1); break;
         case VK_DELETE: if (g_category >= 0) resetItem(); break;
-        case VK_LEFT: if (g_category < 0) break; changeItem(-1); break;
-        case VK_RIGHT: case VK_RETURN:
+        case VK_LEFT:
+        case VK_RIGHT: case VK_RETURN: {
+            if (key == VK_LEFT && g_category < 0) break;
             if (g_category < 0) {
                 if (g_items[g_menuSel].kind == ItemKind::Action) runAction(g_items[g_menuSel].action);
                 else openCategory();
-            } else {
-                changeItem(1);
+                break;
             }
+            // A held Left / Right on a value steps faster the longer it is held
+            // (keyboard or gamepad), so a slider fills quickly.
+            const bool value = g_items[g_menuSel].kind == ItemKind::Number && key != VK_RETURN;
+            const int steps = value && wasDownBefore ? wb::padmenu::repeatSteps(g_keyRepeats) : 1;
+            for (int i = 0; i < steps; ++i) changeItem(key == VK_LEFT ? -1 : 1);
             break;
+        }
         default: break;
     }
 }
@@ -7176,8 +7227,35 @@ void drawMenuStyled(MenuArt& art) {
     }
 }
 
+// Script thread: the gamepad's menu keys, as if typed. Circle / B on the
+// menu's first page closes it (like Esc); deeper, it goes back a page.
+void processPadKeys() {
+    std::vector<std::pair<int, bool>> keys;
+    {
+        std::lock_guard<std::mutex> lock(g_padKeyLock);
+        keys.swap(g_padKeys);
+    }
+    using namespace wb::padmenu;
+    for (const auto& [k, repeat] : keys) {
+        DWORD vk = 0;
+        switch (k) {
+            case kUp: vk = VK_UP; break;
+            case kDown: vk = VK_DOWN; break;
+            case kLeft: vk = VK_LEFT; break;
+            case kRight: vk = VK_RIGHT; break;
+            case kConfirm: vk = VK_RETURN; break;
+            case kBack: vk = (g_menuOpen && g_category < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
+            case kToggle: vk = g_menuKey ? g_menuKey : VK_OEM_5; break;
+            default: break;
+        }
+        if (vk) onKey(vk, 0, 0, FALSE, FALSE, repeat ? TRUE : FALSE, FALSE);
+    }
+}
+
 void drawMenu() {
+    processPadKeys();
     g_menuOpenNow.store(g_menuOpen);
+    g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));

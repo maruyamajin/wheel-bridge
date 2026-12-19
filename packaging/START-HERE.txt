@@ -20,9 +20,14 @@ NEW IN 0.8 (menu: backslash key)
   Launch control: stopped in 1st, hold the clutch (or the brake) and floor
   the throttle until "Launch control armed", then let go.
 - Force feedback: ABS pulse when braking hard, heavier wheel when stopped.
-- EXPERIMENTAL tyre force feedback from the game's own tyre forces: off by
-  default. Force feedback > Tyre force feedback (experimental) to try it;
-  Telemetry > Tyres shows each tyre's grip. Tell us how it feels.
+- Tyre force feedback from the game's own tyre forces: on by default (the
+  wheel's weight comes from what the front tyres really do). Force feedback >
+  Tyre force feedback switches it off. Telemetry > Tyres shows each tyre's
+  grip. It is new: tell us how it feels.
+- Menu with a gamepad: hold the DualSense touchpad button (Xbox: View +
+  Menu) to open it; D-pad, Cross / A, Circle / B. Hold a direction to go
+  faster; a held Left / Right fills a slider quickly. Park first: the game
+  sees the pad too.
 
 LOGITECH
 - G HUB: the cut-outs every few seconds are fixed (0.7.3), and 0.8 no

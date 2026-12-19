@@ -32,13 +32,14 @@
 - **Standstill weight:** the wheel is heavier to turn when stopped (the
   tyres scrubbing) and lightens as you roll, gone by 12 km/h (30%).
 
-### Tyre force feedback (EXPERIMENTAL, off by default)
-Wheel Bridge can now read each tyre's forces straight from the car: how hard
-it pushes sideways and forward or back, how much weight it carries, and how
-fast its wheel turns against the road (found and checked on a rear-wheel-drive
-Cheetah and an all-wheel-drive Elegy; `docs/research/TYRES.md`). It is still
-being tuned: switch it on in the menu (Force feedback > Tyre force feedback)
-or with `TyreData=1`, and tell us how it feels.
+### Tyre force feedback: the game's own tyre data (new, on by default)
+Wheel Bridge now reads each tyre's forces straight from the car: how hard it
+pushes sideways and forward or back, how much weight it carries, and how fast
+its wheel turns against the road (found and checked on a rear-wheel-drive
+Cheetah and an all-wheel-drive Elegy; `docs/research/TYRES.md`). The wheel's
+weight now comes from what the tyres are really doing. Prefer the older
+feel? Force feedback > Tyre force feedback off (or `TyreData=0`). Tell us how
+it feels: it is still being tuned.
 - The weight comes from the front tyres: it builds as they work and goes
   light as they reach their limit (understeer) or lock; braking loads them
   and the wheel gets heavier.
@@ -51,6 +52,16 @@ or with `TyreData=1`, and tell us how it feels.
   uses the usual feel.
 - **Tyres panel** in the telemetry: each tyre filled by the grip it uses,
   green to yellow to red, blue while it locks, orange while it spins.
+
+### Menu with a gamepad
+- **DualSense / DualShock / Xbox pads drive the menu**: hold the touchpad
+  button (Xbox: View + Menu) for half a second to open or close it; D-pad to
+  move and change values, Cross / A to select, Circle / B to go back.
+  Using the pad in the menu does not pause the wheel. (The game sees the pad
+  too: park first.)
+- **Hold to go faster**: a held direction repeats, quicker the longer it is
+  held, and a held Left / Right on a value takes bigger steps, so a slider
+  fills fast (keyboard arrows too).
 
 ### Wheels other than MOZA
 - **No more MOZA port scans on other wheels.** With RPM LEDs on (the
