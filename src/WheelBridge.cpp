@@ -55,6 +55,7 @@
 #include "Assists.h"
 #include "TyreFeel.h"
 #include "PadMenu.h"
+#include "RoadFeel.h"
 
 namespace {
 
@@ -8153,7 +8154,8 @@ void scriptMain() {
     // speed is positive to the right. Driving that shows otherwise flips them.
     const int kYawPrior = -1, kSidePrior = 1;
     float lastVz = 0.0f;
-    bool haveVz = false;
+    wb::road::VerticalSampler vertical;   // vertical motion on its own clock (RoadFeel.h)
+    Entity verticalVeh;
     for (;;) {
         // A reloaded copy runs now: this one does nothing more.
         if (supersededByReload()) { waitMs(500); continue; }
@@ -8348,19 +8350,33 @@ void scriptMain() {
                         // steps lost the turn in between and read the car as barely
                         // rotating.)
                         const double tq = hudSeconds();
+                        float vx = 0, vy = 0, vz = 0;
+                        const bool haveVel = natives.localVelocity(veh, vx, vy, vz);
+                        // Vertical motion (bumps, road texture) on its own clock: a
+                        // sample whenever the physics has a new vertical speed,
+                        // whatever the heading does (it used to wait for a heading
+                        // change or 50 ms, and missed one-frame kerb hits on a straight).
+                        {
+                            if (!(veh == verticalVeh)) { vertical.reset(); verticalVeh = veh; }   // another car: start over
+                            const auto vs = vertical.step(tq, vz, haveVel);
+                            if (vs.sample) {
+                                bounce = vertical.bounce;
+                                // A kerb, pothole or crest: a spike of vertical acceleration.
+                                if (!g_airborne.load()) {
+                                    const double j = wb::bumpJolt(vs.accel);
+                                    if (j > 0.12) requestJolt(static_cast<float>(j), 0);
+                                }
+                            }
+                            if (haveVel) lastVz = vz;
+                        }
                         const bool fresh = std::isfinite(h) && (h != lastHeading || tq - lastHeadingT > 0.05);
                         if (fresh && lastHeadingT > 0.0 && tq - lastHeadingT < 0.5) {
                             const double dt = tq - lastHeadingT;
                             const double rate = wb::headingDelta(lastHeading, h) / dt;
                             const double a = 1.0 - std::exp(-dt / 0.15);
                             yawRate += (rate - yawRate) * a;
-                            float vx = 0, vy = 0, vz = 0;
-                            if (natives.localVelocity(veh, vx, vy, vz)) {
+                            if (haveVel) {
                                 slip += (wb::slipAngleDeg(vx, vy) - slip) * a;
-                                // Bounce: how much vertical velocity changes per
-                                // tick, smoothed over ~0.25 s.
-                                // (as the change over one 60 Hz step, whatever the step was)
-                                if (haveVz) bounce += (std::fabs(vz - lastVz) * std::min(1.0, 0.0167 / dt) - bounce) * (1.0 - std::exp(-dt / 0.25));
                                 // Learn the game's directions from ordinary driving before
                                 // the wheel is ever pulled by them: in a clean corner the car
                                 // rotates the way you steer; in a slide it travels to the
@@ -8433,12 +8449,6 @@ void scriptMain() {
                                     g_driftMult.store(mult);
                                     g_driftBest.store(static_cast<float>(best));
                                 }
-                                // A kerb, pothole or crest: a spike of vertical acceleration.
-                                if (haveVz && dt > 0.004 && !g_airborne.load()) {
-                                    const double j = wb::bumpJolt((vz - lastVz) / dt);
-                                    if (j > 0.12) requestJolt(static_cast<float>(j), 0);
-                                }
-                                lastVz = vz; haveVz = true;
                             }
                         }
                         // Felt g for telemetry: sideways from yaw rate x speed (a left
@@ -8638,7 +8648,8 @@ void scriptMain() {
                 g_stalledVeh = {};
             }
             if (!driving) {
-                lastHeadingT = 0.0; yawRate = slip = bounce = 0.0; haveVz = false;
+                lastHeadingT = 0.0; yawRate = slip = bounce = 0.0;
+                vertical.reset();
                 g_airborne.store(false);
                 driftFeedback = {};
                 g_ignitionBlock.store(false);
