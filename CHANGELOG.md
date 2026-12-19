@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.7.4-beta (in progress)
+
+### Driving assists (menu > Driving assists, ini [Assists])
+- **Creep:** with the manual gearbox, the engine running and the clutch out,
+  the car rolls off at walking pace in 1st, 2nd and reverse, like a real car
+  at idle. Any brake stops it; creeping no longer counts as lugging.
+- **Ignition cut on upshifts:** upshifting with the throttle held cuts it
+  for 80 ms, so the next gear goes in cleanly (flat shifting).
+- **Auto-blip on downshifts:** off the brake, a downshift gets a short blip
+  of throttle (only as far as the clutch is out, so it never pushes the car
+  with the clutch in), and no shift kick in the rim.
+- **Launch control:** stopped in 1st, hold the clutch (or the brake) and
+  floor the throttle: it arms. Let go: the revs are held at a launch target
+  (65% of the redline, adjustable) so the tyres bite instead of spinning up,
+  until 2nd gear, 60 km/h, a lift or a brake.
+- **Counter-steer assist** (off by default): in a slide, part of the way to
+  opposite lock is added to your steering. It only ever adds counter-steer.
+- **Cruise control** (needs a button): holds the speed you set it at, from
+  20 km/h. The brake or the clutch switches it off; the throttle can always
+  ask for more.
+- **Speed limiter** (needs a button): caps your speed at the set limit
+  (50 km/h by default).
+- Speedometer skins can show `cruise`, `limiter` and `launch` lights.
+
+### Force feedback
+- **ABS pulse:** braking hard at speed pulses the rim (30%, adjustable).
+- **Standstill weight:** the wheel is heavier to turn when stopped (the
+  tyres scrubbing) and lightens as you roll, gone by 12 km/h (30%).
+
 ## 0.7.3-beta (2026-12-20)
 
 ### Logitech wheels (#5, #6)
