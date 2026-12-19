@@ -21,7 +21,7 @@ Free and open source · ViceHook for VODKA · Windows x64 · Unofficial · Singl
 
 > **[0.7.3 beta is out](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech)** · This release fixes periodic Logitech wheel cutouts, keeps your pedal calibration through pauses and changes how the Engine button works when you get in. [Jump to the changes](#whats-new-in-073-beta).
 
-**In development** · [0.9 tyre feedback](#tyre-feedback) · [Cheetah and Elegy test results](#what-the-recordings-show) · [0.8 driving assists](#driving-assists)
+**Coming in 0.8 beta** · [Driving assists](#driving-assists) · [Experimental tyre feedback](#tyre-feedback) · [Cheetah and Elegy test runs](#what-the-recordings-show)
 
 ## See it in action
 
@@ -292,15 +292,21 @@ These are base values. Presets and saved profiles can change how the wheel feels
 
 ## Roadmap
 
-**0.7.3 beta is the current download.** The two projects below are still in development.
+**[0.7.3 beta](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech) is the current download.** I'm testing 0.8 beta on the MOZA R5. The preview also changes how Wheel Bridge handles other wheels. If you're on a Logitech or Turtle Beach, it skips the MOZA serial port search entirely. Physical RPM lights still work on MOZA only.
+
+### Driving assists
+
+In the 0.8 preview you can set cruise control for a highway run, switch on a speed limiter in town or try launch control from a standstill. I'm also testing a brief throttle cut on upshifts and a rev-matching blip on downshifts.
+
+**Creep and counter-steer assist are off by default.** Creep adds a little throttle in first, second or reverse when you let the clutch out. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.
 
 ### Tyre feedback
 
-**0.9 · Current focus**
+**Planned for 0.8 beta as an opt-in experiment**
 
 When I turn into a corner and the car starts to run wide, I want to feel the front tyres give up through the rim. When I catch a drift, I want to feel them bite again.
 
-Today, Wheel Bridge estimates grip from how the car moves. For 0.9, we're working on steering feedback that uses the forces and loads at each tyre. The game still controls the car's grip.
+The current download estimates grip from how the car moves. The preview reads the load, forces and wheel speed at each tyre. It learns how much cornering grip each car reaches at different speeds. If the readings drop out, steering weight blends back to the existing estimate. The game still controls how much grip the car has.
 
 #### What the recordings show
 
@@ -312,17 +318,9 @@ We compared a rear-wheel-drive **Cheetah** with an all-wheel-drive **Elegy**. Th
 | Under hard braking, the Cheetah's front wheels briefly turned at about half the speed expected from road speed. | A clearer warning through the rim as the fronts approach lock-up. |
 | Under acceleration, the Cheetah's rear wheels spun about 3% faster than expected from road speed. | A cue when the rear tyres start to spin under power. |
 
-These are early results from two cars. The game can report inconsistent vehicle data at a standstill. Before relying on those readings, we need to check that they belong to the current car and that feedback stays predictable when a reading drops out.
+These are early results from two cars. I'm still checking how the steering feels after a jump, during a long slide and when switching cars. The plan for 0.9 is to tune this feedback across more cars and wheels before making it the default.
 
-[Read the tyre research notes](https://github.com/maruyamajin/wheel-bridge/blob/7daeb1ebbaefe5d3ed0758c7c67a59154ba24449/docs/research/TYRES.md)
-
-### Driving assists
-
-**0.8 · Awaiting driving tests**
-
-The [0.8 preview](https://github.com/maruyamajin/wheel-bridge/blob/7daeb1ebbaefe5d3ed0758c7c67a59154ba24449/CHANGELOG.md) adds low-speed creep in first, second and reverse, a brief throttle cut on upshifts, automatic throttle blips on downshifts and launch control. It also includes cruise control, a speed limiter, a simulated ABS pulse and adjustable steering resistance at a standstill.
-
-**Counter-steer assist is optional and off by default.** It can add steering input during a slide. The counter-steer feedback in 0.7.3 already guides the rim while you steer.
+[Read the tyre research notes](https://github.com/maruyamajin/wheel-bridge/blob/bb83b0d0486abc9e03fe87afa9e21127d3940ed3/docs/research/TYRES.md)
 
 ### Longer-term plans
 
