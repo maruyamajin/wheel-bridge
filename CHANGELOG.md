@@ -2,6 +2,9 @@
 
 ## 0.8.0-beta (2026-12-20)
 
+Our biggest update yet: tyre force feedback from the game's own tyre data,
+driving assists, and the menu on a gamepad.
+
 ### Driving assists (menu > Driving assists, ini [Assists])
 - **Launch control:** stopped in 1st, hold the clutch (or the brake) and
   floor the throttle: it arms. Let go: the revs are held at a launch target

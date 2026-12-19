@@ -6,7 +6,19 @@
 
 Wheel Bridge is a free mod that makes the game understand your wheel. Turn the wheel and the car steers, press the pedals to drive, and feel the road, the corners and the tyres through the wheel. Shift gears yourself with a clutch if you like. Everything is set up from a menu inside the game: no remapping tools or extra drivers. You still need the VODKA runtime with ViceHook, and your wheel's own software (such as MOZA Pit House or Logitech G HUB) for basic wheel settings; see [Supported hardware](#supported-hardware). Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
 
-> **0.8.0-beta** · [Published releases](../../releases). **Tyre force feedback from the game's own tyre data**, driving assists (launch control, ignition cut, auto-blip, cruise control, speed limiter), ABS pulse, and the menu on a DualSense or Xbox pad. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
+> **0.8.0-beta, our biggest update yet**, is the latest release: **[Download](../../releases/latest)** · [What's new](#whats-new-in-08) · [Supported hardware](#supported-hardware) · [Install](#install) · [Using it](#using-it) · [Roadmap](#roadmap) · [Report your setup](../../issues/new/choose). Unofficial, single-player only.
+
+### What's new in 0.8
+
+Our biggest update yet: the wheel now feels what the game's tyres are really doing.
+
+- **Tyre force feedback from the game's own tyre data.** Wheel Bridge now reads each tyre's real forces from the game: how hard it pushes sideways and forward or back, the weight on it and how fast its wheel turns. The wheel gets heavier as the front tyres work, goes light at their grip limit or when they lock, and gets heavier under braking. On by default; Force feedback > Tyre force feedback turns it off. [More](#tyre-force-feedback-new-in-08)
+- **Driving assists:** launch control, ignition cut on upshifts, auto-blip on downshifts, cruise control and a speed limiter. [More](#driving-assists)
+- **ABS pulse** when braking hard, and a **heavier wheel at a standstill** (the tyres scrubbing).
+- **The menu on a DualSense or Xbox pad:** hold the touchpad button (Xbox: View + Menu) to open it. Held directions speed up, and sliders fill fast.
+- **Logitech and other wheels:** no more MOZA LED scans on other wheels (another cause of stutters with G HUB), LEDs on their own thread, device swaps detected.
+
+Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ### What it does
 
@@ -40,7 +52,7 @@ https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 | Brand | Models | Status |
 |---|---|---|
 | MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
-| Logitech | G920 and Driving Force Shifter | [Community report #5](../../issues/5) on 0.6.1 with local fixes. This preview still needs G920 testing. |
+| Logitech | G920 and Driving Force Shifter | [Community report #5](../../issues/5) on 0.6.1 with local fixes; the smoother G920 force timing since 0.7.3 needs testing |
 | Logitech | G923 (PlayStation / PC) | [Community report #6](../../issues/6): steering, pedals, clutch, force feedback and shifter work; the cut-outs with G HUB are fixed in 0.7.3 |
 | Logitech | G29, G27, G25, Driving Force GT | Detected, **untested** |
 | Thrustmaster | T300 RS GT with T3PA GT pedals and TH8A shifter | **Tested by a user** ([#2](../../issues/2)): steering, pedals, clutch, force feedback, shifter |
@@ -48,7 +60,9 @@ https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 | Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
 | Turtle Beach | VelocityOne Race wheelbase | Detection added in development. [Hardware confirmation pending](../../issues/3) |
 
-Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`).
+Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains=`). Pedals connected as a separate USB device are supported too (`[Pedals] SeparateDevice=1`), and up to three extra devices (H-shifter, handbrake, button box) next to the wheel.
+
+**Rev lights:** the LEDs on the wheel itself work on MOZA wheels. Other brands use the on-screen shift light in the speedometer; Logitech G29/G923 LEDs are on the [roadmap](#roadmap).
 
 **You also need:**
 
@@ -84,13 +98,16 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 
 ## Using it
 
-| Key / control | Action |
-|---|---|
-| `\` (backslash) | Open or close the settings menu (changeable: menu > Change menu key) |
-| Up / Down | Move in the menu |
-| Enter | Open a category, run an action, or start mapping a button |
-| Left / Right | Change a value |
-| Backspace | Back to the categories |
+| Keyboard | DualSense / DualShock | Xbox pad | Action |
+|---|---|---|---|
+| `\` (backslash) | Hold the touchpad button | Hold View + Menu | Open or close the settings menu (key changeable: menu > Change menu key) |
+| Up / Down | D-pad up / down | D-pad up / down | Move in the menu (hold to go faster) |
+| Enter | Cross | A | Open a category, run an action, or start mapping a button |
+| Left / Right | D-pad left / right | D-pad left / right | Change a value (hold: it speeds up, so a slider fills fast) |
+| Backspace / Esc | Circle | B | Back to the categories; on the first page, save and close |
+| Del | | | Put a setting back to its default |
+
+The game also sees the pad while the menu is open, so park before using it.
 
 **Setting up the manual gearbox:**
 1. Button mapping: set **Shift up** and **Shift down** by pressing the wheel buttons you want.
@@ -99,6 +116,10 @@ Other DirectInput wheels can be chosen by name in the ini (`[Wheel] NameContains
 4. **Save & close.**
 
 The first switch to manual patches one game function. The plugin checks the game code first and refuses on any build other than 1.0.2.1.
+
+**Launch control** (manual gearbox): stopped in 1st, hold the clutch (or the brake) and floor the throttle until "Launch control armed", then let go.
+
+**Cruise control and the speed limiter:** give each a wheel button under Driving assists, then press it while driving (cruise from 20 km/h; the brake or clutch switches it off).
 
 **If the wheel pulls away from center instead of toward it,** get out of the car and set Force feedback > **Invert force direction**.
 
@@ -117,6 +138,7 @@ The **City** preset is my own everyday car, a little Daihatsu Mira Tocot, turned
 A sim layer for GTA VI: the wheel, pedals and shifter feel right in every car, and the tools a driver wants are on screen.
 
 Where it's heading:
+- **The road through the wheel.** 0.8 reads the game's own tyre forces; next come kerbs, seams and surfaces felt wheel by wheel.
 - **Driving together online.** Cruising and racing through traffic with friends on a wheel, the way No Hesi feels in Assetto Corsa, over the port's peer-to-peer sessions.
 - **Every way to play the game.** Other port launchers besides VODKA, and the official PC release when it arrives.
 - **Racing tools.** Lap timing, HUD layouts you can move and share, and rev lights on every wheel brand.
@@ -330,13 +352,15 @@ The default values are a tested starting point. All of them can be changed in th
 
 | Issue | Details |
 |---|---|
-| Few wheels tested | MOZA R5 and Thrustmaster T300 RS GT have been tested. A G920 user reported results with local changes. Tests of this preview on other hardware are welcome. |
+| Few wheels tested | MOZA R5 and Thrustmaster T300 RS GT have been tested; G923 and G920 users reported results. Tests on other hardware are welcome. |
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Tyre force feedback is new | It reads the game's tyre forces on build 1.0.2.1 (checked on two cars). Other builds, vehicles it can't read, and bikes use the estimated feel (speed, cornering, slip, bounce and rumble). Still being tuned: reports welcome. |
 | Gamepad in the menu | The game also sees the pad's D-pad and buttons while the menu is open, so park before using it. |
+| Driving assists are new | Launch control, ignition cut and auto-blip are on by default with the manual gearbox; each can be turned off under Driving assists. Reports welcome. |
+| Hazard lights | One report shows only the right indicator flashing with Hazard lights; being looked into. |
 | Menu keys also reach the game on older ViceHooks | ViceHook 0.3.2 can't take keys away from the game under VODKA, so the menu uses `\` (unused by the game) and its arrows and Enter also reach the game. On ViceHook 0.7 or newer, Wheel Bridge keeps the menu's keys from the game while the menu is open. |
-| RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Logitech G29/G923 LEDs are planned. |
+| RPM LEDs | MOZA only for now, and MOZA Pit House must be closed while playing. Other wheels use the on-screen shift light; Logitech G29/G923 LEDs are planned. |
 | NOS bar | The game does not report nitro, so the speedometer's NOS bar stays full and lit by default. Speedometer > Nitro bar follows nitro turns on an estimate (3 s of nitro, 30 s to refill). |
 | Car recognition | The car link for game build 1.0.2.1 is built in and checked on every car; if it ever stops holding, it is learned again on a drive (a stop, a second stop at least 3 m away, some traffic around). Meanwhile, or for a vehicle type where it does not hold, a car is found from your throttle, which can take a few seconds in traffic. |
 | Indicator sides | Left and right indicators may be swapped on some cars. If they are, turn on Car functions > Swap indicators. |
@@ -344,18 +368,29 @@ The default values are a tested starting point. All of them can be changed in th
 
 ## Roadmap
 
-**To 1.0**
-- **More wheels tested:** reports from Logitech and Fanatec owners (Thrustmaster T300 done) ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
+**Done in 0.8:** tyre force feedback from the game's own tyre data, driving assists (launch control, ignition cut, auto-blip, cruise control, speed limiter), ABS pulse, the menu on a gamepad. See [CHANGELOG.md](CHANGELOG.md).
+
+**Next: 0.9, the road through the wheel**
+- **Bumps on straights:** a kerb hit is now caught whether or not the car is turning (built; needs testing in the game).
+- **Kerbs and seams wheel by wheel:** from each tyre's own load, felt on the side that hit them; a kerb under the left wheels should feel different from one under the right.
+- **Surfaces:** asphalt, dirt and gravel told apart from what the tyres feel, not just from the body bouncing.
+- **Recording at the game's physics rate**, to measure short hits that the current 10-per-second recordings miss.
+- **Tyre force feedback tuned:** the weight curve, the lightness at the limit and the lock-up feel, from your reports, per car type.
+
+**Also coming**
+- **Rev lights on Logitech wheels** (G29, G923): an opt-in test first, since the G923's LED command isn't confirmed yet.
+- **Hazard lights:** both sides flashing on every car (one report shows only the right side).
+- **More wheels tested:** reports from Logitech, Fanatec and Thrustmaster owners ([Wheel test report](../../issues/new/choose)), then tuned starting values per brand.
 - **Setup guide, more:** warn if MOZA Pit House blocks the LEDs, test the force feedback direction automatically, "Reset to recommended".
+- **A new front page:** a quicker start for new drivers (first drive, wheel check, upgrade and removal), and clips of each feature.
 
 **After 1.0**
 - **Online play with friends:** Wheel Bridge working in the port's peer-to-peer sessions, so a group can cruise and race through traffic together on wheels (No Hesi style), with each player's force feedback, gearbox and HUD working as in single player.
 - **Other port launchers:** a portable core with a small adapter per launcher (VODKA first; other VIctory-based ports such as LarpCity next; new runtimes once they load plugins), and a "works with" table here.
 - **Official PC release:** an adapter for the PC version's script loader once one exists, and the manual gearbox redone for the PC game builds.
 - **Lap timer:** a start/finish line set with a wheel button, best lap, splits and a live delta bar.
-- **HUD apps you can move and resize** (pedal bars, g-meter, telemetry graph, a force feedback clipping meter), with saved and shareable layouts.
-- **Rev lights on more wheels:** Logitech G29/G923 and others.
-- **More car function buttons:** sirens and emergency lights, radio, camera views, and a modifier button so one wheel button can do two jobs (cruise control, the speed limiter and launch control are in 0.8).
+- **HUD apps you can move and resize** (pedal bars, g-meter, tyres, telemetry graph, a force feedback clipping meter), with saved and shareable layouts.
+- **More car function buttons:** sirens and emergency lights, radio, camera views, and a modifier button so one wheel button can do two jobs.
 - **New game builds** as they release.
 
 ## Reporting issues
@@ -390,6 +425,7 @@ Tests (the mapping math on any platform; the hook machine code on x86-64 Linux):
 g++ -std=c++17 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
 g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook && ./test_hook
 g++ -std=c++17 -O2 -Isrc tests/test_link.cpp -o test_link && ./test_link
+for t in ignition driver_input downshift handbrake latency; do g++ -std=c++17 -O2 -Isrc tests/test_$t.cpp -o test_$t && ./test_$t; done
 g++ -std=c++17 -O2 -Isrc tests/test_assists.cpp -o test_assists && ./test_assists
 g++ -std=c++17 -O2 -Isrc tests/test_tyres.cpp -o test_tyres && ./test_tyres
 g++ -std=c++17 -O2 -Isrc tests/test_padmenu.cpp -o test_padmenu && ./test_padmenu
@@ -404,9 +440,15 @@ g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a rese
 | `src/WheelMapping.h` | Steering, pedal, force feedback and gearbox math, with no Windows dependency |
 | `src/WheelHook.h` | Machine code for the gearbox function hook |
 | `src/WheelLink.h` | Finding a car's gearbox and position from the hook's caller (the car link) |
+| `src/TyreFeel.h` | Tyre force feedback: the feel from each tyre's forces, load and wheel speed |
+| `src/Assists.h` | Driving assists: launch control, ignition cut, auto-blip, cruise, limiter, creep |
+| `src/PadMenu.h` | The menu on a gamepad (D-pad, buttons, held-key speed-up) |
+| `src/Ignition.h`, `DriverInput.h`, `Downshift.h`, `Handbrake.h`, `ForceTiming.h`, `Latency.h`, `PedalLearn.h` | Engine button, shifter input, downshift checks, handbrake, G920 timing, latency meter, pedal calibration |
 | `config/WheelBridge.ini` | Default settings shipped in the release |
-| `tests/` | Unit tests for the math, the hook and the car link |
+| `tests/` | Unit tests for the math, the hook, the car link, the assists, the tyres and the gamepad menu |
+| `tools/tyre_replay.cpp` | Replays a wheel research recording through the tyre model |
 | `tools/input-probe/` | Standalone tool that shows a wheel's live axes and buttons |
+| `docs/research/` | What the game keeps where: tyre forces, loads and wheel speeds (TYRES.md) |
 
 ## License
 
