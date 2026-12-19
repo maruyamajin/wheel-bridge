@@ -4277,6 +4277,8 @@ void tyreTick(bool driving, double speed) {
     if (!t.obj) { off(); return; }
     if (t.obj != t.carObj || g_carModel != t.muModel) {
         // Another car (by object or by model): its model's grip, if learned before.
+        if (g_cfg.feelLog && t.carObj && g_carModel == t.muModel)
+            log(L"Tyres: the game moved this car to another object; what was learned is kept.");
         saveTyreGrip(t);
         t.carObj = t.obj;
         t.muModel = g_carModel;
@@ -4355,9 +4357,10 @@ void tyreTick(bool driving, double speed) {
     if (now - t.savedAt > 10000) { t.savedAt = now; saveTyreGrip(t); }
     if (g_cfg.feelLog && now - t.logAt >= 2000) {
         t.logAt = now;
-        log(fmt(L"Tyres: weight %.0f%%, grip factor %.2f, fronts using %.0f%% of their grip (%.2f), lock-up %.0f%%, "
-                L"wheelspin %.0f%%; FL %.0f%% FR %.0f%% RL %.0f%% RR %.0f%%.",
-                t.feel.load * 100.0, t.feel.grip, t.feel.frontUse * 100.0, t.feel.mu, t.feel.lock * 100.0, t.feel.spin * 100.0,
+        log(fmt(L"Tyres: weight %.0f%%, grip factor %.2f, fronts using %.0f%% of their grip (%.2f; learned %.2f/%.2f/%.2f), "
+                L"lock-up %.0f%%, wheelspin %.0f%%; FL %.0f%% FR %.0f%% RL %.0f%% RR %.0f%%.",
+                t.feel.load * 100.0, t.feel.grip, t.feel.frontUse * 100.0, t.feel.mu, t.model.muAt(0), t.model.muAt(1), t.model.muAt(2),
+                t.feel.lock * 100.0, t.feel.spin * 100.0,
                 t.feel.use[0] * 100.0, t.feel.use[1] * 100.0, t.feel.use[2] * 100.0, t.feel.use[3] * 100.0));
     }
 }

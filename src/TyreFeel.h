@@ -103,8 +103,14 @@ struct Model {
     // after anything else, and must run 0.3 s before it may raise mu.
     double learn = 0.0;           // the fronts' |force| / load, smoothed (0.25 s)
     double learnFor = 0.0;        // seconds of eligible samples in a row
+    double offFor = 0.0;          // seconds of a break in them (up to 0.15 s is forgiven)
     int lastBand = -1;
-    double frontRest = 0.0;       // front load when not braking, accelerating or cornering
+    // The fronts' share of the car's load at rest. A share, not newtons: a
+    // landing or downforce loads all four wheels together and leaves it, while
+    // braking really moves it forward. (An absolute rest load, fed at the
+    // game's 60 Hz, was pushed off by load spikes and held the wheel 25%
+    // light for 40 s: Elegy, 2026-12-20 05:15.)
+    double restShare = 0.0;
     double spinFor = 0.0;         // seconds the tyres have been spinning
     bool started = false;
 
@@ -153,13 +159,18 @@ struct Model {
         // had briefly taken off them), for half a second.
         const double latF = std::fabs(s.lat[0] + s.lat[1]), lonF = std::fabs(s.lon[0] + s.lon[1]);
         const double raw = latF / frontFz;
-        const double settled = frontRest > 0.0 ? frontFz / frontRest : 0.0;
+        const double share = totalFz > 0.0 ? frontFz / totalFz : 0.0;
+        const double settled = restShare > 0.0 ? share / restShare : 0.0;
         const bool eligible = moving && started && dt > 0.0 && dt < 0.3 && latF > 2.0 * lonF &&
-                              settled > 0.8 && settled < 1.2 &&
+                              settled > 0.85 && settled < 1.15 &&
                               std::fabs(k0) < 0.1 && std::fabs(k1) < 0.1;
         if (!eligible) {
-            learnFor = 0.0;                      // start over: nothing carried across
+            // A flicker (the game's values at 60 Hz) is forgiven; a real
+            // break (over 0.15 s, or a gap in the samples) starts over.
+            offFor += (dt > 0.0 && dt < 0.3) ? dt : 1.0;
+            if (offFor > 0.15) learnFor = 0.0;
         } else {
+            offFor = 0.0;
             if (learnFor <= 0.0) learn = raw;
             else learn += (raw - learn) * (1.0 - std::exp(-dt / 0.25));
             learnFor += dt;
@@ -167,10 +178,12 @@ struct Model {
         }
         mu = muAt(band);
 
-        // Front load at rest (no big forces): the reference for weight transfer.
+        // The fronts' share at rest (no big forces): the reference for weight transfer.
         const bool calm = std::fabs(sumLat) < 0.08 * totalFz && std::fabs(sumLon) < 0.08 * totalFz;
-        if (!started || frontRest <= 0.0) frontRest = frontFz;
-        else if (calm) frontRest += (frontFz - frontRest) * ((dt > 0.0 && dt < 0.5) ? 1.0 - std::exp(-dt / 3.0) : 0.0);
+        if (share > 0.2 && share < 0.8) {
+            if (!started || restShare <= 0.0) restShare = share;
+            else if (calm) restShare += (share - restShare) * ((dt > 0.0 && dt < 0.5) ? 1.0 - std::exp(-dt / 3.0) : 0.0);
+        }
         started = true;
 
         // Cornering weight: the fronts' sideways force against their grip,
@@ -198,7 +211,7 @@ struct Model {
         f.spinCue = f.spin * std::exp(-std::max(0.0, spinFor - 0.3) / 0.25);
 
         // Weight transfer: braking loads the fronts and the wheel gets heavier.
-        const double transfer = frontRest > 0.0 ? std::sqrt(frontFz / frontRest) : 1.0;
+        const double transfer = restShare > 0.0 && share > 0.0 ? std::sqrt(share / restShare) : 1.0;
         f.grip = std::clamp(transfer, 0.75, 1.3) * (1.0 - 0.6 * f.lock);
 
         for (int w = 0; w < 4; ++w)

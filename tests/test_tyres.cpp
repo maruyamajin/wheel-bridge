@@ -243,6 +243,33 @@ static void speedBands() {
     assert(std::fabs(r.muBand[1] - Model::kStartMu) < 1e-9 && std::fabs(r.muAt(2) - 1.2) < 1e-9);
 }
 
+// At the game's 60 Hz: a landing (all four loads up together) leaves the
+// weight-transfer reference alone, and flickers do not stop the learning.
+static void sixtyHertz() {
+    Model m;
+    m.reset(1.15);
+    for (int i = 0; i < 300; ++i) m.step(rolling(30), 1.0 / 60, 30, 0.5);
+    Sample land = rolling(30);
+    for (double& l : land.load) l *= 4.0;
+    for (int i = 0; i < 30; ++i) m.step(land, 1.0 / 60, 30, 0.5);              // half a second of landing
+    const Feel after = m.step(rolling(30), 1.0 / 60, 30, 0.5);
+    assert(after.grip > 0.97 && after.grip < 1.03);                            // no lasting lightness
+    // Cornering at the limit with a forward-force flicker every 5th frame: learns.
+    Model c;
+    for (int i = 0; i < 120; ++i) {
+        Sample sm = corner(20, 1.0, 1.4);
+        if (i % 5 == 0) { sm.lon[0] = sm.lon[1] = 4000; }                     // a one-frame flicker
+        c.step(sm, 1.0 / 60, 20, 0.5);
+    }
+    assert(c.muBand[1] > 1.3);
+    // A real break (0.3 s of something else) starts the half second over.
+    Model b;
+    for (int i = 0; i < 20; ++i) b.step(corner(20, 1.0, 1.4), 1.0 / 60, 20, 0.5);
+    for (int i = 0; i < 18; ++i) b.step(rolling(20), 1.0 / 60, 20, 0.5);
+    for (int i = 0; i < 20; ++i) b.step(corner(20, 1.0, 1.4), 1.0 / 60, 20, 0.5);
+    assert(std::fabs(b.muBand[1] - Model::kStartMu) < 1e-9);
+}
+
 int main() {
     plausibility();
     slip();
@@ -253,6 +280,7 @@ int main() {
     lockedBrakingDoesNotLearn();
     blending();
     speedBands();
+    sixtyHertz();
     std::puts("Tyre feel tests passed.");
     return 0;
 }
