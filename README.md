@@ -23,7 +23,7 @@
 
 ## What's new in 0.8 beta
 
-**You can feel the front tyres start to give up.** Turn into a long bend and the rim gets heavier. Push a little too far and it lightens as the car starts to run wide. In 0.8, Wheel Bridge uses the game’s forces, load and wheel speed at each tyre to calculate that change.
+**0.8 is our biggest update yet.** You can feel the front tyres start to give up. Turn into a long bend and the rim gets heavier. Push a little too far and it lightens as the car starts to run wide. In 0.8, Wheel Bridge uses the game’s forces, load and wheel speed at each tyre to calculate that change.
 
 | Try this | What to look for |
 |---|---|
