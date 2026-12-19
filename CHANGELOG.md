@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.4-beta (in progress)
+## 0.8.0-beta (in progress)
 
 ### Driving assists (menu > Driving assists, ini [Assists])
 - **Creep:** with the manual gearbox, the engine running and the clutch out,
