@@ -1,6 +1,13 @@
-# Wheel Bridge
+# Wheel Bridge · Racing wheels for GTA VI
 
-![Wheel Bridge • Racing wheels for GTA VI](docs/banner.png)
+<a id="night-drift-on-the-moza-r5"></a>
+<p align="center">
+  <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4"><img src="docs/wheel-bridge-drift-loop.gif" width="100%" alt="A night drift in GTA VI alongside the driver catching the slide on a MOZA R5"></a>
+</p>
+
+<p align="center">
+  <strong>Night drift on the MOZA R5</strong> · <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4">Full wheel cam · 14 seconds · 60 FPS</a>
+</p>
 
 <p align="center">
   <strong><a href="https://youtu.be/OppZ_-Zfwko">Watch the full drive</a> · <a href="https://github.com/maruyamajin/wheel-bridge/releases">Downloads</a> · <a href="#install">Install</a> · <a href="#supported-hardware">Check your wheel</a> · <a href="https://github.com/maruyamajin/wheel-bridge/issues/new/choose">Report a test</a></strong>
@@ -16,15 +23,11 @@ Free and open source · ViceHook for VODKA · Windows x64 · Unofficial · Singl
 
 ## See it in action
 
+### First to fifth with an H-shifter
+
 [![Shifting from first to fifth on a MOZA R5 and H-shifter, with the wheel camera and gameplay in sync](docs/demo.gif)](https://youtu.be/OppZ_-Zfwko)
 
 **[Watch the uncut drive on YouTube · 6:37](https://youtu.be/OppZ_-Zfwko)** · [Watch the short clip on GitHub](https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29)
-
-### Night drift on the MOZA R5
-
-[Watch the wheel cam · 14 seconds · MP4](https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4)
-
-A quick freestyle slide in the truck yard. Watch the white stripe on the rim as the rear steps out, then see where I catch it.
 
 ## Drift challenge
 
