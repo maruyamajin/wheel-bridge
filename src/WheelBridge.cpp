@@ -680,6 +680,7 @@ IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watc
 std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
 std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
 wchar_t g_extraName[kExtraMax][128]{};
+std::atomic<uint16_t> g_wheelVid{0};      // the wheel in use (RPM LEDs: MOZA only)
 
 // Copy names under the lock; hot-plug must not change a string mid-draw.
 std::wstring deviceName(const wchar_t* name) {
@@ -1792,6 +1793,7 @@ bool openDevices(bool verbose) {
         const KnownWheel* k = knownWheel(*wheel);
         loadPedalSetup(k ? k->profile : L"MOZA");
     }
+    g_wheelVid.store(wheel->vid);
     log(fmt(L"Wheel: '%ls' VID=0x%04X PID=0x%04X, %ls.", wheel->name.c_str(), wheel->vid, wheel->pid,
             g_ffbAvailable ? L"force feedback on" : L"no force feedback"));
 
@@ -1938,14 +1940,24 @@ void pumpMessages() {
 // wheel, group 0x3f device 0x17 cmd 0x1a); both are sent unless one is chosen.
 // Facts from Monocoque (Spacefreak18, GPL-3.0) and Boxflat (Lawstorant,
 // GPL-3.0). Only one program can hold the port: if MOZA Pit House has it
-// open, the LEDs stay off (logged once). Wheel thread only.
+// open, the LEDs stay off (logged once).
+// The port is only looked for when the wheel is a MOZA (VID 346E): other
+// wheels get no scans (their LEDs are not supported yet; the on-screen shift
+// light works with any wheel). The port and its writes live on their own
+// thread (ledThread), so a slow port never holds up steering: the wheel
+// thread only publishes the latest wanted state (g_ledWant), never a queue.
 struct MozaLeds {
     HANDLE port = INVALID_HANDLE_VALUE;
     std::wstring name;
     uint64_t lastTry = 0, lastSend = 0;
     uint16_t lastMask = 0xFFFF;
-    bool loggedBusy = false, loggedNone = false;
-} g_leds;
+    bool loggedBusy = false, loggedNone = false, loggedOther = false;
+} g_leds;   // LED thread only
+// The wanted LED state: bit 31 on (enabled, wheel connected), bit 30 the
+// wheel is a MOZA, bits 28-29 the message type, bits 0-9 the lit LEDs.
+std::atomic<uint32_t> g_ledWant{0};
+constexpr uint32_t kLedOn = 1u << 31, kLedMoza = 1u << 30;
+constexpr uint16_t kVidMoza = 0x346E;
 
 // The "Ports (COM & LPT)" device class.
 const GUID kPortsClass = {0x4d36e978, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
@@ -2020,30 +2032,32 @@ bool ledsWrite(uint8_t* msg, size_t n) {
     return true;
 }
 
-// mask: bit i = LED i+1 (10 LEDs).
-void ledsSend(uint16_t mask) {
-    const int proto = static_cast<int>(g_cfg.leds.protocol);
+// mask: bit i = LED i+1 (10 LEDs). True when every message went out.
+bool ledsSend(uint16_t mask, int proto) {
     if (proto == 0 || proto == 1) {
         uint8_t m[11] = {0x7e, 0x06, 0x41, 0x13, 0xfd, 0xde, 0, 0, 0, 0, 0};
         m[9] = static_cast<uint8_t>(mask & 0xFF);
         m[8] = static_cast<uint8_t>((mask >> 8) & 0x03);
-        if (!ledsWrite(m, sizeof(m))) return;
+        if (!ledsWrite(m, sizeof(m))) return false;
     }
     if (proto == 0 || proto == 2) {
         uint8_t m[11] = {0x7e, 0x06, 0x3f, 0x17, 0x1a, 0, 0, 0, 0, 0, 0};
         m[6] = static_cast<uint8_t>(mask & 0xFF);
         m[7] = static_cast<uint8_t>((mask >> 8) & 0x03);
-        ledsWrite(m, sizeof(m));
+        if (!ledsWrite(m, sizeof(m))) return false;
     }
+    return true;
 }
 
+// Wheel thread: what the LEDs should show now (no I/O here).
+HANDLE g_ledEvent{};
 void updateLeds(bool driving, uint64_t now) {
     const Config::Leds& c = g_cfg.leds;
-    if (!c.enabled || !g_wheelConnected.load()) {
-        if (g_leds.port != INVALID_HANDLE_VALUE) { if (g_leds.lastMask) ledsSend(0); ledsClose(); }
-        return;
+    uint32_t want = 0;
+    if (c.enabled && g_wheelConnected.load()) {
+        want = kLedOn | (static_cast<uint32_t>(std::clamp(static_cast<int>(c.protocol), 0, 2)) << 28);
+        if (g_wheelVid.load() == kVidMoza) want |= kLedMoza;
     }
-    if (now - g_leds.lastSend < 33) return;               // 30 updates a second at most
     uint16_t mask = 0;
     const bool fresh = now - g_revsAt.load() < 500;
     const double top = g_topRadS.load(), eng = g_engineRadS.load();
@@ -2056,16 +2070,61 @@ void updateLeds(bool driving, uint64_t now) {
         mask = static_cast<uint16_t>((1u << lit) - 1u);
         if (c.flash && pct >= full && (now / 90) % 2 == 1) mask = 0;   // flash at the shift point
     }
+    if (want) want |= mask;
+    if (g_ledWant.exchange(want) != want && g_ledEvent) SetEvent(g_ledEvent);
+}
+
+// LED thread: brings the LEDs to the latest wanted state. A write counts as
+// sent only when it went out; a failed port is closed and tried again later
+// (ledsOpen waits 5 s between tries).
+void ledsApply(uint64_t now) {
+    const uint32_t want = g_ledWant.load();
+    if (!(want & kLedOn)) {
+        if (g_leds.port != INVALID_HANDLE_VALUE) {
+            if (g_leds.lastMask) ledsSend(0, static_cast<int>((want >> 28) & 3));
+            ledsClose();
+        }
+        return;
+    }
+    if (!(want & kLedMoza)) {
+        if (!g_leds.loggedOther) {
+            g_leds.loggedOther = true;
+            log(L"RPM LEDs: this wheel's LEDs are not supported yet (MOZA only); the on-screen shift light works with any wheel.");
+        }
+        if (g_leds.port != INVALID_HANDLE_VALUE) ledsClose();
+        return;
+    }
+    const uint16_t mask = static_cast<uint16_t>(want & 0x3FF);
+    if (now - g_leds.lastSend < 33) return;               // 30 updates a second at most
     if (mask == g_leds.lastMask && now - g_leds.lastSend < 500) return;
     if (!mask && g_leds.lastMask == 0 && now - g_leds.lastSend < 2000) return;
     if (!ledsOpen(now)) return;
-    ledsSend(mask);
+    if (!ledsSend(mask, static_cast<int>((want >> 28) & 3))) return;   // not sent: nothing remembered
     g_leds.lastMask = mask;
     g_leds.lastSend = now;
 }
 
+std::atomic<bool> g_ledStop{false};
+DWORD WINAPI ledThread(void*) {
+    while (!g_ledStop.load()) {
+        WaitForSingleObject(g_ledEvent, 40);
+        ledsApply(GetTickCount64());
+    }
+    if (g_leds.port != INVALID_HANDLE_VALUE) {   // off when the wheel thread ends (reload, game paused)
+        if (g_leds.lastMask) ledsSend(0, static_cast<int>((g_ledWant.load() >> 28) & 3));
+        ledsClose();
+    }
+    return 0;
+}
+
 void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // The LED thread lives inside the wheel thread's life (which holds this
+    // module): started here, joined before it ends.
+    g_ledWant.store(0);
+    g_ledStop.store(false);
+    g_ledEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE ledWorker = g_ledEvent ? CreateThread(nullptr, 0, ledThread, nullptr, 0, nullptr) : nullptr;
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
@@ -2171,13 +2230,28 @@ void runWheel() {
         // seconds (#6); counting raw input devices takes microseconds.
         if (g_wheel && (g_extraCount < kExtraMax || needPad) && now - lastOptionalScan >= 3000) {
             lastOptionalScan = now;
-            static UINT lastDeviceCount = UINT_MAX;
-            UINT deviceCount = 0;
-            GetRawInputDeviceList(nullptr, &deviceCount, sizeof(RAWINPUTDEVICELIST));
-            if (deviceCount != lastDeviceCount) {
-                lastDeviceCount = deviceCount;
+            // The devices Windows knows, as a signature of their handles: a
+            // swap (one out, another in) changes it even when the count stays.
+            static uint64_t lastSignature = 0;
+            uint64_t signature = 0;
+            {
+                UINT n = 0;
+                GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST));
+                std::vector<RAWINPUTDEVICELIST> list(n + 8);
+                UINT room = static_cast<UINT>(list.size());
+                const UINT got = GetRawInputDeviceList(list.data(), &room, sizeof(RAWINPUTDEVICELIST));
+                std::vector<uint64_t> handles;
+                if (got != static_cast<UINT>(-1))
+                    for (UINT i = 0; i < got; ++i) handles.push_back(reinterpret_cast<uint64_t>(list[i].hDevice));
+                std::sort(handles.begin(), handles.end());
+                signature = 1469598103934665603ull ^ handles.size();   // FNV-1a over the sorted handles
+                for (uint64_t h : handles) { signature ^= h; signature *= 1099511628211ull; }
+                if (!signature) signature = 1;
+            }
+            if (signature != lastSignature) {
+                lastSignature = signature;
                 const uint64_t t0 = GetTickCount64();
-                if (!scanOptionalDevices(needPad)) lastDeviceCount = UINT_MAX;   // look again next time
+                if (!scanOptionalDevices(needPad)) lastSignature = 0;   // look again next time
                 const uint64_t took = GetTickCount64() - t0;
                 if (took > 100) log(fmt(L"Devices: the device scan took %llu ms (only repeated when devices change).",
                                         static_cast<unsigned long long>(took)));
@@ -2741,7 +2815,14 @@ void runWheel() {
                                   FALSE, timeout, QS_ALLINPUT);
     }
 
-    if (g_leds.port != INVALID_HANDLE_VALUE) { ledsSend(0); ledsClose(); }
+    g_ledWant.store(0);
+    g_ledStop.store(true);
+    if (ledWorker) {
+        SetEvent(g_ledEvent);
+        if (WaitForSingleObject(ledWorker, 2000) != WAIT_OBJECT_0) log(L"RPM LEDs: the LED thread did not stop in time.");
+        CloseHandle(ledWorker);
+    }
+    if (g_ledEvent) { CloseHandle(g_ledEvent); g_ledEvent = nullptr; }
     releaseDevices();
     destroyVirtualPad();
     if (g_di) { g_di->Release(); g_di = nullptr; }
@@ -5681,8 +5762,16 @@ void learnButton() {
     // Button layouts are saved straight away, so a mapping is never lost to
     // a reload or a menu closed without saving.
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
-    log(b < 64 ? fmt(L"Wheel button %d assigned to %hs (saved).", b, g_items[g_learning].label)
-               : fmt(L"Shifter button %d assigned to %hs (saved).", b - 64, g_items[g_learning].label));
+    if (b < 64) {
+        log(fmt(L"Wheel button %d assigned to %hs (saved).", b, g_items[g_learning].label));
+    } else {
+        // Extra devices: which one (slot and name), its own button number,
+        // and the code saved in the ini (64 per device).
+        const int slot = extraSlot(b);
+        const std::wstring name = slot >= 0 ? deviceName(g_extraName[slot]) : std::wstring();
+        log(fmt(L"Extra device %d ('%ls') button %d assigned to %hs (saved as %d).", slot + 1,
+                name.empty() ? L"not connected" : name.c_str(), (b - 64) % 64, g_items[g_learning].label, b));
+    }
     toast("Button saved");
     g_learning = -1;
 }

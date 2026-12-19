@@ -28,6 +28,20 @@ its wheel turns against the road. Found and checked on a rear-wheel-drive
   green to yellow to red, blue while it locks, orange while it spins.
 - `tools/tyre_replay.cpp` replays a research recording through the model.
 
+### Wheels other than MOZA (Codex hardware review)
+- **No more MOZA port scans on other wheels.** With RPM LEDs on (the
+  default), Wheel Bridge looked for a MOZA serial port every 5 s on the
+  input thread whatever the wheel was (seen on the G923 in #6). It now looks
+  only when the wheel is a MOZA; other wheels get one log line and the
+  on-screen shift light.
+- **The RPM LEDs have their own thread**: a slow or stuck port can no
+  longer delay steering, and only the latest state is ever sent. A failed
+  write no longer counts as sent.
+- **A device swap is noticed** even when the number of devices stays the
+  same (one unplugged, another plugged in).
+- Button assignments on extra devices name the device and its own button
+  number ("Extra device 2 ('VirtualMeter-Shift') button 0 ... saved as 128").
+
 ## 0.8.0-beta (in progress)
 
 ### Driving assists (menu > Driving assists, ini [Assists])
