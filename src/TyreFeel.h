@@ -77,6 +77,7 @@ struct Feel {
     double grip = 1.0;      // overall weight factor (weight transfer, lock-up lightness)
     double lock = 0.0;      // front lock-up 0..1
     double spin = 0.0;      // wheelspin 0..1
+    double spinCue = 0.0;   // the rumble for it: full as the tyres break loose, gone 0.7 s later
     double frontUse = 0.0;  // how much of the front tyres' grip is in use, 0..1+
     double use[4] = {};     // each tyre's grip in use, 0..1+ (for the telemetry)
     double mu = 0.0;        // the grip learned for this car
@@ -93,6 +94,7 @@ struct Model {
     double learn = 0.0;           // the fronts' |force| / load, smoothed (0.25 s)
     double learnFor = 0.0;        // seconds of eligible samples in a row
     double frontRest = 0.0;       // front load when not braking, accelerating or cornering
+    double spinFor = 0.0;         // seconds the tyres have been spinning
     bool started = false;
 
     // A new car: starts from what was learned for its model before (0 = unknown).
@@ -151,6 +153,11 @@ struct Model {
             spin = std::max(spin, k);
         }
         f.spin = smoothstep(0.1, 0.5, spin);
+        // The rumble marks the tyres breaking loose, then lets go: held
+        // wheelspin (a burnout, a drift) is not buzzed the whole time.
+        if (f.spin > 0.2) spinFor += (dt > 0.0 && dt < 0.5) ? dt : 0.0;
+        else spinFor = 0.0;
+        f.spinCue = f.spin * std::exp(-std::max(0.0, spinFor - 0.3) / 0.25);
 
         // Weight transfer: braking loads the fronts and the wheel gets heavier.
         const double transfer = frontRest > 0.0 ? std::sqrt(frontFz / frontRest) : 1.0;

@@ -141,6 +141,20 @@ static void wheelspin() {
     assert(m.step(s, 0.016, 15, 0.5).spin == 0.0);
     s.spin[2] = s.spin[3] = s.road[2] * 1.6;      // spinning up
     assert(m.step(s, 0.016, 15, 0.5).spin > 0.99);
+    // The rumble is full as they break loose and gone by about 1 s.
+    Model c;
+    Sample sp = rolling(15);
+    sp.spin[2] = sp.spin[3] = sp.road[2] * 1.6;
+    double first = 0.0, later = 1.0;
+    for (int i = 0; i < 90; ++i) {
+        const Feel f = c.step(sp, 1.0 / 60, 15, 0.5);
+        if (i == 1) first = f.spinCue;
+        later = f.spinCue;
+    }
+    assert(first > 0.99 && later < 0.05);
+    // Grip back, then loose again: a new cue.
+    c.step(rolling(15), 1.0 / 60, 15, 0.5);
+    assert(c.step(sp, 1.0 / 60, 15, 0.5).spinCue > 0.99);
     Sample burnout = rolling(0);
     burnout.spin[2] = burnout.spin[3] = 80;       // standing burnout
     assert(m.step(burnout, 0.016, 0, 0.5).spin > 0.99);

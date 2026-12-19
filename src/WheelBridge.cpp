@@ -244,7 +244,7 @@ struct FfbConfig {
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
     bool tyreData = true;        // the feel from the game's own tyre forces, when the car's are found
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
-    double wheelspinRumble = 20; // % rumble from the tyres spinning (tyre data)
+    double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
 };
 
 // A car's own feel, on top of your settings. Strength-like values are % of
@@ -1002,7 +1002,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
     c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
     c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
-    c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 20);
+    c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 10);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
@@ -4246,7 +4246,9 @@ void tyreTick(bool driving, double speed) {
     t.feel = t.model.step(smp, dt, speed, g_cfg.ffb.tyreLimitLight / 100.0);
     t.live = true;
     g_tyreLock.store(static_cast<float>(t.feel.lock));
-    g_tyreSpin.store(static_cast<float>(t.feel.spin));
+    // Wheelspin rumble: as the tyres break loose, not through a drift
+    // (spinning rears are what a drift is).
+    g_tyreSpin.store(g_driftAngle.load() > 0.0f ? 0.0f : static_cast<float>(t.feel.spinCue));
     g_tyreMu.store(static_cast<float>(t.feel.mu));
     for (int w = 0; w < 4; ++w) {
         g_tyreUse[w].store(static_cast<float>(t.feel.use[w]));

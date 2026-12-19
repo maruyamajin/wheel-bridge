@@ -13,7 +13,9 @@ its wheel turns against the road. Found and checked on a rear-wheel-drive
   go (`TyreLimitLight`, 50%).
 - **Braking loads the fronts** and the wheel gets heavier; **locking them**
   makes it light, and the rim judders with the real lock-up (`AbsPulse`).
-- **Wheelspin rumble** from the real wheel speeds (`WheelspinRumble`, 20%).
+- **Wheelspin rumble** from the real wheel speeds: a short one as the tyres
+  break loose, fading within a second, quiet through drifts
+  (`WheelspinRumble`, 10%).
 - Each car model's grip is learned as you drive and kept, so the second
   drive in a car feels right from the first corner.
 - Any car whose tyres cannot be read (or a bike) uses the estimates as before.
