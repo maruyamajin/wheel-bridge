@@ -6,7 +6,7 @@
 
 Wheel Bridge is a free mod that makes the game understand your wheel. Turn the wheel and the car steers, press the pedals to drive, and feel the road, the corners and the tyres through the wheel. Shift gears yourself with a clutch if you like. Everything is set up from a menu inside the game: no remapping tools or extra drivers. You still need the VODKA runtime with ViceHook, and your wheel's own software (such as MOZA Pit House or Logitech G HUB) for basic wheel settings; see [Supported hardware](#supported-hardware). Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
 
-> **Development build 0.7.1-beta** · [Published releases](../../releases). Calibration, clutch and drift changes need hardware testing. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
+> **0.7.3-beta preview** · [Published releases](../../releases). The G920 timing change needs physical wheel testing. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
 
 ### What it does
 
@@ -39,7 +39,8 @@ https://github.com/user-attachments/assets/1da4ce9a-03c9-48a1-a9f5-b9b06e02ed29
 | Brand | Models | Status |
 |---|---|---|
 | MOZA | R5 (other MOZA bases by vendor ID) | **Tested** |
-| Logitech | G29, G920, G923, G27, G25, Driving Force GT | Detected, **untested** |
+| Logitech | G920 and Driving Force Shifter | [Community report #5](../../issues/5) on 0.6.1 with local fixes. This preview still needs G920 testing. |
+| Logitech | G29, G923, G27, G25, Driving Force GT | Detected, **untested** |
 | Thrustmaster | T300 RS GT with T3PA GT pedals and TH8A shifter | **Tested by a user** ([#2](../../issues/2)): steering, pedals, clutch, force feedback, shifter |
 | Thrustmaster | Other DirectInput wheels (vendor ID 044F) | Detected, untested |
 | Fanatec | DirectInput wheels (vendor ID 0EB7) | Detected, **untested** |
@@ -143,6 +144,8 @@ The rest of this page is the full reference: every feature in detail, every sett
 - **Pedal calibration:** automatic rest and full-press detection, or fixed values per axis.
 
 ### Force feedback
+
+**Logitech G920** (046D:C262) uses a separate timing option. It limits spring changes to one per 16 ms and targets renewal at 160 ms while quiet or 224 ms while turning. Spring and damper still have a 300 ms effect duration. Set `G920SmoothFFB=0` under `[ForceFeedback]` and reload to compare with the original timing. This setting does not change steering input sampling or wheel strength.
 Forces are built from what the car is doing:
 - **Realistic steering weight (default):** no pull at a standstill, so the wheel stays where you leave it; moving, the weight comes from cornering and goes light when sliding, with a gentle return when rolling straight. Classic spring and Off are also in the menu.
 - **Speed-sensitive self-centering (classic spring style):** light at a standstill, building to full strength at a set speed. Centering uses the wheel's own spring effect, so it's smooth and can't push the wheel away from center.
@@ -169,7 +172,7 @@ Forces are built from what the car is doing:
 - **Clutch pedal** disconnects drive at the bite point. With the default 50% bite and 30% travel, release the pedal through 50% for first contact, 35% for half throttle transmission and 20% for full drive. Set **Clutch travel** to 0 for switch behavior. This approximates clutch slip by scaling throttle in manual gears. It does not model flywheel inertia or add idle creep.
 - **Drift feedback** uses estimated rear slip to build counter-steer pull and front axle motion to aim it. The pull fades at very low forward speed and in a spin. Adjust Counter-steer in the driving preset. The game still controls tyre grip.
 - **The brake only brakes.** To reverse, shift to R and use the throttle. Optional *Brake reverses (stock)* mode brings back the original brake-to-reverse behaviour.
-- **Over-rev protection:** a downshift that would push the engine far past its redline is refused.
+- **Over-rev protection** rechecks a held H-pattern downshift through neutral. It uses road speed and the last coupled gear ratio when available, falling back to engine RPM. Wheelspin can affect the estimate.
 - **Starts in neutral:** getting into a car leaves it in N until you pick a gear.
 - **Engine stall (optional, off by default):**
   - The engine can stall if you dump the clutch, stop in gear, or lug the engine at very low revs.
@@ -201,6 +204,8 @@ Forces are built from what the car is doing:
 - **First start:** the first time you open the menu, a short guide walks through wheel rotation, steering speed, force feedback, the driving feel preset, your pedals (live bars), gears and the speedometer, each with its setting right there. Skip it with Esc; run it again any time from the menu (**Setup guide**).
 
 ### Shifter (H-pattern and sequential)
+
+Shifters plugged into the wheelbase can use the wheel's own buttons. An open gate lasting at least 60 ms selects neutral. A paddle hands control to sequential shifting until another gear is selected. Leave the handbrake released when first connecting it. During the same session a recognized USB handbrake keeps its rest position on reconnect and must return to rest for 60 ms to rearm.
 - **Shifters and handbrakes, up to three at once** (tested: Turtle Beach VelocityOne Multi-Shift; Thrustmaster TH8A) are detected alongside the wheel and pedals. Their button ranges start at 64, 128 and 192. Devices are sorted at startup. During play, newly connected devices take a free slot so the other devices keep their button numbers.
 - **H-pattern:** map each gear (1-7 and reverse) in the menu under **Shifter**, turn on the manual gearbox, and the gear follows the stick: nothing engaged is neutral. A downshift that would over-rev waits in neutral until the revs drop; reverse engages only when (nearly) stopped. Cars with fewer gears stay in their top gear in 6th and 7th.
 - **Sequential:** map Shift up / Shift down to the shifter's sequential buttons; switching the shifter to sequential mode hands the gear back to up/down shifting.
@@ -210,7 +215,8 @@ Forces are built from what the car is doing:
 ### Car functions on wheel buttons
 - **Lights:** headlights (on / off / automatic), high beam, flash to pass (while held), left and right indicators, hazard lights, interior light.
 - **Body:** driver door, passenger door, hood, trunk, all windows down or up.
-- **Engine on / off:** also restarts the engine after a stall. With **Engine only with its button** (on by default once the button is set), an engine that is off stays off until you press it, like a real ignition: the pedal doesn't start it.
+- **Engine on / off** starts the engine with a tap, including after a stall. In the first two seconds after sitting down, hold the button for half a second to turn off a running engine. The same protection applies when the button wakes the wheel from controller use or RPM data is stale. Release a button held through entry before pressing it again.
+- **Engine only with its button** blocks the wheel pedals from starting a car when fresh RPM readings confirm it is parked and off. At rest, the bridge waits up to 350 ms for readings, or 1.2 seconds for a car remembered as off. A running reading immediately releases the pedal. The game and other controllers can still start the engine. Entry itself sends no engine commands.
 - The horn, look behind, camera and exit vehicle are also mappable, under Button mapping.
 
 ### Speedometer HUD
@@ -247,6 +253,8 @@ Forces are built from what the car is doing:
 - Settings are stored in `WheelBridge.ini` beside the plugin. The menu writes it, so manual editing is optional.
 
 ### Reliability
+
+The latency log measures the time from sending throttle to receipt at the game's gearbox. It samples quick presses in a forward gear after 300 ms of rest, ignores braking and reverse, and reports batches of ten. It does not measure display or full pedal-to-screen latency.
 - **Automatic wheel detection** by USB ID, with a per-brand pedal layout.
 - **Hot-plugging:** the wheel can be connected or reconnected while the game runs.
 - **Pause handling:** releases the wheel and the virtual gamepad when the game stops ticking, for example on a pause or the loading screen, and recovers afterwards. Short stutters (up to 1.5 s) are ridden out.
@@ -279,7 +287,7 @@ The default values are a tested starting point. All of them can be changed in th
 | Engine stall | Off | Engine can stall in manual |
 | Gear display | On | Gear indicator at the bottom right |
 | Centering style | Realistic | No pull when parked; the wheel unwinds once rolling |
-| Engine only with its button | On | With an Engine button set, the engine starts only with it |
+| Engine only with its button | On | Block wheel pedal starts when parked and confirmed off |
 | Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
 | Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
@@ -288,7 +296,7 @@ The default values are a tested starting point. All of them can be changed in th
 
 | Issue | Details |
 |---|---|
-| Few wheels tested | MOZA R5 and Thrustmaster T300 RS GT are tested. Logitech and Fanatec wheels are detected and have pedal profiles, but haven't been tested yet. Reports are very welcome. |
+| Few wheels tested | MOZA R5 and Thrustmaster T300 RS GT have been tested. A G920 user reported results with local changes. Tests of this preview on other hardware are welcome. |
 | Game build sensitive | The manual gearbox only works on game build 1.0.2.1. After a game update it turns itself off until new offsets are found. Steering, pedals and force feedback don't depend on the build. |
 | Steering response | The game still applies its own stick smoothing and speed-sensitive steering, so steering at speed is less direct than in a racing sim. |
 | Synthesized force feedback | The game exposes no tire forces, so force feedback is built from speed, cornering, slip, bounce and rumble. It feels good but isn't a true tire model. |
@@ -331,6 +339,7 @@ Windows with CMake (MSVC or MinGW):
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 Or cross-compile from Linux with MinGW-w64:

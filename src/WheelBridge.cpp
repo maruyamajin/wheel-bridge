@@ -44,8 +44,14 @@
 
 #include "WheelHook.h"
 #include "WheelLink.h"
+#include "Latency.h"
 #include "WheelMapping.h"
+#include "Downshift.h"
 #include "PedalLearn.h"
+#include "Handbrake.h"
+#include "Ignition.h"
+#include "DriverInput.h"
+#include "ForceTiming.h"
 
 namespace {
 
@@ -202,6 +208,7 @@ struct DeviceMatch {
 
 struct FfbConfig {
     bool enabled = true;
+    bool smoothG920 = true;
     double strength = 80;        // % master gain
     double centering = 50;       // % self-centering force at full speed
     double standstill = 30;      // % of centering kept at a standstill
@@ -283,7 +290,7 @@ struct Config {
     // A separate shifter / handbrake (e.g. Turtle Beach VelocityOne Multi-Shift).
     // Button numbers 64 and up are the shifter's buttons (64 = its button 0).
     DeviceMatch shifter;         // [Shifter]; empty = any controller named like a shifter
-    int shifterGear[8];          // H-pattern: [0] reverse, [1..7] gears; button numbers, -1 = none
+    int shifterGear[8] = {-1,-1,-1,-1,-1,-1,-1,-1}; // [0] reverse, [1..7] gears, -1 = unmapped
     double shifterHbDevice = 0;  // which extra device has the handbrake: 0 automatic, 1..3
     double shifterHbAxis = 0;    // its analog handbrake axis: 0 none (any axis on a device named like a handbrake), 1 X .. 8 S1
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
@@ -420,6 +427,9 @@ std::atomic<bool> g_stopWorker{false};
 std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, installed)
 std::atomic<uint32_t> g_carFnPressed{0};  // car functions pressed (bit per CarFn), script takes them
 std::atomic<uint32_t> g_carFnHeld{0};     // car function buttons held down now
+// A delayed edge from the previous seat must not toggle a different car.
+std::atomic<uint64_t> g_driverSession{0}, g_enginePress{0}, g_engineHeld{0};
+std::atomic<bool> g_engineWake{false};
 
 // Milliseconds since `t`, a GetTickCount64 stamp written by another thread:
 // it can be one tick newer than `now`, which must count as 0, not wrap.
@@ -432,9 +442,7 @@ std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
 std::atomic<float> g_padThrottle{0.0f};   // driver's pedal before clutch modulation
 std::atomic<float> g_driveThrottle{0.0f}; // sent to game, for gearbox identification
-// Just got in, engine state not decided yet: the throttle is held back so
-// the game cannot start an engine that was off before we know (<= 4 s).
-std::atomic<bool> g_engineUndecided{false};
+std::atomic<bool> g_ignitionBlock{false}; // suppress pedal auto-start, never cut a running engine
 
 // Latency meter: how long from the throttle Wheel Bridge sends to the game
 // using it (the throttle the game's gearbox update receives). A sharp press
@@ -452,10 +460,28 @@ inline double qpcMs(int64_t ticks) {
 // press from rest (10% to 50% within 150 ms) and logs the results.
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
-void latencyWheel(double rt) {
-    static int64_t restSince = 0, t10 = 0, t50 = 0;
+void latencyWheel(double rt, bool eligible, uint64_t session) {
+    static wb::LatencyPress press;
+    static uint64_t seat = 0;
+    static int64_t t10 = 0, t50 = 0;
     static std::vector<double> firsts, halves;
     static int timeouts = 0;
+    static bool reported = false;
+    const bool usable = session && eligible && std::isfinite(rt);
+    if (session != seat || !usable) {
+        if (session != seat) {
+            seat = session;
+            reported = false;
+            firsts.clear();
+            halves.clear();
+            timeouts = 0;
+        }
+        press = {};
+        t10 = t50 = 0;
+        if (g_latArm.load()) g_latArm.store(0);
+        // The first neutral sample in a new seat counts toward its rest.
+        if (!usable) return;
+    }
     const int64_t now = qpcNow();
     const int64_t arm = g_latArm.load();
     if (arm) {
@@ -464,21 +490,25 @@ void latencyWheel(double rt) {
             if (qpcMs(t50 - t10) > 150) { g_latArm.store(0); t10 = t50 = 0; return; }  // not a sharp press
         }
         const int64_t half = g_latHalf.load(), first = g_latFirst.load();
-        if (t50 && half) {
-            const double h = qpcMs(half - t50), f = first ? qpcMs(first - t10) : -1;
+        if (t50 && half > 0 && first > 0) {
+            const double h = qpcMs(half - t50), f = qpcMs(first - t10);
             g_latArm.store(0);
             t10 = t50 = 0;
-            if (h >= 0 && h < 500) {
+            if (wb::validLatency(f, h)) {
                 halves.push_back(h);
-                if (f >= 0) firsts.push_back(f);
-                if (halves.size() <= 3)
+                firsts.push_back(f);
+                if (!reported && halves.size() <= 3)
                     log(fmt(L"Latency: throttle to the game in %.1f ms (first response %.1f ms).", h, f));
-                if (halves.size() % 10 == 0) {
-                    auto med = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v.empty() ? -1.0 : v[v.size() / 2]; };
-                    std::vector<double> last(halves.end() - 10, halves.end());
-                    std::sort(last.begin(), last.end());
+                if (halves.size() == 10) {
+                    std::sort(halves.begin(), halves.end());
+                    std::sort(firsts.begin(), firsts.end());
                     log(fmt(L"Latency over %d presses: median %.1f ms (best %.1f, worst %.1f); first response median %.1f ms; %d not seen.",
-                            static_cast<int>(halves.size()), med(halves), last.front(), last.back(), med(firsts), timeouts));
+                            static_cast<int>(halves.size()), (halves[4] + halves[5]) / 2, halves.front(), halves.back(),
+                            (firsts[4] + firsts[5]) / 2, timeouts));
+                    halves.clear();
+                    firsts.clear();
+                    timeouts = 0;
+                    reported = true;
                 }
             }
         } else if (qpcMs(now - arm) > 500) {
@@ -488,31 +518,28 @@ void latencyWheel(double rt) {
         }
         return;
     }
-    if (rt < 0.03) {
-        if (!restSince) restSince = now;
-        return;
-    }
-    // Armed only after 0.3 s at rest, so the game's throttle starts at zero.
-    if (rt >= 0.1 && restSince && qpcMs(now - restSince) >= 300) {
-        g_latFirst.store(0);
-        g_latHalf.store(0);
+    if (press.crossedTen(qpcMs(now), rt)) {
+        // An old gearbox callback cannot stamp a later press: each
+        // empty slot carries this press's own negative arm timestamp.
+        g_latFirst.store(-now);
+        g_latHalf.store(-now);
         t10 = now;
         t50 = rt >= 0.5 ? now : 0;
         g_latArm.store(now);
     }
-    restSince = 0;
 }
 
 // Hook: the game's throttle for the player's car. 8-bit triggers round a
 // little down, hence 9% and 48%.
 inline void latencyGame(float gameThrottle) {
-    if (!g_latArm.load(std::memory_order_relaxed)) return;
-    if (gameThrottle >= 0.09f && !g_latFirst.load(std::memory_order_relaxed)) {
-        int64_t none = 0;
+    const auto arm = g_latArm.load(std::memory_order_acquire);
+    if (!arm) return;
+    if (gameThrottle >= 0.09f && g_latFirst.load(std::memory_order_relaxed) == -arm) {
+        int64_t none = -arm;
         g_latFirst.compare_exchange_strong(none, qpcNow());
     }
-    if (gameThrottle >= 0.48f && !g_latHalf.load(std::memory_order_relaxed)) {
-        int64_t none = 0;
+    if (gameThrottle >= 0.48f && g_latHalf.load(std::memory_order_relaxed) == -arm) {
+        int64_t none = -arm;
         g_latHalf.compare_exchange_strong(none, qpcNow());
     }
 }
@@ -559,6 +586,7 @@ SetupSample g_sample;
 std::atomic<bool> g_calibrating{false};
 std::atomic<bool> g_reloadPedals{false};
 unsigned g_inputSession = 0;   // wheel thread only
+std::atomic<uint64_t> g_pedalsAt{0}; // a lost pedal device is not a clutch release
 
 SetupSample setupSample() {
     std::lock_guard<std::mutex> lock(g_sampleLock);
@@ -568,6 +596,7 @@ SetupSample setupSample() {
 
 void invalidateSample() {
     ++g_inputSession;
+    g_pedalsAt.store(0);
     std::lock_guard<std::mutex> lock(g_sampleLock);
     g_sample = {};
 }
@@ -650,6 +679,7 @@ IDirectInputEffect* g_engine{};      // engine hum
 IDirectInputEffect* g_jolt{};        // bumps, landings, shift kicks (one-shot)
 bool g_ffbRunning = false;
 bool g_ffbAvailable = false;
+bool g_smoothG920 = false;         // selected on wheel open, wheel thread only
 
 // ---------------------------------------------------------------------------
 // Logging: UTF-8, capped at ~1 MB. Both threads log, so it is serialized.
@@ -851,6 +881,7 @@ void loadConfig(Config& c = g_cfg) {
     c.onlyWhenDriving = iniBool(L"Driving", L"OnlyWhenDriving", true);
     c.povDpad = iniBool(L"Buttons", L"WheelDpad", false);
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
+    c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
     c.ffb.strength = pct(L"ForceFeedback", L"Strength", 80);
     c.ffb.centering = pct(L"ForceFeedback", L"Centering", 50);
     c.ffb.style = std::clamp(iniDouble(L"ForceFeedback", L"CenteringStyle", 0.0), 0.0, 2.0);
@@ -963,6 +994,7 @@ bool sdlRumble(void*, uint16_t low, uint16_t high) {
 }
 
 void writeNeutral() {
+    latencyWheel(0, false, 0); // cancel pending timestamps and stats on pause/input loss
     g_padThrottle.store(0.0f);
     g_driveThrottle.store(0.0f);
     g_padBrake.store(0.0f);
@@ -1056,17 +1088,15 @@ void destroyVirtualPad() {
 }
 
 // ---------------------------------------------------------------------------
-// Force feedback (wheel thread). Effects run for kEffectLifeMs and are
-// refreshed every kFfbRefreshMs while driving: if the game dies, the forces
-// stop on their own within kEffectLifeMs.
-constexpr DWORD kEffectLifeMs = 300;
+// Road and engine effects keep their own 100 ms cadence on every wheel.
+// The spring and damper can renew less frequently on the G920.
 constexpr DWORD kFfbRefreshMs = 100;
 
 DIEFFECT makeEffect(DWORD* axis, LONG* direction, void* params, DWORD paramsSize) {
     DIEFFECT e{};
     e.dwSize = sizeof(e);
     e.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
-    e.dwDuration = kEffectLifeMs * 1000;
+    e.dwDuration = wb::effectLifeMs * 1000;
     e.dwGain = DI_FFNOMINALMAX;
     e.dwTriggerButton = DIEB_NOTRIGGER;
     e.cAxes = 1;
@@ -1205,7 +1235,9 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     const long offset = static_cast<long>(std::lround(smoothed));
     g_ffbPull.store(static_cast<float>(std::fabs(dir) * strength), std::memory_order_relaxed);
     g_ffbClip.store(clipping, std::memory_order_relaxed);
-    if (!refresh && (now - g_constantSentAt < 4 || std::labs(offset - g_constantSent) < 30)) return std::fabs(dir) * strength;
+    const uint64_t minInterval = g_smoothG920 ? wb::g920UpdateMs : 4;
+    if (!refresh && (now - g_constantSentAt < minInterval || std::labs(offset - g_constantSent) < 30))
+        return std::fabs(dir) * strength;
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
     DICONDITION c{};
@@ -1214,28 +1246,35 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     // The saturation caps the pull at the chosen strength.
     c.dwPositiveSaturation = c.dwNegativeSaturation = static_cast<DWORD>(std::lround(strength * DI_FFNOMINALMAX));
     DIEFFECT e = makeEffect(&axis, &direction, &c, sizeof(c));
-    g_spring->SetParameters(&e, refresh ? (DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_START)
-                                        : (DIEP_TYPESPECIFICPARAMS | DIEP_NORESTART));
+    const HRESULT hr = g_spring->SetParameters(&e, refresh ? (DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_START)
+                                                           : (DIEP_TYPESPECIFICPARAMS | DIEP_NORESTART));
+    if (g_smoothG920 && FAILED(hr)) {
+        static uint64_t lastWarning = 0;
+        if (!lastWarning || now - lastWarning > 10000) {
+            lastWarning = now;
+            log(L"G920 spring update failed: " + hresult(hr) + L". Try G920SmoothFFB=0 in [ForceFeedback].");
+        }
+    }
     g_constantSent = offset;
     g_constantSentAt = now;
     return std::fabs(dir) * strength;
 }
 
-void updateForces() {
+void updateForces(bool renewDamper, bool refreshWaves) {
     if (!createEffects()) return;
     const FfbConfig& f = g_live.ffb;
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
     const DWORD flags = DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_START;
 
-    if (g_damper) {
+    if (renewDamper && g_damper) {
         DICONDITION c{};
         c.lPositiveCoefficient = c.lNegativeCoefficient = wb::ffbMagnitude(f.damper, 1.0);
         c.dwPositiveSaturation = c.dwNegativeSaturation = DI_FFNOMINALMAX;
         DIEFFECT e = makeEffect(&axis, &direction, &c, sizeof(c));
         g_damper->SetParameters(&e, flags);
     }
-    if (g_vibration) {
+    if (refreshWaves && g_vibration) {
         const uint32_t r = g_rumble.load(std::memory_order_relaxed);
         const uint16_t low = static_cast<uint16_t>(r >> 16), high = static_cast<uint16_t>(r & 0xFFFF);
         DIPERIODIC wave{};
@@ -1256,7 +1295,7 @@ void updateForces() {
         if (wave.dwMagnitude > 0) g_vibration->SetParameters(&e, flags);
         else g_vibration->Stop();
     }
-    if (g_engine) {
+    if (refreshWaves && g_engine) {
         // Engine hum: the firing pulses of the engine, from the game's own
         // engine speed (the gearbox hook), stronger with throttle.
         const uint64_t t = GetTickCount64();
@@ -1518,6 +1557,7 @@ void releaseExtras() {
 void releaseDevices() {
     invalidateSample();
     g_wheelConnected.store(false);
+    g_engineHeld.store(0);
     g_buttonsDown.store(0);
     g_carFnHeld.store(0);
     g_clutchIn.store(false);
@@ -1624,6 +1664,9 @@ bool openDevices(bool verbose) {
     g_wheel = openDevice(*wheel, window, g_live.ffb.enabled);
     if (!g_wheel) { if (verbose) log(L"Could not open '" + wheel->name + L"'."); return false; }
     setDeviceName(g_wheelName, wheel->name.c_str());
+    g_smoothG920 = wb::smoothG920(wheel->vid, wheel->pid, g_live.ffb.smoothG920);
+    if (g_smoothG920 && g_ffbAvailable)
+        log(L"G920 smooth FFB: 16 ms spring updates, 160-224 ms target renewal, 300 ms effect duration.");
     {
         const KnownWheel* k = knownWheel(*wheel);
         loadPedalSetup(k ? k->profile : L"MOZA");
@@ -1889,7 +1932,10 @@ void runWheel() {
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
-    bool hActive = true;    // the H-pattern shifter decides the gear (until a sequential shift)
+    wb::EngineKey engineKey;
+    wb::HPattern hPattern;
+    wb::G920Schedule g920;
+    unsigned shifterSession = g_inputSession;
     unsigned joltSeen = g_joltSeq.load();
     int kickGear = -2;
     int sdlAttempts = 0, padReads = 0;
@@ -1928,7 +1974,8 @@ void runWheel() {
         const bool live = age <= kHeartbeatLiveMs;
         const bool calibrating = g_calibrating.load();
         if (g_wheel && g_reloadPedals.exchange(false)) loadPedalSetup(g_setup.profile, false);
-        const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !g_wheelPaused.load();
+        const bool wasPausedForPad = g_wheelPaused.load();
+        const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !wasPausedForPad;
         if (age > kHeartbeatReleaseMs) {
             // No ticks (paused, loading, or this copy was reloaded): give the
             // wheel back so a reloaded copy can take exclusive access.
@@ -2132,30 +2179,40 @@ void runWheel() {
         // set axis on the others.
         bool shHandbrake = false;
         {
-            static long shRest[kExtraMax][kAxisIdCount];
+            using Brake = wb::Handbrake<kAxisIdCount>;
+            static Brake::Rests rests;
+            static Brake brakes[kExtraMax];
             bool anyNamed = false;
             for (int k = 0; k < kExtraMax; ++k) anyNamed = anyNamed || (g_extra[k] && g_extraHandbrake[k]);
             const double span = static_cast<double>(wb::kAxisMax - wb::kAxisMin);
             for (int k = 0; k < kExtraMax; ++k) {
                 if (!haveExtra[k]) continue;
                 if (g_extraNeedsRest[k]) {
-                    for (int a = 0; a < kAxisIdCount; ++a) shRest[k][a] = axisValue(ss[k], static_cast<AxisId>(a));
+                    Brake::Device id{};
+                    static_assert(sizeof(g_extraGuid[k]) == sizeof(id));
+                    std::memcpy(id.data(), &g_extraGuid[k], sizeof(id));
+                    Brake::Axes first{};
+                    for (int a = 0; a < kAxisIdCount; ++a) first[a] = axisValue(ss[k], static_cast<AxisId>(a));
+                    brakes[k].connect(rests, id, first);
                     g_extraNeedsRest[k] = false;
                 }
                 const int dev = g_live.shifterHbDevice;
                 const bool chosen = dev > 0 ? dev - 1 == k : (!anyNamed || g_extraHandbrake[k].load());
                 for (int a = 0; a < kAxisIdCount; ++a) {
-                    const double moved =
-                        std::fabs(static_cast<double>(axisValue(ss[k], static_cast<AxisId>(a)) - shRest[k][a])) / span * 100.0;
+                    const auto reading = brakes[k].sample(a, axisValue(ss[k], static_cast<AxisId>(a)),
+                                                          span, g_live.shifterHbAt, now);
+                    const double moved = reading.percent;
                     if (moved > 15.0) {
                         g_shAxisDev.store(k); g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now);
                     }
-                    if (!chosen || moved < g_live.shifterHbAt) continue;
+                    if (!chosen || !reading.active) continue;
                     if (g_live.shifterHbAxis > 0 ? a + 1 == g_live.shifterHbAxis : g_extraHandbrake[k].load()) shHandbrake = true;
                 }
             }
         }
         if (g_wheel && !ok) {
+            engineKey = {};
+            g_engineHeld.store(0);
             if (!failingSince) {
                 invalidateSample();
                 g_clutchIn.store(false);
@@ -2199,7 +2256,8 @@ void runWheel() {
                 // "brake reverses"), translate the pedals so the brake only
                 // brakes and the throttle drives the way the gear points.
                 const int gearNo = g_heldGearNo.load(std::memory_order_relaxed);
-                if (g_engineUndecided.load(std::memory_order_relaxed)) throttle = 0.0;
+                const bool block = g_ignitionBlock.load();
+                if (block) throttle = 0.0;
                 if (g_setup.clutchEnabled && gearNo >= 0 && g_manualActive.load() && g_playerGbPub.load())
                     throttle = wb::clutchDrive(throttle, clutch, bite, g_live.gear.engagement / 100.0);
                 g_driveThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
@@ -2217,9 +2275,17 @@ void runWheel() {
                         else lt = std::max(lt, brake);
                     }
                 }
+                // At rest LT can also start the car in reverse. Preserve
+                // braking while rolling, and use the existing stationary hold.
+                if (block && std::fabs(g_speedMs.load()) < 0.4f) {
+                    rt = lt = 0;
+                    handbrake = brake > 0.02;
+                }
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
-                latencyWheel(rt);
+                const int timedGear = g_manualActive.load() ? gearNo : g_gearShown.load();
+                latencyWheel(rt, wb::canTimeThrottle(timedGear, brake, g_playerGbPub.load() != nullptr,
+                                                     block || g_wheelPaused.load()), g_driverSession.load());
                 // D-pad from the wheel's POV hat (centidegrees, 0 = up, clockwise).
                 bool pov[4] = {false, false, false, false};  // up, down, left, right
                 if (g_live.povDpad && LOWORD(ws.rgdwPOV[0]) != 0xFFFF) {
@@ -2284,27 +2350,13 @@ void runWheel() {
             // H-pattern: the gear the stick sits in (or neutral). A sequential
             // shift (up/down buttons) hands the gear back to sequential shifting.
             {
-                int engaged = -1;
-                bool mapped = false;
-                for (int gi = 0; gi < 8; ++gi) {
-                    const int src = g_live.shifterGear[gi];
-                    if (src < 0 || src >= kButtonLimit) continue;
-                    if (src >= 64 && !g_extra[extraSlot(src)]) continue;
-                    mapped = true;
-                    const bool down = src < 64 ? ((bits >> src) & 1) != 0 : ((shBits[extraSlot(src)] >> ((src - 64) % 64)) & 1) != 0;
-                    if (down) engaged = gi;   // 0 = reverse
+                if (shifterSession != g_inputSession) {
+                    hPattern = {};
+                    shifterSession = g_inputSession;
                 }
-                // Between gates the stick lets go of every gear contact for a moment
-                // (and contacts can flicker): neutral counts only after 60 ms.
-                static int hLast = -1;
-                static uint64_t hLastAt = 0;
-                if (engaged >= 0) { hLast = engaged; hLastAt = now; }
-                else if (hLast >= 0 && now - hLastAt < 60) engaged = hLast;
-                if (engaged >= 0) hActive = true;
-                if (hit(g_live.gear.upButton) || hit(g_live.gear.downButton)) hActive = false;
-                // A connected, mapped shifter decides from the start: its stick in
-                // the middle is neutral (it used to wait for a first gear).
-                const int hNow = mapped && hActive && (g_extraCount > 0 || engaged >= 0) ? engaged : -2;
+                const bool paddle = driving && !g_menuOpenNow.load() &&
+                    (hit(g_live.gear.upButton) || hit(g_live.gear.downButton));
+                const int hNow = hPattern.sample(now, g_live.shifterGear, bits, shBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
                 static int hLogged = -3;
@@ -2327,12 +2379,27 @@ void runWheel() {
                 }
                 refusedSeen = refusedAt;
             }
+            // Read the actual key after controller arbitration, including
+            // an accessory press that itself returns control to the wheel.
+            const int key = g_live.carButton[kFnEngine];
+            const int slot = extraSlot(key);
+            const bool available = key >= 0 && (key < 64 || (slot >= 0 && haveExtra[slot]));
+            const uint64_t session = available && live && !calibrating && !g_menuOpenNow.load()
+                ? g_driverSession.load() : 0;
+            const bool down = available && ((key < 64 ? bits : shBits[slot]) >> (key % 64) & 1);
+            const bool enginePress = engineKey.sample(session, key, down, hit(key));
+            g_engineHeld.store(down ? session : 0);
+            if (enginePress) {
+                if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
+                g_engineWake.store(wasPausedForPad);
+                g_enginePress.store(session);
+            }
             if (driving && !g_menuOpenNow.load()) {
                 if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
                 if (hit(g_live.gear.downButton)) g_shiftReq.fetch_sub(1);
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
                 uint32_t fns = 0;
-                for (int f = 0; f < kCarFnCount; ++f) if (hit(g_live.carButton[f])) fns |= 1u << f;
+                for (int f = 0; f < kCarFnCount; ++f) if (f != kFnEngine && hit(g_live.carButton[f])) fns |= 1u << f;
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
             {
@@ -2364,6 +2431,7 @@ void runWheel() {
             }
             g_clutchRaw.store(clutchRaw, std::memory_order_relaxed);
             g_clutchPct.store(calibrating ? 0.0f : static_cast<float>(clutch * 100.0), std::memory_order_relaxed);
+            g_pedalsAt.store(driving ? now : 0);
             if (g_cfg.logRawAxes && now - lastRawLog >= 2000) {
                 lastRawLog = now;
                 log(fmt(L"Raw X=%ld Y=%ld Z=%ld Rx=%ld Ry=%ld Rz=%ld S0=%ld S1=%ld",
@@ -2371,10 +2439,12 @@ void runWheel() {
                         pedalState.rglSlider[0], pedalState.rglSlider[1]));
             }
             if (g_ffbAvailable) {
-                if (driving && g_live.ffb.enabled) {
-                    const bool refresh = now - lastFfb >= kFfbRefreshMs;
-                    if (refresh) { lastFfb = now; updateForces(); }
+                if (driving && !g_wheelPaused.load() && g_live.ffb.enabled) {
                     const long steer = axisValue(ws, g_cfg.steeringAxis);
+                    const bool waves = !g_ffbRunning || now - lastFfb >= kFfbRefreshMs;
+                    const bool refresh = g_smoothG920 ? g920.renew(now, steer, g_ffbRunning, g_constantSentAt) : waves;
+                    if (waves) lastFfb = now;
+                    if (refresh || waves) updateForces(refresh, waves);
                     // Forces fade in over 1 s after getting in, so a wheel
                     // left off center is never yanked.
                     const double fade = std::min(1.0, (now - drivingSince) / 1000.0);
@@ -2539,6 +2609,7 @@ std::atomic<int> g_hookState{0};          // 0 not installed, 1 installed, -1 re
 uint64_t g_afterStub = 0;
 std::atomic<int> g_held{-1};              // the held gear index, -1 = take the engaged one
 std::atomic<double> g_overRevLimit{1.15};
+wb::HDownshift g_hDownshift;
 
 
 // Per physics thread: the call in flight (no TLS: a fixed table by thread id).
@@ -2833,7 +2904,6 @@ WatchedGb g_watch[32];
 int g_watchCount = 0;
 std::atomic_flag g_watchLock = ATOMIC_FLAG_INIT;
 std::atomic<bool> g_watchOn{false};       // the engine probe (research log)
-std::atomic<int> g_engineWatch{0};        // the getting-in engine check
 void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
     if (g_watchLock.test_and_set(std::memory_order_acquire)) return;   // never wait in the game's thread
     WatchedGb* w = nullptr;
@@ -2858,7 +2928,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     noteCallSite(r->ret);
-    if (regs && (g_watchOn.load(std::memory_order_relaxed) || g_engineWatch.load(std::memory_order_relaxed) > 0)) {
+    if (regs && g_watchOn.load(std::memory_order_relaxed)) {
         float engineNow = 0.0f;
         std::memcpy(&engineNow, wb::hook::stackArg(r, 4), sizeof(engineNow));
         watchGearbox(gb, regs, engineNow);
@@ -2891,7 +2961,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
     const bool gameHolds = engaged != wanted || (top > 0 && engine >= 0.95f * top);
     if (!isPlayerGearbox(gb, throttle, gameHolds, regs)) return;
-    latencyGame(throttle);
+    if (engaged != reverse && engaged >= first) latencyGame(throttle);
     g_engineRadS.store(engine, std::memory_order_relaxed);
     g_topRadS.store(top, std::memory_order_relaxed);
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -2923,25 +2993,33 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         // H-pattern: the gear the stick sits in; nothing engaged is neutral.
         g_shiftReq.store(0);
         wb::SeqState h = st;
+        const bool clutchIn = g_clutchIn.load(std::memory_order_relaxed);
+        const int target = hGear > 0 ? std::clamp(first + hGear - 1, first, std::max(first, hiGame)) : -1;
+        const bool coupled = !st.neutral && !clutchIn && !g_stalled.load(std::memory_order_relaxed) &&
+                             st.held == engaged && engaged == wanted;
+        // A transient neutral report during the cut must not bypass the
+        // road-speed check. Keep the last held forward ratio as fallback.
+        const int source = engaged >= first && engaged != reverse ? engaged : held;
+        const bool overRev = held >= first && held != reverse &&
+            g_hDownshift.refuse(static_cast<uint32_t>(g_driverSession.load(std::memory_order_relaxed)),
+                                held, source, target, coupled, ratios, speed, engine, top,
+                                g_overRevLimit.load(std::memory_order_relaxed));
         if (hGear < 0) {
             h.neutral = true;
         } else if (hGear == 0) {
             // Reverse only when (nearly) stopped; otherwise it stays in neutral.
             const bool already = !st.neutral && wb::inReverse(st, reverse);
-            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !clutchIn) {
                 h.neutral = true;                       // no clutch: it grinds and stays out
                 g_grindAt.store(GetTickCount64());
             } else if (reverse >= 0 && (already || std::fabs(speed) <= 1.4)) { h.held = reverse; h.neutral = false; }
             else { h.neutral = true; if (!st.neutral) g_refusedAt.store(GetTickCount64()); }
         } else {
-            const int target = std::clamp(first + hGear - 1, first, std::max(first, hiGame));
-            // A downshift that would over-rev waits in neutral until the revs drop.
-            const bool lower = !st.neutral && !wb::inReverse(st, reverse) && target < engaged;
             const bool already = !st.neutral && !wb::inReverse(st, reverse) && st.held == target;
-            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) {
+            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !clutchIn) {
                 h.neutral = true;                       // no clutch: it grinds and stays out
                 g_grindAt.store(GetTickCount64());
-            } else if (lower && ratios && wb::overRevs(engine, ratios[engaged], ratios[target], top, g_overRevLimit.load(std::memory_order_relaxed))) {
+            } else if (!already && overRev) {
                 h.neutral = true;
                 g_refusedAt.store(GetTickCount64());
             } else {
@@ -3478,10 +3556,8 @@ void learnPosition(CarLink& L, uint8_t* mine, bool fresh, bool still, const floa
     }
 }
 
-// Every tick while driving: pos = the car's position (null if unknown).
-void carLinkTick(const float* pos, double speed) {
+void loadCarLink() {
     CarLink& L = g_link;
-    const uint64_t now = GetTickCount64();
     if (!L.loaded) {
         L.loaded = true;
         // Reading memory works here at all (or nothing below can be learned).
@@ -3510,6 +3586,13 @@ void carLinkTick(const float* pos, double speed) {
                     reg >= 0 ? wb::link::regOff(reg, off).c_str() : L"not yet",
                     L.path.valid() ? wb::link::pathText(L.path).c_str() : L"not yet"));
     }
+}
+
+// Every tick while driving: pos = the car's position (null if unknown).
+void carLinkTick(const float* pos, double speed) {
+    loadCarLink();
+    CarLink& L = g_link;
+    const uint64_t now = GetTickCount64();
     if (!L.readsOk) return;
     // New call sites: logged once each, with the 128 bytes of code before
     // the return address (the call and how its gearbox argument is loaded).
@@ -3701,7 +3784,8 @@ void updateGearMode(bool driving) {
     // it only reads.
     static bool hudHooked = false;
     // The RPM LEDs and the engine vibration need the revs too.
-    if (!hudHooked && driving && (g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.ffb.engineVib > 0.0) && !want) {
+    if (!hudHooked && driving && (g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.ffb.engineVib > 0.0 ||
+                                  g_cfg.carButton[kFnEngine] >= 0) && !want) {
         hudHooked = true;
         if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs or engine vibration).");
     }
@@ -3727,12 +3811,13 @@ void updateGearMode(bool driving) {
     if (g_cfg.gearboxLog && driving && g_manualActive.load() && now - lastDiag >= 1000) {
         lastDiag = now;
         log(fmt(L"Gearbox diag: car %ls, updates %llu, after %llu, engaged %d, wanted %d, held %d%ls, "
-                L"drive in %d out %d, clutch raw %ld = %.0f%% (%ls), throttle %.0f%%, %.0f km/h",
+                L"drive in %d out %d, clutch raw %ld = %.0f%% (%ls), throttle %.0f%%, %.0f km/h, sent %.0f%%, ignition gate %d",
                 g_playerGbPub.load() ? L"found" : L"NOT found",
                 static_cast<unsigned long long>(g_dgBefore.exchange(0)), static_cast<unsigned long long>(g_dgAfter.exchange(0)),
                 g_dgEngaged.load(), g_dgWanted.load(), g_dgHeld.load(), g_neutral.load() ? L" (N)" : L"",
                 g_dgDriveIn.load(), g_dgDriveOut.load(), g_clutchRaw.load(), g_clutchPct.load(),
-                g_clutchIn.load() ? L"IN" : L"out", g_padThrottle.load() * 100.0, g_speedMs.load() * 3.6));
+                g_clutchIn.load() ? L"IN" : L"out", g_padThrottle.load() * 100.0, g_speedMs.load() * 3.6,
+                g_driveThrottle.load() * 100.0, static_cast<int>(g_ignitionBlock.load())));
     }
     // Still looking after 8 s of driving: log what the search sees (every 10 s).
     {
@@ -3902,12 +3987,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hood", "Opens or closes the hood."},
     {"Trunk", "Opens or closes the trunk."},
     {"Windows", "Rolls all windows down, or back up."},
-    {"Engine on / off", "Switches the engine off, or starts it again (also after a stall)."},
+    {"Engine on / off", "Tap to start. To stop just after entering or when taking over from a gamepad, hold for half a second."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Menu theme", "How this menu looks. Racing: black, white and red. Neon: pink, purple and cyan."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
-    {"Engine only with its button", "With an Engine on / off button set: an engine that is off (switched off, stalled, or off when you get in) stays off whatever you press, until you press that button."},
+    {"Engine only with its button", "Blocks pedal starts when parked with the engine off. Entry never switches off a running engine. The game can still start a car itself."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
     {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
@@ -6267,7 +6352,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.7.1");
+        else std::snprintf(pos, sizeof(pos), "v0.7.3");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -6695,11 +6780,12 @@ struct CarState {
     uint64_t beamAt = 0;
     bool left = false, right = false, hazards = false;
     float signalPeak = 0;         // furthest the wheel turned toward the signalled side
-    bool interior = false, windowsDown = false, engineOff = false;
+    bool interior = false, windowsDown = false;
+    wb::Ignition ignition;
+    bool loggedRpmDrop = false;
     bool doorOpen[6] = {};        // when the game cannot report a door
 };
 CarState g_car;
-bool g_carExitSaved = false;   // its engine state was remembered on getting out
 extern Entity g_stalledVeh;
 
 const char* const kCarFnNames[kCarFnCount] = {
@@ -6716,13 +6802,12 @@ double carLightValue(const std::string& v) {
     if (v == "indicator_right") return ((c.right || c.hazards) && blink) ? 1 : 0;
     if (v == "headlights") return (c.lights == 2 || c.highBeam || c.flashing) ? 1 : 0;
     if (v == "high_beam") return (c.highBeam || c.flashing) ? 1 : 0;
-    if (v == "engine_off") return (c.engineOff || g_stalled.load()) ? 1 : 0;
+    if (v == "engine_off") return (c.ignition.off || g_stalled.load()) ? 1 : 0;
     if (v == "hazards") return c.hazards ? 1 : 0;
     return 0;
 }
 
-// The Engine button is the only way to start or stop the engine: the option
-// is on and an Engine button is set (without one you could not start it).
+// Prior state is a hint for the pedal gate only. It cannot stop the car.
 // Engine memory: per car, whether you left its engine off (true) or running
 // (false), for the last 16 cars. -1 = not known.
 struct EngineMemory { Entity veh; bool off; };
@@ -6740,84 +6825,10 @@ int recallEngine(const Entity& veh) {
 }
 
 bool engineButtonOnly() {
-    return g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] >= 0;
-}
-
-// While you are getting into a car (before you sit, before the game turns
-// the key by itself): a parked car (empty, standing, not one you left
-// running) gets its engine set off with no auto start, so it waits for your
-// Engine button instead of cranking for a moment and being stopped.
-// The engine speed (rad/s) of the gearbox updating at `veh`'s position
-// right now, from the getting-in watch; false if none is seen.
-bool watchedEngine(Natives& n, const Entity& veh, float& engine) {
-    float pos[3];
-    if (!n.coords(veh, pos)) return false;
-    WatchedGb copy[32];
-    int count = 0;
-    while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
-    count = g_watchCount;
-    std::memcpy(copy, g_watch, sizeof(WatchedGb) * static_cast<size_t>(count));
-    g_watchLock.clear(std::memory_order_release);
-    const uint64_t now = GetTickCount64();
-    bool seen = false;
-    for (int i = 0; i < count; ++i) {
-        if (ageMs(now, copy[i].seenAt) > 300) continue;
-        float q[3];
-        if (!wb::link::evalPath(g_link.mem, copy[i].regs, g_link.path, q) || wb::link::dist3(q, pos) > 1.5f) continue;
-        engine = seen ? std::max(engine, copy[i].engine) : copy[i].engine;
-        seen = true;
-    }
-    return seen;
-}
-
-void engineWhileEntering(Natives& n, const Entity& ped) {
-    // While you get in, the car's gearbox (found through the car link)
-    // already reports its engine: about 100 rad/s idling, 0 when off (measured
-    // 2026-12-19). Running: left on. Off: held off before you sit, so the game
-    // does not turn the key; it waits for your Engine button. No reading in
-    // 0.8 s, or a moving car: left as the game has it.
-    static Entity handled, watching;
-    static uint64_t watchSince = 0, zeroSince = 0;
-    const bool can = engineButtonOnly() && n.engineControl && !g_wheelPaused.load() &&
-                     n.has(kGetVehiclePedIsEntering) && g_link.path.valid() && g_thunkRegs.load();
-    const Entity veh = can ? n.vehicleEntering(ped) : Entity{};
-    if (!veh.valid() || veh == handled) {
-        if (!veh.valid()) handled = {};
-        if (watching.valid()) { watching = {}; g_engineWatch.fetch_sub(1); }
-        return;
-    }
-    const uint64_t now = GetTickCount64();
-    if (!(veh == watching)) {
-        if (watching.valid()) g_engineWatch.fetch_sub(1);
-        watching = veh;
-        watchSince = now;
-        zeroSince = 0;
-        while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
-        g_watchCount = 0;   // start clean for this car
-        g_watchLock.clear(std::memory_order_release);
-        g_engineWatch.fetch_add(1);
-        return;
-    }
-    auto done = [&] { handled = veh; watching = {}; g_engineWatch.fetch_sub(1); };
-    if (std::fabs(n.speed(veh)) > 0.5f) { done(); return; }           // moving: a carjack, left alone
-    float engine = -1.0f;
-    if (!watchedEngine(n, veh, engine)) {
-        if (now - watchSince > 800) done();                            // no reading: left as it is
-        return;
-    }
-    if (engine > 30.0f) {
-        done();
-        rememberEngine(veh, false);
-        log(fmt(L"Getting in: engine running (%.0f rad/s), left on.", engine));
-        return;
-    }
-    if (!zeroSince) zeroSince = now;
-    if (now - zeroSince >= 200) {                                      // off for a few readings
-        done();
-        n.engineOn(veh, false, true, true);
-        rememberEngine(veh, true);
-        log(L"Getting in: engine off; it stays off until the Engine button.");
-    }
+    const int key = g_cfg.carButton[kFnEngine];
+    if (!g_cfg.engineKeyOnly || key < 0 || !g_wheelConnected.load()) return false;
+    const int slot = extraSlot(key);
+    return key < 64 || (slot >= 0 && !deviceName(g_extraName[slot]).empty());
 }
 
 // Engine probe (research, changes nothing): from the moment you start
@@ -6886,17 +6897,23 @@ void engineProbe(Natives& n, const Entity& ped, const Entity& seatedIn) {
     line += fmt(L" +%.1fs:%ls", (now - startAt) / 1000.0, at.empty() ? L"-" : at.c_str());
 }
 
-void carFunctions(Natives& n, const Entity& veh) {
+void carFunctions(Natives& n, const Entity& veh, float speed) {
     CarState& c = g_car;
-    if (!(c.veh == veh)) {
-        // Engine memory: a car you switched off (or that was parked off) stays
-        // off when you come back to it; one you left running keeps running.
-        rememberEngine(c.veh, c.engineOff || g_stalled.load());
-        const bool off = recallEngine(veh) == 1;
-        c = {};
-        c.veh = veh;
-        c.engineOff = off;
-        if (off) log(L"Got in: this car's engine was switched off; it stays off until the Engine button.");
+    const uint64_t tNow = GetTickCount64();
+    const bool newSeat = !g_driving.load() || !(c.veh == veh);
+    if (newSeat) {
+        static uint64_t nextSession = 0;
+        if (!(c.veh == veh)) {
+            if (g_driving.load()) rememberEngine(c.veh, c.ignition.off);
+            c = {};
+            c.veh = veh;
+        }
+        // Includes same-car re-entry and a reload while already seated.
+        c.ignition.enter(tNow, recallEngine(veh) == 1);
+        c.loggedRpmDrop = false;
+        g_driverSession.store(++nextSession);
+        log(fmt(L"Ignition: driver seated, observing only. Engine key %d, remembered off %d.",
+                g_cfg.carButton[kFnEngine], static_cast<int>(c.ignition.rememberedOff)));
     }
     const uint32_t pressed = g_carFnPressed.exchange(0);
     const uint32_t held = g_carFnHeld.load();
@@ -6967,59 +6984,50 @@ void carFunctions(Natives& n, const Entity& veh) {
         if (c.windowsDown) n.vehicle(kRollDownWindows, veh, {});
         else for (uint64_t w = 0; w < 4; ++w) n.vehicle(kRollUpWindow, veh, {w});
     }
-    // Engine button: starts an engine that is not running, stops one that is.
-    // Decided from the engine's revs when known (not from the last press), and
-    // presses while it cranks (1.5 s after starting) are ignored, so a second
-    // press during cranking no longer switches it straight back off.
-    static uint64_t startedAt = 0;
-    const uint64_t tNow = GetTickCount64();
-    const bool revsKnown = g_playerGbPub.load() && ageMs(tNow, g_revsAt.load()) < 300;
-    const bool running = revsKnown ? g_engineRadS.load() > 30.0 : !(g_stalled.load() || c.engineOff);
-    if (press(kFnEngine) && n.engineControl && tNow - startedAt < 1500 && !c.engineOff && !g_stalled.load()) {
-        log(L"Engine button: still starting, press ignored.");
-    } else if (press(kFnEngine) && n.engineControl) {
-        if (g_stalled.load() || c.engineOff || !running) {
-            startedAt = tNow;
-            n.engineOn(veh, true, false, false);
-            c.engineOff = false;
-            g_stalled.store(false);
-            g_stalledVeh = {};
-            log(L"Engine button: engine on.");
-        } else {
-            n.engineOn(veh, false, false, true);
-            c.engineOff = true;
-            log(L"Engine button: engine off.");
-        }
+    const uint64_t session = g_driverSession.load();
+    const bool keyDown = g_engineHeld.load() == session && g_wheelConnected.load() &&
+                         !g_menuOpenNow.load() && !g_wheelPaused.load();
+    const bool keyPress = g_enginePress.exchange(0) == session && n.engineControl &&
+                          !g_menuOpenNow.load() && g_wheelConnected.load();
+    const bool stationary = std::fabs(speed) < 0.4f;
+    const bool keyOnly = engineButtonOnly() && n.engineControl && !g_wheelPaused.load();
+    const uint64_t stamp = g_playerGbPub.load() && !g_wheelPaused.load() ? g_revsAt.load() : 0;
+    const float revs = g_engineRadS.load();
+    auto& ignition = c.ignition;
+    const bool wasRunning = ignition.runningSeen;
+    const bool wasOff = ignition.off;
+    const auto action = ignition.tick(tNow, stamp, revs, stationary, g_stalled.load(), keyPress, keyDown,
+                                      keyPress && g_engineWake.load());
+    if (action == wb::EngineAction::Start) {
+        n.engineOn(veh, true, false, false);
+        g_stalled.store(false);
+        g_stalledVeh = {};
+        log(L"Engine button: start requested.");
+    } else if (action == wb::EngineAction::Stop) {
+        n.engineOn(veh, false, false, true);
+        log(fmt(L"Engine button: stop requested, %.0f rad/s, %llu ms after seating.",
+            revs, static_cast<unsigned long long>(tNow - ignition.entered)));
+    } else if (action == wb::EngineAction::HoldToStop) {
+        log(L"Ignition: protected press, hold Engine for half a second to stop.");
+        toast("Hold Engine for half a second to stop");
+    } else if (keyPress) {
+        log(L"Engine button: no change while starting or waiting for RPM.");
     }
-    // Engine only with its button: an engine that is off stays off, whatever
-    // the pedals or the game do, until the Engine button.
-    {
-        const uint64_t now = GetTickCount64();
-        static uint64_t lastCall = 0, lastForce = 0, enteredAt = 0;
-        static bool checked = false, tipShown = false, firstCall = true;
-        if (now - lastCall > 2000) { checked = false; enteredAt = now; }   // just got in (again)
-        lastCall = now;
-        // Already sitting in the car when the plugin loads (game start in a
-        // car, or Insert): leave the engine as it is.
-        if (firstCall) { firstCall = false; checked = true; }
-        if (!engineButtonOnly() || !n.engineControl || g_wheelPaused.load()) {
-            g_engineUndecided.store(false);   // never hold the throttle outside this mode
-            if (!checked && !tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && now - enteredAt > 1500) {
-                tipShown = true;   // once a session
-                toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
-            }
-        } else {
-            // Getting in never switches the engine off by itself (its state
-            // cannot be read reliably that early); only your Engine button
-            // and the per-car memory do.
-            checked = true;
-            g_engineUndecided.store(false);
-            // Off (button, stall, or remembered for this car): kept off, whatever is pressed.
-            if ((c.engineOff || g_stalled.load()) && now - lastForce > 300) {
-                lastForce = now;
-                n.engineOn(veh, false, true, true);
-            }
-        }
+    if (!wasRunning && ignition.runningSeen)
+        log(fmt(L"Ignition: running at %.0f rad/s, no automatic shutdown.", revs));
+    if (!wasOff && ignition.off && action == wb::EngineAction::None)
+        log(L"Ignition: parked, zero RPM confirmed. No engine command sent.");
+    if (!c.loggedRpmDrop && ignition.runningSeen && !ignition.stopped && !ignition.started &&
+        !g_stalled.load() && tNow - ignition.entered < 5000 && ignition.zeroAt &&
+        ignition.lastZero >= ignition.zeroAt + 150) {
+        c.loggedRpmDrop = true;
+        log(L"Ignition: RPM fell to zero after entry. No stop command from Wheel Bridge.");
+    }
+    g_ignitionBlock.store(ignition.blockPedal(tNow, keyOnly, stationary, g_stalled.load()));
+    static bool tipShown = false;
+    if (!tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && tNow - ignition.entered > 1500) {
+        tipShown = true;
+        toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
     }
 }
 
@@ -7028,20 +7036,25 @@ void carFunctions(Natives& n, const Entity& veh) {
 // restarts with the clutch pressed (or in N) and a press of the throttle.
 Entity g_stalledVeh;
 void stallLogic(Natives& n, const Entity& veh, float speed) {
-    static double lastClutch = 0.0;
-    static uint64_t aboveBiteAt = 0, lugSince = 0;
+    static wb::ClutchRelease release;
+    static uint64_t lugSince = 0;
     const uint64_t now = GetTickCount64();
     const double clutch = g_clutchPct.load() / 100.0;
     const double bite = g_cfg.gear.bite / 100.0;
     const double throttle = g_padThrottle.load();
     const bool active = g_cfg.gear.stall && n.engineControl && g_manualActive.load() && g_playerGbPub.load() &&
                         !g_wheelPaused.load() && !g_calibrating.load();
-    if (clutch >= bite) aboveBiteAt = now;
     static uint8_t* foundGb = nullptr;
     static uint64_t foundAt = 0;
-    if (g_playerGbPub.load() != foundGb) { foundGb = g_playerGbPub.load(); foundAt = now; }
+    if (!g_driving.load() || !(g_car.veh == veh) || g_playerGbPub.load() != foundGb) {
+        foundGb = g_playerGbPub.load();
+        foundAt = now;
+    }
     // Not in the first 3 s in a car: getting into a parked car is not a stall.
-    if (!active || now - foundAt < 3000) { lastClutch = clutch; lugSince = 0; return; }
+    const uint64_t pedalsAt = g_pedalsAt.load();
+    if (!active || !g_wheelConnected.load() || !pedalsAt || ageMs(now, pedalsAt) > 250 || now - foundAt < 3000) {
+        release = {}; lugSince = 0; return;
+    }
 
     if (g_stalled.load()) {
         // Restart: clutch fully in (or N) and the throttle pressed; with
@@ -7052,18 +7065,21 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
             g_stalledVeh = {};
             log(L"Engine restarted.");
         }
-        lastClutch = clutch;
+        release = {};
+        lugSince = 0;
         return;
+    }
+    if (g_car.ignition.off) {
+        release = {}; lugSince = 0; return; // already off, cannot stall again
     }
     const int gear = g_heldGearNo.load();         // 0 R, -1 N, 1.. forward
     const bool inGear = gear >= 0;
     bool stall = false;
-    // Clutch dumped: from the bite point to nearly out quickly.
-    if (inGear && lastClutch >= 0.15 && clutch < 0.15 && aboveBiteAt &&
-        wb::clutchDumpStalls(static_cast<double>(now - aboveBiteAt), speed, throttle))
+    const double travel = g_cfg.gear.engagement / 100.0;
+    if (release.dumpStalls(now, clutch, bite, travel, speed, throttle) && inGear)
         stall = true;
     // Stopped or lugging in gear with the clutch out, for 0.8 s.
-    const double coupling = wb::clutchCoupling(clutch, bite, g_cfg.gear.engagement / 100.0);
+    const double coupling = wb::clutchCoupling(clutch, bite, travel);
     if (inGear && coupling >= 0.85 && wb::lugStalls(gear == 0 ? 1 : gear, speed, throttle)) {
         if (!lugSince) lugSince = now;
         else if (now - lugSince > 800) stall = true;
@@ -7077,7 +7093,6 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
         lugSince = 0;
         log(L"Engine stalled.");
     }
-    lastClutch = clutch;
 }
 
 // ---------------------------------------------------------------------------
@@ -7216,7 +7231,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.7.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.7.3-beta input and gearbox preview starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -7297,22 +7312,12 @@ void scriptMain() {
             }
             bool driving = false;
             float speed = 0.0f;
-            if (ped.valid()) {
-                const bool sat = natives.flag(kIsPedSittingInAnyVehicle, ped);
-                if (g_cfg.gearboxLog) engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
+            const bool sat = ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped);
+            if (ped.valid() && g_cfg.gearboxLog) {
+                loadCarLink(); // include first entry in the read-only diagnostic trace
+                engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
             }
-            if (ped.valid() && !natives.flag(kIsPedSittingInAnyVehicle, ped)) {
-                // Just got out: remember whether this car's engine was left
-                // running or off (for getting back in).
-                if (g_car.veh.valid() && !g_carExitSaved) {
-                    rememberEngine(g_car.veh, g_car.engineOff || g_stalled.load());
-                    g_carExitSaved = true;
-                }
-                engineWhileEntering(natives, ped);
-            } else {
-                g_carExitSaved = false;
-            }
-            if (ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped) && !natives.flag(kIsPedOnFoot, ped)) {
+            if (sat && !natives.flag(kIsPedOnFoot, ped)) {
                 const Entity veh = natives.vehicleUsing(ped);
                 if (veh.valid()) {
                     const Entity driver = natives.driverOf(veh);
@@ -7344,8 +7349,13 @@ void scriptMain() {
                         const bool havePos = natives.has(kGetEntityCoords) && natives.coords(veh, pos);
                         carLinkTick(havePos ? pos : nullptr, speed);
                     }
+                    if (driving && g_stalled.load() && !(g_stalledVeh == veh)) {
+                        // A direct switch can skip the on-foot cleanup tick.
+                        g_stalled.store(false);
+                        g_stalledVeh = {};
+                    }
                     if (driving) stallLogic(natives, veh, speed);
-                    if (driving) carFunctions(natives, veh);
+                    if (driving) carFunctions(natives, veh, speed);
                     // Hurt: the game rumbles a heartbeat on the gamepad, which
                     // the wheel should not feel. Checked twice a second.
                     {
@@ -7713,6 +7723,10 @@ void scriptMain() {
                     }
                 }
             }
+            if (!driving && g_driving.load()) {
+                g_driverSession.store(0);
+                rememberEngine(g_car.veh, g_car.ignition.off || g_stalled.load());
+            }
             if (!driving && g_stalled.load()) {
                 // Leaving a stalled car: give it its engine back.
                 if (g_stalledVeh.valid() && natives.engineControl) natives.engineOn(g_stalledVeh, true, true, false);
@@ -7723,7 +7737,7 @@ void scriptMain() {
                 lastHeadingT = 0.0; yawRate = slip = bounce = 0.0; haveVz = false;
                 g_airborne.store(false);
                 driftFeedback = {};
-                g_engineUndecided.store(false);
+                g_ignitionBlock.store(false);
                 g_csAmount.store(0.0f);
                 g_load.store(0.0f); g_grip.store(1.0f); g_rough.store(0.0f);
             }
@@ -7770,7 +7784,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.6"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.7.3-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to
