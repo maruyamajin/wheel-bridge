@@ -21,6 +21,8 @@ Free and open source · ViceHook for VODKA · Windows x64 · Unofficial · Singl
 
 > **[0.7.3 beta is out](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech)** · This release fixes periodic Logitech wheel cutouts, keeps your pedal calibration through pauses and changes how the Engine button works when you get in. [Jump to the changes](#whats-new-in-073-beta).
 
+**In development** · [0.9 tyre feedback](#tyre-feedback) · [Cheetah and Elegy test results](#what-the-recordings-show) · [0.8 driving assists](#driving-assists)
+
 ## See it in action
 
 **[Night drift with a direct drive wheel](https://youtu.be/kjk8xyQRXvA)**
@@ -281,7 +283,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 |---|---|
 | Manual mode or RPM features unavailable | The gearbox hook checks game build 1.0.2.1. Another build can disable manual shifting, the rev needle, engine vibration and RPM LEDs. |
 | Inputs feel filtered | The game applies stick smoothing and speed-sensitive steering. Tune gain and speed boost in small steps. |
-| Wheel feels different from a racing sim | Feedback is estimated from motion, speed, slip and rumble. The game provides no direct tyre force readings. |
+| Wheel feels different from a racing sim | 0.7.3 estimates steering feedback from vehicle motion, slip and rumble. [Per-wheel tyre feedback](#tyre-feedback) is in development. |
 | No force feedback | Another application may be holding exclusive access to the wheel. Check your wheel software and close other driving applications. |
 | Menu keys also move the game | Older ViceHook versions can pass arrow keys and Enter through. ViceHook 0.7 or newer supports capturing the menu keys. |
 | Car recognition takes a few seconds | If the saved gearbox link fails validation, the plugin can fall back to matching your throttle while it learns again. |
@@ -290,7 +292,41 @@ These are base values. Presets and saved profiles can change how the wheel feels
 
 ## Roadmap
 
-First up is more time on real hardware, especially the G920 and VelocityOne Race. I'd like to get better starting settings for each wheel and make the setup guide catch problems like reversed feedback and a busy MOZA serial port.
+**0.7.3 beta is the current download.** The two projects below are still in development.
+
+### Tyre feedback
+
+**0.9 · Current focus**
+
+When I turn into a corner and the car starts to run wide, I want to feel the front tyres give up through the rim. When I catch a drift, I want to feel them bite again.
+
+Today, Wheel Bridge estimates grip from how the car moves. For 0.9, we're working on steering feedback that uses the forces and loads at each tyre. The game still controls the car's grip.
+
+#### What the recordings show
+
+We compared a rear-wheel-drive **Cheetah** with an all-wheel-drive **Elegy**. The recordings helped us identify sideways force, driving and braking force, vertical load and wheel speed at each corner.
+
+| In the test runs | What we want you to feel |
+|---|---|
+| In steady turns, load shifted to the outside tyres. | Steering weight that builds as the front tyres load up and eases as they lose grip. |
+| Under hard braking, the Cheetah's front wheels briefly turned at about half the speed expected from road speed. | A clearer warning through the rim as the fronts approach lock-up. |
+| Under acceleration, the Cheetah's rear wheels spun about 3% faster than expected from road speed. | A cue when the rear tyres start to spin under power. |
+
+These are early results from two cars. The game can report inconsistent vehicle data at a standstill. Before relying on those readings, we need to check that they belong to the current car and that feedback stays predictable when a reading drops out.
+
+[Read the tyre research notes](https://github.com/maruyamajin/wheel-bridge/blob/7daeb1ebbaefe5d3ed0758c7c67a59154ba24449/docs/research/TYRES.md)
+
+### Driving assists
+
+**0.8 · Awaiting driving tests**
+
+The [0.8 preview](https://github.com/maruyamajin/wheel-bridge/blob/7daeb1ebbaefe5d3ed0758c7c67a59154ba24449/CHANGELOG.md) adds low-speed creep in first, second and reverse, a brief throttle cut on upshifts, automatic throttle blips on downshifts and launch control. It also includes cruise control, a speed limiter, a simulated ABS pulse and adjustable steering resistance at a standstill.
+
+**Counter-steer assist is optional and off by default.** It can add steering input during a slide. The counter-steer feedback in 0.7.3 already guides the rim while you steer.
+
+### Longer-term plans
+
+More wheel tests are welcome, especially on the G920 and VelocityOne Race. I'd like to get better starting settings for each wheel and make the setup guide catch problems like reversed feedback and a busy MOZA serial port.
 
 Longer-term ideas include a wheel-button lap timer with splits, movable HUD layouts, rev lights for more wheel brands, more car controls and support for additional runtimes and game builds. I'd love to cruise with friends on wheels one day. The current plugin is for single-player use.
 
@@ -300,7 +336,7 @@ Longer-term ideas include a wheel-button lap timer with splits, movable HUD layo
 
 For gearbox problems, set `GearboxLog=1` under `[Debug]` in the INI. For pedal issues, use `LogRawAxes=1`. Reload, reproduce the problem and attach `WheelBridge.log` and `ViceHook.log` from `mods`. Check for personal details such as folder names before sharing. Turn the extra logging back off afterwards.
 
-For optional tyre feedback research, set `WheelResearch=1` under `[Debug]` to record vehicle data. This logs readings only and leaves the driving behaviour unchanged.
+The optional `WheelResearch=1` setting under `[Debug]` records vehicle data for analysis. In 0.7.3 it leaves steering feedback unchanged. Keep raw research recordings private and review any logs before sharing them.
 
 ### Community credits
 
