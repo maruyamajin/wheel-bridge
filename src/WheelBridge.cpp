@@ -294,6 +294,7 @@ struct Config {
     FfbConfig ffb;
     bool logRawAxes = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
+    bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
     CarProfile car;              // the chosen driving feel preset, applied to every car
@@ -880,6 +881,7 @@ void loadConfig(Config& c = g_cfg) {
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
+    c.wheelResearch = iniBool(L"Debug", L"WheelResearch", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
     c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, kPresetCount - 1.0);
@@ -3478,6 +3480,104 @@ void learnPosition(CarLink& L, uint8_t* mine, bool fresh, bool still, const floa
     }
 }
 
+// Wheel research (records, changes nothing; [Debug] WheelResearch=1): once
+// the car moves, 45 s at 10 Hz of the car's own object (the car link's
+// register, -0x1000..+0x7000) and the first 0x600 bytes behind each pointer
+// near it, with speed, steering, throttle, brake, engine and gear, into
+// WheelBridge\research\wheels-*.bin. Read offline to find the wheels.
+// Format (little endian): "WBWR", u32 version 1, i32 blockFrom, u32 blockLen,
+// u32 ptrLen; then samples: "SMPL", u32 tMs, f32 speed, steer, throttle,
+// brake, engineRadS, i32 gear, u64 object, u64 gearbox, f32 pos[3],
+// u8 block[blockLen], u32 n, n x {i32 slot offset, u64 pointer, u8 bytes[ptrLen]}.
+// Unreadable bytes are zeros.
+void wheelResearch(CarLink& L, bool fresh, uint64_t now) {
+    static FILE* f = nullptr;
+    static uint64_t startAt = 0, lastAt = 0;
+    static int samples = 0;
+    static bool done = false;
+    static std::vector<int> slots;
+    static std::wstring path;
+    constexpr int kFrom = -0x1000, kLen = 0x8000, kPtrLen = 0x600, kSlotSpan = 0x1000, kMaxPtrs = 96;
+    if (!g_cfg.wheelResearch || done) return;
+    const int oreg = g_ownerReg.load();
+    if (oreg < 0 || !fresh) return;
+    const uint64_t obj = L.snapRegs[oreg];
+    if (!wb::link::plausiblePtr(obj)) return;
+    auto readZero = [&](uint64_t at, uint8_t* out, int n) {
+        std::memset(out, 0, static_cast<size_t>(n));
+        wb::link::forEachRun(L.mem, at, 0, n, [&](int off, const uint8_t* p, int len) { std::memcpy(out + off, p, static_cast<size_t>(len)); });
+    };
+    if (!f) {
+        if (std::fabs(g_speedMs.load()) < 1.0f) return;   // start once the car moves
+        CreateDirectoryW((g_dir + L"WheelBridge").c_str(), nullptr);
+        CreateDirectoryW((g_dir + L"WheelBridge\\research").c_str(), nullptr);
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        path = g_dir + fmt(L"WheelBridge\\research\\wheels-%04d%02d%02d-%02d%02d%02d.bin", st.wYear, st.wMonth, st.wDay,
+                           st.wHour, st.wMinute, st.wSecond);
+        f = _wfopen(path.c_str(), L"wb");
+        if (!f) { done = true; log(L"Wheel research: could not create " + path + L"."); return; }
+        // The pointer slots near the object, fixed for the whole recording.
+        std::vector<uint8_t> around(2 * kSlotSpan);
+        readZero(obj - kSlotSpan, around.data(), 2 * kSlotSpan);
+        std::vector<uint64_t> seen;
+        for (int k = 0; k + 8 <= 2 * kSlotSpan && static_cast<int>(slots.size()) < kMaxPtrs; k += 8) {
+            uint64_t q;
+            std::memcpy(&q, around.data() + k, 8);
+            if (!wb::link::plausiblePtr(q) || std::find(seen.begin(), seen.end(), q) != seen.end()) continue;
+            seen.push_back(q);
+            slots.push_back(k - kSlotSpan);
+        }
+        const uint32_t version = 1, len = kLen, ptrLen = kPtrLen;
+        const int32_t from = kFrom;
+        std::fwrite("WBWR", 1, 4, f);
+        std::fwrite(&version, 4, 1, f);
+        std::fwrite(&from, 4, 1, f);
+        std::fwrite(&len, 4, 1, f);
+        std::fwrite(&ptrLen, 4, 1, f);
+        startAt = now;
+        log(L"Wheel research: recording 45 s to " + path +
+            L". Drive: straight, a few turns, a hard brake, a burnout or a drift, and a stop.");
+    }
+    if (now - lastAt < 100) return;
+    lastAt = now;
+    float pos[3] = {0, 0, 0};
+    if (L.path.valid()) wb::link::evalPath(L.mem, L.snapRegs, L.path, pos);
+    const uint32_t t = static_cast<uint32_t>(now - startAt);
+    const float sig[5] = {g_speedMs.load(), g_steerNorm.load(), g_driveThrottle.load(), g_padBrake.load(), g_engineRadS.load()};
+    const int32_t gear = g_heldGearNo.load();
+    const uint64_t gb = reinterpret_cast<uint64_t>(L.snapGb);
+    std::fwrite("SMPL", 1, 4, f);
+    std::fwrite(&t, 4, 1, f);
+    std::fwrite(sig, 4, 5, f);
+    std::fwrite(&gear, 4, 1, f);
+    std::fwrite(&obj, 8, 1, f);
+    std::fwrite(&gb, 8, 1, f);
+    std::fwrite(pos, 4, 3, f);
+    static std::vector<uint8_t> block(kLen), behind(kPtrLen);
+    readZero(obj + kFrom, block.data(), kLen);
+    std::fwrite(block.data(), 1, block.size(), f);
+    const uint32_t n = static_cast<uint32_t>(slots.size());
+    std::fwrite(&n, 4, 1, f);
+    for (int slot : slots) {
+        uint64_t q = 0;
+        L.mem.get(obj + static_cast<int64_t>(slot), &q, 8);
+        if (wb::link::plausiblePtr(q)) readZero(q, behind.data(), kPtrLen);
+        else std::fill(behind.begin(), behind.end(), 0);
+        const int32_t s32 = slot;
+        std::fwrite(&s32, 4, 1, f);
+        std::fwrite(&q, 8, 1, f);
+        std::fwrite(behind.data(), 1, behind.size(), f);
+    }
+    ++samples;
+    if (now - startAt >= 45000) {
+        std::fclose(f);
+        f = nullptr;
+        done = true;
+        log(fmt(L"Wheel research: done, %d samples in ", samples) + path + L".");
+    }
+}
+
 // Every tick while driving: pos = the car's position (null if unknown).
 void carLinkTick(const float* pos, double speed) {
     CarLink& L = g_link;
@@ -3553,6 +3653,7 @@ void carLinkTick(const float* pos, double speed) {
         L.askedAt = now;
     }
     const bool fresh = live && L.snapGb == mine && now - L.snapAt < 400;
+    wheelResearch(L, fresh, now);
     // Standing still: only counted across ticks in a row (not from a stop
     // before you got out).
     if (now - L.lastTick > 250) L.stillSince = 0;
