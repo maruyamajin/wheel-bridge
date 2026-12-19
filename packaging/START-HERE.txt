@@ -1,4 +1,4 @@
-Wheel Bridge 0.7.3-beta input and gearbox preview for Windows x64
+Wheel Bridge 0.7.3-beta for Windows x64
 ===============================================================
 
 Unofficial, single-player only, use at your own risk. This preview needs wheel testing.

@@ -3009,6 +3009,7 @@ WatchedGb g_watch[32];
 int g_watchCount = 0;
 std::atomic_flag g_watchLock = ATOMIC_FLAG_INIT;
 std::atomic<bool> g_watchOn{false};       // the engine probe (research log)
+std::atomic<int> g_engineWatch{0};        // the getting-in engine check
 void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
     if (g_watchLock.test_and_set(std::memory_order_acquire)) return;   // never wait in the game's thread
     WatchedGb* w = nullptr;
@@ -3033,7 +3034,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     uint8_t* gb = reinterpret_cast<uint8_t*>(r->rcx);
     if (!gb) return;
     noteCallSite(r->ret);
-    if (regs && g_watchOn.load(std::memory_order_relaxed)) {
+    if (regs && (g_watchOn.load(std::memory_order_relaxed) || g_engineWatch.load(std::memory_order_relaxed) > 0)) {
         float engineNow = 0.0f;
         std::memcpy(&engineNow, wb::hook::stackArg(r, 4), sizeof(engineNow));
         watchGearbox(gb, regs, engineNow);
@@ -7045,6 +7046,83 @@ bool engineButtonOnly() {
     return key < 64 || (slot >= 0 && !deviceName(g_extraName[slot]).empty());
 }
 
+// While you are getting into a car (before you sit, before the game turns
+// the key by itself): a parked car (empty, standing, not one you left
+// running) gets its engine set off with no auto start, so it waits for your
+// Engine button instead of cranking for a moment and being stopped.
+// The engine speed (rad/s) of the gearbox updating at `veh`'s position
+// right now, from the getting-in watch; false if none is seen.
+bool watchedEngine(Natives& n, const Entity& veh, float& engine) {
+    float pos[3];
+    if (!n.coords(veh, pos)) return false;
+    WatchedGb copy[32];
+    int count = 0;
+    while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+    count = g_watchCount;
+    std::memcpy(copy, g_watch, sizeof(WatchedGb) * static_cast<size_t>(count));
+    g_watchLock.clear(std::memory_order_release);
+    const uint64_t now = GetTickCount64();
+    bool seen = false;
+    for (int i = 0; i < count; ++i) {
+        if (ageMs(now, copy[i].seenAt) > 300) continue;
+        float q[3];
+        if (!wb::link::evalPath(g_link.mem, copy[i].regs, g_link.path, q) || wb::link::dist3(q, pos) > 1.5f) continue;
+        engine = seen ? std::max(engine, copy[i].engine) : copy[i].engine;
+        seen = true;
+    }
+    return seen;
+}
+
+void engineWhileEntering(Natives& n, const Entity& ped) {
+    // While you get in, the car's gearbox (found through the car link)
+    // already reports its engine: about 100 rad/s idling, 0 when off (measured
+    // 2026-12-19). Running: left on. Off: held off before you sit, so the game
+    // does not turn the key; it waits for your Engine button. No reading in
+    // 0.8 s, or a moving car: left as the game has it.
+    static Entity handled, watching;
+    static uint64_t watchSince = 0, zeroSince = 0;
+    const bool can = engineButtonOnly() && n.engineControl && !g_wheelPaused.load() &&
+                     n.has(kGetVehiclePedIsEntering) && g_link.path.valid() && g_thunkRegs.load();
+    const Entity veh = can ? n.vehicleEntering(ped) : Entity{};
+    if (!veh.valid() || veh == handled) {
+        if (!veh.valid()) handled = {};
+        if (watching.valid()) { watching = {}; g_engineWatch.fetch_sub(1); }
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    if (!(veh == watching)) {
+        if (watching.valid()) g_engineWatch.fetch_sub(1);
+        watching = veh;
+        watchSince = now;
+        zeroSince = 0;
+        while (g_watchLock.test_and_set(std::memory_order_acquire)) {}
+        g_watchCount = 0;   // start clean for this car
+        g_watchLock.clear(std::memory_order_release);
+        g_engineWatch.fetch_add(1);
+        return;
+    }
+    auto done = [&] { handled = veh; watching = {}; g_engineWatch.fetch_sub(1); };
+    if (std::fabs(n.speed(veh)) > 0.5f) { done(); return; }           // moving: a carjack, left alone
+    float engine = -1.0f;
+    if (!watchedEngine(n, veh, engine)) {
+        if (now - watchSince > 800) done();                            // no reading: left as it is
+        return;
+    }
+    if (engine > 30.0f) {
+        done();
+        rememberEngine(veh, false);
+        log(fmt(L"Getting in: engine running (%.0f rad/s), left on.", engine));
+        return;
+    }
+    if (!zeroSince) zeroSince = now;
+    if (now - zeroSince >= 200) {                                      // off for a few readings
+        done();
+        n.engineOn(veh, false, true, true);
+        rememberEngine(veh, true);
+        log(L"Getting in: engine off; it stays off until the Engine button.");
+    }
+}
+
 // Engine probe (research, changes nothing): from the moment you start
 // getting into a car until 2 s after you sit, logs the engine speed its
 // gearbox reports (found through the car link), about every 100 ms. Tells
@@ -7238,6 +7316,19 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
         log(L"Ignition: RPM fell to zero after entry. No stop command from Wheel Bridge.");
     }
     g_ignitionBlock.store(ignition.blockPedal(tNow, keyOnly, stationary, g_stalled.load()));
+    // An engine that is off (confirmed at zero revs, or stopped with the
+    // button) is kept off with no auto start, so the game does not turn the
+    // key by itself (issue #6 log: "parked, zero RPM confirmed", then running
+    // 3 s later with no press). Only while it is really off: once it runs,
+    // whatever started it, it is left running.
+    {
+        static uint64_t lastForce = 0;
+        const bool off = ignition.off || g_stalled.load();
+        if (keyOnly && off && action == wb::EngineAction::None && !ignition.started && tNow - lastForce > 300) {
+            lastForce = tNow;
+            n.engineOn(veh, false, true, true);
+        }
+    }
     static bool tipShown = false;
     if (!tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && tNow - ignition.entered > 1500) {
         tipShown = true;
@@ -7445,7 +7536,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.7.3-beta input and gearbox preview starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.7.3-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -7527,6 +7618,7 @@ void scriptMain() {
             bool driving = false;
             float speed = 0.0f;
             const bool sat = ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped);
+            if (ped.valid() && !sat) engineWhileEntering(natives, ped);   // a parked car's engine, read before you sit
             if (ped.valid() && g_cfg.gearboxLog) {
                 loadCarLink(); // include first entry in the read-only diagnostic trace
                 engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});

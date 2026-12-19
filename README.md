@@ -6,7 +6,7 @@
 
 Wheel Bridge is a free mod that makes the game understand your wheel. Turn the wheel and the car steers, press the pedals to drive, and feel the road, the corners and the tyres through the wheel. Shift gears yourself with a clutch if you like. Everything is set up from a menu inside the game: no remapping tools or extra drivers. You still need the VODKA runtime with ViceHook, and your wheel's own software (such as MOZA Pit House or Logitech G HUB) for basic wheel settings; see [Supported hardware](#supported-hardware). Pick up a controller any time and the wheel steps aside; touch the wheel and it takes over again.
 
-> **0.7.3-beta preview** · [Published releases](../../releases). The G920 timing change needs physical wheel testing. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
+> **0.7.3-beta** · [Published releases](../../releases). Fixes for Logitech wheels (cut-outs with G HUB, G920 force feedback) and a reworked engine button. [Report your setup](../../issues/new/choose). Unofficial, single-player only.
 
 ### What it does
 
