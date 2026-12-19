@@ -2,15 +2,15 @@
 
 <a id="night-drift-on-the-moza-r5"></a>
 <p align="center">
-  <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4"><img src="docs/wheel-bridge-drift-loop.gif" width="100%" alt="A night drift in GTA VI alongside the driver catching the slide on a MOZA R5"></a>
+  <a href="https://youtu.be/kjk8xyQRXvA"><img src="docs/wheel-bridge-drift-loop.gif" width="100%" alt="A night drift in GTA VI alongside the driver catching the slide on a MOZA R5"></a>
 </p>
 
 <p align="center">
-  <strong>Night drift on the MOZA R5</strong> · <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4">Full wheel cam · 14 seconds · 60 FPS</a>
+  <strong><a href="https://youtu.be/kjk8xyQRXvA">Watch the full night drift on YouTube</a></strong> · MOZA R5 · <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4">Wheel cam only (14s)</a>
 </p>
 
 <p align="center">
-  <strong><a href="https://youtu.be/OppZ_-Zfwko">Watch the full drive</a> · <a href="https://github.com/maruyamajin/wheel-bridge/releases">Downloads</a> · <a href="#install">Install</a> · <a href="#supported-hardware">Check your wheel</a> · <a href="https://github.com/maruyamajin/wheel-bridge/issues/new/choose">Report a test</a></strong>
+  <strong><a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip">Download 0.7.3 beta (ZIP)</a> · <a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech">Release notes</a> · <a href="#install">Install</a> · <a href="#supported-hardware">Check your wheel</a> · <a href="https://github.com/maruyamajin/wheel-bridge/issues/new/choose">Report a test</a></strong>
 </p>
 
 I wanted to use my turn signal, stop at a red light and pull away in first. I also wanted to take the next corner sideways.
@@ -19,9 +19,13 @@ I wanted to use my turn signal, stop at a red light and pull away in first. I al
 
 Free and open source · ViceHook for VODKA · Windows x64 · Unofficial · Single-player only
 
-> **0.7.3 beta preview** · Check [Releases](https://github.com/maruyamajin/wheel-bridge/releases) for available builds. The [0.7.2 ignition preview](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.2-beta) is an update for an existing installation. [0.6.1 beta](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.6.1-beta) is an older full package.
+> **[0.7.3 beta is out](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech)** · This release fixes periodic Logitech wheel cutouts, keeps your pedal calibration through pauses and changes how the Engine button works when you get in. [Jump to the changes](#whats-new-in-073-beta).
 
 ## See it in action
+
+**[Night drift with a direct drive wheel](https://youtu.be/kjk8xyQRXvA)**
+
+Watch the white stripe on the rim as the rear steps out. You can see me catch the slide on the R5 while the gameplay and telemetry run alongside it. This was a freestyle session in the truck yard. [Try the drift challenge](#drift-challenge) on your next run.
 
 ### First to fifth with an H-shifter
 
@@ -41,22 +45,24 @@ Carry a slide through one corner, catch the wheel and send it back the other way
 
 Now try to keep those points. Link the next corner within **1.5 seconds** to keep the combo alive. Straighten up for longer to bank it. Crash before you bank it and you lose the combo.
 
-<!-- Drift video goes here. Replace this comment with the YouTube link when the run is public. -->
+## What's new in 0.7.3 beta
 
-## Inside the 0.7.3 beta preview
+Some Logitech drivers felt the wheel freeze mid-turn. The giveaway was the three-second rhythm. That's how often Wheel Bridge asked Windows for a list of controllers. With G HUB, each check could take a full second.
 
-This update started with a G920 and a stock Driving Force Shifter. Pull the stick out of first and the car could stay in gear. Turn the wheel slowly and the force could skip. [@GPTSol6-1](https://github.com/GPTSol6-1) sent measurements and suggested fixes in [#5](https://github.com/maruyamajin/wheel-bridge/issues/5). Here's what changed.
+**Wheel Bridge now checks for controllers when you plug a device in or unplug it.** Thanks to [@ThamaKlara](https://github.com/maruyamajin/wheel-bridge/issues/6) for reporting the pattern and [@GPTSol6-1](https://github.com/maruyamajin/wheel-bridge/issues/5) for measuring the G920 feedback skips and tracking down the missing neutral.
 
-| Behind the wheel | What to expect in the preview |
+| Behind the wheel | What changed |
 |---|---|
-| **Finding neutral** | A mapped H-shifter plugged into the wheelbase selects **N** after 60 ms out of gear. No separate USB shifter needed. |
-| **Turning a G920** | Experimental timing spaces out spring updates and restarts effects less often. It needs a real G920 test. [Compare both settings](#force-feedback). |
-| **Downshifting too early** | Hold the lower gear and the bridge keeps checking road speed through neutral. With a valid speed estimate, a drop to idle alone won't let the shift through. |
-| **Releasing the clutch** | With stalling enabled, a quick release now follows your chosen bite point and travel. |
-| **Reconnecting a USB handbrake** | A recognised lever remembers its rest position for the session. Release it for 60 ms before the next pull. |
-| **Checking throttle delay** | The log picks up quick, progressive presses in forward gears and filters out braking and reverse. |
+| **Logitech shifters** | The Driving Force Shifter now finds neutral when connected directly to a G29, G920 or G923 wheelbase. Paddles still take over when you use them. |
+| **G920 force feedback** | Experimental timing spaces out spring updates and restarts effects less often. [Compare both settings](#force-feedback). |
+| **Pausing with a pedal down** | Calibration lasts the whole session. A held pedal no longer becomes the new resting position when you resume. |
+| **Getting into a car** | With button-only ignition, a running car stays running and an engine that's off waits for you. The bridge remembers how you left each car. [Engine controls](#car-functions-on-wheel-buttons) |
+| **Clutch and downshifts** | Quick releases follow your bite point and travel. Hold an early downshift and the bridge keeps checking it through neutral, even as the engine drops to idle. |
+| **Changing settings** | The menu saves only the settings you changed, removing the hitch from rewriting the whole INI. |
+| **Recovering from a freeze** | Wheel Bridge waits for normal updates before identifying your car again, so a nearby car's gearbox doesn't take over. |
+| **USB handbrake and diagnostics** | A reconnected lever keeps its rest position. The latency meter counts normal throttle presses in forward gears. |
 
-The preview also carries forward the ignition changes. Getting into a running car sends **no engine command**. [See how the Engine button works](#car-functions-on-wheel-buttons).
+[Download the full ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip) · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.7.3-beta-logitech) · [All releases](https://github.com/maruyamajin/wheel-bridge/releases)
 
 ## Find your driving feel
 
@@ -99,8 +105,8 @@ You can select another DirectInput wheel by setting `NameContains` under `[Wheel
 
 The documented setup is **Windows 10/11 x64**, **GTA VI build 1.0.2.1**, **VODKA 0.7.0** and **ViceHook 0.3.2 or newer**. The manual gearbox checks the game build. Install your wheel's own software, such as MOZA Pit House or Logitech G HUB. Wheel Bridge uses VODKA's built-in SDL3 support, so you can skip external remapping tools.
 
-1. Close the game and open [Releases](https://github.com/maruyamajin/wheel-bridge/releases). Pick a **full package** containing all three items below. The 0.7.3 full package is named `WheelBridge-0.7.3-beta-full.zip`. GitHub's **Source code** archives are for developers.
-2. In the VODKA launcher, choose **Mods → Open folder**. Put the files beside `ViceHook.dll` as shown below.
+1. Close the game. Download [WheelBridge-0.7.3-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip), extract it and open the **WheelBridge-0.7.3-beta** folder. The three items you need are inside.
+2. In the VODKA launcher, choose **Mods → Open folder**. Copy the three items directly beside `ViceHook.dll` as shown below.
 3. Enable `WheelBridge.asi` in **Mods**. Start with low wheel strength, 900° rotation and your wheel software's own centring spring off.
 4. Leave the pedals and handbrake released when connecting. Start the game and press `\` for the setup guide.
 
@@ -166,7 +172,7 @@ Choose **Classic** for a steady pull to centre. You can also turn centring off. 
 
 1. Start at low strength. Make a slow turn with the default setting and note any skipping.
 2. In `WheelBridge.ini`, set `G920SmoothFFB=0` under `[ForceFeedback]`. Reload and repeat the same turn in the same car.
-3. [Tell me which felt better](https://github.com/maruyamajin/wheel-bridge/issues/5) with your G HUB version. Set it back to `1` and reload to restore the preview timing.
+3. [Tell me which felt better](https://github.com/maruyamajin/wheel-bridge/issues/5) with your G HUB version. Set it back to `1` and reload to restore the 0.7.3 timing.
 
 Spring and damper effects last 300 ms **after their last renewal**. The plugin can keep renewing them during a short game stall for up to 1.5 seconds.
 
@@ -196,7 +202,7 @@ Map indicators, hazards, headlights, high beam, flash to pass, cabin light, wind
 
 **Engine on / off** · If you held the button while getting in, release it first. Tap to start a stopped engine. During the first two seconds after entry, on controller takeover or when RPM data is stale, hold for **half a second** to stop a running engine.
 
-**Engine only with its button** limits pedal starts when the car is parked and fresh RPM confirms the engine is off. The game or a controller can still start the car. Wheel Bridge sends no start or stop command just because you got in.
+**Engine only with its button** checks engine speed as you get in. It leaves a running engine alone and keeps a stopped engine off until you press **Engine**. Wheel Bridge remembers whether you left each car running or switched off.
 
 ### Speedometer HUD
 
@@ -232,7 +238,7 @@ The latency log measures the interval from sending throttle to the game's gearbo
 ## Settings reference
 
 <details>
-<summary>Show common defaults for the preview</summary>
+<summary>Show common defaults for 0.7.3 beta</summary>
 
 These are base values. Presets and saved profiles can change how the wheel feels.
 
@@ -294,8 +300,11 @@ Longer-term ideas include a wheel-button lap timer with splits, movable HUD layo
 
 For gearbox problems, set `GearboxLog=1` under `[Debug]` in the INI. For pedal issues, use `LogRawAxes=1`. Reload, reproduce the problem and attach `WheelBridge.log` and `ViceHook.log` from `mods`. Check for personal details such as folder names before sharing. Turn the extra logging back off afterwards.
 
+For optional tyre feedback research, set `WheelResearch=1` under `[Debug]` to record vehicle data. This logs readings only and leaves the driving behaviour unchanged.
+
 ### Community credits
 
+- Thanks to [@ThamaKlara](https://github.com/ThamaKlara) for reporting the regular wheel cutouts in [#6](https://github.com/maruyamajin/wheel-bridge/issues/6).
 - Thanks to [@GPTSol6-1](https://github.com/GPTSol6-1) for tracking down the G920's missing neutral and measuring feedback updates in [#5](https://github.com/maruyamajin/wheel-bridge/issues/5).
 - Thanks to Trevor [@trevorkinzer](https://github.com/trevorkinzer) for the [T300 and TH8A test](https://github.com/maruyamajin/wheel-bridge/issues/2) and [six sessions investigating gearbox delays and freezes](https://github.com/maruyamajin/wheel-bridge/issues/4).
 - Thanks to [@TheKidiKehT](https://github.com/TheKidiKehT) for flagging the [VelocityOne Race detection problem](https://github.com/maruyamajin/wheel-bridge/issues/3).
@@ -305,17 +314,13 @@ For gearbox problems, set `GearboxLog=1` under `[Debug]` in the INI. For pedal i
 <details>
 <summary>Build the Windows x64 plugin and run the tests</summary>
 
-Use the source that matches the version you're testing. The preview and the default branch can differ. With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
+**Source version** · The [0.7.3 release tag](https://github.com/maruyamajin/wheel-bridge/tree/0.7.3-beta-logitech) currently points to source that identifies itself as 0.7.0 beta. To play 0.7.3, use the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.7.3-beta-logitech/WheelBridge-0.7.3-beta.zip). The commands below build the checked-out source.
+
+With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
-```
-
-The 0.7.3 source package also registers seven test suites with CTest.
-
-```powershell
-ctest --test-dir build -C Release --output-on-failure
 ```
 
 To cross-compile from Linux with MinGW-w64, use the following command.
