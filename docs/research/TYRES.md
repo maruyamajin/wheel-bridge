@@ -60,3 +60,33 @@ lockup and kerbs, and telemetry and HUD values.
   analysis script and on step 3. Write findings in this file (date, what,
   which recording) so the other can pick it up.
 - Do not install builds into the game folder without the owner asking.
+
+## Findings (Claude, 2026-12-20, recording wheels-20261220-010350.bin, Elegy, 45 s, 0-115 km/h)
+
+`O` = the car's object (`r14`). Speed up to 31.9 m/s, steering -0.52..0.73,
+full throttle and brake, engine 105..790 rad/s, one gearbox, no swap.
+
+Confirmed:
+- **Wheel spin, 4 wheels**: float at `O+0x6DC + i*0x70` (i = 0..3, so
+  0x6DC, 0x74C, 0x7BC, 0x82C). rad/s, 2.80..2.91 x speed (m/s) when rolling:
+  tyre radius about 0.35 m. Correlation with speed 0.91..0.96 (lower = more
+  wheelspin). `+4`, `+8`, `+C` after it follow it too (filtered or previous values).
+- **Steering input** (the game's, -1..1): `O+0x1BC` (corr -0.98 with ours).
+- **Front wheel angle**: `O+0x1B8` / `O+0x1C4`, -0.72..0.58 (about 41 deg; this
+  car's lock is 40 deg), corr 0.95 with steering (smoothed).
+
+Likely (same 0x70 wheel blocks, offsets from the spin float):
+- `+0x2C`: tied to braking (corr -0.84..-0.91), larger on wheels 0-1 than 2-3:
+  brake torque, wheels 0-1 probably the fronts.
+- `+0x30`: zero on wheels 0-1, active on 2-3: drive torque; wheels 2-3 driven
+  (rear on the Elegy).
+
+Promising, not decoded yet:
+- Behind the pointers at `O+0x350/0x378/0x3A0/0x3C8` is one array (the
+  pointers are 0x20 apart into it), not 4 wheel objects. It holds per-contact
+  values of +-5000 with corr ~0.6 to lateral load (steer x speed^2) and ~0.55 to
+  acceleration (e.g. +0x410/+0x414 and following 0x20 entries): possibly tyre
+  forces in newtons. Needs a targeted recording (steady circle left and right,
+  straight-line braking, a long drift) and a second car.
+- Not found yet: suspension compression, slip angle. Longitudinal slip can be
+  computed now from wheel spin x 0.35 m vs speed (wheelspin, lockup).
