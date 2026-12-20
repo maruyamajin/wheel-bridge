@@ -258,6 +258,7 @@ struct FfbConfig {
     double selfSteer = 35;       // % pull toward opposite lock in a slide (front tyres aligning with the travel)
     double frontLock = 40;       // degrees: the front wheels' full lock in the game (for the counter-steer angle)
     double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
+    double crashJolt = 60;       // % a hard jolt through the rim in any crash (head-on and rear hits too)
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
     bool tyreData = true;        // the feel from the game's own tyre forces (menu: Force feedback > Tyre force feedback)
@@ -523,6 +524,9 @@ std::atomic<float> g_tyreUse[4]{}, g_tyreSlip[4]{};
 // Impact kick: 0..1 strength, signed by the steering direction the nose was shoved (right +).
 std::atomic<float> g_kickEvent{0.0f};
 std::atomic<uint64_t> g_kickAt{0};
+// Crash jolt: 0..1 strength of the last crash (any direction), and when.
+std::atomic<float> g_crashJolt{0.0f};
+std::atomic<uint64_t> g_crashAt{0};
 // One-shot thumps for the wheel thread: 0 bump, 1 landing, 2 gear-shift kick.
 std::atomic<float> g_joltEvent{0.0f};
 std::atomic<int> g_joltKind{0};
@@ -1120,6 +1124,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.selfSteer = pct(L"ForceFeedback", L"CounterSteer", 35);
     c.ffb.frontLock = std::clamp(iniDouble(L"ForceFeedback", L"FrontWheelLock", 40.0), 20.0, 70.0);
     c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
+    c.ffb.crashJolt = pct(L"ForceFeedback", L"CrashJolt", 60);
     c.ffb.absPulse = pct(L"ForceFeedback", L"AbsPulse", 30);
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
     c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
@@ -1591,6 +1596,14 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         if ((g_kickEvent.load() < 0.0) != g_live.steering.invert) kick = -kick;   // steering right -> axis direction
         if (f.invert) kick = -kick;                                               // same device rule as centering
         force += kick;
+    }
+    // Crash jolt: a hard shake with no set direction (a side hit adds the
+    // impact kick's pull on top), about 13 Hz fading over 0.12 s.
+    const uint64_t crashAge = now - g_crashAt.load(std::memory_order_relaxed);
+    if (crashAge < 450 && f.crashJolt > 0.0) {
+        const double a = static_cast<double>(crashAge) / 1000.0;
+        force += std::min(0.9, f.crashJolt / 100.0 * g_crashJolt.load(std::memory_order_relaxed)) *
+                 std::sin(a * 13.0 * 6.283185307) * std::exp(-a / 0.12) * std::clamp(fade, 0.0, 1.0);
     }
     // Soft clipping: strong forces bend toward the limit instead of hitting
     // it flat, and leave room for the vibrations the wheel adds on top.
@@ -5306,6 +5319,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Light when airborne", "The wheel goes light while the car is in the air (no load on the front tyres)."},
     {"Counter-steer pull", "In a slide the wheel spins toward opposite lock by itself, like a real car's front tyres. 0% = it just goes light."},
     {"Front wheel lock", "How far the game's front wheels turn at full lock (degrees). Used for the counter-steer angle."},
+    {"Crash jolt", "Any crash, head-on and from behind too, jolts the wheel hard for a moment: stronger the more speed the hit took off. 0 = off."},
     {"Impact kick", "A hit that shoves the car's nose sideways yanks the wheel that way for a moment, before the counter-steer takes over."},
     {"Counter-steer", "The preset's pull toward opposite lock in a slide. Drift cars: high."},
     {"Wheel lock", "How far the preset's front wheels turn at full lock in the game (degrees)."},
@@ -5429,6 +5443,7 @@ void buildMenu() {
         num("Counter-steer pull", L"ForceFeedback", L"CounterSteer", &c.ffb.selfSteer, 1, 0, 100, 5, "%", 0),
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
+        num("Crash jolt", L"ForceFeedback", L"CrashJolt", &c.ffb.crashJolt, 1, 0, 100, 5, "%", 0),
         sub("Tyres (the game's own tyre forces)"),
         tog("Tyre force feedback", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
         num("Light at the grip limit", L"ForceFeedback", L"TyreLimitLight", &c.ffb.tyreLimitLight, 1, 0, 100, 5, "%", 0),
@@ -10419,6 +10434,20 @@ void scriptMain() {
                                         log(fmt(L"Feel: yaw jump %.0f deg/s2 ignored (no hit: lost %.0f km/h, hardest stop %.1f g).",
                                                 g_kickPendingAcc, (top - speed) * 3.6, hardest / 9.81));
                                     g_kickPendingAt = 0;   // no hard stop: braking, a slide or a twitch, not a hit
+                                }
+                            }
+                            // Crash jolt: any hit, from any side. Brakes stop at about 1 g;
+                            // 3 g with 9 km/h gone in 0.15 s is something solid.
+                            {
+                                static uint64_t lastCrash = 0;
+                                const float lost = top - speed;
+                                if (hardest >= 3.0 * 9.81 && lost >= 2.5f && now - lastCrash > 500 && !g_airborne.load()) {
+                                    lastCrash = now;
+                                    const double j = std::clamp((lost * 3.6 - 9.0) / 45.0 + 0.25, 0.25, 1.0);
+                                    g_crashJolt.store(static_cast<float>(j));
+                                    g_crashAt.store(GetTickCount64());
+                                    if (g_cfg.feelLog)
+                                        log(fmt(L"Feel: crash jolt %.2f (lost %.0f km/h, stop %.1f g).", j, lost * 3.6, hardest / 9.81));
                                 }
                             }
                         }
