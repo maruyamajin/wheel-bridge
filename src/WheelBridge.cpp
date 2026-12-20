@@ -3019,9 +3019,10 @@ void runWheel() {
                     const double creep = canCreep ? wb::creepThrottle(gearNo, speedNow, brake, coupling, gc.creepStrength / 100.0) : 0.0;
                     g_creeping.store(creep > 0.0, std::memory_order_relaxed);
                     throttle = std::max(throttle, creep);
-                    // Shift cut and blip.
+                    // Shift cut and blip (no blip when stopped: no road speed to match).
                     static wb::ShiftAssist shifts;
-                    if (shifts.onGear(manualOn && !block ? gearNo : -2, now, pedalThrottle, brake, gc.ignitionCut, gc.autoBlip) < 0 &&
+                    if (shifts.onGear(manualOn && !block ? gearNo : -2, now, pedalThrottle, brake, gc.ignitionCut,
+                                      gc.autoBlip && speedNow > 3.0) < 0 &&
                         shifts.blippedRecently(now))
                         g_blipAt.store(now);
                     throttle = shifts.apply(throttle, now, brake, coupling);
@@ -9924,7 +9925,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 sim features test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 sim features test 2) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
