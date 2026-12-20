@@ -14,6 +14,45 @@ static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b
 static bool nearVec(Vec a, Vec b, double eps = 1e-6) { return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps); }
 
 int main() {
+    for (int fps : {20,30,60,120,240}) {
+        NativeSwing s;
+        const double dt = 1.0 / fps;
+        assert(s.step(dt,20,0,0,0.5,0.6,0.4)==0);
+        assert(s.step(dt,20,9,0,0.5,0.6,0.4)>0);
+        for (int i=0;i<fps;++i) {
+            const int v=s.step(dt,20,9,0,0.5,0.6,0.4);
+            assert(std::abs(v)<=14100);
+            if(i>fps/2) assert(v==0);
+        }
+        assert(s.step(dt,20,0,0,0.5,0.6,0.4)<0);
+        assert(s.step(dt,-5,9,0,0.5,0.6,0.4)==0);
+        assert(s.step(dt,20,0,80,0.5,0.6,0.4)<0);
+        assert(s.step(dt,20,9,0,0,0.6,0.4)==0);
+        assert(s.step(0.5,20,9,0,0.5,0.6,0.4)==0);
+        assert(s.step(dt,20,NAN,0,0.5,0.6,0.4)==0);
+    }
+    {
+        const Vec driver{-0.374,-0.186,0.754};
+        assert(driverView(driver, {0,0,0.60}, false));
+        assert(!driverView({12.668,1.325,4.173}, driver, true));
+        assert(!driverView({0.374,-0.186,0.754}, driver, true));
+        assert(!driverView({0, -5, 2}, driver, false));
+        assert(!cabinEye({NAN,0,0}));
+    }
+    {
+        const Vec eye{-0.37, -0.18, 0.75};
+        assert(nearVec(aimTarget(eye, {}), eye + Vec{0,20,0}));
+        assert(nearVec(aimTarget(eye, {0,0,180}), eye - Vec{0,20,0}));
+        for (int yaw = -360; yaw <= 360; ++yaw) {
+            const Basis car = fromEuler({7,-12,double(yaw)});
+            const Vec pos{1000.0 + yaw, -2100.0, 50.0};
+            const Vec target = pos + apply(car, aimTarget(eye, {-2,0,0}));
+            const Vec ray = unit(target - (pos + apply(car, eye)));
+            assert(near(dot(ray,car.f), std::cos(2*kDeg)));
+            assert(near(dot(ray,car.u), -std::sin(2*kDeg)));
+            assert(near(dot(ray,car.r), 0));
+        }
+    }
     {
         TrackPose pose{0, 0, 0, 40, 0, 0};
         for (int fps : {60, 120, 240}) {
@@ -138,10 +177,10 @@ int main() {
             for (int i = 0; i < 600; ++i) p = h.step(in, cfg);
             return p;
         };
-        // Sliding to the right at 18 deg: look right (negative yaw), about 10 deg.
+        // Sliding to the right at 18 deg (the car drifts left): look left into the drift, about 14 deg.
         MotionInput slide; slide.speed = 16; slide.vRight = 5; slide.vForward = 15;
         const HeadPose s = settle(slide);
-        assert(s.yaw < -8 && s.yaw > -12);
+        assert(s.yaw > 12 && s.yaw < 16);
         // Turning left at 30 deg/s, 20 m/s: look left into the corner, pushed right.
         MotionInput corner; corner.speed = 20; corner.vForward = 20; corner.yawRate = 30;
         const HeadPose c = settle(corner);
@@ -208,14 +247,12 @@ int main() {
         assert(!ok && nearVec(f, {-0.35, -0.1, 0.6}, 1e-9));
     }
 
-    // --- Hiding the head: a clip just past the head, larger looking back.
+    // Projection stays fixed during a slide and look-behind.
     {
-        assert(near(nearClip(false, 0), 0.05));
-        assert(near(nearClip(true, 0), 0.16));
-        assert(near(nearClip(true, 40), 0.16));
-        assert(near(nearClip(true, 180), 0.26) && near(nearClip(true, -180), 0.26));
-        assert(nearClip(true, 120) > 0.16 && nearClip(true, 120) < 0.26);
-        // Hands on the wheel (about half a metre away) stay in view.
+        for (int yaw = -360; yaw <= 360; ++yaw) {
+            assert(near(nearClip(false, yaw), 0.05));
+            assert(near(nearClip(true, yaw), 0.16));
+        }
         assert(nearClip(true, 0) < 0.4);
     }
     // --- The game's first person, by where its camera is.

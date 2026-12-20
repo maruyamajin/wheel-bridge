@@ -543,10 +543,63 @@ FillDim=C2408AE0
 }
 
 
+def i_drift(c):
+    # a car seen from above, sliding at an angle, with two arcs of smoke behind
+    c.save(); c.translate(38, 24); c.rotate(-0.55)
+    rounded(c, -16, -9, 32, 18, 6); c.stroke()
+    for x in (-10, 10):
+        for y in (-12, 12):
+            rounded(c, x - 4, y - 2, 8, 4, 1.5); c.fill()
+    c.restore()
+    c.move_to(6, 46); c.curve_to(14, 44, 18, 40, 24, 36); c.stroke()
+    c.move_to(14, 56); c.curve_to(22, 54, 28, 48, 34, 42); c.stroke()
+
+
+def i_assist(c):
+    # a shield with a tick
+    c.move_to(32, 8); c.line_to(52, 16); c.line_to(50, 34); c.curve_to(48, 46, 40, 52, 32, 56)
+    c.curve_to(24, 52, 16, 46, 14, 34); c.line_to(12, 16); c.close_path(); c.stroke()
+    c.move_to(23, 32); c.line_to(30, 39); c.line_to(42, 25); c.stroke()
+
+
+def i_cabin(c):
+    # a speaker with sound waves
+    c.move_to(10, 26); c.line_to(20, 26); c.line_to(32, 14); c.line_to(32, 50); c.line_to(20, 38); c.line_to(10, 38)
+    c.close_path(); c.stroke()
+    c.arc(32, 32, 10, -0.8, 0.8); c.stroke()
+    c.arc(32, 32, 19, -0.8, 0.8); c.stroke()
+
+
+def i_camera(c):
+    rounded(c, 8, 18, 48, 34, 6); c.stroke()
+    c.arc(32, 35, 10, 0, 2 * math.pi); c.stroke()
+    c.move_to(22, 18); c.line_to(26, 11); c.line_to(38, 11); c.line_to(42, 18); c.stroke()
+
+
+def i_menu(c):
+    # three sliders
+    for y, k in ((18, 40), (32, 22), (46, 34)):
+        c.move_to(10, y); c.line_to(54, y); c.stroke()
+        c.arc(k, y, 5, 0, 2 * math.pi); c.fill()
+
+
+def i_sim(c):
+    # a suspension spring over a wheel
+    c.move_to(32, 6); c.line_to(32, 10); c.stroke()
+    y = 10
+    for i in range(5):
+        c.move_to(22, y); c.line_to(42, y + 3); c.line_to(22, y + 6); y += 6
+        c.stroke()
+    c.move_to(32, y); c.line_to(32, y + 4); c.stroke()
+    c.arc(32, 50, 10, 0, 2 * math.pi); c.stroke()
+
+
 def icons(out):
     for name, f in (("steering", i_steering), ("force", i_force), ("preset", i_preset), ("shifter", i_shifter),
                     ("gearbox", i_gearbox), ("speedo", i_speedo), ("leds", i_leds), ("tele", i_tele),
-                    ("buttons", i_buttons), ("carfn", i_carfn), ("test", i_test), ("save", i_save)):
+                    ("buttons", i_buttons), ("carfn", i_carfn), ("test", i_test), ("save", i_save),
+                    ("drift", i_drift), ("assist", i_assist), ("cabin", i_cabin), ("camera", i_camera),
+                    ("menu", i_menu), ("sim", i_sim)):
         icon(out, name, f)
 
 

@@ -83,6 +83,12 @@ inline Basis fromEuler(const Euler& e) {
     return {R({1, 0, 0}), R({0, 1, 0}), R({0, 0, 1})};
 }
 
+// ATTACH_CAM_TO_ENTITY and POINT_CAM_AT_ENTITY share the same local frame.
+// Move both ends with the driver's eyes so seat movement cannot steer the view.
+inline Vec aimTarget(Vec eye, Euler head) {
+    return eye + fromEuler(head).f * 20.0;
+}
+
 inline Euler toEuler(const Basis& b) {
     Euler e;
     e.pitch = std::asin(std::clamp(b.f.z, -1.0, 1.0)) / kDeg;
@@ -168,6 +174,33 @@ struct Spring {
     void reset(double to = 0) { x = to; v = 0; }
 };
 
+// The native view consumes a look speed, not an absolute angle. Follow changes
+// in the spring's angle, then release the stick for native recentering.
+inline double smooth01(double lo, double hi, double v);
+struct NativeSwing {
+    double angle = 0, burst = 0, rest = 0;
+    int step(double dt, double forward, double side, double leftRate,
+             double strength, double drift, double ahead) {
+        if (!(dt > 0 && dt <= 0.12 && forward > 2 && strength > 0) ||
+            !std::isfinite(forward) || !std::isfinite(side) || !std::isfinite(leftRate) ||
+            !std::isfinite(strength) || !std::isfinite(drift) || !std::isfinite(ahead)) {
+            *this = {};
+            return 0;
+        }
+        const double slip = std::atan2(side, forward) / kDeg;
+        const double target = std::clamp((slip * drift - leftRate * 0.25 * ahead)
+            * smooth01(2, 7, forward) * strength, -12.0, 12.0);
+        const double delta = (target - angle) * (1 - std::exp(-dt / 0.16));
+        angle += delta;
+        const double rate = delta / dt;
+        if (rest > 0) { rest -= dt; return 0; }
+        if (std::fabs(rate) < 4) { burst = 0; return 0; }
+        burst += dt;
+        if (burst > 0.34) { burst = 0; rest = 0.18; return 0; }
+        return int(std::lround(std::copysign(std::min(0.43, 0.22 + 0.005 * std::fabs(rate)), rate) * 32767));
+    }
+};
+
 // Differentiate once per physics reading. A camera switch or stale reading
 // starts a new baseline, even if the car is already moving at speed.
 struct ForwardAccel {
@@ -185,6 +218,41 @@ struct ForwardAccel {
         speed = velocity;
         at = stamp;
         return value;
+    }
+};
+
+// Holding the game's own first-person view (VODKA's F7: the camera the phone
+// uses in a car) where we want it. The game takes only a look speed (the
+// right stick), so this is a feedback loop: it reads where the view points,
+// pushes the stick toward the aim, eases off near it and stops inside a
+// small dead band. Which way the stick turns the view is learned: when a
+// push keeps making the error larger, the sign flips.
+struct AxisHold {
+    int sign = 1;
+    double wrong = 0, prevErr = 0, lastOut = 0, stuck = 0, kick = 0;
+    bool havePrev = false;
+    int flips = 0;
+    void reset() { wrong = prevErr = lastOut = stuck = 0; havePrev = false; }
+    // err: aim minus view, degrees. Out: stick, -1..1.
+    double step(double err, double dt, double dead, double minOut, double full) {
+        if (!std::isfinite(err) || !(dt > 0 && dt <= 0.15)) { reset(); return 0; }
+        if (havePrev && std::fabs(lastOut) > 0) {
+            const double better = std::fabs(prevErr) - std::fabs(err);
+            if (better < -0.15) wrong += dt; else if (better > 0.15) wrong = 0;
+            if (wrong > 0.35) { sign = -sign; wrong = 0; ++flips; }
+            // Pushing and nothing moves: the game's stick dead zone is wider.
+            if (std::fabs(better) < 0.05) stuck += dt; else stuck = 0;
+            if (stuck > 0.4) { kick = std::min(kick + 0.05, 0.3); stuck = 0; }
+        } else {
+            wrong = stuck = 0;
+        }
+        minOut = std::min(0.9, minOut + kick);
+        prevErr = err; havePrev = true;
+        const double a = std::fabs(err);
+        double out = 0;
+        if (a > dead) out = std::copysign(minOut + (1 - minOut) * std::min(1.0, (a - dead) / full), err) * sign;
+        lastOut = out;
+        return out;
     }
 };
 
@@ -229,9 +297,10 @@ struct HeadMotion {
     HeadPose step(const MotionInput& in, const MotionConfig& c) {
         const double dt = std::clamp(in.dt, 0.0, 0.1);
         const double moving = smooth01(3.0, 8.0, in.speed);
-        // Look along the travel: in a slide the road is where the car is
-        // going, to the side of the nose (turn right for a slide to the right).
-        const double look = -slipDeg(in.vRight, in.vForward) * 0.9 * c.driftLook * moving;
+        // Look into the drift: a drifter looks out of the inside window,
+        // toward the corner (in a slide to the right, the car drifts left
+        // and the head turns left), a little more than the slide angle.
+        const double look = slipDeg(in.vRight, in.vForward) * 1.3 * c.driftLook * moving;
         // Look into the corner: about a third of a second of the car's turning.
         const double ahead = std::clamp(in.yawRate * 0.3, -25.0, 25.0) * c.lookAhead * smooth01(2.0, 6.0, in.speed);
         target.yaw = std::clamp(look + ahead, -80.0, 80.0);
@@ -324,20 +393,24 @@ inline Vec eyeFromSeat(Vec seat, bool& plausible) {
 }
 
 // ---------------------------------------------------------------------------
-// Hiding the driver's own head: the camera sits at the eyes, so everything
-// closer than a hand's width in front of it is the head itself (hair, a cap's
-// brim, the face). The near clip leaves that out; the hands on the wheel and
-// the dash are further away. Turned toward the back (look behind, over the
-// shoulder) the back of the head is a little further, so the clip grows.
-inline double nearClip(bool hideHead, double headYawDeg) {
-    if (!hideHead) return 0.05;
-    return 0.16 + 0.10 * smooth01(70.0, 160.0, std::fabs(wrap180(headYawDeg)));
+// Keep projection stable as the driver looks around. Allow room for hair,
+// the face and the displacement from acceleration and cornering.
+inline double nearClip(bool hideHead, double /*headYawDeg*/) {
+    return hideHead ? 0.16 : 0.05;
 }
 
 // The game's own first person, as a camera position: inside the car, near
 // where the driver's eyes are (within half a metre of our seat estimate).
 inline bool looksFirstPerson(Vec camInCar, Vec eyeEstimate) {
     return length(camInCar - eyeEstimate) < 0.5;
+}
+
+// Cinematic cameras can report first person even outside the vehicle.
+inline bool cabinEye(Vec p) {
+    return std::fabs(p.x) < 1.5 && std::fabs(p.y) < 3 && std::fabs(p.z) < 2;
+}
+inline bool driverView(Vec p, Vec reference, bool interior) {
+    return cabinEye(p) && length(p - reference) < (interior ? 0.65 : 0.50);
 }
 
 // Learns a car's eye point and field of view from the game's own first

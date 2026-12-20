@@ -1,0 +1,99 @@
+// Simulation feel for Wheel Bridge 0.9 (pure logic, tested on any platform):
+// the steering rack's friction and mass, tyre scrub at the grip limit,
+// weight transfer under braking and power, engine braking, and the clutch's
+// inertia. Forces use the centering convention: positive pulls the axis up,
+// a force against a motion has the opposite sign.
+#pragma once
+#include <algorithm>
+#include <cmath>
+
+namespace wb::sim {
+
+constexpr double kPi = 3.14159265358979323846;
+inline double smooth01(double lo, double hi, double v) {
+    const double t = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The steering rack: friction that resists every movement (a smooth
+// Coulomb, so it doesn't chatter at rest) and the mass of the rack and the
+// front wheels (resists speeding up and slowing down the turn). `pos` is the
+// rim's position, -1..1 of the full axis.
+struct Rack {
+    double lastPos = 0, vel = 0, acc = 0;
+    bool have = false;
+    double step(double pos, double dt, double friction, double inertia) {
+        if (!(dt > 0 && dt < 0.1) || !std::isfinite(pos)) { have = false; vel = acc = 0; return 0; }
+        if (!have) { have = true; lastPos = pos; return 0; }
+        const double v = (pos - lastPos) / dt;
+        lastPos = pos;
+        const double nv = vel + (v - vel) * (1.0 - std::exp(-dt / 0.012));
+        const double a = (nv - vel) / dt;
+        vel = nv;
+        acc += (a - acc) * (1.0 - std::exp(-dt / 0.03));
+        // Friction: full by 0.05 of the axis a second (a slow turn).
+        const double f = -friction * 0.12 * std::tanh(vel / 0.05);
+        // Mass: 0.25 at full against an acceleration of 40 axis/s2.
+        const double m = -inertia * std::clamp(acc / 40.0, -1.0, 1.0) * 0.25;
+        return std::clamp(f + m, -0.35, 0.35);
+    }
+};
+
+// Tyre scrub: past the front tyres' grip limit the rim buzzes, rougher the
+// further past it and the faster the car goes. `use` is the fronts' share of
+// their grip (1 = at the limit).
+struct Scrub {
+    double phase = 0, level = 0;
+    double step(double use, double speed, double dt, double amount) {
+        if (!(dt > 0 && dt < 0.1) || !std::isfinite(use) || !std::isfinite(speed)) { level = 0; return 0; }
+        const double want = amount * smooth01(0.92, 1.15, use) * smooth01(3.0, 12.0, std::fabs(speed));
+        level += (want - level) * (1.0 - std::exp(-dt / 0.05));
+        const double hz = 16.0 + std::min(std::fabs(speed), 40.0) * 0.5;
+        phase = std::fmod(phase + dt * hz * 2 * kPi, 2 * kPi);
+        // Two tones a little apart: grainy, not a clean hum.
+        return level * 0.10 * (0.7 * std::sin(phase) + 0.3 * std::sin(phase * 1.618));
+    }
+};
+
+// Weight transfer: braking loads the front tyres (heavier steering),
+// accelerating unloads them (lighter). A multiplier on the centering.
+struct Transfer {
+    double lastSpeed = 0, accel = 0;
+    bool have = false;
+    double step(double speed, double dt, double amount) {
+        if (!(dt > 0 && dt < 0.2) || !std::isfinite(speed)) { have = false; accel = 0; return 1.0; }
+        if (!have) { have = true; lastSpeed = speed; return 1.0; }
+        const double a = (speed - lastSpeed) / dt;
+        lastSpeed = speed;
+        accel += (std::clamp(a, -30.0, 30.0) - accel) * (1.0 - std::exp(-dt / 0.15));
+        const double g = accel / 9.81;   // + speeding up
+        return 1.0 + amount * std::clamp(-g * 0.6, -0.30, 0.45) * smooth01(1.0, 5.0, std::fabs(speed));
+    }
+};
+
+// Engine braking: off the throttle in gear with the clutch up, the engine
+// holds the car back, more at high revs and in the low gears. The brake to
+// add, 0..0.35.
+inline double engineBrake(double throttle, double coupling, int gear, double revs, double speed, double amount) {
+    if (amount <= 0 || gear < 1 || !(speed > 3.0) || !std::isfinite(revs)) return 0;
+    const double off = 1.0 - smooth01(0.02, 0.10, throttle);
+    const double gearK = std::clamp(1.1 - 0.11 * gear, 0.4, 1.0);
+    const double r = std::clamp(revs, 0.0, 1.0);
+    return std::clamp(amount * 0.30 * off * std::clamp(coupling, 0.0, 1.0) * gearK * r * std::sqrt(r) * smooth01(3.0, 8.0, speed), 0.0, 0.35);
+}
+
+// Clutch inertia: the drivetrain takes a moment to take up the drive, longer
+// the higher the revs (the flywheel's speed has to match). Engaging follows
+// the pedal with a lag; letting go is instant.
+struct ClutchLag {
+    double out = 1.0;
+    double step(double coupling, double revs, double dt, double amount) {
+        if (!(dt > 0 && dt < 0.2) || !std::isfinite(coupling)) { out = coupling; return coupling; }
+        if (amount <= 0 || coupling < out) { out = coupling; return out; }
+        const double tau = amount * (0.06 + 0.22 * std::clamp(revs, 0.0, 1.0));
+        out += (coupling - out) * (1.0 - std::exp(-dt / std::max(tau, 1e-3)));
+        return out;
+    }
+};
+
+}  // namespace wb::sim
