@@ -16,6 +16,26 @@
   end. It firms up over 6 degrees and glides as speed changes the lock.
   Only with a steering speed above 1x. `Endstop=0` turns it off.
 
+### Cameras (test, menu > Camera, ini [Camera])
+- **One button for every camera:** the change camera button (Button mapping >
+  Back / View - change camera) goes through the game's car cameras, then
+  Wheel Bridge's **cockpit camera**, then the **head-tracked** one (with
+  head tracking on), and back to the game. Every game view still comes round
+  each time, whichever one you start on. Set how many views the game has
+  under Game camera views (3).
+- **Cockpit camera:** fixed to the car at the driver's eyes (found from where
+  the driver sits in each car), with sliders for field of view, seat forward
+  / back, height, left / right and look down. Look behind turns it round.
+  It steps aside for the aiming camera and for cutscenes, and comes back.
+- **A driver's head that moves** (our own take on what Assetto Corsa's
+  NeckFX does): in a drift it turns toward where the car is going; it looks
+  a little into corners; cornering, braking and speeding up sway and nod
+  it; it holds the horizon steadier than the car leans; and a neck you can
+  make looser so it swings past and settles. Each one has its own slider.
+- **Head tracking with opentrack:** in opentrack choose the output "UDP over
+  network" to 127.0.0.1 port 4242. Head turn, lean, smoothing and invert
+  settings in the menu. Wheel Bridge listens on this computer only.
+
 ### Logitech rev lights (test, off by default)
 - **RPM LEDs > Logitech rev lights (test):** lights the five rev-light steps
   on a Logitech G27, G29 or G923 for PlayStation/PC, following the same

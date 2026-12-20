@@ -1,0 +1,304 @@
+// Wheel Bridge's own cameras: a first-person seat camera with a driver's
+// head that moves (looks into the slide and the corner, sways with the
+// g-forces, keeps the horizon steadier than the car), and head tracking
+// from opentrack. Pure math, no Windows, so it is tested on any platform.
+//
+// Axes: the car's own axes are x right, y forward, z up (the game's entity
+// offsets). Angles are degrees. Yaw is positive turning left (the game's
+// heading counts up turning left), pitch positive looking up.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace wb::cam {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+
+// ---------------------------------------------------------------------------
+// The camera button: one button goes through the game's own car cameras,
+// then the cockpit camera, then the head-tracked one, and back to the game.
+enum Mode { kGame = 0, kCockpit = 1, kTracked = 2 };
+
+struct CycleConfig {
+    bool enabled = true;       // Wheel Bridge cameras in the cycle
+    int gameViews = 3;         // how many car cameras the game itself cycles through
+    bool headTracking = false; // the head-tracked stop is in the cycle
+};
+
+// The game's camera button cycles its views in a ring, so after `gameViews`
+// presses it shows the view it started from. Ours come right after the last
+// of them; leaving ours presses the game's button once more, so every game
+// view is shown before ours come round again, whichever view it started on.
+struct Cycle {
+    int mode = kGame;
+    int gameLeft = -1;   // game presses before ours; -1 until the first press
+
+    // A press. True: pass it to the game (its own camera button).
+    bool press(const CycleConfig& c) {
+        const int views = std::clamp(c.gameViews, 1, 8);
+        if (!c.enabled) { mode = kGame; gameLeft = -1; return true; }
+        if (mode == kCockpit && c.headTracking) { mode = kTracked; return false; }
+        if (mode != kGame) { mode = kGame; gameLeft = views - 1; return true; }
+        if (gameLeft < 0) gameLeft = views - 1;
+        if (gameLeft > 0) { --gameLeft; return true; }
+        mode = kCockpit;
+        return false;
+    }
+    // Settings changed: a stop that is gone falls back.
+    void settle(const CycleConfig& c) {
+        if (!c.enabled) { mode = kGame; gameLeft = -1; }
+        else if (mode == kTracked && !c.headTracking) mode = kCockpit;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Vectors and rotations.
+struct Vec { double x = 0, y = 0, z = 0; };
+inline Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline Vec operator*(Vec a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+inline double dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec cross(Vec a, Vec b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline double length(Vec a) { return std::sqrt(dot(a, a)); }
+inline Vec unit(Vec a) { const double l = length(a); return l > 1e-9 ? a * (1.0 / l) : Vec{}; }
+
+// An orientation as its three axes in the parent's frame: right, forward, up.
+struct Basis { Vec r{1, 0, 0}, f{0, 1, 0}, u{0, 0, 1}; };
+
+// The game's rotation (order 2): pitch about x, roll about y, yaw about z,
+// applied as R = Rz(yaw) * Rx(pitch) * Ry(roll).
+struct Euler { double pitch = 0, roll = 0, yaw = 0; };
+
+inline Vec rotX(Vec v, double a) { const double c = std::cos(a), s = std::sin(a); return {v.x, v.y * c - v.z * s, v.y * s + v.z * c}; }
+inline Vec rotY(Vec v, double a) { const double c = std::cos(a), s = std::sin(a); return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c}; }
+inline Vec rotZ(Vec v, double a) { const double c = std::cos(a), s = std::sin(a); return {v.x * c - v.y * s, v.x * s + v.y * c, v.z}; }
+
+inline Basis fromEuler(const Euler& e) {
+    auto R = [&](Vec v) { return rotZ(rotX(rotY(v, e.roll * kDeg), e.pitch * kDeg), e.yaw * kDeg); };
+    return {R({1, 0, 0}), R({0, 1, 0}), R({0, 0, 1})};
+}
+
+inline Euler toEuler(const Basis& b) {
+    Euler e;
+    e.pitch = std::asin(std::clamp(b.f.z, -1.0, 1.0)) / kDeg;
+    e.yaw = std::atan2(-b.f.x, b.f.y) / kDeg;
+    e.roll = std::atan2(-b.r.z, b.u.z) / kDeg;
+    return e;
+}
+
+// `local` expressed in `parent`'s frame, brought to the world.
+inline Vec apply(const Basis& parent, Vec v) { return parent.r * v.x + parent.f * v.y + parent.u * v.z; }
+inline Basis compose(const Basis& parent, const Basis& local) {
+    return {apply(parent, local.r), apply(parent, local.f), apply(parent, local.u)};
+}
+
+// A car's axes as measured (offset points minus its position), made exactly
+// square: forward kept, up made square to it, right from the two.
+inline bool squareUp(Vec right, Vec forward, Vec up, Basis& out) {
+    const Vec f = unit(forward);
+    if (length(f) < 0.5) return false;
+    Vec u = up - f * dot(up, f);
+    u = unit(u);
+    if (length(u) < 0.5) {   // no usable up: rebuild from right
+        u = unit(cross(right, f));
+        if (length(u) < 0.5) return false;
+    }
+    out = {cross(f, u), f, u};
+    return true;
+}
+
+inline double wrap180(double a) {
+    a = std::fmod(a + 180.0, 360.0);
+    if (a < 0) a += 360.0;
+    return a - 180.0;
+}
+
+// The game's own reading of a car's rotation, against ours from its axes:
+// learns whether its pitch, roll and yaw count the same way (a sign each).
+// Until a sign is clear, ours is used (+1).
+struct ConventionCheck {
+    double pitchEv = 0, rollEv = 0, yawEv = 0;
+    int pitchSign = 0, rollSign = 0, yawSign = 0;
+    static void vote(double ours, double game, double& ev, int& sign) {
+        if (sign || std::fabs(ours) < 2.0 || std::fabs(game) < 2.0 || std::fabs(ours) > 60.0) return;
+        if (std::fabs(std::fabs(ours) - std::fabs(game)) > 0.25 * std::fabs(ours) + 1.0) return;   // not the same angle
+        ev += (ours > 0) == (game > 0) ? 1.0 : -1.0;
+        if (ev >= 30) sign = 1;
+        if (ev <= -30) sign = -1;
+    }
+    void observe(const Euler& ours, const Euler& game) {
+        vote(ours.pitch, game.pitch, pitchEv, pitchSign);
+        vote(ours.roll, game.roll, rollEv, rollSign);
+        if (!yawSign && std::fabs(wrap180(ours.yaw)) > 10.0 && std::fabs(wrap180(ours.yaw)) < 170.0) {
+            if (std::fabs(wrap180(ours.yaw - game.yaw)) < 3.0) yawEv += 1.0;
+            else if (std::fabs(wrap180(ours.yaw + game.yaw)) < 3.0) yawEv -= 1.0;
+            if (yawEv >= 30) yawSign = 1;
+            if (yawEv <= -30) yawSign = -1;
+        }
+    }
+    bool settled() const { return pitchSign && rollSign && yawSign; }
+    Euler toGame(Euler e) const {
+        if (pitchSign < 0) e.pitch = -e.pitch;
+        if (rollSign < 0) e.roll = -e.roll;
+        if (yawSign < 0) e.yaw = -e.yaw;
+        return e;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// The driver's head: a mass on a spring (a neck), so it follows where it
+// is drawn with a little lag and, with swing, a little overshoot.
+struct Spring {
+    double x = 0, v = 0;
+    void step(double target, double dt, double hz, double zeta) {
+        const double w = 2.0 * kPi * std::max(hz, 0.05);
+        // Small steps keep it stable at any frame rate.
+        const int n = std::clamp(static_cast<int>(std::ceil(dt / 0.004)), 1, 50);
+        const double h = dt / n;
+        for (int i = 0; i < n; ++i) {
+            v += (w * w * (target - x) - 2.0 * zeta * w * v) * h;
+            x += v * h;
+        }
+    }
+    void reset(double to = 0) { x = to; v = 0; }
+};
+
+struct MotionInput {
+    double dt = 0;
+    double speed = 0;       // m/s
+    double vRight = 0;      // sideways speed, m/s, + to the right
+    double vForward = 0;    // m/s along the car
+    double yawRate = 0;     // deg/s, + turning left
+    double accelForward = 0;// m/s^2, + speeding up
+    double carRoll = 0;     // the car's roll against the world (deg, ours)
+};
+
+struct MotionConfig {
+    double driftLook = 0.6;   // 0..1: look along the travel in a slide
+    double lookAhead = 0.4;   // 0..1: look into the corner the car turns into
+    double gForce = 0.5;      // 0..1: the head shifts and nods with the g-forces
+    double horizon = 0.5;     // 0..1: the head holds the horizon against the car's roll
+    double swing = 0.5;       // 0..1: 0 = settles without overshoot, 1 = loose neck
+};
+
+struct HeadPose { double yaw = 0, pitch = 0, roll = 0, x = 0, y = 0, z = 0; };
+
+inline double smooth01(double lo, double hi, double v) {
+    const double t = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The travel direction against the nose: + when the car moves to the right
+// of where it points. 0 below walking pace or going backward.
+inline double slipDeg(double vRight, double vForward) {
+    if (!(vForward > 0.5)) return 0.0;
+    return std::clamp(std::atan2(vRight, vForward) / kDeg, -85.0, 85.0);
+}
+
+struct HeadMotion {
+    Spring yaw, pitch, roll, x, y;
+    HeadPose target;   // last aim, for tests and logs
+
+    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; }
+
+    HeadPose step(const MotionInput& in, const MotionConfig& c) {
+        const double dt = std::clamp(in.dt, 0.0, 0.1);
+        const double moving = smooth01(3.0, 8.0, in.speed);
+        // Look along the travel: in a slide the road is where the car is
+        // going, to the side of the nose (turn right for a slide to the right).
+        const double look = -slipDeg(in.vRight, in.vForward) * 0.9 * c.driftLook * moving;
+        // Look into the corner: about a third of a second of the car's turning.
+        const double ahead = std::clamp(in.yawRate * 0.3, -25.0, 25.0) * c.lookAhead * smooth01(2.0, 6.0, in.speed);
+        target.yaw = std::clamp(look + ahead, -80.0, 80.0);
+        // G-forces: cornering pushes the head to the outside, braking forward
+        // and down, speeding up back and up.
+        const double aSide = in.yawRate * kDeg * in.speed;   // + toward the left (the turn)
+        target.x = std::clamp(aSide * 0.006 * c.gForce, -0.07, 0.07);          // pushed right in a left turn
+        target.y = std::clamp(-in.accelForward * 0.006 * c.gForce, -0.06, 0.06);
+        target.pitch = std::clamp(in.accelForward * 0.3 * c.gForce, -4.0, 4.0);
+        // Horizon: the eyes hold the world level a little against body roll.
+        target.roll = std::clamp(-in.carRoll * c.horizon, -15.0, 15.0);
+        // Swing: a looser neck overshoots a little in quick changes.
+        const double zeta = 1.0 - 0.55 * std::clamp(c.swing, 0.0, 1.0);
+        yaw.step(target.yaw, dt, 1.6, zeta);
+        pitch.step(target.pitch, dt, 2.2, zeta);
+        roll.step(target.roll, dt, 2.0, zeta);
+        x.step(target.x, dt, 2.0, zeta);
+        y.step(target.y, dt, 2.0, zeta);
+        return {yaw.x, pitch.x, roll.x, x.x, y.x, 0.0};
+    }
+};
+
+// ---------------------------------------------------------------------------
+// opentrack: its "UDP over network" output sends six doubles (x, y, z in
+// cm, then yaw, pitch, roll in degrees), 48 bytes, to 127.0.0.1:4242.
+struct TrackPose { double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0; };
+
+inline bool parseOpentrack(const uint8_t* buf, size_t n, TrackPose& out) {
+    if (!buf || n < 48) return false;
+    double d[6];
+    std::memcpy(d, buf, sizeof(d));
+    for (double v : d) if (!std::isfinite(v)) return false;
+    for (int i = 0; i < 3; ++i) if (std::fabs(d[i]) > 200.0) return false;       // cm
+    for (int i = 3; i < 6; ++i) if (std::fabs(d[i]) > 360.0) return false;       // deg
+    out = {d[0], d[1], d[2], d[3], d[4], d[5]};
+    return true;
+}
+
+struct TrackConfig {
+    double turn = 1.0;        // rotation scale
+    double move = 1.0;        // translation scale
+    double smoothMs = 30;     // extra smoothing (opentrack has its own filter)
+    bool invertYaw = false, invertPitch = false;
+};
+
+// The tracked head with light smoothing; with no packets for a second it
+// glides back to the centre (the tracker stopped or lost the face).
+struct TrackSmooth {
+    TrackPose v;
+    double quiet = 0;
+    void step(const TrackPose* fresh, double dt, double smoothMs) {
+        const double a = smoothMs > 0.5 ? 1.0 - std::exp(-dt * 1000.0 / smoothMs) : 1.0;
+        TrackPose t = v;
+        if (fresh) { quiet = 0; t = *fresh; }
+        else if ((quiet += dt) > 1.0) t = {};
+        else return;
+        const double k = fresh ? a : 1.0 - std::exp(-dt / 0.4);
+        v.x += (t.x - v.x) * k; v.y += (t.y - v.y) * k; v.z += (t.z - v.z) * k;
+        v.yaw += (t.yaw - v.yaw) * k; v.pitch += (t.pitch - v.pitch) * k; v.roll += (t.roll - v.roll) * k;
+    }
+};
+
+// opentrack's pose -> the head, in our axes. Taken as: a head turned right
+// gives a positive opentrack yaw (yaw is left-positive here), looking up a
+// positive pitch, x to the right, y up, z toward the screen negative. Not
+// yet checked against a tracker: if one moves the wrong way, its Invert box
+// in opentrack (or here, for turn and up/down) fixes it.
+inline HeadPose fromTrack(const TrackPose& t, const TrackConfig& c) {
+    HeadPose h;
+    h.yaw = -t.yaw * c.turn * (c.invertYaw ? -1.0 : 1.0);
+    h.pitch = t.pitch * c.turn * (c.invertPitch ? -1.0 : 1.0);
+    h.roll = t.roll * c.turn;
+    h.x = t.x / 100.0 * c.move;
+    h.z = t.y / 100.0 * c.move;
+    h.y = -t.z / 100.0 * c.move;
+    return h;
+}
+
+// ---------------------------------------------------------------------------
+// Where the eyes are: the driver's seat point in the car (the seated
+// ped's position in the car's axes) plus the head above it. A reading that
+// can't be a seat gives the fallback.
+constexpr double kEyeUp = 0.60, kEyeForward = 0.10;
+inline Vec eyeFromSeat(Vec seat, bool& plausible) {
+    plausible = std::fabs(seat.x) < 1.5 && seat.y > -3.0 && seat.y < 2.0 && seat.z > -1.0 && seat.z < 1.6;
+    if (!plausible) seat = {-0.35, -0.2, 0.0};
+    return {seat.x, seat.y + kEyeForward, seat.z + kEyeUp};
+}
+
+}  // namespace wb::cam

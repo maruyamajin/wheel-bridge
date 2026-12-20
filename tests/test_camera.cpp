@@ -1,0 +1,193 @@
+// Cameras: the button cycle, rotations, the head's movement, opentrack.
+#include "Camera.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <vector>
+
+using namespace wb::cam;
+
+static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= eps; }
+static bool nearVec(Vec a, Vec b, double eps = 1e-6) { return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps); }
+
+int main() {
+    // --- The cycle: three game views, then ours, back to the game.
+    {
+        Cycle c; CycleConfig cfg;   // 3 views, no head tracking
+        const bool want[] = {true, true, false, true, true, true, false, true};
+        const int modes[] = {kGame, kGame, kCockpit, kGame, kGame, kGame, kCockpit, kGame};
+        for (int i = 0; i < 8; ++i) { assert(c.press(cfg) == want[i]); assert(c.mode == modes[i]); }
+    }
+    {
+        Cycle c; CycleConfig cfg; cfg.headTracking = true;
+        const bool want[] = {true, true, false, false, true, true, true, false, false};
+        const int modes[] = {kGame, kGame, kCockpit, kTracked, kGame, kGame, kGame, kCockpit, kTracked};
+        for (int i = 0; i < 9; ++i) { assert(c.press(cfg) == want[i]); assert(c.mode == modes[i]); }
+        // Every game view shows between our stops: 3 game presses each round.
+    }
+    {
+        Cycle c; CycleConfig cfg; cfg.gameViews = 1;   // one game view: game, ours, game, ours
+        assert(c.press(cfg) == false && c.mode == kCockpit);
+        assert(c.press(cfg) == true && c.mode == kGame);
+        assert(c.press(cfg) == false && c.mode == kCockpit);
+    }
+    {
+        Cycle c; CycleConfig off; off.enabled = false;
+        for (int i = 0; i < 6; ++i) assert(c.press(off) && c.mode == kGame);
+        CycleConfig ht; ht.headTracking = true; ht.gameViews = 1;
+        c.press(ht); c.press(ht); assert(c.mode == kTracked);
+        CycleConfig noHt; noHt.gameViews = 1;
+        c.settle(noHt); assert(c.mode == kCockpit);
+        c.settle(off); assert(c.mode == kGame);
+    }
+
+    // --- Rotations: round trip, the game's heading direction, composition.
+    for (double p : {-70.0, -10.0, 0.0, 25.0, 80.0})
+        for (double r : {-160.0, -30.0, 0.0, 12.0, 170.0})
+            for (double y : {-179.0, -90.0, 0.0, 45.0, 135.0}) {
+                const Euler e = toEuler(fromEuler({p, r, y}));
+                assert(near(e.pitch, p, 1e-6) && near(wrap180(e.roll - r), 0, 1e-6) && near(wrap180(e.yaw - y), 0, 1e-6));
+            }
+    // Heading 90 faces west (-x): the game's heading counts up turning left.
+    assert(nearVec(fromEuler({0, 0, 90}).f, {-1, 0, 0}));
+    // Pitch up looks up.
+    assert(fromEuler({20, 0, 0}).f.z > 0.3);
+    // A level car at heading 30, head turned 20 left: heading 50.
+    {
+        const Basis cam = compose(fromEuler({0, 0, 30}), fromEuler({0, 0, 20}));
+        const Euler e = toEuler(cam);
+        assert(near(e.yaw, 50, 1e-6) && near(e.pitch, 0, 1e-6) && near(e.roll, 0, 1e-6));
+    }
+    // A car rolled 10 deg, head turned 90 to the side: the roll shows as pitch.
+    {
+        const Euler e = toEuler(compose(fromEuler({0, 10, 0}), fromEuler({0, 0, 90})));
+        assert(near(std::fabs(e.pitch), 10, 1e-6) && near(e.yaw, 90, 1e-6));
+    }
+    // Squaring measured axes.
+    {
+        Basis b;
+        assert(squareUp({1.02, 0.01, 0}, {0.05, 0.98, 0.01}, {0.02, -0.03, 1.01}, b));
+        assert(near(length(b.r), 1, 1e-9) && near(length(b.f), 1, 1e-9) && near(length(b.u), 1, 1e-9));
+        assert(near(dot(b.r, b.f), 0, 1e-9) && near(dot(b.f, b.u), 0, 1e-9) && near(dot(b.r, b.u), 0, 1e-9));
+        assert(nearVec(cross(b.r, b.f), b.u, 1e-9));   // right-handed
+        Basis bad;
+        assert(!squareUp({0, 0, 0}, {0, 0, 0}, {0, 0, 1}, bad));
+    }
+    // The game's signs: learned from matching angles; flipped where they differ.
+    {
+        ConventionCheck same, flipped;
+        for (int i = 0; i < 40; ++i) {
+            same.observe({5, 6, 45}, {5, 6, 45});
+            flipped.observe({5, 6, 45}, {5, -6, 45});
+        }
+        assert(same.settled() && same.pitchSign == 1 && same.rollSign == 1 && same.yawSign == 1);
+        assert(flipped.rollSign == -1 && flipped.pitchSign == 1);
+        assert(near(flipped.toGame({1, 2, 3}).roll, -2));
+        // Unrelated angles never vote.
+        ConventionCheck none;
+        for (int i = 0; i < 100; ++i) none.observe({5, 6, 45}, {30, 1, 120});
+        assert(!none.pitchSign && !none.rollSign && !none.yawSign);
+    }
+
+    // --- The neck spring: settles, swings with a loose neck, stable.
+    {
+        Spring firm, loose;
+        double overFirm = 0, overLoose = 0;
+        for (int i = 0; i < 300; ++i) {
+            firm.step(10, 1.0 / 60, 1.6, 1.0);
+            loose.step(10, 1.0 / 60, 1.6, 0.45);
+            overFirm = std::max(overFirm, firm.x - 10);
+            overLoose = std::max(overLoose, loose.x - 10);
+        }
+        assert(near(firm.x, 10, 0.01) && near(loose.x, 10, 0.05));
+        assert(overFirm < 0.01 && overLoose > 0.5);
+        Spring big;
+        for (int i = 0; i < 50; ++i) big.step(10, 0.1, 3.0, 0.2);   // 10 fps, stiff, loose: still finite
+        assert(std::isfinite(big.x) && std::fabs(big.x) < 30);
+    }
+
+    // --- The head: slides, corners, g-forces, horizon.
+    {
+        MotionConfig cfg;
+        auto settle = [&](MotionInput in) {
+            HeadMotion h; HeadPose p;
+            in.dt = 1.0 / 60;
+            for (int i = 0; i < 600; ++i) p = h.step(in, cfg);
+            return p;
+        };
+        // Sliding to the right at 18 deg: look right (negative yaw), about 10 deg.
+        MotionInput slide; slide.speed = 16; slide.vRight = 5; slide.vForward = 15;
+        const HeadPose s = settle(slide);
+        assert(s.yaw < -8 && s.yaw > -12);
+        // Turning left at 30 deg/s, 20 m/s: look left into the corner, pushed right.
+        MotionInput corner; corner.speed = 20; corner.vForward = 20; corner.yawRate = 30;
+        const HeadPose c = settle(corner);
+        assert(c.yaw > 3 && c.yaw < 4.5);
+        assert(c.x > 0.02 && c.x < 0.04);
+        // Braking hard: forward and nodding down.
+        MotionInput brake; brake.speed = 20; brake.vForward = 20; brake.accelForward = -8;
+        const HeadPose b = settle(brake);
+        assert(b.y > 0.02 && b.pitch < -1.0);
+        // Body roll 4 deg: the head holds half of it back.
+        MotionInput roll; roll.carRoll = 4;
+        assert(near(settle(roll).roll, -2, 0.01));
+        // Parked: still.
+        MotionInput parked; parked.vRight = 0.3; parked.vForward = 0.2;
+        const HeadPose p = settle(parked);
+        assert(near(p.yaw, 0, 1e-6) && near(p.x, 0, 1e-6));
+        // Reversing never counts as a slide.
+        assert(slipDeg(2, -5) == 0.0);
+        // All off: nothing moves.
+        MotionConfig off{0, 0, 0, 0, 0};
+        HeadMotion h; HeadPose q;
+        MotionInput all = slide; all.yawRate = 40; all.accelForward = -5; all.carRoll = 5; all.dt = 1.0 / 60;
+        for (int i = 0; i < 200; ++i) q = h.step(all, off);
+        assert(near(q.yaw, 0) && near(q.pitch, 0) && near(q.roll, 0) && near(q.x, 0) && near(q.y, 0));
+    }
+
+    // --- opentrack.
+    {
+        double d[6] = {1.5, -2, 3, 20, -10, 5};
+        uint8_t buf[64];
+        std::memcpy(buf, d, sizeof(d));
+        TrackPose t;
+        assert(parseOpentrack(buf, 48, t) && near(t.yaw, 20) && near(t.z, 3));
+        assert(!parseOpentrack(buf, 40, t));
+        d[3] = std::nan(""); std::memcpy(buf, d, sizeof(d));
+        assert(!parseOpentrack(buf, 48, t));
+        d[3] = 20; d[0] = 500; std::memcpy(buf, d, sizeof(d));
+        assert(!parseOpentrack(buf, 48, t));
+
+        TrackConfig cfg;
+        const HeadPose h = fromTrack({10, 5, -20, 30, 15, 4}, cfg);
+        assert(near(h.yaw, -30) && near(h.pitch, 15) && near(h.roll, 4));
+        assert(near(h.x, 0.10) && near(h.z, 0.05) && near(h.y, 0.20));
+        cfg.invertYaw = cfg.invertPitch = true; cfg.turn = 2; cfg.move = 0.5;
+        const HeadPose g = fromTrack({10, 5, -20, 30, 15, 4}, cfg);
+        assert(near(g.yaw, 60) && near(g.pitch, -30) && near(g.x, 0.05));
+
+        TrackSmooth s;
+        TrackPose on{0, 0, 0, 40, 0, 0};
+        for (int i = 0; i < 60; ++i) s.step(&on, 1.0 / 60, 30);
+        assert(s.v.yaw > 39);
+        for (int i = 0; i < 30; ++i) s.step(nullptr, 1.0 / 60, 30);   // 0.5 s quiet: held
+        assert(s.v.yaw > 39);
+        for (int i = 0; i < 240; ++i) s.step(nullptr, 1.0 / 60, 30);  // lost: back to centre
+        assert(std::fabs(s.v.yaw) < 1.0);
+    }
+
+    // --- The eyes from the seat.
+    {
+        bool ok = false;
+        const Vec e = eyeFromSeat({-0.4, -0.3, 0.1}, ok);
+        assert(ok && nearVec(e, {-0.4, -0.2, 0.7}, 1e-9));
+        const Vec f = eyeFromSeat({5, 0, 0}, ok);
+        assert(!ok && nearVec(f, {-0.35, -0.1, 0.6}, 1e-9));
+    }
+
+    std::puts("camera: all tests passed");
+    return 0;
+}

@@ -57,6 +57,7 @@
 #include "PadMenu.h"
 #include "FfbLimits.h"
 #include "LogiLeds.h"
+#include "Camera.h"
 
 namespace {
 
@@ -363,6 +364,19 @@ struct Config {
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
     } tele;
+    struct Camera {
+        bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
+        double gameViews = 3;          // car cameras the game cycles through before ours
+        double fov = 55;               // first-person field of view (deg)
+        double seatForward = 0, seatHeight = 0, seatSide = 0;   // cm from where the driver's eyes are
+        double lookDown = 2;           // deg the view tips down (to see the dash)
+        double driftLook = 60, lookAhead = 40, gForce = 50, horizon = 50, swing = 50;   // %
+        bool headTracking = false;     // opentrack over UDP (its own stop in the cycle)
+        double port = 4242;
+        double turn = 100, move = 100, smooth = 30;   // %, %, ms
+        bool invertYaw = false, invertPitch = false;
+        double rotFlag = 0;            // test: the last argument of the game's camera-rotation call
+    } cam;
 };
 
 // The settings the in-game menu changes while driving. The script edits them
@@ -428,7 +442,9 @@ std::atomic<float> g_rough{0.0f};        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
-std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
+std::atomic<float> g_vibOut{0.0f};
+std::atomic<int> g_camMode{0};             // wheel thread -> script: 0 the game's cameras, 1 cockpit, 2 head-tracked
+std::atomic<bool> g_camLookBehind{false};  // the look-behind button is held        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
 // Driving assists (wheel thread; the script shows their messages).
 std::atomic<int> g_cruiseToggle{0}, g_limiterToggle{0};   // button presses waiting
 std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
@@ -1052,6 +1068,26 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
+    c.cam.enabled = iniBool(L"Camera", L"Enabled", true);
+    c.cam.gameViews = std::clamp(iniDouble(L"Camera", L"GameViews", 3.0), 1.0, 6.0);
+    c.cam.fov = std::clamp(iniDouble(L"Camera", L"Fov", 55.0), 30.0, 110.0);
+    c.cam.seatForward = std::clamp(iniDouble(L"Camera", L"SeatForward", 0.0), -60.0, 60.0);
+    c.cam.seatHeight = std::clamp(iniDouble(L"Camera", L"SeatHeight", 0.0), -40.0, 40.0);
+    c.cam.seatSide = std::clamp(iniDouble(L"Camera", L"SeatSide", 0.0), -40.0, 40.0);
+    c.cam.lookDown = std::clamp(iniDouble(L"Camera", L"LookDown", 2.0), -20.0, 20.0);
+    c.cam.driftLook = std::clamp(iniDouble(L"Camera", L"DriftLook", 60.0), 0.0, 100.0);
+    c.cam.lookAhead = std::clamp(iniDouble(L"Camera", L"LookAhead", 40.0), 0.0, 100.0);
+    c.cam.gForce = std::clamp(iniDouble(L"Camera", L"GForce", 50.0), 0.0, 100.0);
+    c.cam.horizon = std::clamp(iniDouble(L"Camera", L"Horizon", 50.0), 0.0, 100.0);
+    c.cam.swing = std::clamp(iniDouble(L"Camera", L"Swing", 50.0), 0.0, 100.0);
+    c.cam.headTracking = iniBool(L"Camera", L"HeadTracking", false);
+    c.cam.port = std::clamp(iniDouble(L"Camera", L"TrackPort", 4242.0), 1024.0, 65535.0);
+    c.cam.turn = std::clamp(iniDouble(L"Camera", L"TrackTurn", 100.0), 0.0, 300.0);
+    c.cam.move = std::clamp(iniDouble(L"Camera", L"TrackMove", 100.0), 0.0, 300.0);
+    c.cam.smooth = std::clamp(iniDouble(L"Camera", L"TrackSmoothing", 30.0), 0.0, 300.0);
+    c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
+    c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
+    c.cam.rotFlag = std::clamp(iniDouble(L"Camera", L"RotFlag", 0.0), 0.0, 1.0);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.phoneMode = std::clamp(std::round(iniDouble(L"HUD", L"PhoneMode", 2.0)), 0.0, 2.0);
     c.hud.phoneDim = std::clamp(iniDouble(L"HUD", L"PhoneDim", 30.0), 0.0, 90.0);
@@ -2350,6 +2386,25 @@ void stopLedThread() {
     }
 }
 
+// Wheel thread: the change camera button (Back). Each press either goes to
+// the game (its own camera button, held as long as yours) or moves to
+// Wheel Bridge's cameras, which the script thread shows (Camera.h Cycle).
+bool cameraButton(bool down) {
+    static wb::cam::Cycle cycle;
+    static bool was = false, pass = true;
+    const Config::Camera& c = g_cfg.cam;
+    const wb::cam::CycleConfig cc{c.enabled, static_cast<int>(std::lround(c.gameViews)), c.headTracking};
+    const int before = cycle.mode;
+    cycle.settle(cc);
+    if (down && !was) pass = cycle.press(cc);
+    was = down;
+    if (cycle.mode != before)
+        log(cycle.mode == wb::cam::kCockpit ? L"Camera: cockpit." :
+            cycle.mode == wb::cam::kTracked ? L"Camera: head-tracked cockpit." : L"Camera: the game's cameras.");
+    g_camMode.store(cycle.mode);
+    return down && pass;
+}
+
 // Wheel thread: the gamepad's D-pad and buttons, as menu keys for the script
 // thread (PadMenu.h). gs null: no pad this pass.
 void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
@@ -2880,6 +2935,8 @@ void runWheel() {
                     if (b >= 11) down = down || pov[b - 11];  // dpup, dpdown, dpleft, dpright
                     if (b == 0) down = down || handbrake || shHandbrake;   // A: handbrake (also the shifter's)
                     if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
+                    if (b == 8) g_camLookBehind.store(down);  // right stick: look behind (the cockpit camera too)
+                    if (b == 4) down = cameraButton(down);    // Back: change camera
                     g_sdl.setButton(g_pad, b, down);
                 }
                 g_padNeutral = false;
@@ -4803,6 +4860,25 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
     {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
     {"Logitech rev lights (test)", "Lights the rev LEDs on a Logitech G27, G29 or G923 for PlayStation/PC. New, please tell us if they work. G920 and G923 for Xbox: not yet."},
+    {"Camera", "Your own first-person camera and head tracking, on the change camera button."},
+    {"Wheel Bridge cameras", "The change camera button goes through the game's car cameras, then the cockpit camera, then the head-tracked one (with head tracking on)."},
+    {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
+    {"Field of view", "How wide the cockpit camera sees."},
+    {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward."},
+    {"Seat height", "Moves your eyes up or down."},
+    {"Seat left / right", "Moves your eyes sideways. + is to the right."},
+    {"Look down", "Tips the view down to see more of the dash. Negative looks up."},
+    {"Look into the slide", "In a drift the head turns toward where the car is going."},
+    {"Look into corners", "The head turns a little into the corner the car is turning into."},
+    {"G-force sway", "Cornering, braking and speeding up move the head like they move your body."},
+    {"Steady horizon", "The head holds the horizon level against the car leaning. 0 = fixed to the car."},
+    {"Head swing", "How loose the neck is: more swings past and settles in quick changes."},
+    {"Head tracking", "opentrack moves your head in the head-tracked camera. In opentrack choose the output UDP over network, 127.0.0.1, port 4242."},
+    {"Head turn", "How far the camera turns for your head's turn."},
+    {"Head lean", "How far the camera moves when you lean."},
+    {"Tracking smoothing", "Extra smoothing on the tracker. opentrack has its own filter."},
+    {"opentrack UDP port", "The port opentrack sends to (its output: UDP over network)."},
+    {"Back / View - change camera", "The game's camera button. With Wheel Bridge cameras on it also goes through the cockpit and head-tracked cameras."},
     {"Soft clipping from", "Strong forces bend smoothly from this share of the limit instead of hitting a flat wall, and leave room for road and kerb shakes. 0 = off."},
     {"Steering lock endstop", "Past the car's full steering lock, turning further does nothing; the rim pushes back here like a rack at its end. 0 = off."},
     {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none."},
@@ -5063,6 +5139,30 @@ void buildMenu() {
         btn("Cruise control button", L"CarCruise", &c.carButton[kFnCruise], L"Buttons"),
         btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
         num("Speed limit", L"Assists", L"LimiterKmh", &c.gear.limiterKmh, 1, 20, 250, 5, " km/h", 0),
+        head("Camera"),
+        sub("Change camera button"),
+        tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
+        num("Game camera views", L"Camera", L"GameViews", &c.cam.gameViews, 1, 1, 6, 1, "", 0),
+        sub("First-person seat"),
+        num("Field of view", L"Camera", L"Fov", &c.cam.fov, 1, 30, 110, 1, " deg", 0),
+        num("Seat forward / back", L"Camera", L"SeatForward", &c.cam.seatForward, 1, -60, 60, 1, " cm", 0),
+        num("Seat height", L"Camera", L"SeatHeight", &c.cam.seatHeight, 1, -40, 40, 1, " cm", 0),
+        num("Seat left / right", L"Camera", L"SeatSide", &c.cam.seatSide, 1, -40, 40, 1, " cm", 0),
+        num("Look down", L"Camera", L"LookDown", &c.cam.lookDown, 1, -20, 20, 0.5, " deg", 1),
+        sub("Head movement"),
+        num("Look into the slide", L"Camera", L"DriftLook", &c.cam.driftLook, 1, 0, 100, 5, "%", 0),
+        num("Look into corners", L"Camera", L"LookAhead", &c.cam.lookAhead, 1, 0, 100, 5, "%", 0),
+        num("G-force sway", L"Camera", L"GForce", &c.cam.gForce, 1, 0, 100, 5, "%", 0),
+        num("Steady horizon", L"Camera", L"Horizon", &c.cam.horizon, 1, 0, 100, 5, "%", 0),
+        num("Head swing", L"Camera", L"Swing", &c.cam.swing, 1, 0, 100, 5, "%", 0),
+        sub("Head tracking (opentrack)"),
+        tog("Head tracking", L"Camera", L"HeadTracking", &c.cam.headTracking),
+        num("Head turn", L"Camera", L"TrackTurn", &c.cam.turn, 1, 0, 300, 5, "%", 0),
+        num("Head lean", L"Camera", L"TrackMove", &c.cam.move, 1, 0, 300, 5, "%", 0),
+        num("Tracking smoothing", L"Camera", L"TrackSmoothing", &c.cam.smooth, 1, 0, 300, 5, " ms", 0),
+        tog("Invert head turn", L"Camera", L"TrackInvertTurn", &c.cam.invertYaw),
+        tog("Invert head up / down", L"Camera", L"TrackInvertUpDown", &c.cam.invertPitch),
+        num("opentrack UDP port", L"Camera", L"TrackPort", &c.cam.port, 1, 1024, 65535, 1, "", 0),
         head("Speedometer"),
         sub("Menu look"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
@@ -5121,7 +5221,7 @@ void buildMenu() {
         btn("RB - handbrake alt / drive-by", L"rightshoulder", &c.buttonSource[10], L"Buttons"),
         btn("Left stick - horn / nitro", L"leftstick", &c.buttonSource[7], L"Buttons"),
         btn("Right stick - look behind", L"rightstick", &c.buttonSource[8], L"Buttons"),
-        btn("Back / View - camera", L"back", &c.buttonSource[4], L"Buttons"),
+        btn("Back / View - change camera", L"back", &c.buttonSource[4], L"Buttons"),
         btn("Start / Menu - pause", L"start", &c.buttonSource[6], L"Buttons"),
         btn("D-pad up - phone", L"dpup", &c.buttonSource[11], L"Buttons"),
         btn("D-pad down - radar", L"dpdown", &c.buttonSource[12], L"Buttons"),
@@ -7009,6 +7109,7 @@ std::string categorySummary(int header) {
     }
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
     if (name == "Telemetry") return c.tele.enabled ? "On" : "Off";
+    if (name == "Camera") return !c.cam.enabled ? "Game only" : (c.cam.headTracking ? "+ cockpit, head tracking" : "+ cockpit");
     if (name == "Button mapping" || name == "Car functions") return countSet(header);
     return "";
 }
@@ -7722,6 +7823,331 @@ struct Natives {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Cockpit camera (script fiber). A scripted camera fixed to the car at the
+// driver's eyes, turned each frame by the driver's head (Camera.h): it looks
+// into slides and corners, sways with the g-forces and keeps the horizon a
+// little steadier than the car; in the head-tracked mode opentrack adds your
+// own head. The game's scripted-camera calls are the ones ViceHook's own
+// menu uses for its pictures (DEFAULT_SCRIPTED_CAMERA, RENDER_SCRIPT_CAMS).
+constexpr uint64_t kCreateCamWithParams = 0xD81D29F467466460ull;  // (hash, pos, rot, fov, active, order) -> cam
+constexpr uint64_t kAttachCamToEntity = 0x904F5A6D023F2080ull;    // (cam, entity, offset, relative)
+constexpr uint64_t kSetCamRot = 0xF52878E69C20597Eull;            // (cam, rot, order, ?)
+constexpr uint64_t kSetCamFov = 0x77262BD6D89991A6ull;            // (cam, fov)
+constexpr uint64_t kSetCamNearClip = 0x8D59EC9B56DBFD7Dull;       // (cam, metres)
+constexpr uint64_t kSetCamActive = 0x9EC7FF3778D6A435ull;         // (cam, on)
+constexpr uint64_t kRenderScriptCams = 0x1B6BD1B0CCD7EE98ull;     // (on, ease, ms, ?, ?, ?)
+constexpr uint64_t kDestroyCam = 0x2802AEBAB1981F49ull;           // (cam, ?)
+constexpr uint64_t kDoesCamExist = 0x89B028FBEAC52BA8ull;         // (cam)
+constexpr uint64_t kIsCamRendering = 0x3AC92C60BBEA0759ull;       // (cam)
+constexpr uint64_t kIsGameplayCamRendering = 0xB7CB1BED799F158Eull;
+constexpr uint64_t kIsAimCamActive = 0x46F61F889670BA90ull;
+constexpr uint64_t kGetOffsetInWorld = 0x4F1ED7B7E7660CD7ull;     // (entity, local) -> world
+constexpr uint64_t kGetOffsetGivenWorld = 0xD3651963B68394E5ull;  // (entity, world) -> local
+constexpr uint64_t kGetEntityRotation = 0x3CD34B701F635079ull;    // (entity, order) -> pitch, roll, yaw
+
+uint32_t joaat(const char* s) {
+    uint32_t h = 0;
+    for (; *s; ++s) {
+        h += static_cast<uint8_t>(tolower(static_cast<uint8_t>(*s)));
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    h += h << 15;
+    return h;
+}
+uint64_t fcell(double v) { const float f = static_cast<float>(v); uint64_t c = 0; std::memcpy(&c, &f, sizeof(f)); return c; }
+uint64_t icell(int v) { uint64_t c = 0; std::memcpy(&c, &v, sizeof(v)); return c; }
+// A game vector is two cells: x and y, then z and a spare lane.
+void vcells(const wb::cam::Vec& v, uint64_t& a, uint64_t& b) {
+    const float xy[2] = {static_cast<float>(v.x), static_cast<float>(v.y)}, zw[2] = {static_cast<float>(v.z), 0.0f};
+    std::memcpy(&a, xy, sizeof(xy));
+    std::memcpy(&b, zw, sizeof(zw));
+}
+bool vecOf(const uint64_t* r, wb::cam::Vec& out) {
+    if (!r) return false;
+    float f[4];
+    std::memcpy(f, r, sizeof(f));
+    if (!std::isfinite(f[0]) || !std::isfinite(f[1]) || !std::isfinite(f[2])) return false;
+    out = {f[0], f[1], f[2]};
+    return true;
+}
+
+// opentrack's UDP output, read without blocking each frame. Winsock is
+// loaded when head tracking is first used. Listens on this computer only.
+struct TrackSocket {
+    using Startup = int (__stdcall*)(WORD, void*);
+    using Socket = uintptr_t (__stdcall*)(int, int, int);
+    using Bind = int (__stdcall*)(uintptr_t, const void*, int);
+    using Ioctl = int (__stdcall*)(uintptr_t, long, unsigned long*);
+    using RecvFrom = int (__stdcall*)(uintptr_t, char*, int, int, void*, int*);
+    using Close = int (__stdcall*)(uintptr_t);
+    HMODULE ws{};
+    Startup startup{}; Socket socket{}; Bind bind{}; Ioctl ioctl{}; RecvFrom recvfrom{}; Close close{};
+    bool started = false;
+    uintptr_t s = ~static_cast<uintptr_t>(0);
+    int port = 0;
+    uint64_t lastTry = 0, lastPacket = 0;
+    bool loggedBind = false, loggedFirst = false, loggedQuiet = false;
+    bool open() const { return s != ~static_cast<uintptr_t>(0); }
+} g_track;
+
+void trackClose() {
+    if (g_track.open() && g_track.close) g_track.close(g_track.s);
+    g_track.s = ~static_cast<uintptr_t>(0);
+    g_track.port = 0;
+}
+
+// The newest pose that arrived since the last call; false if none did.
+bool trackPoll(int port, wb::cam::TrackPose& out) {
+    TrackSocket& t = g_track;
+    if (t.open() && t.port != port) trackClose();
+    const uint64_t now = GetTickCount64();
+    if (!t.open()) {
+        if (t.lastTry && now - t.lastTry < 3000) return false;
+        t.lastTry = now;
+        if (!t.ws) {
+            t.ws = LoadLibraryW(L"ws2_32.dll");
+            if (!t.ws) return false;
+            t.startup = proc<TrackSocket::Startup>(t.ws, "WSAStartup");
+            t.socket = proc<TrackSocket::Socket>(t.ws, "socket");
+            t.bind = proc<TrackSocket::Bind>(t.ws, "bind");
+            t.ioctl = proc<TrackSocket::Ioctl>(t.ws, "ioctlsocket");
+            t.recvfrom = proc<TrackSocket::RecvFrom>(t.ws, "recvfrom");
+            t.close = proc<TrackSocket::Close>(t.ws, "closesocket");
+        }
+        if (!t.startup || !t.socket || !t.bind || !t.ioctl || !t.recvfrom || !t.close) return false;
+        if (!t.started) {
+            uint8_t data[1024];   // WSADATA
+            if (t.startup(0x0202, data) != 0) return false;
+            t.started = true;
+        }
+        const uintptr_t s = t.socket(2 /*AF_INET*/, 2 /*SOCK_DGRAM*/, 17 /*UDP*/);
+        if (s == ~static_cast<uintptr_t>(0)) return false;
+        struct { uint16_t family, port; uint32_t addr; uint8_t zero[8]; } at{};
+        at.family = 2;
+        at.port = static_cast<uint16_t>(((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
+        at.addr = 0x0100007F;   // 127.0.0.1
+        unsigned long nonBlocking = 1;
+        if (t.bind(s, &at, sizeof(at)) != 0 || t.ioctl(s, static_cast<long>(0x8004667E) /*FIONBIO*/, &nonBlocking) != 0) {
+            t.close(s);
+            if (!t.loggedBind) {
+                t.loggedBind = true;
+                log(fmt(L"Head tracking: can't listen on 127.0.0.1:%d (another program has it?).", port));
+            }
+            return false;
+        }
+        t.s = s; t.port = port; t.loggedBind = false;
+        log(fmt(L"Head tracking: listening for opentrack on 127.0.0.1:%d (output: UDP over network).", port));
+    }
+    bool got = false;
+    uint8_t buf[256];
+    for (int i = 0; i < 64; ++i) {
+        const int n = t.recvfrom(t.s, reinterpret_cast<char*>(buf), sizeof(buf), 0, nullptr, nullptr);
+        if (n <= 0) break;
+        wb::cam::TrackPose p;
+        if (wb::cam::parseOpentrack(buf, static_cast<size_t>(n), p)) { out = p; got = true; }
+    }
+    if (got) {
+        if (!t.loggedFirst) { t.loggedFirst = true; log(L"Head tracking: opentrack is sending."); }
+        t.lastPacket = now; t.loggedQuiet = false;
+    } else if (t.lastPacket && now - t.lastPacket > 5000 && !t.loggedQuiet) {
+        t.loggedQuiet = true;
+        log(L"Head tracking: nothing from opentrack for 5 s (is it started?).");
+    }
+    return got;
+}
+
+// Motion the physics reading publishes for the camera (script fiber only).
+struct CamMotion { double yawLeft = 0, vRight = 0, vForward = 0, at = 0; } g_camMotion;
+
+struct Cockpit {
+    int cam = -1;
+    bool rendering = false, yielded = false, aimPaused = false;
+    uint64_t renderSince = 0, seatSince = 0;
+    Entity veh;
+    wb::cam::Vec eye;
+    bool eyeSet = false, seatLogged = false, convLogged = false;
+    wb::cam::HeadMotion head;
+    wb::cam::ConventionCheck conv;
+    wb::cam::TrackSmooth track;
+    double lastT = 0, lastVForward = 0, accel = 0, behind = 0;
+    bool loggedMissing = false, loggedCreate = false;
+} g_cockpit;
+
+void cockpitOff(Natives& n) {
+    Cockpit& c = g_cockpit;
+    if (c.cam >= 0) {
+        if (c.rendering && n.has(kRenderScriptCams)) n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
+        if (n.has(kDestroyCam)) n.run(kDestroyCam, {icell(c.cam), 0});
+    }
+    c.cam = -1;
+    c.rendering = c.yielded = c.aimPaused = false;
+    c.veh = {};
+    c.eyeSet = c.seatLogged = false;
+    c.head.reset();
+    c.track = {};
+    c.lastT = c.accel = c.behind = 0;
+}
+
+bool cockpitNatives(Natives& n) {
+    for (uint64_t id : {kCreateCamWithParams, kAttachCamToEntity, kSetCamRot, kSetCamFov, kRenderScriptCams, kDestroyCam,
+                        kGetOffsetInWorld, kGetOffsetGivenWorld, kGetEntityCoords})
+        if (!n.has(id)) return false;
+    return true;
+}
+
+void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
+    Cockpit& c = g_cockpit;
+    const Config::Camera& cfg = g_cfg.cam;
+    const int mode = g_camMode.load();
+    const uint64_t now = GetTickCount64();
+    bool want = cfg.enabled && mode != wb::cam::kGame && veh.valid() && ped.valid() && !g_hudBlocked.load();
+    if (want && !cockpitNatives(n)) {
+        if (!c.loggedMissing) { c.loggedMissing = true; log(L"Cockpit camera: this ViceHook lacks the game's camera calls; the game's cameras only."); }
+        want = false;
+    }
+    if (mode != wb::cam::kTracked || !cfg.headTracking) {
+        if (g_track.open()) trackClose();
+    }
+    if (!want) { if (c.cam >= 0) cockpitOff(n); return; }
+    if (!(veh == c.veh)) {
+        if (c.cam >= 0) cockpitOff(n);
+        c.veh = veh;
+        c.seatSince = now;
+    }
+    auto flag = [&](uint64_t id, std::initializer_list<uint64_t> args) {
+        if (!n.has(id)) return false;
+        uint64_t* r = n.run(id, args);
+        return r && (r[0] & 0xFF) != 0;
+    };
+    // Aiming (a drive-by): the game's aiming camera, then back.
+    if (flag(kIsAimCamActive, {})) {
+        if (c.rendering) { n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0}); c.rendering = false; c.aimPaused = true; }
+        return;
+    }
+    const double t = hudSeconds();
+    const double dt = std::clamp(c.lastT > 0 ? t - c.lastT : 1.0 / 60.0, 0.0, 0.1);
+    c.lastT = t;
+    // The car's axes in the world, from points around it (no angle conventions).
+    float p[3];
+    if (!n.coords(veh, p)) return;
+    const wb::cam::Vec pos{p[0], p[1], p[2]};
+    auto offset = [&](double x, double y, double z, wb::cam::Vec& out) {
+        uint64_t a, b;
+        vcells({x, y, z}, a, b);
+        wb::cam::Vec w;
+        if (!vecOf(n.run(kGetOffsetInWorld, {veh.a, veh.b, a, b}), w)) return false;
+        out = w - pos;
+        return true;
+    };
+    wb::cam::Vec ax, fw, up;
+    wb::cam::Basis car;
+    if (!offset(1, 0, 0, ax) || !offset(0, 1, 0, fw) || !offset(0, 0, 1, up) || !wb::cam::squareUp(ax, fw, up, car)) return;
+    // The driver's eyes: where the seated driver is in the car, over the
+    // first second (the sitting-down animation settles).
+    if (!c.eyeSet || now - c.seatSince < 1000) {
+        float q[3];
+        if (n.coords(ped, q)) {
+            uint64_t a, b;
+            vcells({q[0], q[1], q[2]}, a, b);
+            wb::cam::Vec local;
+            if (vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), local)) {
+                bool plausible = false;
+                c.eye = wb::cam::eyeFromSeat(local, plausible);
+                c.eyeSet = true;
+                if (now - c.seatSince >= 1000 && !c.seatLogged) {
+                    c.seatLogged = true;
+                    log(fmt(L"Cockpit camera: driver seat at %.2f, %.2f, %.2f m in the car%ls.", local.x, local.y, local.z,
+                            plausible ? L"" : L" (not a seat: using the usual place)"));
+                }
+            }
+        }
+        if (!c.eyeSet) return;
+    }
+    // The camera itself.
+    if (c.cam < 0) {
+        uint64_t a, b;
+        vcells(pos, a, b);
+        static const uint32_t kScripted = joaat("DEFAULT_SCRIPTED_CAMERA");
+        uint64_t* r = n.run(kCreateCamWithParams, {kScripted, a, b, 0, 0, fcell(cfg.fov), 1, 2});
+        const int cam = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+        if (cam < 0 || (n.has(kDoesCamExist) && !flag(kDoesCamExist, {icell(cam)}))) {
+            if (!c.loggedCreate) { c.loggedCreate = true; log(L"Cockpit camera: the game made no camera; the game's cameras only."); }
+            return;
+        }
+        c.cam = cam;
+        c.rendering = c.yielded = false;
+        if (n.has(kSetCamNearClip)) n.run(kSetCamNearClip, {icell(cam), fcell(0.05)});
+        log(fmt(L"Cockpit camera: camera %d made.", cam));
+    }
+    // The driver's head.
+    const CamMotion& m = g_camMotion;
+    const bool fresh = m.at > 0 && t - m.at < 0.3;
+    const double vF = fresh ? m.vForward : 0.0;
+    if (dt > 0) c.accel += ((vF - c.lastVForward) / dt - c.accel) * (1.0 - std::exp(-dt / 0.12));
+    c.lastVForward = vF;
+    wb::cam::MotionInput in;
+    in.dt = dt;
+    in.speed = std::hypot(fresh ? m.vRight : 0.0, vF);
+    in.vRight = fresh ? m.vRight : 0.0;
+    in.vForward = vF;
+    in.yawRate = fresh ? m.yawLeft : 0.0;
+    in.accelForward = std::clamp(c.accel, -15.0, 15.0);
+    in.carRoll = wb::cam::toEuler(car).roll;
+    const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, cfg.horizon / 100.0, cfg.swing / 100.0};
+    const wb::cam::HeadPose hp = c.head.step(in, mc);
+    c.behind += ((g_camLookBehind.load() ? 1.0 : 0.0) - c.behind) * (1.0 - std::exp(-dt / 0.06));
+    wb::cam::HeadPose tp;
+    if (mode == wb::cam::kTracked && cfg.headTracking) {
+        wb::cam::TrackPose got;
+        const bool fresh2 = trackPoll(static_cast<int>(std::lround(cfg.port)), got);
+        c.track.step(fresh2 ? &got : nullptr, dt, cfg.smooth);
+        const wb::cam::TrackConfig tc{cfg.turn / 100.0, cfg.move / 100.0, cfg.smooth, cfg.invertYaw, cfg.invertPitch};
+        tp = wb::cam::fromTrack(c.track.v, tc);
+    } else {
+        c.track = {};
+    }
+    const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, hp.yaw + tp.yaw + 180.0 * c.behind};
+    const wb::cam::Basis view = wb::cam::compose(car, wb::cam::fromEuler(headAngles));
+    // The game's own angles for this car tell how it counts them.
+    if (n.has(kGetEntityRotation) && !c.conv.settled()) {
+        wb::cam::Vec g;
+        if (vecOf(n.run(kGetEntityRotation, {veh.a, veh.b, 2}), g)) c.conv.observe(wb::cam::toEuler(car), {g.x, g.y, g.z});
+        if (c.conv.settled() && !c.convLogged) {
+            c.convLogged = true;
+            log(fmt(L"Cockpit camera: the game counts pitch %ls, roll %ls, heading %ls.", c.conv.pitchSign > 0 ? L"as expected" : L"the other way",
+                    c.conv.rollSign > 0 ? L"as expected" : L"the other way", c.conv.yawSign > 0 ? L"as expected" : L"the other way"));
+        }
+    }
+    const wb::cam::Euler e = c.conv.toGame(wb::cam::toEuler(view));
+    const wb::cam::Vec eye = c.eye + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
+                             wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z};
+    uint64_t a, b;
+    vcells(eye, a, b);
+    n.run(kAttachCamToEntity, {icell(c.cam), veh.a, veh.b, a, b, 1});
+    vcells({e.pitch, e.roll, e.yaw}, a, b);
+    n.run(kSetCamRot, {icell(c.cam), a, b, 2, static_cast<uint64_t>(cfg.rotFlag > 0.5 ? 1 : 0)});
+    n.run(kSetCamFov, {icell(c.cam), fcell(cfg.fov)});
+    // On screen: ours unless another camera (a cutscene, a mission shot)
+    // takes it; then wait until the game's own camera is back.
+    if (!c.rendering) {
+        if (c.yielded && n.has(kIsGameplayCamRendering) && !flag(kIsGameplayCamRendering, {})) return;
+        if (n.has(kSetCamActive)) n.run(kSetCamActive, {icell(c.cam), 1});
+        n.run(kRenderScriptCams, {1, 0, 0, 1, 0, 0});
+        if (c.yielded) log(L"Cockpit camera: back.");
+        c.rendering = true;
+        c.yielded = c.aimPaused = false;
+        c.renderSince = now;
+    } else if (n.has(kIsCamRendering) && now - c.renderSince > 1500 && !flag(kIsCamRendering, {icell(c.cam)})) {
+        c.rendering = false;
+        c.yielded = true;
+        log(L"Cockpit camera: another camera took the screen (a cutscene?); it waits for the game's camera.");
+    }
+}
+
 // Car functions from wheel buttons (script fiber). Toggles remember their
 // state per car; getting into another car starts again from the game's state.
 struct CarState {
@@ -8297,6 +8723,7 @@ void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 // an engine the manual gearbox stalled, since the reloaded plugin would not
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
+    if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
     if (g_stalled.load() && g_natives && g_reloadVeh.valid()) {
         g_natives->engineOn(g_reloadVeh, true, false, false);
         g_stalled.store(false);
@@ -8305,7 +8732,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (camera test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -8348,7 +8775,11 @@ void scriptMain() {
     bool haveVz = false;
     for (;;) {
         // A reloaded copy runs now: this one does nothing more.
-        if (supersededByReload()) { waitMs(500); continue; }
+        if (supersededByReload()) {
+            if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
+            waitMs(500);
+            continue;
+        }
         if (natives.ok) {
             const Entity ped = natives.playerPed();
             // Loading screens, fades to black and character switches hide the
@@ -8386,6 +8817,7 @@ void scriptMain() {
             }
             bool driving = false;
             float speed = 0.0f;
+            Entity camVeh{};
             const bool sat = ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped);
             if (ped.valid() && !sat) engineWhileEntering(natives, ped);   // a parked car's engine, read before you sit
             if (ped.valid() && g_cfg.gearboxLog) {
@@ -8432,6 +8864,7 @@ void scriptMain() {
                     }
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh, speed);
+                    if (driving) camVeh = veh;
                     // Hurt: the game rumbles a heartbeat on the gamepad, which
                     // the wheel should not feel. Checked twice a second.
                     {
@@ -8450,7 +8883,7 @@ void scriptMain() {
                     }
                     if (driving && natives.has(kIsFirstPersonVehicleCam)) {
                         uint64_t* r = natives.run(kIsFirstPersonVehicleCam, {});
-                        const bool fp = r && (r[0] & 0xFF) != 0;
+                        const bool fp = (r && (r[0] & 0xFF) != 0) || g_cockpit.rendering;
                         if (fp != g_firstPerson.exchange(fp)) log(fp ? L"Camera: first person." : L"Camera: third person.");
                     }
                     if (driving && g_cfg.nitroScan) {
@@ -8589,6 +9022,7 @@ void scriptMain() {
                                     }
                                     const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
                                     driftFeedback.step(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, dt);
+                                    g_camMotion = {-yawRate * ys, vx * ss2, vy, tq};   // for the cockpit camera
                                     lastVelocityT = tq;
                                 }
                                 // Drift meter: points for angle x speed while sliding (10-90 deg,
@@ -8837,6 +9271,7 @@ void scriptMain() {
                 g_csAmount.store(0.0f);
                 g_load.store(0.0f); g_grip.store(1.0f); g_rough.store(0.0f);
             }
+            cockpitTick(natives, camVeh, ped);
             g_driving.store(driving);
             g_speedMs.store(std::isfinite(speed) ? speed : 0.0f);
         }
