@@ -17,7 +17,7 @@
   <strong><a href="https://youtu.be/kjk8xyQRXvA">Watch the night drift</a></strong> &nbsp; · &nbsp; <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4">Wheel cam only · 14s</a> &nbsp; · &nbsp; <a href="https://youtu.be/OppZ_-Zfwko">Uncut H-shifter drive · 6:37</a>
 </p>
 
-**Free and open source** · Unofficial · Single-player only · GTA VI build **1.0.2.1** · VODKA **0.7.0+** with **SDL3** · ViceHook **0.25.0** (please update)
+**Free and open source** · Unofficial · Single-player only · GTA VI build **1.0.2.1** · VODKA **0.7.0+** with **SDL3** · [ViceHook](#install)
 
 [First drive](#first-drive) · [What’s new](#whats-new-in-08-beta) · [Drift challenge](#drift-challenge) · [Presets](#find-your-driving-feel) · [Tuning](#documentation) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
@@ -64,10 +64,13 @@ Some Logitech drivers felt the wheel freeze mid-turn. The giveaway was the three
 
 You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’s drivers. You can skip external remapping tools.
 
-> **Everyone: update ViceHook, and turn on SDL3 in VODKA.** Do both before installing or updating Wheel Bridge.
->
-> - **ViceHook:** Wheel Bridge follows the latest ViceHook, **0.25.0** now. Older copies, including the one some menus install, miss fixes Wheel Bridge relies on, like clean reloads and menu keys that don't reach the game. Download it only from [ViceHook's releases](https://github.com/0x000NULL/vicehook/releases/latest). Check the zip against the `.sha256` file next to it (`Get-FileHash` in PowerShell must print the same hash), then run its `install.bat` with the game closed. It asks which menu you want; **none** is fine for Wheel Bridge. Antivirus warning? ViceHook hooks the game's code, which scanners can flag. [ViceHook's notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain) say what to do. Never use a copy from anywhere else.
-> - **SDL3:** in VODKA's launcher open **System → Runtimes**, install **SDL3** and restart the game. SDL3 is optional in VODKA, but Wheel Bridge's virtual controller runs inside it. Without it, the wheel's throttle, brake and steering can't reach the game, even though pedal calibration and the menu still work ([#7](https://github.com/maruyamajin/wheel-bridge/issues/7)).
+> [!IMPORTANT]
+> **Install SDL3 before testing your pedals.** Open **System → Runtimes** in the VODKA launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
+
+**ViceHook** — If your setup works, keep your current version. For a new installation, use the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
+
+> [!WARNING]
+> **VODKA stopped launching after you installed ViceHook 0.25.0?** Close the game and restore the ViceHook version that worked on your setup. [Wheel Bridge #7](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114) and [ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87) report the same crash location on different runners. A shared cause has yet to be confirmed.
 
 1. Close the game. Download **[WheelBridge-0.8.0-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.8.0-beta/WheelBridge-0.8.0-beta.zip)** from the release assets. GitHub’s *Source code* archives are for building the plugin.
 2. Extract the ZIP and open the **WheelBridge-0.8.0-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
@@ -126,7 +129,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | **MOZA R5** | My driving setup. Physical RPM lights are supported on MOZA. |
 | **Turtle Beach VelocityOne Multi-Shift** | Tested as a separate USB shifter. |
 | **Thrustmaster T300 RS GT, T3PA GT and TH8A** | [Trevor tested steering, feedback, pedals, clutch and shifts](https://github.com/maruyamajin/wheel-bridge/issues/2). |
-| **Logitech G923 (PlayStation / PC) and shifter** | [Working inputs and feedback, with periodic cutouts reported](https://github.com/maruyamajin/wheel-bridge/issues/6). Please retest with G HUB on 0.8. |
+| **Logitech G923 (PlayStation / PC) and shifter** | [Working inputs and feedback, with periodic cutouts reported](https://github.com/maruyamajin/wheel-bridge/issues/6). FairySkies [confirmed that installing SDL3 restored throttle and brake input](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114) on a G923. The periodic cutouts are a separate issue. |
 | **Logitech G920 and Driving Force Shifter** | [Tested with local fixes on 0.6.1](https://github.com/maruyamajin/wheel-bridge/issues/5). [Compare the feedback timing](#force-feedback) on your setup. |
 | **Turtle Beach VelocityOne Race** | Detection added. [Wheelbase confirmation still needed](https://github.com/maruyamajin/wheel-bridge/issues/3). |
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
@@ -392,7 +395,8 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | What you notice | What to check |
 |---|---|
 | Wheel or pedals missing | Check the selected device and separate USB pedal settings under [Supported hardware](#supported-hardware). Use **Button test** to check inputs. |
-| Pedals move in **Calibrate pedals** but do nothing while driving | VODKA has no SDL3 loaded, so Wheel Bridge has no virtual controller. `WheelBridge.log` says "VODKA's SDL3.dll is not loaded yet". Install SDL3 under **System → Runtimes** in VODKA's launcher and restart the game. |
+| Pedals move in **Calibrate pedals** but do nothing while driving | Check `WheelBridge.log` for repeated `SDL3.dll is not loaded yet` messages. If you see them, install **SDL3** under **System → Runtimes** in VODKA, restart the game and check the log for `SDL3.dll version 3.x`. If SDL3 already loads, [report the issue](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with `LogRawAxes=1` under `[Debug]`. |
+| VODKA crashes at startup with ViceHook 0.25.0 | If the report shows `0xC0000005` at `ViceHook.dll+0x13532`, save the crash report and `ViceHook.log`, then restore your previous working ViceHook version. Review the files for personal details before sharing them with [ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87). |
 | Steering pulls away from centre | Stop and get out. Check **Force feedback → Invert force direction** before another low-strength test. |
 | Wheel skips during turns | [Compare G920 timing](#force-feedback) or [report periodic G923 cutouts](https://github.com/maruyamajin/wheel-bridge/issues/6). Include your G HUB version. |
 | Kerbs feel inconsistent | 0.8 estimates bumps from body movement. A short hit on a straight can be missed. [Road feel plans](#roadmap) |
@@ -402,7 +406,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Menu on a gamepad also moves the game | The game sees the pad too. Park before using it. |
 | Only the right indicator flashes with Hazard lights | Reported on one setup and being looked into. |
 | No force feedback | Another application may be holding exclusive access to the wheel. Check your wheel software and close other driving applications. |
-| Menu keys also move the game | ViceHook older than 0.7 passes arrow keys and Enter through. [Update ViceHook](#install) to the latest. |
+| Menu keys also move the game | ViceHook older than 0.7 passes arrow keys and Enter through. See the [ViceHook install notes](#install) before updating. |
 | Car recognition takes a few seconds | If the saved gearbox link fails validation, the plugin can fall back to matching your throttle while it learns again. |
 | Indicators are reversed | Try **Car functions → Swap indicators**. |
 | RPM lights stay dark | Wheel LED output currently supports MOZA only. Close Pit House and check the LED message type. |
