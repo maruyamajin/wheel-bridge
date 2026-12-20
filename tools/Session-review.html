@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Wheel Bridge | Session review</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1018;color:#edf2f9;font:15px/1.55 system-ui;margin:auto;max-width:1180px;padding:32px 5%}header,.tools,.legend{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px}small,b,.brand{font:bold 12px monospace;letter-spacing:.12em;color:#65e4da}h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.05em;margin:12px 0 4px;line-height:1.1}h2{font-size:19px;letter-spacing:-.02em}p,li{color:#aebcd0;max-width:78ch}label{display:block;font-weight:600}select,button,.load{font:inherit;border:1px solid #38465b;padding:9px 14px;border-radius:7px;background:#141e2c;color:white;cursor:pointer;max-width:100%}.load{background:#65e4da;color:#07181e;font-weight:700}select{display:block;margin-top:5px;width:100%}.tools>label{min-width:0;flex:1 1 220px}section{border:1px solid #283447;background:#111925;padding:18px 22px;border-radius:12px;margin:20px 0}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:8px 0;border-bottom:1px solid #263144}td:first-child,th:first-child{text-align:left}td:nth-child(2),th:nth-child(2),.a{color:#65e4da}td:last-child,th:last-child,.b{color:#ffb665}canvas{width:100%;height:260px;display:block}#msg{font-size:14px;color:#ffcf91;overflow-wrap:anywhere}input[type=range]{width:100%;accent-color:#65e4da}#cursor{font:14px monospace;white-space:pre-wrap;line-height:1.7}button:focus-visible,.load:focus-within{outline:3px solid white}#file{position:absolute;opacity:0;width:1px;height:1px}button:hover{border-color:#65e4da}a{color:#65e4da}summary{cursor:pointer}footer{font-size:13px;color:#92a3bb}#status{display:flex;gap:18px;flex-wrap:wrap}#status span{font:600 15px monospace}
+</style></head><body>
+<header><div class="brand">/// WHEEL BRIDGE &nbsp; / &nbsp; TELEMETRY</div><label class="load">Open session CSV<input id="file" type="file" accept=".csv" multiple></label></header>
+<h1>Session review</h1>
+<p>Compare two runs by elapsed time. Your files stay on this computer.</p>
+<div id="msg" role="status"></div>
+<section id="welcome"><h2>One drive, two settings</h2>
+<ol><li>Select <strong>Record driving session</strong> in the Wheel Bridge menu. Close the menu while seated.</li>
+<li>Drive a repeatable section in Simulation. Park, open the menu, change one setting and repeat the section at a similar speed.</li>
+<li>Select the recording action again to save. Open the resulting <strong>WheelBridge-session-*.csv</strong> from mods. You can select two files together.</li></ol>
+<button id="demo">Explore simulated example</button></section>
+<main hidden id="dashboard">
+<div class="tools"><label class="a">A &nbsp; Reference<select id="left"></select></label><label class="b">B &nbsp; Comparison<select id="right"></select></label></div>
+<section><div class="legend"><h2>Trace</h2><select id="channel" style="width:auto" aria-label="Trace channel"></select></div>
+<canvas id="plot" aria-label="Two runs aligned at the start of each segment"></canvas>
+<input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time cursor"><div id="cursor"></div></section>
+<section><h2>Run summary</h2><table><thead><tr><th>Measure</th><th>A</th><th>B</th></tr></thead><tbody id="measure"></tbody></table></section>
+<details><summary>How to read the results</summary>
+<p>Timing gates interpolate between readings at 0.5 and 100 km/h. Brake from above 100 and hold to a stop. Timing is estimated from game speed. Airborne, interrupted and invalid intervals break a run. Intervals under 0.25 s are omitted. Run plots align by time, not road position.</p>
+<p>Force limit is the fraction of sampled force time where the requested centering force reached at least 98% of its software ceiling. A high value suggests testing lower strength. It cannot establish physical motor clipping. Tyre availability is time with live tyre readings. Grip, drift angle and texture are estimates. A dash means no valid measurement.</p></details>
+</main><footer>Wheel Bridge · Windows test build · Offline analysis</footer>
+<script>
+"use strict";
+const modes=["Classic","Simulation","Street Drift","Training"];
+function parse(text,label){
+ const lines=text.trim().split(/\r?\n/),h=lines.shift().trim().split(",");
+ const required="seconds speed_ms flags segment mode pull limit texture body detail gas brake steer clutch drift_deg links contact_pct weight_pct clutch_pct sprint_s stop_m stop_s combo".split(" ");
+ if(!required.every(k=>h.includes(k))||new Set(h).size!==h.length||h.length>64)throw Error("Choose a CSV from the new Session build.");
+ if(lines.length>72000)throw Error("This file exceeds the recording limit.");
+ for(const k of "rack_friction_pct rack_inertia_pct braking_weight_pct scrub_pct engine_braking_pct clutch_inertia_pct wet_roads_pct".split(" "))if(h.includes(k))required.push(k);
+ const positions=required.map(k=>h.indexOf(k));const runs=[];let run=null,last=-1;
+ for(const line of lines){
+  const cells=line.split(",");
+  if(cells.length!==h.length)throw Error("Incomplete CSV row.");
+  const v={}; for(let j=0;j<required.length;j++){const k=required[j],cell=cells[positions[j]];v[k]=cell.trim()===""?NaN:Number(cell)}
+  if(!Number.isFinite(v.seconds)||v.seconds<last||v.seconds<0||v.seconds>3600)throw Error("Invalid timestamp.");
+  last=v.seconds;
+  if(!v.segment||(v.flags&6)){run=null;continue}
+  if(!Object.values(v).every(Number.isFinite)||v.speed_ms<0||v.speed_ms>200||!Number.isInteger(v.mode)||!modes[v.mode]||![-1,0,1].includes(v.limit))throw Error("Unexpected sensor values.");
+  const dt=run?v.seconds-run.end:0;
+  if(!run||v.mode!==run.mode||v.segment!==run.id||dt>.15001){
+   run={label:label+" / "+v.segment+" · "+modes[v.mode],id:v.segment,mode:v.mode,start:v.seconds,end:v.seconds,rows:[],metres:0,ffb:0,clip:0,tyres:0,peak:0,top:0,links:0,combo:0,sprint:0,stop:0,stopTime:0};
+   runs.push(run)
+  }else{
+   run.metres+=dt*(v.speed_ms+run.rows[run.rows.length-1].speed_ms)/2;
+   if(v.limit>=0){run.ffb+=dt;run.clip+=dt*v.limit}
+   if(v.flags&1)run.tyres+=dt
+  }
+  v.t=v.seconds-run.start;v.kmh=v.speed_ms*3.6;v.available=v.flags&1;
+  run.end=v.seconds;run.rows.push(v);run.duration=v.t;
+  run.top=Math.max(run.top,v.kmh);run.peak=Math.max(run.peak,v.drift_deg);run.links=Math.max(run.links,v.links);run.combo=Math.max(run.combo,v.combo);
+  if(v.sprint_s>0&&(!run.sprint||run.sprint>v.sprint_s))run.sprint=v.sprint_s;
+  if(v.stop_m>0&&(!run.stop||run.stop>v.stop_m)){run.stop=v.stop_m;run.stopTime=v.stop_s}
+ }
+ return runs.filter(r=>r.duration>=.25)
+}
+
+function settingRange(run,key){
+ let lo=Infinity,hi=-Infinity;
+ for(const row of run.rows){const v=row[key];if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}}
+ if(!Number.isFinite(lo))return "—";
+ return lo===hi?lo+"%":lo+"–"+hi+"% (changed)";
+}
+function sample(run,t){
+ if(!run||t>run.duration+.00001)return null;
+ let lo=0,hi=run.rows.length-1;
+ while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(run.rows[mid].t<=t)lo=mid;else hi=mid-1}
+ return run.rows[lo]
+}
+function example(){
+ const rows=["seconds,speed_ms,flags,segment,mode,pull,limit,texture,body,detail,gas,brake,steer,clutch,drift_deg,links,contact_pct,weight_pct,clutch_pct,sprint_s,stop_m,stop_s,combo"];
+ for(let n=1;n<=2;n++)for(let i=0;i<=900;i++){
+  const t=i/60,angle=Math.max(0,Math.sin(t*1.3))*34,body=.1+.07*Math.cos(t*15),detail=n===1?0:.5*Math.pow(Math.abs(Math.sin(t*1.7)),16),pull=.35+.55*Math.sin(t)**2+(n-1)*.1;
+  rows.push([t+(n-1)*16,17+Math.cos(t)*4,1,n,1,pull,+(pull>.98),Math.max(body,detail),body,detail,.6,0,Math.sin(t),0,angle,0,n===1?0:25,60,0,0,0,0,angle*20].join(","))
+ }
+ return parse(rows.join("\n"),"Example")
+}
+
+const $=id=>document.getElementById(id);
+let runs=[],a,b;
+const channels={kmh:"Speed (km/h)",steer:"Steering",gas:"Throttle",brake:"Brake",clutch:"Clutch",drift_deg:"Drift angle (°)",pull:"Steering force",limit:"Force limit",available:"Live tyre data",body:"Body motion",detail:"Load detail",texture:"Road texture"};
+for(const [key,name] of Object.entries(channels))$("channel").add(new Option(name,key));
+const read=(v,k)=>!v||(["limit","pull"].includes(k)&&v.limit<0)?null:v[k];
+function draw(){
+ if(!a)return;
+ const el=$("plot"),d=window.devicePixelRatio||1,w=Math.max(220,el.clientWidth),h=260;
+ el.width=w*d;el.height=h*d;const ctx=el.getContext("2d");ctx.scale(d,d);
+ const key=$("channel").value,total=Math.max(a.duration,b?.duration||0),time=total*Number($("scrub").value)/1000;
+ const high=key==="kmh"?Math.max(20,Math.ceil(Math.max(a.top,b?.top||0)/20)*20):key==="drift_deg"?90:1,low=key==="steer"?-1:0;
+ const x=t=>40+t/total*(w-54),y=v=>15+207*(high-v)/(high-low);
+ ctx.font="12px monospace";ctx.fillStyle="#9baac0";ctx.strokeStyle="#2d3b50";
+ for(let j=0;j<=4;j++){const v=low+(high-low)*j/4;ctx.fillText(String(v),0,y(v)+4);ctx.beginPath();ctx.moveTo(40,y(v));ctx.lineTo(w-14,y(v));ctx.stroke()}
+ ctx.fillText("0 s",40,246);ctx.textAlign="right";ctx.fillText(total.toFixed(1)+" s",w-14,246);
+ for(const [r,color] of [[a,"#65e4da"],[b,"#ffb665"]]){
+  if(!r)continue;ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=1.65;let previous=false;
+  for(const row of r.rows){const v=read(row,key);if(v===null){previous=false;continue}if(previous)ctx.lineTo(x(row.t),y(v));else ctx.moveTo(x(row.t),y(v));previous=true}
+  ctx.stroke()
+ }
+ ctx.fillStyle="#e7f5ff";ctx.fillRect(x(time),15,1,207);
+ const fmt=r=>read(sample(r,time),key)?.toFixed(2)??"—";
+ $("cursor").textContent=time.toFixed(2)+" s     A  "+fmt(a)+"     B  "+fmt(b)
+}
+function present(){
+ a=runs[+$("left").value];b=runs[+$("right").value];$("measure").replaceChildren();
+ const metrics=[
+ ["Mode",r=>modes[r.mode]],["Elapsed",r=>r.duration.toFixed(1)+" s"],["Distance",r=>r.metres.toFixed(0)+" m"],["Top speed",r=>r.top.toFixed(1)+" km/h"],
+ ["0–100 km/h · best",r=>r.sprint?r.sprint.toFixed(2)+" s":"—"],["100–0 km/h · shortest",r=>r.stop?r.stop.toFixed(1)+" m / "+r.stopTime.toFixed(2)+" s":"—"],
+ ["Peak drift",r=>r.peak.toFixed(1)+"°"],["Most links",r=>r.links],["Peak combo",r=>Math.round(r.combo)],
+ ["At force limit",r=>r.ffb?(100*r.clip/r.ffb).toFixed(1)+"%":"—"],["Live tyre data",r=>(100*r.tyres/r.duration).toFixed(1)+"%"],
+ ["Tyre load detail",r=>settingRange(r,"contact_pct")],["Drift weight transfer",r=>r.mode?settingRange(r,"weight_pct"):"Off"],["Clutch load",r=>r.mode?settingRange(r,"clutch_pct"):"Off"]];
+ for(const [label,key] of [["Rack friction","rack_friction_pct"],["Rack inertia","rack_inertia_pct"],["Braking weight","braking_weight_pct"],["Tyre scrub","scrub_pct"],["Engine braking","engine_braking_pct"],["Clutch inertia","clutch_inertia_pct"],["Wet roads","wet_roads_pct"]]){
+  if(a.rows[0][key]!==undefined||b?.rows[0][key]!==undefined)metrics.push([label,r=>settingRange(r,key)])
+ }
+ for(const [title,fn] of metrics){
+  const tr=$("measure").insertRow();for(const value of [title,fn(a),b?fn(b):"—"])tr.insertCell().textContent=value
+ }
+ draw()
+}
+function show(list,hint){
+ if(!list.length)throw Error("No usable runs of at least 0.25 seconds.");
+ runs=list;$("dashboard").hidden=false;$("welcome").hidden=true;$("msg").textContent=hint;
+ for(const id of ["left","right"]){const sel=$(id);sel.replaceChildren();if(id==="right")sel.add(new Option("No comparison","-1"));runs.forEach((r,i)=>sel.add(new Option(r.label+" · "+r.duration.toFixed(1)+" s",i)))}
+ $("right").value=runs.length>1?"1":"-1";$("scrub").value=0;present()
+}
+$("file").onchange=async e=>{
+ const files=Array.from(e.target.files);if(!files.length)return;
+ try{
+  if(files.length>2||files.some(f=>f.size>32000000))throw Error("Choose one or two files under 32 MB each.");
+  const lists=await Promise.all(files.map(async f=>parse(await f.text(),f.name)));
+  show(lists.flat(),files.map(f=>f.name).join("   /   "));
+  if(lists.length===2&&lists[0].length&&lists[1].length){$("right").value=String(lists[0].length);present()}
+ }catch(err){$("msg").textContent=err.message;$("dashboard").hidden=true;$("welcome").hidden=false}
+ e.target.value=""
+};
+$("demo").onclick=()=>show(example(),"SIMULATED EXAMPLE · These traces are illustrative.");
+$("left").onchange=$("right").onchange=present;$("scrub").oninput=$("channel").onchange=draw;
+window.addEventListener("resize",draw)
+</script></body></html>

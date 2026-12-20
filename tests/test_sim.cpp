@@ -1,8 +1,42 @@
 #include "SimFeel.h"
+#include "InputPolicy.h"
 #include <cassert>
 #include <cstdio>
 using namespace wb::sim;
 int main() {
+    assert(wb::extraHardware(L"oddor-gear",0,0));
+    assert(wb::extraHardware(L"usb",0x478A,0x7353));
+    assert(wb::extraHardware(L"simaker-handbrake",0x102A,0x1888));
+    assert(!wb::extraHardware(L"other-gear",0x478A,0x7354));
+    assert(!wb::extraHardware(L"moza r5 base",0x346E,4));
+    assert(wb::padBaseline(6,true,false) && wb::padBaseline(7,true,true));
+    assert(wb::padBaseline(9,false,false) && !wb::padBaseline(7,true,false));
+    {
+        Rack rack;
+        int active = 0;
+        for (int i=1;i<=250;i++)
+            active += std::abs(rack.step(i/500.,i%4==0?.016:0,.3,.2)) > 1e-6;
+        assert(active==243);
+        assert(rack.step(.1,.5,.3,.2)==0);
+        ClutchLag lag;
+        lag.step(0,.8,.004,.5);
+        const double k=lag.step(1,.8,.004,.5);
+        assert(k>0 && k<.04 && lag.step(1,.8,0,.5)==k);
+        assert(lag.step(0,.8,0,.5)==0);
+        Scrub scrub;
+        const double v=scrub.step(1.2,20,.01,.5);
+        assert(v!=0 && scrub.step(1.2,20,0,.5)==v);
+        assert(scrub.step(1.2,20,.01,0)==0);
+        Transfer transfer;
+        transfer.step(20,.01,.5);
+        const double w=transfer.step(19,.01,.5);
+        assert(w>1 && transfer.step(19,0,.5)==w);
+        assert(transfer.step(19,.3,.5)==1);
+        assert(wetFactor(1,40,1,.5)<wetFactor(1,10,1,.5));
+        assert(wetFactor(1,40,1,.5)!=wetFactor(1,40,2,.5));
+        assert(wetFactor(.5,40,1,.5)==wetFactor(.5,10,1,.5));
+        assert(wetFactor(0,40,1,.5)==1 && wetFactor(1,40,1,0)==1);
+    }
     // Rack: turning right (pos up) gives a force down; at rest none.
     { Rack r; double f = 0; for (int i = 0; i < 200; ++i) f = r.step(i * 0.002, 0.004, 1.0, 0.0);
       assert(f < -0.08 && f > -0.13);

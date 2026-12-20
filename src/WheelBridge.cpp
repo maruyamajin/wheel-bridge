@@ -67,6 +67,7 @@
 #include "LocalReport.h"
 #include "PoseProbe.h"
 #include "SimFeel.h"
+#include "InputPolicy.h"
 
 namespace {
 
@@ -477,6 +478,8 @@ std::atomic<float> g_load{1.0f};         // cornering load 0..1 (1 when unknown)
 std::atomic<float> g_grip{1.0f};         // grip 0..1 (1 when unknown)
 std::atomic<uint64_t> g_roadAt{0}, g_bumpAt{0};
 std::atomic<float> g_rough{0.0f};
+std::atomic<float> g_simWet{0}, g_simWetScale{1}, g_simRack{0}, g_simScrub{0}, g_simTransfer{1};
+std::atomic<float> g_simRT{0}, g_simLT{0}, g_simCoupling{1};
 std::atomic<float> g_rain{0.0f};          // the game's rain level 0..1 (script thread, once a second)        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
@@ -1253,6 +1256,7 @@ bool sdlRumble(void*, uint16_t low, uint16_t high) {
 
 void writeNeutral() {
     latencyWheel(0, false, 0); // cancel pending timestamps and stats on pause/input loss
+    g_simRT.store(0); g_simLT.store(0); g_simCoupling.store(1);
     g_padThrottle.store(0.0f);
     g_driveThrottle.store(0.0f);
     g_padBrake.store(0.0f);
@@ -1475,11 +1479,21 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     static wb::sim::Rack rack;
     static wb::sim::Scrub scrub;
     static wb::sim::Transfer transfer;
-    static uint64_t simAt = 0;
-    const double simDt = simAt ? static_cast<double>(now - simAt) / 1000.0 : 0.0;
-    simAt = now;
+    static int64_t simAt = 0;
+    static unsigned simDevice = 0;
+    static uint64_t simDriver = 0;
+    const auto driver = g_driverSession.load();
+    if (simDevice != g_inputSession || simDriver != driver || fade <= 0) {
+        simDevice = g_inputSession; simDriver = driver;
+        simAt = 0; rack = {}; scrub = {}; transfer = {};
+    }
+    const auto simNow = qpcNow();
+    const double simDt = simAt ? qpcMs(simNow - simAt) / 1000.0 : 0.0;
+    simAt = simNow;
     const double speedNow = g_speedMs.load(std::memory_order_relaxed);
-    strength *= transfer.step(speedNow, simDt, f.weightTransfer / 100.0);
+    const double transferScale = transfer.step(speedNow, simDt, f.weightTransfer / 100.0);
+    strength *= transferScale;
+    g_simTransfer.store(float(transferScale), std::memory_order_relaxed);
     {
         // Wet roads: the road wets in about 20 s of rain and dries over about
         // 2 minutes. Wet: lighter steering; at speed in heavy wet the front
@@ -1490,16 +1504,21 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
             wet += (rain - wet) * (1.0 - std::exp(-simDt / (rain > wet ? 20.0 : 120.0)));
             t += simDt;
         }
-        strength *= wb::sim::wetFactor(wet, speedNow, t, f.wetRoads / 100.0);
+        const double wetScale = wb::sim::wetFactor(wet, speedNow, t, f.wetRoads / 100.0);
+        strength *= wetScale;
+        g_simWet.store(float(wet), std::memory_order_relaxed);
+        g_simWetScale.store(float(wetScale), std::memory_order_relaxed);
     }
     double force = dir * strength;
     {
-        double r = rack.step(static_cast<double>(steeringRaw) / 32767.0, simDt, f.rackFriction / 100.0, f.rackInertia / 100.0);
+        double r = rack.step((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, simDt, f.rackFriction / 100.0, f.rackInertia / 100.0);
         if (f.invert) r = -r;
         double use = 0.0;
         if (g_tyreLive.load(std::memory_order_relaxed))
             use = std::max(g_tyreUse[0].load(std::memory_order_relaxed), g_tyreUse[1].load(std::memory_order_relaxed));
         const double sc = scrub.step(use, speedNow, simDt, f.tyreScrub / 100.0);
+        g_simRack.store(float(r), std::memory_order_relaxed);
+        g_simScrub.store(float(sc), std::memory_order_relaxed);
         force += (r + sc) * std::clamp(fade, 0.0, 1.0);
     }
     // Impact kick: a hit that shoves the nose sideways yanks the rim the same
@@ -1932,10 +1951,9 @@ bool isShifter(const Candidate& c) {
     const DeviceMatch& m = g_cfg.shifter;
     if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m) || namedHandbrake(c);
     const std::wstring n = lower(c.name);
-    // ODDOR-GEAR (VID 478A, issue #8) and SIMAKER's handbrake (102A:1888) say neither.
+    // Match the reported hardware without claiming unrelated controllers from the same vendor.
     return n.find(L"shift") != std::wstring::npos || n.find(L"sequential") != std::wstring::npos ||
-           n.find(L"oddor") != std::wstring::npos || n.find(L"simaker") != std::wstring::npos ||
-           n.find(L"-gear") != std::wstring::npos || c.vid == 0x478A || (c.vid == 0x102A && c.pid == 0x1888) ||
+           wb::extraHardware(n, c.vid, c.pid) ||
            namedHandbrake(c) || (c.vid == 0x10F5 && c.pid == 0x7096);
 }
 
@@ -2733,26 +2751,34 @@ void runWheel() {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
             } else if (g_wheel && ok) {
                 bool padUsed = false;
+                int padSource = -1;
                 if (padRead) {
                     // The menu's own use of the pad (on screen, or the toggle
                     // button held to open it) is not picking it up to drive.
                     const auto lay = wb::padmenu::layoutFor(g_padVid.load());
                     const bool toggleHeld = (gs.rgbButtons[lay.toggleA] & 0x80) &&
                                             (lay.toggleB < 0 || (gs.rgbButtons[lay.toggleB] & 0x80));
-                    if (!g_menuUiNow.load()) {
+                    const bool baseline = wb::padBaseline(padReads,live,g_menuUiNow.load());
+                    if (!baseline) {
                         for (int bt = 0; bt < 32 && !padUsed; ++bt) {
                             if (bt == lay.toggleA && (lay.toggleB < 0 || toggleHeld)) continue;
                             if (bt == lay.toggleB && toggleHeld) continue;
-                            padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
+                            if ((gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80)) {
+                                padUsed = true; padSource = bt;
+                            }
                         }
-                        if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
+                        if (!padUsed && LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) { padUsed = true; padSource = 32; }
                         for (int ax = 0; ax < kAxisIdCount && !padUsed && !g_cfg.padButtonsOnly; ++ax)
-                            padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
+                            if (std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span) { padUsed = true; padSource = 33 + ax; }
                     }
                     // Compare against a slowly refreshed reading so slow stick moves count too
                     // (kept fresh while the menu has the pad, so closing it is not a pick-up).
                     static uint64_t padLastAt = 0;
-                    if (padUsed || g_menuUiNow.load() || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
+                    if (padUsed || baseline || now - padLastAt > 150) { padLast = gs; padLastAt = now; }
+                    else {
+                        std::memcpy(padLast.rgbButtons, gs.rgbButtons, sizeof(gs.rgbButtons));
+                        padLast.rgdwPOV[0] = gs.rgdwPOV[0];
+                    }
                 }
                 // Anything on the wheel: steering, a pedal, a wheel or shifter button.
                 const DIJOYSTATE2& pst = g_pedals ? ps : ws;
@@ -2824,7 +2850,7 @@ void runWheel() {
                     if (padUsed && g_driving.load() && now - wheelUsedAt > 1000) {
                         g_wheelPaused.store(true);
                         g_pauseNotice.store(1);
-                        log(L"Controller picked up: wheel paused (touch the wheel, a pedal or a button to take over).");
+                        log(fmt(L"Controller picked up: wheel paused by %ls %d (zero-based).", padSource < 32 ? L"button" : padSource == 32 ? L"D-pad" : L"axis", padSource < 32 ? padSource : padSource == 32 ? 0 : padSource-33));
                     } else if (padUsed && g_driving.load()) {
                         static uint64_t blockedLog = 0;
                         if (now - blockedLog > 5000) {
@@ -3041,11 +3067,19 @@ void runWheel() {
                     coupling = clutchTransfer(wb::clutchCoupling(clutch,bite,gc.engagement/100.),gc);
                     // Clutch inertia: a dump takes a moment to bite, longer at high revs.
                     static wb::sim::ClutchLag clutchLag;
-                    static uint64_t lagAt = 0;
+                    static int64_t lagAt = 0;
+                    static unsigned lagDevice = 0;
+                    static uint64_t lagDriver = 0;
+                    const auto driver = g_driverSession.load();
+                    if (lagDevice != g_inputSession || lagDriver != driver) {
+                        lagDevice = g_inputSession; lagDriver = driver;
+                        lagAt = 0; clutchLag = {};
+                    }
+                    const auto lagNow = qpcNow();
                     const double top0 = g_topRadS.load(std::memory_order_relaxed);
                     coupling = clutchLag.step(coupling, top0 > 1 ? g_engineRadS.load(std::memory_order_relaxed) / top0 : 0.5,
-                                              lagAt ? static_cast<double>(now - lagAt) / 1000.0 : 0.0, gc.clutchInertia / 100.0);
-                    lagAt = now;
+                        lagAt ? qpcMs(lagNow - lagAt) / 1000.0 : 0.0, gc.clutchInertia / 100.0);
+                    lagAt = lagNow;
                     if (clutch < bite || gc.clutchInertia > 0) throttle *= coupling;
                 }
                 {
@@ -3096,13 +3130,16 @@ void runWheel() {
                     handbrake = brake > 0.02;
                 }
                 // Engine braking: off the throttle in gear with the clutch up.
-                if (gc.engineBraking > 0 && !block && !handbrake && gearNo >= 1 && g_manualActive.load() && !g_stalled.load() &&
+                if (gc.engineBraking > 0 && g_playerGbPub.load() && revsKnown && !block && !handbrake && gearNo >= 1 && g_manualActive.load() && !g_stalled.load() &&
                     !g_cruiseOn.load() && rt < 0.05) {
                     const double top1 = g_topRadS.load(std::memory_order_relaxed);
                     const double eb = wb::sim::engineBrake(throttle, coupling, gearNo, top1 > 1 ? g_engineRadS.load() / top1 : 0.0,
                                                            g_speedMs.load(std::memory_order_relaxed), gc.engineBraking / 100.0);
                     lt = std::min(1.0, lt + eb);
                 }
+                g_simRT.store(float(rt),std::memory_order_relaxed);
+                g_simLT.store(float(lt),std::memory_order_relaxed);
+                g_simCoupling.store(float(coupling),std::memory_order_relaxed);
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
                 const int timedGear = g_manualActive.load() ? gearNo : g_gearShown.load();
@@ -3121,6 +3158,8 @@ void runWheel() {
                     const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip);
                     if (problem != wb::InputProblem::None) {
                         const bool thr = problem == wb::InputProblem::Throttle;
+                        log(fmt(L"Input state: gas %.2f brake %.2f clutch %.2f coupling %.2f RT %.2f LT %.2f gear %d linked %d ignition gate %d",
+                            double(g_padThrottle.load()),double(g_padBrake.load()),double(clutch),coupling,rt,lt,gearNo,int(g_playerGbPub.load()!=nullptr),int(block)));
                         log(fmt(L"Input check: the %ls goes to the game at %.0f%%, but %ls. The game is probably taking its "
                                 L"triggers from another controller: check VODKA > Settings > Controls (PlayStation controller "
                                 L"input), and close other wheel or controller tools (another wheel mod, Steam Input, DS4Windows, "
@@ -5187,7 +5226,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Cornering weight", "How much of the weight only comes in corners. Higher = light straights, heavy corners."},
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
-    {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Try 25% first."},
+    {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
@@ -6304,6 +6343,8 @@ struct RoadRow {
     unsigned rumble,flags,seq;
     int segment,mode,gear,clip,links;
     float pull,angle,clutch,kg,contact,weight,clutchLoad,score,sprint,stop,stopTime;
+    float rackFriction,rackInertia,transferPct,scrubPct,engineBrakePct,inertiaPct,wetPct;
+    float rain,wet,wetScale,rackForce,scrubForce,transferScale,rt,lt,coupling;
 };
 bool longRun=false;
 wb::Session driveSession;
@@ -6314,17 +6355,19 @@ double roadStart=0;
 std::atomic<int> roadState{0}; // 0 idle, 1 armed, 2 writing, 3 saved, -1 failed
 bool writeRoadRows() {
     const auto dest=g_dir+fmt(longRun ? L"WheelBridge-session-%llu.csv" : L"WheelBridge-road-%llu.csv",GetTickCount64());
-    std::string csv="seconds,speed_ms,vz_ms,steer,gas,brake,load0_N,load1_N,load2_N,load3_N,body,detail,texture,bump_request,vibration,rumble_low,rumble_high,flags,jolt_seq,segment,mode,gear,limit,pull,drift_deg,links,clutch,mass_kg,contact_pct,weight_pct,clutch_pct,combo,sprint_s,stop_m,stop_s\r\n";
+    std::string csv="seconds,speed_ms,vz_ms,steer,gas,brake,load0_N,load1_N,load2_N,load3_N,body,detail,texture,bump_request,vibration,rumble_low,rumble_high,flags,jolt_seq,segment,mode,gear,limit,pull,drift_deg,links,clutch,mass_kg,contact_pct,weight_pct,clutch_pct,combo,sprint_s,stop_m,stop_s,rack_friction_pct,rack_inertia_pct,braking_weight_pct,scrub_pct,engine_braking_pct,clutch_inertia_pct,wet_roads_pct,rain,wet_estimate,wet_scale,rack_request,scrub_request,transfer_scale,rt_sent,lt_sent,coupling\r\n";
     csv.reserve(roadCount*300+512);
     for (unsigned i=0;i<roadCount;++i) {
         const auto& r=g_roadRows[i];
         char line[1024];
         int len=std::snprintf(line,sizeof(line),
-            "%.6f,%.3f,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%d,%d,%d,%d,%.4f,%.2f,%d,%.4f,%.1f,%.1f,%.1f,%.1f,%.1f,%.4f,%.3f,%.4f\r\n",
+            "%.6f,%.3f,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%d,%d,%d,%d,%.4f,%.2f,%d,%.4f,%.1f,%.1f,%.1f,%.1f,%.1f,%.4f,%.3f,%.4f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.5f,%.5f,%.4f,%.4f,%.4f,%.4f\r\n",
             r.sec,r.speed,r.vz,r.steer,r.gas,r.brake,r.loads[0],r.loads[1],r.loads[2],r.loads[3],
             r.body,r.detail,r.texture,r.bump,r.vib,r.rumble>>16,r.rumble&65535,r.flags,r.seq,
             r.segment,r.mode,r.gear,r.clip,r.pull,r.angle,r.links,r.clutch,r.kg,r.contact,r.weight,r.clutchLoad,
-            r.score,r.sprint,r.stop,r.stopTime);
+            r.score,r.sprint,r.stop,r.stopTime,
+            r.rackFriction,r.rackInertia,r.transferPct,r.scrubPct,r.engineBrakePct,r.inertiaPct,r.wetPct,
+            r.rain,r.wet,r.wetScale,r.rackForce,r.scrubForce,r.transferScale,r.rt,r.lt,r.coupling);
         if (len<0 || size_t(len)>=sizeof(line)) return false;
         csv.append(line,len);
     }
@@ -6391,6 +6434,14 @@ void captureRoad(double t,float speed,float vz,const double* loads,bool air,cons
     const uint64_t now=GetTickCount64(), stamp=g_pullAt.load();
     const bool ffb=g_cfg.ffb.enabled && g_wheelConnected.load() && stamp && ageMs(now,stamp)<=100;
     r.clip=ffb ? int(g_ffbClip.load()) : -1;
+    const auto& f=g_cfg.ffb;
+    r.rackFriction=float(f.rackFriction); r.rackInertia=float(f.rackInertia);
+    r.transferPct=float(f.weightTransfer); r.scrubPct=float(f.tyreScrub);
+    r.engineBrakePct=float(g_cfg.gear.engineBraking); r.inertiaPct=float(g_cfg.gear.clutchInertia);
+    r.wetPct=float(f.wetRoads); r.rain=g_rain.load(); r.wet=ffb?g_simWet.load():-1;
+    r.wetScale=ffb?g_simWetScale.load():1; r.transferScale=ffb?g_simTransfer.load():1;
+    r.rackForce=ffb?g_simRack.load():0; r.scrubForce=ffb?g_simScrub.load():0;
+    r.rt=g_simRT.load(); r.lt=g_simLT.load(); r.coupling=g_simCoupling.load();
     r.pull=ffb ? g_ffbPull.load() : 0;
     r.mode=int(g_cfg.gear.driftMode); r.gear=g_gearShown.load();
     r.angle=g_driftAngle.load(); r.links=g_sessionDrift.run.links;
@@ -10038,7 +10089,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: issues pass 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9-test (timing and input audit 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
