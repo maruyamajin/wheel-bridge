@@ -33,6 +33,16 @@
   It only checks a fresh press in a forward gear with nothing (ignition,
   launch control, cruise, limiter, creep) holding the pedals on purpose.
 
+### Newer ViceHook
+- **Please update ViceHook** to the latest (0.25.0). Wheel Bridge says so
+  once on screen when yours is older (it still runs).
+- **The menu on a gamepad no longer moves the game's menus:** while the
+  Wheel Bridge menu is open, a newer ViceHook keeps the pad's D-pad, A and
+  B from the game. Sticks and triggers still reach it, so park first.
+- **Update notices:** `WheelBridge.manifest.ini` (next to the ASI) lets
+  ViceHook's own update check tell you when a newer Wheel Bridge is out, if
+  you turned that check on in ViceHook. Nothing is downloaded.
+
 ### Logitech rev lights (test, off by default)
 - **RPM LEDs > Logitech rev lights (test):** lights the five rev-light steps
   on a Logitech G27, G29 or G923 for PlayStation/PC, following the same

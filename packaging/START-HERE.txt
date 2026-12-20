@@ -17,8 +17,8 @@ BEFORE YOU START (everyone)
 
 UPDATING
 Exit the game. Back up WheelBridge.asi, WheelBridge.ini and the WheelBridge
-folder outside mods. Replace the ASI and merge the supplied WheelBridge
-folder. Keep your own INI (new settings use their defaults until you change
+folder outside mods. Replace the ASI, copy WheelBridge.manifest.ini beside it
+and merge the supplied WheelBridge folder. Keep your own INI (new settings use their defaults until you change
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
 
