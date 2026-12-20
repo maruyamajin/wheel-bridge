@@ -60,6 +60,8 @@
 #include "Camera.h"
 #include "InputWatch.h"
 #include "Cabin.h"
+#include "Drift2.h"
+#include "RoadFeel.h"
 #include "LocalReport.h"
 
 namespace {
@@ -230,6 +232,7 @@ struct FfbConfig {
     double cornering = 50;       // % of the centering that only comes with cornering load
     double gripLoss = 70;        // % lighter when the car slides
     double stiffness = 40;       // % spring coefficient: lower gives under the hands
+    double contactDetail = 0;
     double roadTexture = 60;     // % vibration from the car bouncing over rough ground
     bool invert = false;         // flip the centering direction (wheels that report it reversed)
     double style = 0;            // centering: 0 realistic (cornering weight, none at rest), 1 classic spring, 2 off
@@ -294,6 +297,8 @@ struct GearConfig {
     bool ignitionCut = true;     // the throttle cut for a moment on upshifts with it held
     bool launch = true;          // launch control: clutch (or brake) + full throttle in 1st when stopped
     double launchRevs = 65;      // % of top revs held during a launch
+    double driftMode = 0, weightFeel = 60, clutchLoad = 0;
+    bool tandem = false;
     double csAssist = 0;         // % of the way to opposite lock added to your steering in a slide
     double limiterKmh = 50;      // speed limiter (its button switches it on)
 };
@@ -447,6 +452,7 @@ std::atomic<float> g_speedMs{0.0f};      // the player's vehicle speed, m/s
 std::atomic<uint32_t> g_rumble{0};       // game rumble: low << 16 | high
 std::atomic<float> g_load{1.0f};         // cornering load 0..1 (1 when unknown)
 std::atomic<float> g_grip{1.0f};         // grip 0..1 (1 when unknown)
+std::atomic<uint64_t> g_roadAt{0}, g_bumpAt{0};
 std::atomic<float> g_rough{0.0f};        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
@@ -681,6 +687,16 @@ std::atomic<uint64_t> g_ignoreExtra[kExtraMax]{}; // their buttons ignored until
 std::atomic<int> g_hGear{-2};             // H-pattern: -2 not in use, -1 neutral, 0 reverse, 1..7 gear
 std::atomic<bool> g_clutchToShift{false}; // H-pattern needs the clutch (copied from the settings)
 std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the clutch
+// Script thread owns the run and handling samples. Worker reads only scalar snapshots.
+wb::drift::Meter g_sessionDrift;
+wb::drift::Motion g_motion;
+double g_tandemDistance=0;
+std::atomic<float> g_carKg{0}, g_slideRisk{0};
+std::atomic<uint64_t> g_handbrakeAt{0};
+double clutchTransfer(double raw,const GearConfig& gear) {
+    return gear.driftMode>0 && gear.clutchLoad>0 ?
+        wb::drift::coupling(raw,g_carKg.load(),gear.clutchLoad/100.) : raw;
+}
 // Drift meter: slide angle, current combo (points, multiplier), best, and how the last one ended.
 std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
 std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
@@ -1027,6 +1043,8 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.invert = iniBool(L"ForceFeedback", L"Invert", false);
     c.ffb.cornering = pct(L"ForceFeedback", L"CorneringWeight", 50);
     c.ffb.gripLoss = pct(L"ForceFeedback", L"GripLoss", 70);
+    c.ffb.contactDetail=pct(L"ForceFeedback",L"ContactDetail",0);
+    if (!std::isfinite(c.ffb.contactDetail)) c.ffb.contactDetail=0;
     c.ffb.roadTexture = pct(L"ForceFeedback", L"RoadTexture", 60);
     c.ffb.stiffness = std::clamp(iniDouble(L"ForceFeedback", L"Stiffness", 40), 5.0, 100.0);
     c.ffb.gripLimit = std::clamp(iniDouble(L"ForceFeedback", L"GripLimitG", 1.2), 0.5, 2.0);
@@ -1132,6 +1150,13 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.ignitionCut = iniBool(L"Assists", L"IgnitionCut", true);
     c.gear.launch = iniBool(L"Assists", L"LaunchControl", true);
     c.gear.launchRevs = std::clamp(iniDouble(L"Assists", L"LaunchRevs", 65), 30.0, 95.0);
+    const UINT driftChoice=GetPrivateProfileIntW(L"Drift2",L"Mode",0,iniFile().c_str());
+    c.gear.driftMode=driftChoice<=3 ? driftChoice : 0;
+    c.gear.tandem = iniBool(L"Drift2",L"Tandem",false);
+    c.gear.weightFeel = pct(L"Drift2",L"WeightFeel",60);
+    if (!std::isfinite(c.gear.weightFeel)) c.gear.weightFeel=0;
+    c.gear.clutchLoad = pct(L"Drift2",L"ClutchLoad",0);
+    if (!std::isfinite(c.gear.clutchLoad)) c.gear.clutchLoad=0;
     c.gear.csAssist = std::clamp(iniDouble(L"Assists", L"CounterSteerAssist", 0), 0.0, 100.0);
     c.gear.limiterKmh = std::clamp(iniDouble(L"Assists", L"LimiterKmh", 50), 20.0, 250.0);
     c.clutchAxis = iniAxis(L"Gearbox", L"ClutchAxis", kSlider0);
@@ -1489,12 +1514,16 @@ void updateForces(bool renewDamper, bool refreshWaves) {
         DIPERIODIC wave{};
         // While hurt the game rumbles a heartbeat: pass game rumble only
         // within 0.6 s of a hit or over rough ground.
-        const bool physical = GetTickCount64() - g_impactAt.load() < 600 || g_rough.load(std::memory_order_relaxed) > 0.3f;
+        const uint64_t roadNow=GetTickCount64();
+        const bool staleRoad=ageMs(roadNow,g_roadAt.load())>100;
+        const double rough = staleRoad || g_airborne.load() || g_menuOpenNow.load() ||
+            g_wheelPaused.load() || g_hudBlocked.load() ? 0.0 : g_rough.load();
+        const bool physical = ageMs(roadNow,g_impactAt.load()) < 600 || rough > 0.3;
         const bool mute = f.muteHurt && g_hurt.load() && !physical;
         const long fromRumble = mute ? 0 : wb::ffbMagnitude(f.rumble, wb::rumbleStrength(low, high));
-        // No road under the tyres in the air.
-        const double rough = g_airborne.load(std::memory_order_relaxed) ? 0.0 : g_rough.load(std::memory_order_relaxed);
-        const long fromRoad = wb::ffbMagnitude(f.roadTexture, rough);
+        // Suppress texture under a distinct bump or tyre cue.
+        long fromRoad = wb::ffbMagnitude(f.roadTexture, rough);
+        if (f.jolts>0 && ageMs(roadNow,g_bumpAt.load())<90) fromRoad/=4;
         // Lock-up: with tyre data, the fronts' real lock-up judders the rim;
         // without, braking hard at speed pulses it (ABS). Half force at most.
         const bool tyres = f.tyreData && g_tyreLive.load(std::memory_order_relaxed);
@@ -1505,6 +1534,8 @@ void updateForces(bool renewDamper, bool refreshWaves) {
         const long fromAbs = wb::ffbMagnitude(f.absPulse, 0.5 * lockNow);
         // Wheelspin (tyre data): a fine rumble while the tyres spin up.
         const long fromSpin = tyres ? wb::ffbMagnitude(f.wheelspinRumble, 0.4 * g_tyreSpin.load(std::memory_order_relaxed)) : 0;
+        // One periodic effect. Leave the tyre cues readable on rough ground.
+        if (fromAbs>0 || fromSpin>0) fromRoad=std::min(fromRoad,std::max(fromAbs,fromSpin));
         const long strongest = std::max({fromRumble, fromRoad, fromAbs, fromSpin});
         g_vibShake = strongest;
         wave.dwMagnitude = static_cast<DWORD>(strongest);
@@ -2830,11 +2861,12 @@ void runWheel() {
                 double stickOut = wb::steeringToStick(steerRaw, steer);
                 // Counter-steer assist: in a slide, part of the way to opposite lock is added.
                 const double csAmount = g_csAmount.load(std::memory_order_relaxed);
-                if (g_live.gear.csAssist > 0.0 && csAmount > 0.0) {
+                const double assist=wb::drift::steeringAssist(int(g_live.gear.driftMode),g_live.gear.csAssist/100.,g_slideRisk.load());
+                if (assist > 0.0 && csAmount > 0.0) {
                     const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), g_live.ffb.frontLock,
                                                           steer.gain, steer.innerDeadzone);
                     const long targetRaw = static_cast<long>(std::lround(wb::kAxisCenter + frac * 32767.0 * (steer.invert ? -1.0 : 1.0)));
-                    stickOut = wb::counterSteerAssist(stickOut, wb::steeringToStick(targetRaw, steer), csAmount, g_live.gear.csAssist / 100.0);
+                    stickOut = wb::counterSteerAssist(stickOut, wb::steeringToStick(targetRaw, steer), csAmount, assist);
                 }
                 g_sdl.setAxis(g_pad, kLeftX, static_cast<int16_t>(std::lround(stickOut)));
                 g_padThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
@@ -2897,8 +2929,8 @@ void runWheel() {
                 }
                 double coupling = 1.0;
                 if (g_setup.clutchEnabled && gearNo >= 0 && g_manualActive.load() && g_playerGbPub.load()) {
-                    throttle = wb::clutchDrive(throttle, clutch, bite, g_live.gear.engagement / 100.0);
-                    coupling = clutch >= bite ? 0.0 : wb::clutchCoupling(clutch, bite, g_live.gear.engagement / 100.0);
+                    coupling = clutchTransfer(wb::clutchCoupling(clutch,bite,gc.engagement/100.),gc);
+                    if (clutch < bite) throttle *= coupling;
                 }
                 {
                     // Creep: idle pull in 1st, 2nd and reverse with the engine running.
@@ -2991,6 +3023,7 @@ void runWheel() {
                     bool down = src >= 0 && (src < 64 ? (ws.rgbButtons[src] & 0x80) != 0
                                                        : (xs >= 0 && haveExtra[xs] && (ss[xs].rgbButtons[(src - 64) % 64] & 0x80) != 0));
                     if (b >= 11) down = down || pov[b - 11];  // dpup, dpdown, dpleft, dpright
+                    if (b == 0 && (down || shHandbrake)) g_handbrakeAt.store(now);
                     if (b == 0) down = down || handbrake || shHandbrake;   // A: handbrake (also the shifter's)
                     if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
                     if (b == 8) g_camLookBehind.store(down);  // right stick: look behind (the cockpit camera too)
@@ -4601,6 +4634,7 @@ struct TyreFeelState {
     uint64_t loggedModel = 0;      // the car the messages were given for (once per car)
     double savedMu[wb::tyre::kBands] = {};   // per speed band, as last saved
     bool knownBefore = false;
+    double roadLoads[4]{};
     bool live = false, loggedLive = false, loggedBad = false;
 };
 TyreFeelState g_tyres;
@@ -4717,6 +4751,7 @@ void tyreTick(bool driving, double speed) {
     g_tyreSpin.store(g_driftAngle.load() > 0.0f ? 0.0f : static_cast<float>(t.feel.spinCue));
     g_tyreMu.store(static_cast<float>(t.feel.mu));
     for (int w = 0; w < 4; ++w) {
+        t.roadLoads[w]=smp.load[w];
         g_tyreUse[w].store(static_cast<float>(t.feel.use[w]));
         g_tyreSlip[w].store(static_cast<float>(ty::slipRatio(smp.road[w], smp.spin[w])));
     }
@@ -4844,7 +4879,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -5007,7 +5042,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Damper (anti-bounce)", "Resists fast wheel movement: stops bouncing and oscillation."},
     {"Cornering weight", "How much of the weight only comes in corners. Higher = light straights, heavy corners."},
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
-    {"Road texture", "Vibration from bumps, dirt, gravel and kerbs."},
+    {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
+    {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Try 25% first."},
+    {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
     {"Front grip drop-off", "How much lighter the wheel gets past the grip limit, the warning before the front washes wide."},
     {"Engine vibration", "Engine hum through the rim: follows the revs and throttle, with a bounce on the rev limiter."},
@@ -5061,6 +5098,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Sound volume", "Use 20% to try the cabin sounds. Zero mutes all three."},
     {"Game notifications", "Use game messages for driving assists and missing SDL3 when available."},
     {"Shift beep", "One beep as engine speed crosses the shift light in a forward gear."},
+    {"Drift mode", "Classic uses existing assists. Simulation adds no steering. Street and Training help catch slides."},
+    {"Tandem distance", "Look for another sliding car within 25 m. Experimental, requires ViceHook vehicle queries."},
+    {"Weight transfer", "Drift 2.0 only. Scale cornering weight by mass and acceleration. Start at 30%."},
+    {"Clutch load", "Drift 2.0 only. Heavier cars take up drive more slowly through the bite zone."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
     {"Calibrate pedals", "Park first. View live inputs and teach throttle, brake and optional clutch. Only confirmed assignments are saved."},
@@ -5114,6 +5155,7 @@ void buildMenu() {
         sub("Road and grip"),
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
+        num("Tyre load detail", L"ForceFeedback", L"ContactDetail", &c.ffb.contactDetail, 1, 0, 100, 5, "%", 0),
         num("Road texture", L"ForceFeedback", L"RoadTexture", &c.ffb.roadTexture, 1, 0, 100, 5, "%", 0),
         num("Front grip limit", L"ForceFeedback", L"GripLimitG", &c.ffb.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Front grip drop-off", L"ForceFeedback", L"GripDropOff", &c.ffb.gripDrop, 1, 0, 100, 5, "%", 0),
@@ -5190,6 +5232,11 @@ void buildMenu() {
         tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
+        head("Drift Mode 2.0"),
+        num("Drift mode", L"Drift2", L"Mode", &c.gear.driftMode, 1, 0, 3, 1, "", 0),
+        num("Weight transfer", L"Drift2", L"WeightFeel", &c.gear.weightFeel, 1, 0, 100, 5, "%", 0),
+        num("Clutch load", L"Drift2", L"ClutchLoad", &c.gear.clutchLoad, 1, 0, 100, 5, "%", 0),
+        tog("Tandem distance", L"Drift2", L"Tandem", &c.gear.tandem),
         head("Driving assists"),
         sub("Manual gearbox"),
         tog("Creep in 1st, 2nd and R", L"Assists", L"Creep", &c.gear.creep),
@@ -5331,6 +5378,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
+        Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
         Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
@@ -5481,6 +5529,10 @@ std::string itemValue(const Item& it, bool learning) {
         static const char* const names[] = {"Off (your settings)", "Elegy (grip, AWD)", "Futo (drift, RWD)", "City (light, easy, manual)",
                                             "Muscle (V8, RWD)", "Supercar (grip, mid-engine)", "Rally (AWD, loose)", "SUV (big, soft)"};
         return names[i];
+    }
+    if (it.value == &g_cfg.gear.driftMode) {
+        static const char* modes[]={"Classic","Simulation","Street Drift","Training"};
+        return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.hud.phoneMode) {
@@ -5865,7 +5917,6 @@ void selectPreset(int preset) {
 // A short message shown at the top of the screen (ViceHook's own
 // notifications do not show in this game).
 std::string g_toast;
-std::string g_oldHook;   // "update ViceHook" nudge to show once the game runs ("" = none)
 uint64_t g_toastAt = 0;
 void toast(const char* text) {
     g_toast = text;
@@ -6076,6 +6127,87 @@ void startReport() {
     reportState.store(-2);
 }
 
+// One fixed buffer, owned first by the script then by the writer. No file I/O
+// on the wheel thread. A capture contains sensor values only, no object IDs.
+struct RoadRow {
+    double sec;
+    float speed,vz,steer,gas,brake,loads[4],body,detail,texture,bump,vib;
+    unsigned rumble,flags,seq;
+};
+constexpr unsigned kRoadRows=12000;
+RoadRow g_roadRows[kRoadRows];
+unsigned roadCount=0;
+double roadStart=0;
+std::atomic<int> roadState{0}; // 0 idle, 1 armed, 2 writing, 3 saved, -1 failed
+bool writeRoadRows() {
+    const auto dest=g_dir+fmt(L"WheelBridge-road-%llu.csv",GetTickCount64());
+    std::string csv="seconds,speed_ms,vz_ms,steer,gas,brake,load0_N,load1_N,load2_N,load3_N,body,detail,texture,bump_request,vibration,rumble_low,rumble_high,flags,jolt_seq\r\n";
+    csv.reserve(roadCount*220+256);
+    for (unsigned i=0;i<roadCount;++i) {
+        const auto& r=g_roadRows[i];
+        char line[512];
+        int len=std::snprintf(line,sizeof(line),
+            "%.6f,%.3f,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u\r\n",
+            r.sec,r.speed,r.vz,r.steer,r.gas,r.brake,r.loads[0],r.loads[1],r.loads[2],r.loads[3],
+            r.body,r.detail,r.texture,r.bump,r.vib,r.rumble>>16,r.rumble&65535,r.flags,r.seq);
+        if (len<0 || size_t(len)>=sizeof(line)) return false;
+        csv.append(line,len);
+    }
+    HANDLE file=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return false;
+    DWORD bytes=0;
+    const bool ok=WriteFile(file,csv.data(),DWORD(csv.size()),&bytes,nullptr) && bytes==csv.size();
+    CloseHandle(file);
+    if (!ok) DeleteFileW(dest.c_str());
+    return ok;
+}
+DWORD WINAPI roadWriter(void* module) {
+    bool ok=false;
+    try { ok=writeRoadRows(); } catch (...) {}
+    roadState.store(ok ? 3 : -1);
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module),0);
+}
+void finishRoadCapture() {
+    if (roadState.load()!=1 || !roadCount) return;
+    roadState=2;
+    HMODULE self{};
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&roadWriter),&self)) {
+        HANDLE thread=CreateThread(nullptr,0,roadWriter,self,0,nullptr);
+        if (thread) { CloseHandle(thread); return; }
+        FreeLibrary(self);
+    }
+    roadState=-1;
+}
+void toggleRoadCapture() {
+    if (roadState.load()==1) {
+        if (!roadCount) { roadState=0; toast("Road test cancelled"); }
+        else finishRoadCapture();
+    } else if (!roadState.load()) {
+        roadCount=0; roadState=1;
+        toast("Road test armed - close menu and drive");
+    }
+}
+void roadCaptureStatus() {
+    const int state=roadState.load();
+    if (state==3 || state==-1) {
+        toast(state==3 ? "Road CSV saved in mods" : "Could not save road CSV");
+        roadState=0;
+    }
+}
+void captureRoad(double t,float speed,float vz,const double* loads,bool air,const wb::road::Model& road,bool blocked) {
+    if (roadState.load()!=1 || !std::isfinite(t) || roadCount>=kRoadRows) return;
+    if (!roadCount) { if (blocked) return; roadStart=t; }
+    auto& r=g_roadRows[roadCount++];
+    r.sec=t-roadStart; r.speed=speed; r.vz=vz;
+    r.steer=g_steerNorm.load(); r.gas=g_padThrottle.load(); r.brake=g_padBrake.load();
+    for (int w=0;w<4;++w) r.loads[w]=loads ? float(loads[w]) : 0.f;
+    r.body=float(wb::roadRoughness(road.body.bounce)); r.detail=float(road.detail);
+    r.texture=float(road.texture); r.bump=float(road.bump); r.vib=g_vibOut.load();
+    r.rumble=g_rumble.load(); r.flags=(loads?1u:0u)|(air?2u:0u)|(blocked?4u:0u);
+    r.seq=g_joltSeq.load();
+    if (r.sec>=45 || roadCount>=kRoadRows) finishRoadCapture();
+}
+
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
     switch (action) {
@@ -6095,6 +6227,7 @@ void runAction(int action) {
             undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
             toast("Changes undone, menu closed");
             break;
+        case kActRoad: toggleRoadCapture(); break;
         case kActReport: startReport(); break;
         case kActMenuKey:
             g_keyLearning = true;
@@ -6968,7 +7101,11 @@ struct TeleState {
 } g_tele;
 
 void drawTelemetry() {
-    const Config::Telemetry& c = g_cfg.tele;
+    auto c = g_cfg.tele;
+    if (g_cfg.gear.driftMode==3) {
+        if (!c.enabled) c.graph=c.inputs=c.gmeter=c.tyres=false;
+        c.enabled=c.drift=true;
+    }
     if (!g_ui.ok || !c.enabled || !g_driving.load()) return;
     if (g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
     if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 0.5)) return;
@@ -7051,12 +7188,29 @@ void drawTelemetry() {
             return out;
         };
         char buf[48];
-        T("DRIFT", 50, 6, 12);
+        const bool advanced=g_cfg.gear.driftMode>0;
+        const auto& stats=g_sessionDrift;
+        const auto& run=stats.run.points>0 ? stats.run : stats.last;
+        const bool coach=g_cfg.gear.driftMode==3;
+        const char* title= !advanced ? "DRIFT" :
+            coach && g_motion.risk>.45 ? "SPIN RISK" :
+            coach && g_motion.recovery ? "UNWIND" :
+            stats.run.points>0 && run.held<1 && run.onset ? (run.onset==1 ? "HANDBRAKE" : "CLUTCH KICK") :
+            stats.run.points>0 && run.links>0 ? "LINKED" :
+            coach ? "TRAINING" : g_cfg.gear.driftMode==2 ? "STREET" : "SIM";
+        T(title, 50, 6, 12);
         const float angle = g_driftAngle.load(), combo = g_driftCombo.load();
         if (angle > 0.0f) std::snprintf(buf, sizeof(buf), "%.0f", angle);
         else std::snprintf(buf, sizeof(buf), "-");
         T(buf, 50, 20, 30);
-        T("DEG", 50, 50, 10);
+        if (advanced && run.held>0 && (stats.run.points>0 || stats.endAge<3)) {
+            if (g_tandemDistance>0) std::snprintf(buf,sizeof(buf),"PAIR %.1fm",g_tandemDistance);
+            else std::snprintf(buf,sizeof(buf),"%.1fs  %d LINK%s",run.held,run.links,run.links==1 ? "" : "S");
+            T(buf,50,50,10);
+        } else if (advanced && g_carKg.load()>0 && !angle) {
+            std::snprintf(buf,sizeof(buf),"%.0f KG",double(g_carKg.load()));
+            T(buf,50,50,10);
+        } else T("DEG", 50, 50, 10);
         // Angle bar: 0 to 60 degrees.
         R(10, 60, 80, 4, track);
         R(10, 60, 80 * std::clamp(angle / 60.0f, 0.0f, 1.0f), 4, angle >= 30.0f ? 0xFF4FA3FF : 0x1AEBE6FF);
@@ -7065,11 +7219,12 @@ void drawTelemetry() {
             std::snprintf(buf, sizeof(buf), "x%d %s", g_driftMult.load(), score(combo).c_str());
             T(buf, 50, 69, 14);
         } else if (endAt && now - endAt < 3000) {
-            if (g_driftEnd.load() == 2) std::snprintf(buf, sizeof(buf), "CRASH -%s", score(g_driftLast.load()).c_str());
+            if (g_driftEnd.load() == 2) std::snprintf(buf, sizeof(buf), "LOST -%s", score(g_driftLast.load()).c_str());
             else std::snprintf(buf, sizeof(buf), "+%s", score(g_driftLast.load()).c_str());
             T(buf, 50, 69, 14);
         }
-        std::snprintf(buf, sizeof(buf), "BEST %s", score(g_driftBest.load()).c_str());
+        if (advanced && stats.run.points>0) std::snprintf(buf,sizeof(buf),"PEAK %.0f DEG",run.peak);
+        else std::snprintf(buf, sizeof(buf), "BEST %s", score(g_driftBest.load()).c_str());
         T(buf, 50, 86, 10);
         x0 += 104 * ux;
     }
@@ -7183,7 +7338,7 @@ std::string menuHelpText() {
         double def;
         const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
-                           it.value == &g_cfg.menuTheme;
+                           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
             char d[64];
             if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
@@ -7221,7 +7376,11 @@ std::string categorySummary(int header) {
                                                     static_cast<int>(g_skinNames.size()) - 1)].c_str());
     }
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
-    if (name == "Telemetry") return c.tele.enabled ? "On" : "Off";
+    if (name == "Drift Mode 2.0") {
+        static const char* modes[]={"Classic","Simulation","Street Drift","Training"};
+        return modes[std::clamp(int(c.gear.driftMode),0,3)];
+    }
+    if (name == "Telemetry") return c.tele.enabled ? "On" : (c.gear.driftMode==3 ? "Coach" : "Off");
     if (name == "Camera") return !c.cam.enabled ? "Game only" : (c.cam.headTracking ? "+ cockpit, head tracking" : "+ cockpit");
     if (name == "Button mapping" || name == "Car functions") return countSet(header);
     return "";
@@ -7316,7 +7475,7 @@ bool namedNumber(const Item& it) {
     return it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
-           it.value == &g_cfg.menuTheme;
+           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme;
 }
 
 void drawToastStyled(MenuArt& art, float a) {
@@ -7664,14 +7823,7 @@ void drawMenu() {
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
-    if (!g_oldHook.empty() && !g_hudBlocked.load()) {
-        static uint64_t firstFree = 0;
-        if (!firstFree) firstFree = GetTickCount64();
-        else if (GetTickCount64() - firstFree > 8000) {   // after the loading screens settle
-            toast(g_oldHook.c_str());
-            g_oldHook.clear();
-        }
-    }
+    roadCaptureStatus();
     const int files=reportState.load();
     if (files && files!=-1) {
         reportState.store(0);
@@ -7826,7 +7978,7 @@ void drawMenu() {
 }
 
 // The ViceHook that Wheel Bridge follows (README asks everyone to update).
-constexpr unsigned kViceHookWanted = 2500;   // 0.25.0
+constexpr unsigned kViceHookWanted = 2701;   // 0.27.1 fixes #87
 
 void loadUi() {
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -7852,16 +8004,8 @@ void loadUi() {
             known = true;
             log(fmt(L"ViceHook %u.%u.%u.", major, minor, patch));
         }
-        // An old ViceHook: ask once to update (README > Install). Wheel Bridge
-        // still runs; newer ones keep the menu's keys and pad from the game and
-        // let it tidy up on a reload.
-        if (known && (major * 10000 + minor * 100 + patch) < kViceHookWanted) {
-            char nudge[96];
-            std::snprintf(nudge, sizeof(nudge), "ViceHook %u.%u.%u is old - please update it (see Wheel Bridge's README)", major, minor, patch);
-            g_oldHook = nudge;
-            log(fmt(L"ViceHook %u.%u.%u is older than %u.%u.%u: please update it from github.com/0x000NULL/vicehook/releases "
-                    L"(check the zip's .sha256). Wheel Bridge still runs.",
-                    major, minor, patch, kViceHookWanted / 10000, (kViceHookWanted / 100) % 100, kViceHookWanted % 100));
+        if (known && major==0 && minor>=25 && minor*100+patch<kViceHookWanted) {
+            log(L"ViceHook: if startup fails, 0.27.1 addresses issue #87. See the official release notes.");
         }
         if (g_blockKey) log(L"ViceHook can keep the menu's keys from the game.");
     }
@@ -8898,7 +9042,7 @@ void stallLogic(Natives& n, const Entity& veh, float speed) {
     if (release.dumpStalls(now, clutch, bite, travel, speed, throttle) && inGear)
         stall = true;
     // Stopped or lugging in gear with the clutch out, for 0.8 s.
-    const double coupling = wb::clutchCoupling(clutch, bite, travel);
+    const double coupling = clutchTransfer(wb::clutchCoupling(clutch,bite,travel),g_cfg.gear);
     // Creeping (idle pull, off the brake) is not lugging: the car rolls.
     if (inGear && coupling >= 0.85 && !g_creeping.load() && wb::lugStalls(gear == 0 ? 1 : gear, speed, throttle)) {
         if (!lugSince) lugSince = now;
@@ -9090,6 +9234,7 @@ void cabinTick() {
 // an engine the manual gearbox stalled, since the reloaded plugin would not
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
+    finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
     if (g_stalled.load() && g_natives && g_reloadVeh.valid()) {
@@ -9098,9 +9243,59 @@ void onPluginUnload() {
     }
 }
 
+void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {
+    using List=int(*)(int,Entity*,int);
+    static auto list=proc<List>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
+    static uint64_t due=0;
+    if (!g_cfg.gear.tandem || !g_sessionDrift.run.sliding || !list) {
+        g_tandemDistance=0;
+        return;
+    }
+    if (now<due) return;
+    due=now+250;
+    g_tandemDistance=0;
+    float p[3];
+    if (!n.has(kGetEntityCoords) || !n.coords(car,p)) return;
+    Entity cars[64]{};
+    const int count=std::min(64,list(1,cars,64));
+    for (int i=0;i<count;++i) {
+        float q[3],x,y,z;
+        const auto other=cars[i];
+        if (!other.valid() || other==car || !n.coords(other,q)) continue;
+        const double d=std::hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]);
+        if (d>25 || (g_tandemDistance && d>=g_tandemDistance) || !n.localVelocity(other,x,y,z)) continue;
+        if (wb::drift::tandem(d,q[2]-p[2],wb::headingDelta(heading,n.heading(other)),x,y))
+            g_tandemDistance=d;
+    }
+}
+
+void clearSlide(bool resetBest) {
+    g_tandemDistance=0;
+    const double best=resetBest ? 0. : g_sessionDrift.best;
+    g_sessionDrift.clear();
+    g_sessionDrift.best=best;
+    g_motion={};
+    g_driftAngle=0; g_driftCombo=0; g_driftMult=1; g_driftEndAt=0;
+    g_driftBest=float(best); g_slideRisk=0; g_csAmount=0;
+}
+void sampleCarMass(Entity veh,uint64_t now,bool reset) {
+    static_assert(sizeof(Entity)==16,"ViceHook vehicle ABI");
+    using ReadHandling=BOOL(*)(Entity,uint32_t,float*);
+    static auto read=proc<ReadHandling>(GetModuleHandleW(L"ViceHook.dll"),"vehicleHandlingGet");
+    static uint64_t next=0;
+    if (reset) { next=0; g_carKg=0; }
+    if (!read || now<next) return;
+    next=now+2000;
+    float kg=0;
+    if (!read(veh,0x4BC594CBu,&kg) || !std::isfinite(kg) || kg<300 || kg>12000) kg=0;
+    if (g_carKg.exchange(kg)!=kg || reset)
+        log(kg>0 ? fmt(L"Drift 2: vehicle mass %.0f kg (read only).",double(kg)) :
+                   std::wstring(L"Drift 2: mass unavailable, using neutral weight."));
+}
+
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (cabin test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (road + drift test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -9122,7 +9317,11 @@ void scriptMain() {
     g_dynamics.store(natives.ok && natives.dynamics);
     // Yaw rate from heading changes between ticks, smoothed (150 ms).
     float lastHeading = 0.0f;
-    double yawRate = 0.0, slip = 0.0, bounce = 0.0;
+    double yawRate = 0.0, slip = 0.0;
+    wb::road::Model road;
+    bool wasAir=false;
+    uint64_t airSince=0;
+    float fall=0;
     double lastHeadingT = 0.0;   // high-resolution time of the last physics reading
     // Counter-steer directions, learned from your own driving and saved:
     // yawSign +1 = the game's yaw rate is positive turning right; sideSign
@@ -9134,18 +9333,21 @@ void scriptMain() {
     if (sideSign != 1 && sideSign != -1) sideSign = 0;
     double yawEvidence = yawSign * 4.0, sideEvidence = sideSign * 5.0;
     wb::DriftFeedback driftFeedback;
+    uint64_t physicsSession=0;
+    int lastMode=-1;
+    double lastSpeed=0, gLong=0;
     double lastVelocityT = 0;
     // Until your driving has shown them, the usual RAGE directions apply: the
     // heading counts up turning left (yaw positive = left), and the sideways
     // speed is positive to the right. Driving that shows otherwise flips them.
     const int kYawPrior = -1, kSidePrior = 1;
-    float lastVz = 0.0f;
-    bool haveVz = false;
+
     for (;;) {
         // A reloaded copy runs now: this one does nothing more.
         if (supersededByReload()) {
             if (g_track.ws) trackShutdown();
             releaseKeyClaims();
+            finishRoadCapture();
             if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
             waitMs(500);
             continue;
@@ -9232,6 +9434,7 @@ void scriptMain() {
                         g_stalled.store(false);
                         g_stalledVeh = {};
                     }
+                    if (driving && !(g_car.veh==veh)) g_carKg=0;
                     if (driving) stallLogic(natives, veh, speed);
                     if (driving) carFunctions(natives, veh, speed);
                     if (driving) camVeh = veh;
@@ -9268,6 +9471,19 @@ void scriptMain() {
                     if (driving && natives.dynamics) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
+                        const int mode=int(g_cfg.gear.driftMode);
+                        const auto session=g_driverSession.load();
+                        const bool changed=physicsSession!=session || lastMode!=mode;
+                        if (changed) {
+                            if (physicsSession && physicsSession!=session) finishRoadCapture();
+                            clearSlide(lastMode!=mode);
+                            lastSpeed=speed; gLong=0; g_impactAt=0;
+                            lastHeadingT=lastVelocityT=0; yawRate=slip=0; road.reset(); wasAir=false; airSince=0; fall=0;
+                            driftFeedback={}; g_handbrakeAt=0; g_carKg=0;
+                            physicsSession=session; lastMode=mode;
+                        }
+                        if (mode && !g_hudBlocked.load()) sampleCarMass(veh,now,changed);
+                        const bool paused=mode && (g_menuOpen || g_hudBlocked.load() || g_wheelPaused.load());
                         // Recent top speed (0.4 s), and a pending yaw jump confirmed by
                         // a speed loss of 1.2 m/s (4 km/h) or more, or dropped.
                         {
@@ -9343,19 +9559,17 @@ void scriptMain() {
                         // steps lost the turn in between and read the car as barely
                         // rotating.)
                         const double tq = hudSeconds();
+                        float vx=0, vy=0, vz=0;
+                        const bool haveVel=natives.localVelocity(veh,vx,vy,vz) && std::isfinite(vx) &&
+                            std::isfinite(vy) && std::isfinite(vz) && std::isfinite(speed);
                         const bool fresh = std::isfinite(h) && (h != lastHeading || tq - lastHeadingT > 0.05);
-                        if (fresh && lastHeadingT > 0.0 && tq - lastHeadingT < 0.5) {
+                        if (fresh && tq>lastHeadingT && lastHeadingT > 0.0 && tq - lastHeadingT < 0.5) {
                             const double dt = tq - lastHeadingT;
                             const double rate = wb::headingDelta(lastHeading, h) / dt;
                             const double a = 1.0 - std::exp(-dt / 0.15);
                             yawRate += (rate - yawRate) * a;
-                            float vx = 0, vy = 0, vz = 0;
-                            if (natives.localVelocity(veh, vx, vy, vz)) {
+                            if (haveVel) {
                                 slip += (wb::slipAngleDeg(vx, vy) - slip) * a;
-                                // Bounce: how much vertical velocity changes per
-                                // tick, smoothed over ~0.25 s.
-                                // (as the change over one 60 Hz step, whatever the step was)
-                                if (haveVz) bounce += (std::fabs(vz - lastVz) * std::min(1.0, 0.0167 / dt) - bounce) * (1.0 - std::exp(-dt / 0.25));
                                 // Learn the game's directions from ordinary driving before
                                 // the wheel is ever pulled by them: in a clean corner the car
                                 // rotates the way you steer; in a slide it travels to the
@@ -9391,56 +9605,43 @@ void scriptMain() {
                                                 sideSign > 0 ? L"right" : L"left"));
                                     }
                                     const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
-                                    driftFeedback.step(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, dt);
+                                    if (mode && (dt>.15 || (lastVelocityT>0 && tq-lastVelocityT>.15))) {
+                                        driftFeedback={}; clearSlide(false);
+                                    } else driftFeedback.step(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, dt);
                                     g_camMotion = {-yawRate * ys, vx * ss2, vy, tq};   // for the cockpit camera
                                     lastVelocityT = tq;
                                 }
-                                // Drift meter: points for angle x speed while sliding (10-90 deg,
-                                // over 20 km/h), a multiplier for holding it (x1 to x5, one step
-                                // every 2 s); banked 1.5 s after the slide ends, lost in a crash.
-                                {
-                                    static double combo = 0.0, best = 0.0, held = 0.0;
-                                    static uint64_t lastSlide = 0;
-                                    const double kmh = speed * 3.6;
-                                    const bool sliding = slip >= 10.0 && slip <= 90.0 && kmh >= 20.0 && vy > 2.0;
-                                    int mult = std::min(5, 1 + static_cast<int>(held / 2.0));
-                                    if (sliding) {
-                                        held += dt;
-                                        lastSlide = now;
-                                        mult = std::min(5, 1 + static_cast<int>(held / 2.0));
-                                        combo += slip * kmh * dt / 10.0 * mult;
+                                if (!paused && !g_airborne.load() && dt<=.15) {
+                                    const double angle=mode ? std::atan2(double(vx)*(sideSign?sideSign:kSidePrior),
+                                        std::max(.01,double(vy)))*57.295779513 : slip;
+                                    if (mode) {
+                                        const auto& t=g_tyres.feel;
+                                        const double axle=g_tyres.live ? wb::drift::axleBalance(t.frontUse,t.use[2],t.use[3],t.lock) : 1.;
+                                        g_motion.step(dt,vy,angle,yawRate,g_carKg.load(),g_cfg.gear.weightFeel/100.,axle);
                                     }
-                                    if (combo > 0.0 && now - g_impactAt.load() < 300) {
-                                        g_driftLast.store(static_cast<float>(combo));
-                                        g_driftEnd.store(2);
-                                        g_driftEndAt.store(now);
-                                        combo = held = 0.0;
-                                    } else if (!sliding && now - lastSlide > 1500) {
-                                        if (combo > 0.0) {
-                                            best = std::max(best, combo);
-                                            g_driftLast.store(static_cast<float>(combo));
-                                            g_driftEnd.store(1);
-                                            g_driftEndAt.store(now);
-                                        }
-                                        combo = held = 0.0;
+                                    auto& meter=g_sessionDrift;
+                                    const uint64_t hb=g_handbrakeAt.load(), hit=g_impactAt.load();
+                                    const bool hadPoints=meter.run.points>0;
+                                    meter.step(dt,angle,vy,speed*3.6,hit && ageMs(now,hit)<300,
+                                        hb && ageMs(now,hb)<100,g_clutchPct.load()/100.,g_padThrottle.load(),mode!=0);
+                                    if (meter.endAge==0 && hadPoints) {
+                                        g_driftLast=float(meter.last.points);
+                                        g_driftEnd=meter.crashed ? 2 : 1;
+                                        g_driftEndAt=now;
                                     }
-                                    g_driftAngle.store(sliding ? static_cast<float>(slip) : 0.0f);
-                                    g_driftCombo.store(static_cast<float>(combo));
-                                    g_driftMult.store(mult);
-                                    g_driftBest.store(static_cast<float>(best));
-                                }
-                                // A kerb, pothole or crest: a spike of vertical acceleration.
-                                if (haveVz && dt > 0.004 && !g_airborne.load()) {
-                                    const double j = wb::bumpJolt((vz - lastVz) / dt);
-                                    if (j > 0.12) requestJolt(static_cast<float>(j), 0);
-                                }
-                                lastVz = vz; haveVz = true;
+                                    g_driftAngle=meter.run.sliding ? float(std::abs(angle)) : 0.f;
+                                    g_driftCombo=float(meter.run.points);
+                                    g_driftMult=meter.run.mult;
+                                    g_driftBest=float(meter.best);
+                                    if (mode) updateTandem(natives,veh,h,now);
+                                } else clearSlide(false);
+
                             }
                         }
                         // Felt g for telemetry: sideways from yaw rate x speed (a left
                         // turn pushes you right), lengthways from the change in speed.
                         if (fresh && lastHeadingT > 0.0) {
-                            static double lastSpeed = 0, gLong = 0;
+                            // Speed history is local to the current driver session.
                             const double dt = tq - lastHeadingT;
                             if (dt > 0 && dt < 0.5) {
                                 const double accel = (speed - lastSpeed) / dt;
@@ -9539,16 +9740,17 @@ void scriptMain() {
                         }
                         // In the air, and the landing that follows.
                         {
-                            static bool wasAir = false;
-                            static uint64_t airSince = 0;
-                            static float fall = 0.0f;
+                            const bool roadBlocked=!haveVel || g_hudBlocked.load() || g_menuOpen || g_wheelPaused.load();
+                            const bool wasInAir=wasAir;
                             const bool air = natives.has(kIsEntityInAir) && natives.flag(kIsEntityInAir, veh);
                             if (air) {
                                 if (!wasAir) { airSince = now; fall = 0.0f; }
-                                fall = std::min(fall, lastVz);
+                                if (haveVel) fall=std::min(fall,vz);
                             } else if (wasAir) {
                                 const double j = wb::landingJolt(fall, (now - airSince) / 1000.0);
-                                if (j > 0.0) requestJolt(static_cast<float>(j), 1, true);
+                                if (!roadBlocked && j>0 && now-airSince<=5000) {
+                                    requestJolt(float(j),1,true); g_bumpAt=now;
+                                }
                             }
                             wasAir = air;
                             // Over 5 s "in the air" is not a jump: ignore it rather than leave the wheel light.
@@ -9559,6 +9761,17 @@ void scriptMain() {
                                 log(L"Feel: the car reads as in the air for over 5 s; airborne lightness ignored until it lands.");
                             }
                             g_airborne.store(air && !longAir && now - airSince > 120);
+                            const double* loads=g_tyres.live ? g_tyres.roadLoads : nullptr;
+                            const bool grounded=(!air && !wasInAir) || longAir;
+                            road.step(tq,vz,speed,loads,g_cfg.ffb.contactDetail/100.,!roadBlocked && grounded);
+                            if (road.bump>.12) {
+                                const auto seq=g_joltSeq.load();
+                                requestJolt(float(road.bump),0);
+                                if (seq!=g_joltSeq.load()) g_bumpAt=now;
+                            }
+                            g_rough=float(road.texture);
+                            g_roadAt=now;
+                            captureRoad(tq,speed,vz,loads,air,road,roadBlocked);
                         }
                         // The feel now: your settings with the driving feel preset on top.
                         FfbConfig fx;
@@ -9572,9 +9785,12 @@ void scriptMain() {
                         g_load.store(static_cast<float>(wb::alignLoad(latG, fx.gripLimit, fx.gripDrop / 100.0)));
                         // In a slide the front tyres still grip: the wheel keeps its weight
                         // and pulls toward opposite lock instead of going light.
-                        if (tq - lastVelocityT > 0.15 || g_airborne.load()) driftFeedback = {};
+                        if (tq - lastVelocityT > 0.15 || g_airborne.load() || paused || !std::isfinite(speed)) {
+                            driftFeedback={}; clearSlide(false);
+                        }
+                        g_slideRisk=float(g_motion.risk);
                         const double csTarget = driftFeedback.target;
-                        const double cs = driftFeedback.amount * fx.selfSteer / 100.0;
+                        const double cs = driftFeedback.amount * fx.selfSteer / 100.0 * g_motion.pull * g_motion.balance;
                         const double grip = wb::awdGripFactor(slip, fx.gripLoss / 100.0, fx.awdPull / 100.0,
                                                                 g_padThrottle.load(std::memory_order_relaxed));
                         g_grip.store(static_cast<float>(grip + (1.0 - grip) * cs));
@@ -9595,6 +9811,7 @@ void scriptMain() {
                             }
                         }
                         if (cs > 0.0) g_load.store(std::max(g_load.load(), static_cast<float>(0.7 * cs)));
+                        if (mode) g_load.store(float(std::clamp(g_load.load()*g_motion.massGain,0.,1.)));
                         g_csTarget.store(static_cast<float>(csTarget));
                         g_csAmount.store(static_cast<float>(cs));
                         if (g_cfg.feelLog && cs > 0.3) {
@@ -9615,12 +9832,14 @@ void scriptMain() {
                                 peakAt = now;
                             }
                         }
-                        g_rough.store(static_cast<float>(wb::roadRoughness(bounce)));
+
                     }
                 }
             }
             if (!driving && g_driving.load()) {
+                finishRoadCapture();
                 g_driverSession.store(0);
+                clearSlide(false); g_carKg=0; physicsSession=0;
                 if (g_cruiseOn.exchange(false)) log(L"Cruise control off (left the driver seat).");
                 tyreTick(false, 0.0);
                 g_launchState.store(0);
@@ -9634,7 +9853,7 @@ void scriptMain() {
                 g_stalledVeh = {};
             }
             if (!driving) {
-                lastHeadingT = 0.0; yawRate = slip = bounce = 0.0; haveVz = false;
+                lastHeadingT = 0.0; yawRate=slip=0; road.reset(); wasAir=false; airSince=0; fall=0;
                 g_airborne.store(false);
                 driftFeedback = {};
                 g_ignitionBlock.store(false);

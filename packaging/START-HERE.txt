@@ -1,9 +1,47 @@
-Wheel Bridge 0.8.1-beta cabin test for Windows x64
+Wheel Bridge 0.8.1-beta Road + Drift test for Windows x64
 ===============================================================
 
 Unofficial, single-player only, use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
+
+ROAD FEEL + DRIFT 2.0 | SINGLE-PLAYER TEST
+1. Close the game. Back up the plugin, manifest, INI and WheelBridge folder
+   outside mods. Keep the existing INI when updating. Use a low wheel force.
+2. The startup log should say "(road + drift test)". In Force feedback turn
+   Tyre force feedback on. Try Road texture 25% and Tyre load detail 25%.
+   Tyre load detail starts OFF. Set it to zero to compare with body motion.
+3. Start with Simulation and the drift meter. Select Record road test on
+   the main settings page, then close the menu. Within 45 seconds, cross
+   a seam straight, turn across it again, brake and hold a short drift.
+   Stop if the wheel oscillates. Review the CSV in mods after the save toast.
+4. One loaded game is enough to compare Classic, Simulation and Training.
+   For left/right testing, use separate runs and label the files afterwards.
+   To roll back completely, close the game and restore your backed-up files.
+
+DRIFT MODE 2.0 | TEST SETTINGS
+Back up your existing files first. Keep your INI. Start with low wheel force.
+Open the settings with backslash and select Drift Mode 2.0 > Drift mode.
+- Classic (default) keeps your existing steering assist and feedback settings.
+- Simulation uses the new feedback with zero added steering input.
+- Street Drift adds mild steering assistance, up to 16% of the gap to
+  opposite lock scaled by the active counter-steer pull.
+- Training adds stronger assistance (up to 34%) and opens the drift meter.
+  SPIN RISK and UNWIND are estimates. Neither mode guarantees a save.
+  The last three modes replace the old counter-steer assist setting while active.
+- Use Telemetry > Telemetry on and Drift meter in Simulation or Street.
+  Enable Weight transfer for steering load changes. The idle meter displays
+  kg only when mass is available. Clutch load starts at 0. Try 25% with
+  manual gears and a calibrated clutch. It changes partial engagement only.
+- Optional Tandem distance samples up to 64 vehicles four times per second.
+  PAIR is estimated centre-to-centre distance to a nearby sliding car.
+- Slide above 20 km/h and 10 degrees. Commit to the other direction for
+  at least 0.16 s above 12 degrees to link. Straighten for 1.5 s to bank.
+  A hard impact or spin into reverse loses the combo. Opening the menu,
+  changing cars, stale data or going airborne cancels the active run.
+  Best score lasts in memory until a mode change or reload.
+- Select Classic to turn the experiments off. No vehicle handling writes.
+  No new phone app is included in this test.
 
 LOCAL TEST BUILD
 - Back up the existing plugin, manifest, INI and WheelBridge folder outside
@@ -22,7 +60,7 @@ LOCAL TEST BUILD
   the camera at speed and after switching views. Restore backups to undo.
 
 BEFORE YOU START (everyone)
-- Update ViceHook to the latest (0.25.0 or newer), only from
+- Keep a working ViceHook setup. For a fresh install use the official
   github.com/0x000NULL/vicehook/releases. Check the zip against the .sha256
   file next to it, close the game, run its install.bat (it asks for a menu;
   "none" is fine for Wheel Bridge).
@@ -68,7 +106,7 @@ a second to stop within two seconds of entry or on controller takeover.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
-- ViceHook 0.25.0 recommended in VODKA's mods folder
+- ViceHook in VODKA's mods folder. 0.27.1 addresses issue #87.
 - A racing wheel (MOZA, Logitech G29/G920/G923, Thrustmaster, Fanatec)
 
 INSTALL

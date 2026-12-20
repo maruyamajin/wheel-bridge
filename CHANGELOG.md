@@ -2,6 +2,19 @@
 
 ## 0.8.1-beta (in progress)
 
+### Road feel and Drift Mode 2.0 combined test
+- Sample vertical motion independently of heading to catch bumps on straights.
+- Optional Tyre load detail adds a vibration cue from short changes in all four wheel loads. It starts off and adds no directional steering torque.
+- Record road test saves up to 45 seconds of local telemetry. See [road test notes](docs/research/ROAD.md).
+- Retains the cabin branch fix for releasing old menu key claims on reload.
+
+### Drift Mode 2.0 (unreleased test)
+- Adds Simulation, Street Drift and Training alongside Classic.
+- Adds linked slides, entry estimates, recovery hints and optional tandem distance.
+- Reads vehicle mass where available. Estimates steering load from acceleration and softens countersteering for front saturation or lockup.
+- Optional clutch load shapes partial engagement. No changes to the car handling data.
+- Replaces the forced ViceHook update prompt with a log note for affected versions.
+
 ### Cabin test (unreleased)
 - Optional indicator clicks, gear grind and shift beep under Cabin. Volume starts at zero.
 - Optional game notifications for driving assists and missing SDL3.
