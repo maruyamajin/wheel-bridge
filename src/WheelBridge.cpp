@@ -68,6 +68,7 @@
 #include "PoseProbe.h"
 #include "SimFeel.h"
 #include "InputPolicy.h"
+#include "SuspensionResearch.h"
 
 namespace {
 
@@ -5044,7 +5045,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActAdvanced };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -5227,6 +5228,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
     {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
+    {"Record suspension test", "Research only. Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
@@ -5584,6 +5586,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
         Item{ItemKind::Action, "Record driving session", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSession},
+        Item{ItemKind::Action, "Record suspension test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSuspension},
         Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
         Item{ItemKind::Action, g_advancedLabel, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActAdvanced},
         Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
@@ -6345,8 +6348,11 @@ struct RoadRow {
     float pull,angle,clutch,kg,contact,weight,clutchLoad,score,sprint,stop,stopTime;
     float rackFriction,rackInertia,transferPct,scrubPct,engineBrakePct,inertiaPct,wetPct;
     float rain,wet,wetScale,rackForce,scrubForce,transferScale,rt,lt,coupling;
+    wb::susp::Frame suspension;
 };
-bool longRun=false;
+bool longRun=false, suspensionRun=false;
+unsigned suspCount=0;
+wb::susp::Frame lastSusp{};
 wb::Session driveSession;
 constexpr unsigned kRoadRows=72000;
 RoadRow g_roadRows[kRoadRows];
@@ -6354,9 +6360,10 @@ unsigned roadCount=0;
 double roadStart=0;
 std::atomic<int> roadState{0}; // 0 idle, 1 armed, 2 writing, 3 saved, -1 failed
 bool writeRoadRows() {
-    const auto dest=g_dir+fmt(longRun ? L"WheelBridge-session-%llu.csv" : L"WheelBridge-road-%llu.csv",GetTickCount64());
+    const auto dest=g_dir+fmt(suspensionRun ? L"WheelBridge-suspension-%llu.csv" : longRun ? L"WheelBridge-session-%llu.csv" : L"WheelBridge-road-%llu.csv",GetTickCount64());
     std::string csv="seconds,speed_ms,vz_ms,steer,gas,brake,load0_N,load1_N,load2_N,load3_N,body,detail,texture,bump_request,vibration,rumble_low,rumble_high,flags,jolt_seq,segment,mode,gear,limit,pull,drift_deg,links,clutch,mass_kg,contact_pct,weight_pct,clutch_pct,combo,sprint_s,stop_m,stop_s,rack_friction_pct,rack_inertia_pct,braking_weight_pct,scrub_pct,engine_braking_pct,clutch_inertia_pct,wet_roads_pct,rain,wet_estimate,wet_scale,rack_request,scrub_request,transfer_scale,rt_sent,lt_sent,coupling\r\n";
-    csv.reserve(roadCount*300+512);
+    if (suspensionRun) { csv.resize(csv.size()-2); wb::susp::header(csv); csv+="\r\n"; }
+    csv.reserve(roadCount*(suspensionRun?500:300)+512);
     for (unsigned i=0;i<roadCount;++i) {
         const auto& r=g_roadRows[i];
         char line[1024];
@@ -6369,7 +6376,11 @@ bool writeRoadRows() {
             r.rackFriction,r.rackInertia,r.transferPct,r.scrubPct,r.engineBrakePct,r.inertiaPct,r.wetPct,
             r.rain,r.wet,r.wetScale,r.rackForce,r.scrubForce,r.transferScale,r.rt,r.lt,r.coupling);
         if (len<0 || size_t(len)>=sizeof(line)) return false;
-        csv.append(line,len);
+        if (suspensionRun) {
+            csv.append(line,len-2);
+            wb::susp::append(csv,r.suspension);
+            csv+="\r\n";
+        } else csv.append(line,len);
     }
     HANDLE file=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if (file==INVALID_HANDLE_VALUE) return false;
@@ -6387,6 +6398,7 @@ DWORD WINAPI roadWriter(void* module) {
 }
 void finishRoadCapture() {
     if (roadState.load()!=1 || !roadCount) return;
+    if (suspensionRun) log(fmt(L"Suspension research: %u of %u rows read. Wheel order and units unconfirmed.",suspCount,roadCount));
     roadState=2;
     HMODULE self{};
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&roadWriter),&self)) {
@@ -6396,13 +6408,13 @@ void finishRoadCapture() {
     }
     roadState=-1;
 }
-void toggleRoadCapture(bool session=false) {
+void toggleRoadCapture(bool session=false,bool suspension=false) {
     if (roadState.load()==1) {
         if (!roadCount) { roadState=0; toast("Road test cancelled"); }
         else finishRoadCapture();
     } else if (!roadState.load()) {
-        roadCount=0; longRun=session; driveSession={}; roadState=1;
-        toast(session ? "Session armed - close menu and drive" : "Road test armed - close menu and drive");
+        roadCount=0; suspensionRun=suspension; suspCount=0; lastSusp={}; longRun=session; driveSession={}; roadState=1;
+        toast(suspension ? "Suspension test armed - close menu and drive" : session ? "Session armed - close menu and drive" : "Road test armed - close menu and drive");
     }
 }
 void roadCaptureStatus() {
@@ -6413,10 +6425,18 @@ void roadCaptureStatus() {
         if (s.ffbSeconds>0) std::snprintf(feedback,sizeof(feedback),"LIMIT %.1f%%",100*s.limited/s.ffbSeconds);
         std::snprintf(line,sizeof(line),"REC %03ds   %.2f km   %s   RUN %d",int(g_roadRows[roadCount-1].sec),
                       s.metres/1000.,feedback,s.segment);
+        if (suspensionRun) {
+            const auto& w=lastSusp.wheels;
+            if (lastSusp.status==wb::susp::sampled)
+                std::snprintf(line,sizeof(line),"SUSP %02ds  mm %.0f %.0f %.0f %.0f  MAT %u %u %u %u",int(g_roadRows[roadCount-1].sec),
+                    w[0].depth*1000.,w[1].depth*1000.,w[2].depth*1000.,w[3].depth*1000.,
+                    w[0].material,w[1].material,w[2].material,w[3].material);
+            else std::snprintf(line,sizeof(line),"SUSP %02ds  waiting (%d)  valid %u",int(g_roadRows[roadCount-1].sec),int(lastSusp.status),suspCount);
+        }
         g_ui.text(line,.5f,.09f,.017f,0x65E4DAFF,1);
     }
     if (state==3 || state==-1) {
-        toast(state==3 ? (longRun ? "Session CSV saved in mods" : "Road CSV saved in mods") : "Could not save CSV");
+        toast(state==3 ? (suspensionRun ? "Suspension CSV saved in mods" : longRun ? "Session CSV saved in mods" : "Road CSV saved in mods") : "Could not save CSV");
         roadState=0;
     }
 }
@@ -6425,6 +6445,22 @@ void captureRoad(double t,float speed,float vz,const double* loads,bool air,cons
     if (!roadCount) { if (blocked) return; roadStart=t; }
     auto& r=g_roadRows[roadCount++];
     r.sec=t-roadStart; r.speed=speed; r.vz=vz;
+    if (suspensionRun) {
+        auto& frame=r.suspension;
+        frame={};
+        auto* const mine=g_playerGbPub.load();
+        const uint64_t owner=g_tyres.obj;
+        if (!blocked && g_cfg.ffb.tyreData) {
+            frame.status=wb::susp::unverified;
+            if (mine && owner && g_ownerOkGb.load()==mine && g_mineOwner.load()==owner) {
+                frame=wb::susp::sample(g_link.mem,owner,reinterpret_cast<uint64_t>(mine),g_ownerOff.load());
+                if (mine!=g_playerGbPub.load() || owner!=g_mineOwner.load() || mine!=g_ownerOkGb.load())
+                    frame={wb::susp::changed,{}};
+            }
+        }
+        if (frame.status==wb::susp::sampled) ++suspCount;
+        lastSusp=frame;
+    }
     r.steer=g_steerNorm.load(); r.gas=g_padThrottle.load(); r.brake=g_padBrake.load();
     for (int w=0;w<4;++w) r.loads[w]=loads ? float(loads[w]) : 0.f;
     r.body=float(wb::roadRoughness(road.body.bounce)); r.detail=float(road.detail);
@@ -6462,7 +6498,7 @@ void captureRoad(double t,float speed,float vz,const double* loads,bool air,cons
     if (longRun && r.stop) {
         char msg[80]; std::snprintf(msg,sizeof(msg),"100-0 km/h   %.1f m   %.2f s",r.stop,r.stopTime); toast(msg);
     }
-    if (r.sec>=(longRun?300.:45.) || roadCount>=(longRun?kRoadRows:12000u)) finishRoadCapture();
+    if (r.sec>=(suspensionRun?90.:longRun?300.:45.) || roadCount>=(longRun?kRoadRows:12000u)) finishRoadCapture();
 }
 
 void runAction(int action) {
@@ -6485,6 +6521,7 @@ void runAction(int action) {
             toast("Changes undone, menu closed");
             break;
         case kActSession: toggleRoadCapture(true); break;
+        case kActSuspension: toggleRoadCapture(true,true); break;
         case kActRoad: toggleRoadCapture(); break;
         case kActReport: startReport(); break;
         case kActAdvanced:
@@ -10089,7 +10126,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9-test (timing and input audit 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9-test (suspension research 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
