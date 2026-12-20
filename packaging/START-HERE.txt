@@ -1,9 +1,25 @@
-Wheel Bridge 0.8.0-beta for Windows x64
+Wheel Bridge 0.8.1-beta cabin test for Windows x64
 ===============================================================
 
 Unofficial, single-player only, use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
+
+LOCAL TEST BUILD
+- Back up the existing plugin, manifest, INI and WheelBridge folder outside
+  mods. Keep your existing INI when upgrading.
+- Menu > Cabin > Sound volume starts muted. Try 20%. Toggle indicator
+  ticks, gear grind and shift beep separately. The shift beep follows the
+  active shift light in forward gears with live RPM data.
+- Game notifications are optional. The regular toast is the fallback.
+- To report a problem, save settings first, then select Create local report
+  ZIP on the main menu. Look in mods for WheelBridge-report-*.zip.
+  It includes the last 2 MiB each of WheelBridge.log and ViceHook.log
+  plus the saved WheelBridge.ini (up to 2 MiB), when readable. No upload.
+  Review paths, device details and other mods' log lines before sharing.
+- Test while parked first. Check steering and pedals. Try both indicators,
+  change the menu key, then exit and re-enter a running vehicle. Check
+  the camera at speed and after switching views. Restore backups to undo.
 
 BEFORE YOU START (everyone)
 - Update ViceHook to the latest (0.25.0 or newer), only from
@@ -52,7 +68,7 @@ a second to stop within two seconds of entry or on controller takeover.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
-- ViceHook 0.3.2 or newer in VODKA's mods folder
+- ViceHook 0.25.0 recommended in VODKA's mods folder
 - A racing wheel (MOZA, Logitech G29/G920/G923, Thrustmaster, Fanatec)
 
 INSTALL
@@ -60,7 +76,7 @@ INSTALL
 2. Copy into VODKA's mods folder (next to ViceHook.dll; launcher: Mods > Open folder):
      WheelBridge.asi
      WheelBridge.ini      (skip this one when updating, to keep your settings)
-     WheelBridge\         (menu, speedometer skins and fonts)
+     WheelBridge\         (menu, sounds, speedometer skins and fonts)
 3. In the launcher's Mods page, make sure WheelBridge.asi is on.
 4. Start the game with your feet off the pedals.
 

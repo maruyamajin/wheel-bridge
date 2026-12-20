@@ -1,7 +1,7 @@
 // Input check for Wheel Bridge: notices when the throttle or brake it sends
 // to the game has no effect (the engine doesn't rev, the car doesn't speed
-// up or slow down), which means the game is listening to another
-// controller. Issue #7: the pedals read fine in the calibration screen but
+// up or slow down). Another controller is one possible cause.
+// Issue #7: the pedals read fine in the calibration screen but
 // did nothing while driving. Pure logic, tested on any platform.
 #pragma once
 
@@ -12,6 +12,7 @@ namespace wb {
 enum class InputProblem { None = 0, Throttle = 1, Brake = 2 };
 
 struct InputWatch {
+    uint64_t lastSample = 0;
     // Throttle: a fresh press (from released) to half or more, with the
     // engine running below 60% of its top revs, must raise the revs by 15%
     // or the speed by 1 m/s within 1.5 s.
@@ -35,19 +36,23 @@ struct InputWatch {
     InputProblem step(uint64_t now, double rt, double lt, bool revsKnown, double revs, double top,
                       double speed, bool skip) {
         InputProblem out = InputProblem::None;
-        // Throttle.
-        if (skip || !revsKnown || revs < 30.0) {
+        // A pause or device reconnect is not evidence of a held pedal.
+        if (lastSample && now - lastSample > 250) {
+            thrSince = brkSince = 0;
+            thrArmed = rt < 0.2;
+        }
+        lastSample = now;
+        // Only judge a sustained press. A partial lift cancels the timer.
+        if (skip || !revsKnown || revs < 30.0 || rt < 0.5) {
             thrSince = 0;
             if (rt < 0.2) thrArmed = true;
-        } else if (rt < 0.2) {
-            thrSince = 0;
-            thrArmed = true;
-        } else if (rt >= 0.5 && thrArmed && !thrSince) {
+            else if (rt >= 0.5) thrArmed = false;
+        } else if (thrArmed && !thrSince) {
             thrArmed = false;
             if (!(top > 0.0) || revs < 0.6 * top) { thrSince = now; thrRevs0 = revs; thrSpeed0 = speed; }
         }
         if (thrSince) {
-            if (revs > thrRevs0 * 1.15 + 5.0 || speed > thrSpeed0 + 1.0) {
+            if (revs > thrRevs0 * 1.15 + 5.0 || speed >= thrSpeed0 + 1.0) {
                 thrSince = 0;
                 thrReported = false;          // it works: report again if it stops working
             } else if (now - thrSince >= 1500) {
@@ -63,7 +68,7 @@ struct InputWatch {
             brkSpeed0 = speed;
         }
         if (brkSince) {
-            if (speed < brkSpeed0 - 1.0) {
+            if (speed <= brkSpeed0 - 1.0) {
                 brkSince = 0;
                 brkReported = false;
             } else if (now - brkSince >= 1200) {

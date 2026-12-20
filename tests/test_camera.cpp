@@ -14,6 +14,26 @@ static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b
 static bool nearVec(Vec a, Vec b, double eps = 1e-6) { return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps); }
 
 int main() {
+    {
+        TrackPose pose{0, 0, 0, 40, 0, 0};
+        for (int fps : {60, 120, 240}) {
+            TrackSmooth s;
+            for (int i = 0; i < fps / 4; ++i)
+                s.step(i % (fps / 20) == 0 ? &pose : nullptr, 1.0 / fps, 100);
+            assert(near(s.v.yaw, 40 * (1 - std::exp(-2.5))));
+        }
+        ForwardAccel a;
+        assert(a.step(1, 30, 1) == 0);
+        const double push = a.step(1.05, 30.5, 1.05);
+        assert(push > 0 && push < 10);
+        assert(a.step(1.05, 30.5, 1.06) == push);
+        assert(a.step(1.05, 0, 1.5) == 0);
+        assert(a.step(1.6, 40, 1.6) == 0);
+        assert(a.step(1.7, 39, 1.7) < 0);
+        EyeLearner eyes;
+        eyes.add({}, 50, 0.02);
+        assert(!eyes.add({NAN, 0, 0}, 50, 0.02) && eyes.n == 0);
+    }
     // --- The cycle: three game views, then ours, back to the game.
     {
         Cycle c; CycleConfig cfg;   // 3 views, no head tracking

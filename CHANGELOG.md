@@ -2,6 +2,13 @@
 
 ## 0.8.1-beta (in progress)
 
+### Cabin test (unreleased)
+- Optional indicator clicks, gear grind and shift beep under Cabin. Volume starts at zero.
+- Optional game notifications for driving assists and missing SDL3.
+- Register the menu shortcut with ViceHook and fix a crash when changing it.
+- Create a local report ZIP from the settings menu. Review the logs and configuration before sharing.
+- Reset camera acceleration on stale samples and improve tracking and pedal diagnostics.
+
 ### Force feedback limits (menu > Force feedback > Limits)
 - **Soft clipping (on, from 80%):** strong forces bend smoothly toward the
   limit instead of stopping at a flat wall, so a hard corner still builds a

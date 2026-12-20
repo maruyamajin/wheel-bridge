@@ -59,6 +59,8 @@
 #include "LogiLeds.h"
 #include "Camera.h"
 #include "InputWatch.h"
+#include "Cabin.h"
+#include "LocalReport.h"
 
 namespace {
 
@@ -325,6 +327,8 @@ struct Config {
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
     FfbConfig ffb;
     bool logRawAxes = false;
+    double cabinVolume = 0;
+    bool soundShift = true, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
@@ -1044,6 +1048,11 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.endstop = pct(L"ForceFeedback", L"Endstop", 60);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
+    c.cabinVolume = pct(L"Cabin", L"Volume", 0);
+    c.soundShift = iniBool(L"Cabin", L"ShiftBeep", true);
+    c.soundGrind = iniBool(L"Cabin", L"GearGrind", true);
+    c.soundTick = iniBool(L"Cabin", L"Indicators", true);
+    c.gameNotices = iniBool(L"Cabin", L"GameNotices", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
     c.wheelResearch = iniBool(L"Debug", L"WheelResearch", false);
     c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
@@ -2946,8 +2955,9 @@ void runWheel() {
                 // triggers swap), nothing holding the pedals on purpose.
                 {
                     static wb::InputWatch watch;
-                    static unsigned watchSession = 0;
-                    if (watchSession != g_driverSession.load()) { watch.reset(); watchSession = g_driverSession.load(); }
+                    static uint64_t watchSession = 0;
+                    const auto session = g_driverSession.load();
+                    if (watchSession != session) { watch.reset(); watchSession = session; }
                     const bool skip = timedGear <= 0 || block || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
                                       g_limiterOn.load() || g_launchState.load() != 0 || handbrake || g_airborne.load() ||
                                       g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02);
@@ -4834,7 +4844,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -5047,6 +5057,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Save", "Settings save by themselves a moment after each change; this saves right away."},
     {"Undo changes (since menu opened)", "Put everything back as it was when you opened the menu."},
     {"Save & close", "Save all settings and close the menu (the menu key does the same)."},
+    {"Create local report ZIP", "Saves logs and saved INI in mods. Review personal details before sharing."},
+    {"Sound volume", "Use 20% to try the cabin sounds. Zero mutes all three."},
+    {"Game notifications", "Use game messages for driving assists and missing SDL3 when available."},
+    {"Shift beep", "One beep as engine speed crosses the shift light in a forward gear."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
     {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
     {"Calibrate pedals", "Park first. View live inputs and teach throttle, brake and optional clutch. Only confirmed assignments are saved."},
@@ -5190,6 +5204,12 @@ void buildMenu() {
         btn("Cruise control button", L"CarCruise", &c.carButton[kFnCruise], L"Buttons"),
         btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
         num("Speed limit", L"Assists", L"LimiterKmh", &c.gear.limiterKmh, 1, 20, 250, 5, " km/h", 0),
+        head("Cabin"),
+        num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
+        tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
+        tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
+        tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
+        tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
         head("Camera"),
         sub("Change camera button"),
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
@@ -5311,6 +5331,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
+        Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
     for (Item& it : g_items)
@@ -6021,6 +6042,40 @@ void guideKey(DWORD key) {
     }
 }
 
+void cabinNotice(const char* message) {
+    using Notice = int (*)(int,const char*,float);
+    static auto notice = proc<Notice>(GetModuleHandleW(L"ViceHook.dll"), "hudNotice");
+    if (!g_cfg.gameNotices || !notice || !notice(11,message,3.5f)) toast(message);
+}
+
+std::atomic<int> reportState{0}; // -1 running, -2 failed, positive file count
+DWORD WINAPI reportThread(void* module) {
+    int count=0;
+    try {
+        const auto dest=g_dir+fmt(L"WheelBridge-report-%llu.zip",GetTickCount64());
+        count=wb::localReport(g_dir,dest);
+    } catch (...) {}
+    reportState.store(count ? count : -2);
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module),0);
+}
+
+void startReport() {
+    int idle=0;
+    if (!reportState.compare_exchange_strong(idle,-1)) return;
+    HMODULE self{};
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&reportThread),&self)) {
+        HANDLE worker=CreateThread(nullptr,0,reportThread,self,0,nullptr);
+        if (worker) {
+            CloseHandle(worker);
+            toast("Preparing local report...");
+            return;
+        }
+        FreeLibrary(self);
+    }
+    reportState.store(-2);
+}
+
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
     switch (action) {
@@ -6040,6 +6095,7 @@ void runAction(int action) {
             undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
             toast("Changes undone, menu closed");
             break;
+        case kActReport: startReport(); break;
         case kActMenuKey:
             g_keyLearning = true;
             break;
@@ -6267,8 +6323,9 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
         }
         g_menuKey = (key == VK_OEM_5 || key == VK_OEM_102) ? 0 : key;
         iniWrite(L"Menu", L"Key", std::to_wstring(g_menuKey).c_str(), (iniFile()).c_str());
-        toast(("Menu key is now " + keyName(g_menuKey)).c_str());
-        log(L"Menu key set to " + std::wstring(keyName(g_menuKey).begin(), keyName(g_menuKey).end()) + L".");
+        const auto name = keyName(g_menuKey);
+        toast(("Menu key is now " + name).c_str());
+        log(L"Menu key set to " + std::wstring(name.begin(), name.end()) + L".");
         return;
     }
     const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
@@ -7615,10 +7672,17 @@ void drawMenu() {
             g_oldHook.clear();
         }
     }
+    const int files=reportState.load();
+    if (files && files!=-1) {
+        reportState.store(0);
+        toast(files<0 ? "Could not create report ZIP" :
+              files==3 ? "ZIP saved in mods - review before sharing" :
+                         "Partial ZIP in mods - review before sharing");
+    }
     if (g_noSdlNotice.exchange(false))
-        toast("No SDL3 in VODKA - install it under System > Runtimes");
+        cabinNotice("No SDL3 in VODKA - install it under System > Runtimes");
     if (const int ip = g_inputProblem.exchange(0))
-        toast(ip == 1 ? "Throttle isn't reaching the game - see WheelBridge.log" : "Brake isn't reaching the game - see WheelBridge.log");
+        toast(ip == 1 ? "No throttle response detected - see WheelBridge.log" : "No braking response detected - see WheelBridge.log");
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
     if (g_menuOpen) { learnButton(); updatePedals(); }
     else if (g_learn.phase != wb::PedalLearn::Off) finishPedals("");
@@ -7996,6 +8060,21 @@ void trackClose() {
     if (g_track.open() && g_track.close) g_track.close(g_track.s);
     g_track.s = ~static_cast<uintptr_t>(0);
     g_track.port = 0;
+    g_track.lastTry = g_track.lastPacket = 0;
+    g_track.loggedFirst = g_track.loggedQuiet = false;
+}
+
+// The old script may stay loaded after Insert. Release its loopback port
+// and balance only this copy's startup and library references.
+void trackShutdown() {
+    trackClose();
+    if (g_track.ws) {
+        using Cleanup = int (__stdcall*)();
+        if (g_track.started)
+            if (auto cleanup = proc<Cleanup>(g_track.ws, "WSACleanup")) cleanup();
+        FreeLibrary(g_track.ws);
+    }
+    g_track = {};
 }
 
 // The newest pose that arrived since the last call; false if none did.
@@ -8076,7 +8155,8 @@ struct Cockpit {
     wb::cam::EyeLearner learner;
     wb::cam::FpTakeover takeover;
     wb::cam::Vec camWorld;                // where ours was put last frame (world)
-    double lastT = 0, lastVForward = 0, accel = 0, behind = 0, sameAsOurs = 0, fpFor = 0;
+    wb::cam::ForwardAccel accel;
+    double lastT = 0, behind = 0, sameAsOurs = 0, fpFor = 0;
     int pressesSeen = 0;
     bool f7Was = false, underBlind = false, fpLogged = false;
     Entity hidPed;                        // the driver we hid (Hide the driver)
@@ -8102,7 +8182,9 @@ void cockpitHide(Natives& n) {
     c.rendering = c.yielded = false;
     c.head.reset();
     c.track = {};
-    c.accel = c.behind = c.sameAsOurs = c.fpFor = 0;
+    c.accel = {};
+    c.underBlind = false;
+    c.behind = c.sameAsOurs = c.fpFor = 0;
 }
 
 // All of it: leaving the car, a reload.
@@ -8170,7 +8252,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     };
     // The car's axes in the world, from points around it (no angle conventions).
     float p[3];
-    if (!n.coords(veh, p)) return;
+    if (!n.coords(veh, p)) { cockpitHide(n); return; }
     const wb::cam::Vec pos{p[0], p[1], p[2]};
     auto offset = [&](double x, double y, double z, wb::cam::Vec& out) {
         uint64_t a, b;
@@ -8187,7 +8269,10 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     };
     wb::cam::Vec ax, fw, up;
     wb::cam::Basis car;
-    if (!offset(1, 0, 0, ax) || !offset(0, 1, 0, fw) || !offset(0, 0, 1, up) || !wb::cam::squareUp(ax, fw, up, car)) return;
+    if (!offset(1, 0, 0, ax) || !offset(0, 1, 0, fw) || !offset(0, 0, 1, up) || !wb::cam::squareUp(ax, fw, up, car)) {
+        cockpitHide(n);
+        return;
+    }
     // The driver's eyes estimated from where they sit, over the first second
     // in the car (the sitting-down animation settles).
     if (!c.eyeSet || now - c.seatSince < 1000) {
@@ -8242,6 +8327,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             }
         }
     }
+    // Never combine partial eye samples across a phone call or a cut.
+    if (!gameFp && !c.learner.done && c.learner.n) c.learner.reset();
     // Under ours: the game's own camera, if it can be read there. It tells
     // when the game's first person was switched off.
     bool underKnown = false, underAway = false;
@@ -8271,6 +8358,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (show == wb::cam::kGame) { if (c.cam >= 0) cockpitHide(n); return; }
     // Aiming (a drive-by) or the phone: the game's own camera, then back.
     if (aiming || phone) {
+        c.accel = {};
+        c.track = {};
+        if (g_track.open()) trackClose();
         if (c.rendering) {
             n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
             c.rendering = false;
@@ -8298,15 +8388,13 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     const CamMotion& m = g_camMotion;
     const bool fresh = m.at > 0 && t - m.at < 0.3;
     const double vF = fresh ? m.vForward : 0.0;
-    if (dt > 0) c.accel += ((vF - c.lastVForward) / dt - c.accel) * (1.0 - std::exp(-dt / 0.12));
-    c.lastVForward = vF;
     wb::cam::MotionInput in;
     in.dt = dt;
     in.speed = std::hypot(fresh ? m.vRight : 0.0, vF);
     in.vRight = fresh ? m.vRight : 0.0;
     in.vForward = vF;
     in.yawRate = fresh ? m.yawLeft : 0.0;
-    in.accelForward = std::clamp(c.accel, -15.0, 15.0);
+    in.accelForward = std::clamp(c.accel.step(m.at, vF, t), -15.0, 15.0);
     in.carRoll = wb::cam::toEuler(car).roll;
     const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, cfg.horizon / 100.0, cfg.swing / 100.0};
     const wb::cam::HeadPose hp = c.head.step(in, mc);
@@ -8739,7 +8827,7 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
             const double v = g_cruiseKmh.load() / (mph ? 1.609344 : 1.0);
             if (cruise) std::snprintf(text, sizeof(text), "Cruise control %.0f %s", v, mph ? "mph" : "km/h");
             else std::snprintf(text, sizeof(text), "Cruise control off");
-            toast(text);
+            cabinNotice(text);
         }
         const bool limiter = g_limiterOn.load();
         if (limiter != limiterWas) {
@@ -8747,11 +8835,11 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
             const double v = g_cfg.gear.limiterKmh / (mph ? 1.609344 : 1.0);
             if (limiter) std::snprintf(text, sizeof(text), "Speed limiter %.0f %s", v, mph ? "mph" : "km/h");
             else std::snprintf(text, sizeof(text), "Speed limiter off");
-            toast(text);
+            cabinNotice(text);
         }
         const int launch = g_launchState.load();
         if (launch != launchWas) {
-            if (launch == 1) toast("Launch control armed");
+            if (launch == 1) cabinNotice("Launch control armed");
             launchWas = launch;
         }
     }
@@ -8951,10 +9039,58 @@ Natives loadNatives() {
 
 void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 
+// This copy's menu-key claims. A copy superseded by Insert stays loaded, so it
+// gives its claims back itself (ViceHook drops them only on unload).
+int g_keyClaims[2]{};
+void releaseKeyClaims() {
+    static auto release=proc<void(*)(int)>(GetModuleHandleW(L"ViceHook.dll"),"inputRelease");
+    for (int& id:g_keyClaims) { if (id>0 && release) release(id); id=0; }
+}
+
+void cabinTick() {
+    static HMODULE hook=GetModuleHandleW(L"ViceHook.dll");
+    static auto claim=proc<int(*)(HMODULE,const char*,const int*,int,const char*)>(hook,"inputClaim");
+    static auto release=proc<void(*)(int)>(hook,"inputRelease");
+    static UINT previous=~0u;
+    int (&ids)[2]=g_keyClaims;
+    if (claim && release && previous!=g_menuKey) {
+        previous=g_menuKey;
+        releaseKeyClaims();
+        const int keys[]={previous ? int(previous) : VK_OEM_5,VK_OEM_102};
+        for (int i=0;i<(previous?1:2);++i)
+            ids[i]=claim(g_module,"Wheel Bridge",keys+i,1,"Open settings");
+    }
+
+    static wb::Cabin sounds;
+    if (!(g_cfg.cabinVolume>0) || !g_driving.load() || g_hudBlocked.load() ||
+        g_menuOpen || g_wheelPaused.load()) { sounds={}; return; }
+    const auto now=GetTickCount64();
+    const double top=g_topRadS.load();
+    const bool fresh=g_playerGbPub.load() && ageMs(now,g_revsAt.load())<300 &&
+                     g_gearShown.load()>0 && top>1 && !g_stalled.load();
+    const auto events=sounds.step(now,g_driverSession.load(),g_car.left || g_car.right || g_car.hazards,
+        g_cfg.soundGrind ? g_grindAt.load() : 0, fresh ? g_engineRadS.load()/top : 0,shiftPoint(g_cfg)/100.);
+    if (!events) return;
+    static auto play=proc<int(*)(const wchar_t*,float,BOOL)>(hook,"audioPlay");
+    auto cue=[&](const wchar_t* file) {
+        const auto path=g_dir+L"WheelBridge\\sounds\\"+file;
+        if (!play || !play(path.c_str(),float(g_cfg.cabinVolume/100.),FALSE)) {
+            static bool warned=false;
+            if (!warned) log(L"Cabin audio unavailable. Check ViceHook and " + path);
+            warned=true;
+        }
+    };
+    if (g_cfg.soundTick && (events & wb::Cabin::Tick)) cue(L"tick.wav");
+    if (g_cfg.soundTick && (events & wb::Cabin::Tock)) cue(L"tock.wav");
+    if (g_cfg.soundShift && (events & wb::Cabin::Shift)) cue(L"shift.wav");
+    if (events & wb::Cabin::Grind) cue(L"grind.wav");
+}
+
 // Just before a reload unloads Wheel Bridge (newer ViceHooks only): give back
 // an engine the manual gearbox stalled, since the reloaded plugin would not
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
+    trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
     if (g_stalled.load() && g_natives && g_reloadVeh.valid()) {
         g_natives->engineOn(g_reloadVeh, true, false, false);
@@ -8964,7 +9100,7 @@ void onPluginUnload() {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (camera test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (cabin test) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -9008,6 +9144,8 @@ void scriptMain() {
     for (;;) {
         // A reloaded copy runs now: this one does nothing more.
         if (supersededByReload()) {
+            if (g_track.ws) trackShutdown();
+            releaseKeyClaims();
             if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
             waitMs(500);
             continue;
@@ -9538,6 +9676,7 @@ void scriptMain() {
                 dirtySince = 0;   // saved quietly
             }
         }
+        cabinTick();
         drawMenu();
         waitMs(0);
     }

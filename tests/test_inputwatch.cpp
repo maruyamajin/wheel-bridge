@@ -8,6 +8,20 @@
 using namespace wb;
 
 int main() {
+    {
+        InputWatch w;
+        for (int t = 10; t < 2000; t += 10)
+            assert(w.step(t, t < 40 ? 0.9 : 0.21, 0, true, 90, 700, 0, false) == InputProblem::None);
+        w.reset();
+        w.step(100, 0.9, 0, true, 90, 700, 0, false);
+        assert(w.step(4100, 0.9, 0, true, 90, 700, 0, false) == InputProblem::None);
+        w.reset();
+        w.step(100, 0, 1, true, 90, 700, 20, false);
+        assert(w.step(4100, 0, 1, true, 90, 700, 20, false) == InputProblem::None);
+        w.reset();
+        for (int t = 10; t <= 1600; t += 10)
+            assert(w.step(t, 1, 0, true, 90, 700, t < 1500 ? 0 : 1, false) == InputProblem::None);
+    }
     const double top = 700;   // rad/s
     // Working throttle: revs climb within the window -> nothing.
     {

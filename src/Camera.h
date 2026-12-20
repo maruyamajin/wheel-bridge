@@ -168,6 +168,26 @@ struct Spring {
     void reset(double to = 0) { x = to; v = 0; }
 };
 
+// Differentiate once per physics reading. A camera switch or stale reading
+// starts a new baseline, even if the car is already moving at speed.
+struct ForwardAccel {
+    double at = 0, speed = 0, value = 0;
+    double step(double stamp, double velocity, double now) {
+        if (!(stamp > 0 && now >= stamp && now - stamp < 0.3) || !std::isfinite(velocity)) {
+            *this = {};
+            return 0;
+        }
+        const double dt = stamp - at;
+        if (dt == 0) return value;
+        if (at > 0 && dt > 0 && dt < 0.3)
+            value += ((velocity - speed) / dt - value) * (1.0 - std::exp(-dt / 0.12));
+        else value = 0;
+        speed = velocity;
+        at = stamp;
+        return value;
+    }
+};
+
 struct MotionInput {
     double dt = 0;
     double speed = 0;       // m/s
@@ -261,14 +281,16 @@ struct TrackConfig {
 // glides back to the centre (the tracker stopped or lost the face).
 struct TrackSmooth {
     TrackPose v;
+    TrackPose target;
     double quiet = 0;
     void step(const TrackPose* fresh, double dt, double smoothMs) {
         const double a = smoothMs > 0.5 ? 1.0 - std::exp(-dt * 1000.0 / smoothMs) : 1.0;
-        TrackPose t = v;
-        if (fresh) { quiet = 0; t = *fresh; }
-        else if ((quiet += dt) > 1.0) t = {};
-        else return;
-        const double k = fresh ? a : 1.0 - std::exp(-dt / 0.4);
+        // Filter every render frame, including those between UDP packets.
+        if (fresh) { quiet = 0; target = *fresh; }
+        else quiet += dt;
+        const bool lost = quiet > 1.0;
+        const TrackPose t = lost ? TrackPose{} : target;
+        const double k = lost ? 1.0 - std::exp(-dt / 0.4) : a;
         v.x += (t.x - v.x) * k; v.y += (t.y - v.y) * k; v.z += (t.z - v.z) * k;
         v.yaw += (t.yaw - v.yaw) * k; v.pitch += (t.pitch - v.pitch) * k; v.roll += (t.roll - v.roll) * k;
     }
@@ -330,6 +352,11 @@ struct EyeLearner {
     // True when this sample finished the learning.
     bool add(Vec p, double f, double dt) {
         if (done) return false;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+            !(f > 10 && f < 130) || !(dt > 0 && dt <= 0.1)) {
+            reset();
+            return false;
+        }
         if (n > 0 && length(p - sum * (1.0 / n)) > 0.08) { sum = {}; fovSum = 0; time = 0; n = 0; }
         sum = sum + p; fovSum += f; time += dt; ++n;
         if (n >= 20 && time >= 0.5) {
