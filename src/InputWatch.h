@@ -1,0 +1,78 @@
+// Input check for Wheel Bridge: notices when the throttle or brake it sends
+// to the game has no effect (the engine doesn't rev, the car doesn't speed
+// up or slow down), which means the game is listening to another
+// controller. Issue #7: the pedals read fine in the calibration screen but
+// did nothing while driving. Pure logic, tested on any platform.
+#pragma once
+
+#include <cstdint>
+
+namespace wb {
+
+enum class InputProblem { None = 0, Throttle = 1, Brake = 2 };
+
+struct InputWatch {
+    // Throttle: a fresh press (from released) to half or more, with the
+    // engine running below 60% of its top revs, must raise the revs by 15%
+    // or the speed by 1 m/s within 1.5 s.
+    uint64_t thrSince = 0;
+    double thrRevs0 = 0, thrSpeed0 = 0;
+    bool thrArmed = true, thrReported = false;
+    // Brake: half or more at 5 m/s or faster must slow the car by 1 m/s
+    // within 1.2 s.
+    uint64_t brkSince = 0;
+    double brkSpeed0 = 0;
+    bool brkReported = false;
+
+    void reset() { *this = InputWatch{}; }
+
+    // rt / lt: what goes to the game's triggers (0..1) for driving forward;
+    // revs and top in rad/s (revsKnown false when not read); speed in m/s;
+    // skip: something else holds the pedals on purpose (ignition block,
+    // launch control, cruise, limiter, reverse, a paused wheel, the menu,
+    // the car in the air). Reports each problem once until the pedal is
+    // released and it works again.
+    InputProblem step(uint64_t now, double rt, double lt, bool revsKnown, double revs, double top,
+                      double speed, bool skip) {
+        InputProblem out = InputProblem::None;
+        // Throttle.
+        if (skip || !revsKnown || revs < 30.0) {
+            thrSince = 0;
+            if (rt < 0.2) thrArmed = true;
+        } else if (rt < 0.2) {
+            thrSince = 0;
+            thrArmed = true;
+        } else if (rt >= 0.5 && thrArmed && !thrSince) {
+            thrArmed = false;
+            if (!(top > 0.0) || revs < 0.6 * top) { thrSince = now; thrRevs0 = revs; thrSpeed0 = speed; }
+        }
+        if (thrSince) {
+            if (revs > thrRevs0 * 1.15 + 5.0 || speed > thrSpeed0 + 1.0) {
+                thrSince = 0;
+                thrReported = false;          // it works: report again if it stops working
+            } else if (now - thrSince >= 1500) {
+                thrSince = 0;
+                if (!thrReported) { thrReported = true; out = InputProblem::Throttle; }
+            }
+        }
+        // Brake.
+        if (skip || lt < 0.5) {
+            brkSince = 0;
+        } else if (!brkSince && speed >= 5.0) {
+            brkSince = now;
+            brkSpeed0 = speed;
+        }
+        if (brkSince) {
+            if (speed < brkSpeed0 - 1.0) {
+                brkSince = 0;
+                brkReported = false;
+            } else if (now - brkSince >= 1200) {
+                brkSince = 0;
+                if (!brkReported && out == InputProblem::None) { brkReported = true; out = InputProblem::Brake; }
+            }
+        }
+        return out;
+    }
+};
+
+}  // namespace wb

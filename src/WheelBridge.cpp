@@ -57,6 +57,7 @@
 #include "PadMenu.h"
 #include "FfbLimits.h"
 #include "LogiLeds.h"
+#include "InputWatch.h"
 
 namespace {
 
@@ -429,6 +430,7 @@ std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
+std::atomic<int> g_inputProblem{0};       // wheel thread -> script: 1 throttle, 2 brake don't reach the game (toast)
 // Driving assists (wheel thread; the script shows their messages).
 std::atomic<int> g_cruiseToggle{0}, g_limiterToggle{0};   // button presses waiting
 std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
@@ -2860,6 +2862,29 @@ void runWheel() {
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
                 const int timedGear = g_manualActive.load() ? gearNo : g_gearShown.load();
+                // Input check (issue #7): throttle or brake sent, but neither the
+                // engine nor the car answers - the game is taking its triggers
+                // from another controller. Forward gears only (in reverse the
+                // triggers swap), nothing holding the pedals on purpose.
+                {
+                    static wb::InputWatch watch;
+                    static unsigned watchSession = 0;
+                    if (watchSession != g_driverSession.load()) { watch.reset(); watchSession = g_driverSession.load(); }
+                    const bool skip = timedGear <= 0 || block || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
+                                      g_limiterOn.load() || g_launchState.load() != 0 || handbrake || g_airborne.load() ||
+                                      g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02);
+                    const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip);
+                    if (problem != wb::InputProblem::None) {
+                        const bool thr = problem == wb::InputProblem::Throttle;
+                        log(fmt(L"Input check: the %ls goes to the game at %.0f%%, but %ls. The game is probably taking its "
+                                L"triggers from another controller: check VODKA > Settings > Controls (PlayStation controller "
+                                L"input), and close other wheel or controller tools (another wheel mod, Steam Input, DS4Windows, "
+                                L"a G HUB game profile). Steering and clutch can still work, as they don't use the triggers.",
+                                thr ? L"throttle" : L"brake", (thr ? rt : lt) * 100.0,
+                                thr ? L"the engine and the car don't respond" : L"the car doesn't slow down"));
+                        g_inputProblem.store(thr ? 1 : 2);
+                    }
+                }
                 latencyWheel(rt, wb::canTimeThrottle(timedGear, brake, g_playerGbPub.load() != nullptr,
                                                      block || g_wheelPaused.load() || g_creeping.load() ||
                                                      g_cruiseOn.load() || g_launchState.load() != 0), g_driverSession.load());
@@ -7450,6 +7475,8 @@ void drawMenu() {
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
+    if (const int ip = g_inputProblem.exchange(0))
+        toast(ip == 1 ? "Throttle isn't reaching the game - see WheelBridge.log" : "Brake isn't reaching the game - see WheelBridge.log");
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
     if (g_menuOpen) { learnButton(); updatePedals(); }
     else if (g_learn.phase != wb::PedalLearn::Off) finishPedals("");
