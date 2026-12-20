@@ -431,6 +431,7 @@ std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle al
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
 std::atomic<int> g_inputProblem{0};       // wheel thread -> script: 1 throttle, 2 brake don't reach the game (toast)
+std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: VODKA has no SDL3 loaded (toast, once)
 // Driving assists (wheel thread; the script shows their messages).
 std::atomic<int> g_cruiseToggle{0}, g_limiterToggle{0};   // button presses waiting
 std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
@@ -2457,6 +2458,20 @@ void runWheel() {
             if (r < 0) { sdlUnusable = true; log(L"Bridge disabled: SDL3 cannot host the virtual gamepad."); }
             else if (r == 0) { if (verbose) log(L"VODKA's SDL3.dll is not loaded yet; retrying."); }
             else createVirtualPad(verbose);
+        }
+        // Issue #7: VODKA runs without SDL3 (it is an optional runtime there),
+        // and then the wheel's throttle, brake and steering can't reach the
+        // game. Say so plainly once you sit in a car, not only in the log.
+        {
+            static bool told = false;
+            if (!told && !g_pad && !sdlUnusable && !g_sdl.module && driving && drivingSince && now - drivingSince > 5000) {
+                told = true;
+                log(L"No virtual controller: VODKA hasn't loaded SDL3.dll, so the wheel's throttle, brake and steering can't "
+                    L"reach the game (the menu, pedal calibration and the gearbox still work). In VODKA's launcher install SDL3 "
+                    L"under System > Runtimes and restart the game. If this line comes back, set Settings > Controls > "
+                    L"PlayStation controller input to SDL.");
+                g_noSdlNotice.store(true);
+            }
         }
 
         // The wheel.
@@ -7475,6 +7490,8 @@ void drawMenu() {
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
+    if (g_noSdlNotice.exchange(false))
+        toast("No SDL3 in VODKA - install it under System > Runtimes");
     if (const int ip = g_inputProblem.exchange(0))
         toast(ip == 1 ? "Throttle isn't reaching the game - see WheelBridge.log" : "Brake isn't reaching the game - see WheelBridge.log");
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
