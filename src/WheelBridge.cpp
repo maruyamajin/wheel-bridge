@@ -1929,7 +1929,10 @@ bool isShifter(const Candidate& c) {
     const DeviceMatch& m = g_cfg.shifter;
     if (!m.nameContains.empty() || m.vendorId || m.productId) return matches(c, m) || namedHandbrake(c);
     const std::wstring n = lower(c.name);
+    // ODDOR-GEAR (VID 478A, issue #8) and SIMAKER's handbrake (102A:1888) say neither.
     return n.find(L"shift") != std::wstring::npos || n.find(L"sequential") != std::wstring::npos ||
+           n.find(L"oddor") != std::wstring::npos || n.find(L"simaker") != std::wstring::npos ||
+           n.find(L"-gear") != std::wstring::npos || c.vid == 0x478A || (c.vid == 0x102A && c.pid == 0x1888) ||
            namedHandbrake(c) || (c.vid == 0x10F5 && c.pid == 0x7096);
 }
 
@@ -10023,7 +10026,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: 1:1 wheel, wet roads) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: 1:1 wheel, wet roads, Oddor) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
