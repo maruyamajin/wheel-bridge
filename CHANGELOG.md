@@ -32,6 +32,15 @@
   a little into corners; cornering, braking and speeding up sway and nod
   it; it holds the horizon steadier than the car leans; and a neck you can
   make looser so it swings past and settles. Each one has its own slider.
+- **Your own head hidden:** the camera leaves out what's right in front of
+  your eyes (hair, a cap's brim, your face) and keeps your hands on the
+  wheel. **Hide the driver** hides the whole driver while the cockpit camera
+  shows, and brings them back as soon as it doesn't.
+- **The game's own first person, improved:** turn on the game's hidden
+  first-person view (VODKA's F7 or Kerosene) in a car and Wheel Bridge
+  learns that car's eye point and field of view from it, saves them, and
+  takes its place with the head movement and head tracking added. F7 or the
+  change camera button gives the game's view back.
 - **Head tracking with opentrack:** in opentrack choose the output "UDP over
   network" to 127.0.0.1 port 4242. Head turn, lean, smoothing and invert
   settings in the menu. Wheel Bridge listens on this computer only.

@@ -376,6 +376,9 @@ struct Config {
         double turn = 100, move = 100, smooth = 30;   // %, %, ms
         bool invertYaw = false, invertPitch = false;
         double rotFlag = 0;            // test: the last argument of the game's camera-rotation call
+        bool hideHead = true;          // leave out the driver's own head (near clip)
+        bool hideDriver = false;       // hide the whole driver while the cockpit camera shows
+        bool takeOverGameFp = true;    // the game's own first person (VODKA F7, Kerosene): ours takes its place
     } cam;
 };
 
@@ -444,7 +447,8 @@ std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle al
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};
 std::atomic<int> g_camMode{0};             // wheel thread -> script: 0 the game's cameras, 1 cockpit, 2 head-tracked
-std::atomic<bool> g_camLookBehind{false};  // the look-behind button is held        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
+std::atomic<bool> g_camLookBehind{false};  // the look-behind button is held
+std::atomic<int> g_camPresses{0};          // change camera presses (wheel thread counts, script reads)        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
 // Driving assists (wheel thread; the script shows their messages).
 std::atomic<int> g_cruiseToggle{0}, g_limiterToggle{0};   // button presses waiting
 std::atomic<bool> g_cruiseOn{false}, g_limiterOn{false}, g_creeping{false};
@@ -1088,6 +1092,9 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.rotFlag = std::clamp(iniDouble(L"Camera", L"RotFlag", 0.0), 0.0, 1.0);
+    c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
+    c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", false);
+    c.cam.takeOverGameFp = iniBool(L"Camera", L"TakeOverGameFirstPerson", true);
     c.hud.hideFirstPerson = iniBool(L"HUD", L"HideInFirstPerson", false);
     c.hud.phoneMode = std::clamp(std::round(iniDouble(L"HUD", L"PhoneMode", 2.0)), 0.0, 2.0);
     c.hud.phoneDim = std::clamp(iniDouble(L"HUD", L"PhoneDim", 30.0), 0.0, 90.0);
@@ -2396,7 +2403,7 @@ bool cameraButton(bool down) {
     const wb::cam::CycleConfig cc{c.enabled, static_cast<int>(std::lround(c.gameViews)), c.headTracking};
     const int before = cycle.mode;
     cycle.settle(cc);
-    if (down && !was) pass = cycle.press(cc);
+    if (down && !was) { pass = cycle.press(cc); g_camPresses.fetch_add(1); }
     was = down;
     if (cycle.mode != before)
         log(cycle.mode == wb::cam::kCockpit ? L"Camera: cockpit." :
@@ -4863,7 +4870,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Camera", "Your own first-person camera and head tracking, on the change camera button."},
     {"Wheel Bridge cameras", "The change camera button goes through the game's car cameras, then the cockpit camera, then the head-tracked one (with head tracking on)."},
     {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
-    {"Field of view", "How wide the cockpit camera sees."},
+    {"Field of view", "How wide the cockpit camera sees. Taking over the game's first person uses its own field of view (VODKA's slider)."},
+    {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
+    {"Hide the driver's head", "Leaves out your own head (hair, cap, face) right in front of the camera. Your hands on the wheel stay."},
+    {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward."},
     {"Seat height", "Moves your eyes up or down."},
     {"Seat left / right", "Moves your eyes sideways. + is to the right."},
@@ -5143,6 +5153,10 @@ void buildMenu() {
         sub("Change camera button"),
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
         num("Game camera views", L"Camera", L"GameViews", &c.cam.gameViews, 1, 1, 6, 1, "", 0),
+        tog("Take over the game's first person", L"Camera", L"TakeOverGameFirstPerson", &c.cam.takeOverGameFp),
+        sub("Driver"),
+        tog("Hide the driver's head", L"Camera", L"HideHead", &c.cam.hideHead),
+        tog("Hide the driver", L"Camera", L"HideDriver", &c.cam.hideDriver),
         sub("First-person seat"),
         num("Field of view", L"Camera", L"Fov", &c.cam.fov, 1, 30, 110, 1, " deg", 0),
         num("Seat forward / back", L"Camera", L"SeatForward", &c.cam.seatForward, 1, -60, 60, 1, " cm", 0),
@@ -7845,6 +7859,13 @@ constexpr uint64_t kIsAimCamActive = 0x46F61F889670BA90ull;
 constexpr uint64_t kGetOffsetInWorld = 0x4F1ED7B7E7660CD7ull;     // (entity, local) -> world
 constexpr uint64_t kGetOffsetGivenWorld = 0xD3651963B68394E5ull;  // (entity, world) -> local
 constexpr uint64_t kGetEntityRotation = 0x3CD34B701F635079ull;    // (entity, order) -> pitch, roll, yaw
+constexpr uint64_t kGetFinalCamCoord = 0x13D4BE90ACAD1FDAull;     // the camera on screen
+constexpr uint64_t kGetFinalCamFov = 0xE1AF7095FB508868ull;
+constexpr uint64_t kGetGameplayCamCoord = 0xF467A691A6ACDFDFull;  // the game's own camera (also under ours?)
+constexpr uint64_t kIsEntityVisible = 0x805BFB3500369134ull;
+constexpr uint64_t kSetEntityVisible = 0x37B27ED0E86B4B03ull;
+constexpr uint64_t kIsFirstPersonActive = 0xE391F2AC5DB3E2CBull;  // (1, 1, 1), as ViceHook's self-test reads it
+constexpr uint64_t kIsCinematicCamRendering = 0xCE552407408387F8ull;
 
 uint32_t joaat(const char* s) {
     uint32_t h = 0;
@@ -7965,31 +7986,57 @@ struct CamMotion { double yawLeft = 0, vRight = 0, vForward = 0, at = 0; } g_cam
 
 struct Cockpit {
     int cam = -1;
-    bool rendering = false, yielded = false, aimPaused = false;
+    bool rendering = false, yielded = false;
     uint64_t renderSince = 0, seatSince = 0;
     Entity veh;
-    wb::cam::Vec eye;
-    bool eyeSet = false, seatLogged = false, convLogged = false;
+    wb::cam::Vec seatEye;                 // eyes estimated from where the driver sits
+    wb::cam::Vec learnedEye;              // this car's eyes, from the game's own first person
+    double learnedFov = 0;
+    bool eyeSet = false, learned = false, seatLogged = false, convLogged = false;
     wb::cam::HeadMotion head;
     wb::cam::ConventionCheck conv;
     wb::cam::TrackSmooth track;
-    double lastT = 0, lastVForward = 0, accel = 0, behind = 0;
+    wb::cam::EyeLearner learner;
+    wb::cam::FpTakeover takeover;
+    wb::cam::Vec camWorld;                // where ours was put last frame (world)
+    double lastT = 0, lastVForward = 0, accel = 0, behind = 0, sameAsOurs = 0, fpFor = 0;
+    int pressesSeen = 0;
+    bool f7Was = false, underBlind = false, fpLogged = false;
+    Entity hidPed;                        // the driver we hid (Hide the driver)
     bool loggedMissing = false, loggedCreate = false;
 } g_cockpit;
 
-void cockpitOff(Natives& n) {
+// The driver back in view, if we hid them.
+void cockpitShowDriver(Natives& n) {
     Cockpit& c = g_cockpit;
+    if (c.hidPed.valid() && n.has(kSetEntityVisible)) n.run(kSetEntityVisible, {c.hidPed.a, c.hidPed.b, 1});
+    c.hidPed = {};
+}
+
+// Ours off the screen (the game's camera back); the car's state is kept.
+void cockpitHide(Natives& n) {
+    Cockpit& c = g_cockpit;
+    cockpitShowDriver(n);
     if (c.cam >= 0) {
         if (c.rendering && n.has(kRenderScriptCams)) n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
         if (n.has(kDestroyCam)) n.run(kDestroyCam, {icell(c.cam), 0});
     }
     c.cam = -1;
-    c.rendering = c.yielded = c.aimPaused = false;
-    c.veh = {};
-    c.eyeSet = c.seatLogged = false;
+    c.rendering = c.yielded = false;
     c.head.reset();
     c.track = {};
-    c.lastT = c.accel = c.behind = 0;
+    c.accel = c.behind = c.sameAsOurs = c.fpFor = 0;
+}
+
+// All of it: leaving the car, a reload.
+void cockpitOff(Natives& n) {
+    cockpitHide(n);
+    Cockpit& c = g_cockpit;
+    c.veh = {};
+    c.eyeSet = c.learned = c.seatLogged = c.fpLogged = false;
+    c.learner.reset();
+    c.takeover.reset();
+    c.lastT = 0;
 }
 
 bool cockpitNatives(Natives& n) {
@@ -7999,38 +8046,49 @@ bool cockpitNatives(Natives& n) {
     return true;
 }
 
+std::wstring cockpitEyeKey(uint64_t model) { return fmt(L"CockpitEye.%016llX", static_cast<unsigned long long>(model)); }
+
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     Cockpit& c = g_cockpit;
     const Config::Camera& cfg = g_cfg.cam;
     const int mode = g_camMode.load();
     const uint64_t now = GetTickCount64();
-    bool want = cfg.enabled && mode != wb::cam::kGame && veh.valid() && ped.valid() && !g_hudBlocked.load();
-    if (want && !cockpitNatives(n)) {
+    const double t = hudSeconds();
+    const double dt = std::clamp(c.lastT > 0 ? t - c.lastT : 1.0 / 60.0, 0.0, 0.1);
+    c.lastT = t;
+    // Hand-back signals: the change camera button, the first-person key (F7).
+    const int presses = g_camPresses.load();
+    const bool pressed = presses != c.pressesSeen;
+    c.pressesSeen = presses;
+    const bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+    const bool f7Edge = f7 && !c.f7Was;
+    c.f7Was = f7;
+    bool usable = cfg.enabled && veh.valid() && ped.valid() && !g_hudBlocked.load();
+    if (usable && !cockpitNatives(n)) {
         if (!c.loggedMissing) { c.loggedMissing = true; log(L"Cockpit camera: this ViceHook lacks the game's camera calls; the game's cameras only."); }
-        want = false;
+        usable = false;
     }
-    if (mode != wb::cam::kTracked || !cfg.headTracking) {
+    if (!usable) {
+        if (c.cam >= 0 || c.veh.valid()) cockpitOff(n);
         if (g_track.open()) trackClose();
+        return;
     }
-    if (!want) { if (c.cam >= 0) cockpitOff(n); return; }
     if (!(veh == c.veh)) {
-        if (c.cam >= 0) cockpitOff(n);
+        cockpitOff(n);
         c.veh = veh;
         c.seatSince = now;
+        // This car model's eyes, learned before from the game's own first person.
+        const std::wstring v = g_carModel ? iniString(L"Learned", cockpitEyeKey(g_carModel).c_str(), L"") : std::wstring();
+        double x = 0, y = 0, z = 0, f = 0;
+        if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf %lf", &x, &y, &z, &f) == 4 && std::fabs(x) < 1.5 && std::fabs(y) < 3 && std::fabs(z) < 2 && f > 10 && f < 130) {
+            c.learnedEye = {x, y, z}; c.learnedFov = f; c.learned = true;
+        }
     }
     auto flag = [&](uint64_t id, std::initializer_list<uint64_t> args) {
         if (!n.has(id)) return false;
         uint64_t* r = n.run(id, args);
         return r && (r[0] & 0xFF) != 0;
     };
-    // Aiming (a drive-by): the game's aiming camera, then back.
-    if (flag(kIsAimCamActive, {})) {
-        if (c.rendering) { n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0}); c.rendering = false; c.aimPaused = true; }
-        return;
-    }
-    const double t = hudSeconds();
-    const double dt = std::clamp(c.lastT > 0 ? t - c.lastT : 1.0 / 60.0, 0.0, 0.1);
-    c.lastT = t;
     // The car's axes in the world, from points around it (no angle conventions).
     float p[3];
     if (!n.coords(veh, p)) return;
@@ -8043,36 +8101,105 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         out = w - pos;
         return true;
     };
+    auto toCar = [&](const wb::cam::Vec& world, wb::cam::Vec& out) {
+        uint64_t a, b;
+        vcells(world, a, b);
+        return vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), out);
+    };
     wb::cam::Vec ax, fw, up;
     wb::cam::Basis car;
     if (!offset(1, 0, 0, ax) || !offset(0, 1, 0, fw) || !offset(0, 0, 1, up) || !wb::cam::squareUp(ax, fw, up, car)) return;
-    // The driver's eyes: where the seated driver is in the car, over the
-    // first second (the sitting-down animation settles).
+    // The driver's eyes estimated from where they sit, over the first second
+    // in the car (the sitting-down animation settles).
     if (!c.eyeSet || now - c.seatSince < 1000) {
         float q[3];
-        if (n.coords(ped, q)) {
-            uint64_t a, b;
-            vcells({q[0], q[1], q[2]}, a, b);
-            wb::cam::Vec local;
-            if (vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), local)) {
-                bool plausible = false;
-                c.eye = wb::cam::eyeFromSeat(local, plausible);
-                c.eyeSet = true;
-                if (now - c.seatSince >= 1000 && !c.seatLogged) {
-                    c.seatLogged = true;
-                    log(fmt(L"Cockpit camera: driver seat at %.2f, %.2f, %.2f m in the car%ls.", local.x, local.y, local.z,
-                            plausible ? L"" : L" (not a seat: using the usual place)"));
-                }
+        wb::cam::Vec local;
+        if (n.coords(ped, q) && toCar({q[0], q[1], q[2]}, local)) {
+            bool plausible = false;
+            c.seatEye = wb::cam::eyeFromSeat(local, plausible);
+            c.eyeSet = true;
+            if (now - c.seatSince >= 1000 && !c.seatLogged) {
+                c.seatLogged = true;
+                log(fmt(L"Cockpit camera: driver seat at %.2f, %.2f, %.2f m in the car%ls%ls.", local.x, local.y, local.z,
+                        plausible ? L"" : L" (not a seat: using the usual place)",
+                        c.learned ? L"; eyes learned from the game's first person" : L""));
             }
         }
         if (!c.eyeSet) return;
     }
+    const wb::cam::Vec eyeBase = c.learned ? c.learnedEye : c.seatEye;
+    // The game's own first person, seen by where its camera is (only while
+    // ours is off the screen, and only the game's own driving camera: not
+    // the aiming camera or a cutscene's): learn this car's eyes and view from it.
+    const bool aiming = flag(kIsAimCamActive, {});
+    const bool gameView = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) ||
+                          flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
+    bool gameFp = false;
+    if (!c.rendering && !c.yielded && !aiming && gameView) {
+        wb::cam::Vec camW, camL;
+        if (n.has(kGetFinalCamCoord) && vecOf(n.run(kGetFinalCamCoord, {}), camW) && toCar(camW, camL)) {
+            gameFp = wb::cam::looksFirstPerson(camL, c.seatEye) || flag(kIsFirstPersonVehicleCam, {});
+            if (gameFp) {
+                float fov = 0;
+                if (n.has(kGetFinalCamFov)) { uint64_t* r = n.run(kGetFinalCamFov, {}); if (r) std::memcpy(&fov, r, sizeof(fov)); }
+                if (std::isfinite(fov) && fov > 10 && fov < 130 && c.learner.add(camL, fov, dt)) {
+                    const bool changed = !c.learned || wb::cam::length(c.learner.eye - c.learnedEye) > 0.01 || std::fabs(c.learner.fov - c.learnedFov) > 0.5;
+                    c.learnedEye = c.learner.eye; c.learnedFov = c.learner.fov; c.learned = true;
+                    if (changed && g_carModel) {
+                        iniWrite(L"Learned", cockpitEyeKey(g_carModel).c_str(),
+                                 fmt(L"%.3f %.3f %.3f %.1f", c.learnedEye.x, c.learnedEye.y, c.learnedEye.z, c.learnedFov).c_str(), iniFile().c_str());
+                        log(fmt(L"Cockpit camera: this car's eyes from the game's first person: %.2f, %.2f, %.2f m, field of view %.1f (saved).",
+                                c.learnedEye.x, c.learnedEye.y, c.learnedEye.z, c.learnedFov));
+                    }
+                }
+            } else if (c.learner.done || c.learner.n) {
+                c.learner.reset();   // learns again next time it shows (a new FOV in VODKA)
+            }
+        }
+    }
+    // Under ours: the game's own camera, if it can be read there. It tells
+    // when the game's first person was switched off.
+    bool underKnown = false, underAway = false;
+    if (c.rendering && c.takeover.on && !c.underBlind && n.has(kGetGameplayCamCoord)) {
+        wb::cam::Vec g, gl;
+        if (vecOf(n.run(kGetGameplayCamCoord, {}), g)) {
+            c.sameAsOurs = wb::cam::length(g - c.camWorld) < 0.002 ? c.sameAsOurs + dt : 0.0;
+            if (c.sameAsOurs > 1.0) {
+                c.underBlind = true;
+                log(L"Cockpit camera: the game's camera can't be read under ours; F7 or the change camera button gives it back.");
+            } else if (toCar(g, gl)) {
+                underKnown = true;
+                underAway = wb::cam::length(gl - eyeBase) > 0.8;
+            }
+        }
+    }
+    // Take over once this car's eyes are known (learned now or before), or
+    // after 2 s of the game's first person with the seat estimate.
+    c.fpFor = gameFp ? c.fpFor + dt : 0.0;
+    const bool fpReady = gameFp && (c.learned || c.fpFor > 2.0);
+    const bool wasTakeover = c.takeover.on;
+    const bool takeover = c.takeover.step(cfg.takeOverGameFp, fpReady, mode != wb::cam::kGame, pressed || f7Edge, underKnown, underAway, dt);
+    if (takeover != wasTakeover)
+        log(takeover ? L"Cockpit camera: taking over the game's first person." : L"Cockpit camera: the game's first person back.");
+    const int show = mode != wb::cam::kGame ? mode : (takeover ? (cfg.headTracking ? wb::cam::kTracked : wb::cam::kCockpit) : wb::cam::kGame);
+    if (show != wb::cam::kTracked && g_track.open()) trackClose();
+    if (show == wb::cam::kGame) { if (c.cam >= 0) cockpitHide(n); return; }
+    // Aiming (a drive-by): the game's aiming camera, then back.
+    if (aiming) {
+        if (c.rendering) {
+            n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
+            c.rendering = false;
+            cockpitShowDriver(n);
+        }
+        return;
+    }
     // The camera itself.
+    const double fovNow = (takeover && c.learned) ? c.learnedFov : cfg.fov;   // the game's own view when taking it over
     if (c.cam < 0) {
         uint64_t a, b;
         vcells(pos, a, b);
         static const uint32_t kScripted = joaat("DEFAULT_SCRIPTED_CAMERA");
-        uint64_t* r = n.run(kCreateCamWithParams, {kScripted, a, b, 0, 0, fcell(cfg.fov), 1, 2});
+        uint64_t* r = n.run(kCreateCamWithParams, {kScripted, a, b, 0, 0, fcell(fovNow), 1, 2});
         const int cam = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
         if (cam < 0 || (n.has(kDoesCamExist) && !flag(kDoesCamExist, {icell(cam)}))) {
             if (!c.loggedCreate) { c.loggedCreate = true; log(L"Cockpit camera: the game made no camera; the game's cameras only."); }
@@ -8080,7 +8207,6 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
         c.cam = cam;
         c.rendering = c.yielded = false;
-        if (n.has(kSetCamNearClip)) n.run(kSetCamNearClip, {icell(cam), fcell(0.05)});
         log(fmt(L"Cockpit camera: camera %d made.", cam));
     }
     // The driver's head.
@@ -8101,7 +8227,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     const wb::cam::HeadPose hp = c.head.step(in, mc);
     c.behind += ((g_camLookBehind.load() ? 1.0 : 0.0) - c.behind) * (1.0 - std::exp(-dt / 0.06));
     wb::cam::HeadPose tp;
-    if (mode == wb::cam::kTracked && cfg.headTracking) {
+    if (show == wb::cam::kTracked && cfg.headTracking) {
         wb::cam::TrackPose got;
         const bool fresh2 = trackPoll(static_cast<int>(std::lround(cfg.port)), got);
         c.track.step(fresh2 ? &got : nullptr, dt, cfg.smooth);
@@ -8110,7 +8236,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     } else {
         c.track = {};
     }
-    const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, hp.yaw + tp.yaw + 180.0 * c.behind};
+    const double yaw = hp.yaw + tp.yaw + 180.0 * c.behind;
+    const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, yaw};
     const wb::cam::Basis view = wb::cam::compose(car, wb::cam::fromEuler(headAngles));
     // The game's own angles for this car tell how it counts them.
     if (n.has(kGetEntityRotation) && !c.conv.settled()) {
@@ -8123,28 +8250,48 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
     }
     const wb::cam::Euler e = c.conv.toGame(wb::cam::toEuler(view));
-    const wb::cam::Vec eye = c.eye + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
+    const wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
                              wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z};
+    c.camWorld = pos + wb::cam::apply(car, eye);
     uint64_t a, b;
     vcells(eye, a, b);
     n.run(kAttachCamToEntity, {icell(c.cam), veh.a, veh.b, a, b, 1});
     vcells({e.pitch, e.roll, e.yaw}, a, b);
     n.run(kSetCamRot, {icell(c.cam), a, b, 2, static_cast<uint64_t>(cfg.rotFlag > 0.5 ? 1 : 0)});
-    n.run(kSetCamFov, {icell(c.cam), fcell(cfg.fov)});
+    n.run(kSetCamFov, {icell(c.cam), fcell(fovNow)});
+    if (n.has(kSetCamNearClip)) n.run(kSetCamNearClip, {icell(c.cam), fcell(wb::cam::nearClip(cfg.hideHead, yaw))});
     // On screen: ours unless another camera (a cutscene, a mission shot)
     // takes it; then wait until the game's own camera is back.
     if (!c.rendering) {
-        if (c.yielded && n.has(kIsGameplayCamRendering) && !flag(kIsGameplayCamRendering, {})) return;
+        if (c.yielded && !gameView) return;   // the cutscene's camera still has the screen
         if (n.has(kSetCamActive)) n.run(kSetCamActive, {icell(c.cam), 1});
         n.run(kRenderScriptCams, {1, 0, 0, 1, 0, 0});
         if (c.yielded) log(L"Cockpit camera: back.");
         c.rendering = true;
-        c.yielded = c.aimPaused = false;
+        c.yielded = false;
         c.renderSince = now;
     } else if (n.has(kIsCamRendering) && now - c.renderSince > 1500 && !flag(kIsCamRendering, {icell(c.cam)})) {
         c.rendering = false;
         c.yielded = true;
+        cockpitShowDriver(n);
         log(L"Cockpit camera: another camera took the screen (a cutscene?); it waits for the game's camera.");
+        return;
+    }
+    // Hide the driver: only while ours shows, and only a driver who was visible.
+    if (cfg.hideDriver && !c.hidPed.valid() && n.has(kSetEntityVisible)) {
+        if (!n.has(kIsEntityVisible) || flag(kIsEntityVisible, {ped.a, ped.b})) {
+            n.run(kSetEntityVisible, {ped.a, ped.b, 0});
+            c.hidPed = ped;
+        }
+    } else if (!cfg.hideDriver && c.hidPed.valid()) {
+        cockpitShowDriver(n);
+    }
+    // Research: does the game still count first person under ours (its own
+    // head hiding follows that)? Logged once per take-over.
+    if (c.takeover.on && !c.fpLogged && now - c.renderSince > 2000 && n.has(kIsFirstPersonActive)) {
+        c.fpLogged = true;
+        log(flag(kIsFirstPersonActive, {1, 1, 1}) ? L"Cockpit camera: the game still counts first person under ours."
+                                                    : L"Cockpit camera: the game doesn't count first person under ours.");
     }
 }
 

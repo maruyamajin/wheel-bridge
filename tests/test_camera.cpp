@@ -188,6 +188,79 @@ int main() {
         assert(!ok && nearVec(f, {-0.35, -0.1, 0.6}, 1e-9));
     }
 
+    // --- Hiding the head: a clip just past the head, larger looking back.
+    {
+        assert(near(nearClip(false, 0), 0.05));
+        assert(near(nearClip(true, 0), 0.16));
+        assert(near(nearClip(true, 40), 0.16));
+        assert(near(nearClip(true, 180), 0.26) && near(nearClip(true, -180), 0.26));
+        assert(nearClip(true, 120) > 0.16 && nearClip(true, 120) < 0.26);
+        // Hands on the wheel (about half a metre away) stay in view.
+        assert(nearClip(true, 0) < 0.4);
+    }
+    // --- The game's first person, by where its camera is.
+    {
+        assert(looksFirstPerson({-0.35, -0.05, 0.62}, {-0.4, -0.2, 0.7}));
+        assert(!looksFirstPerson({0.0, -5.5, 1.8}, {-0.4, -0.2, 0.7}));   // chase camera
+        assert(!looksFirstPerson({0.0, 1.2, 0.9}, {-0.4, -0.2, 0.7}));    // hood camera
+    }
+    // --- Learning the eye point: steady samples for half a second.
+    {
+        EyeLearner l;
+        bool fin = false;
+        int frames = 0;
+        for (; frames < 100 && !fin; ++frames) fin = l.add({-0.36 + (frames % 2) * 0.004, -0.1, 0.63}, 57.0, 1.0 / 60);
+        assert(fin && l.done && frames >= 30 && frames <= 32);
+        assert(near(l.eye.x, -0.358, 0.003) && near(l.eye.z, 0.63, 1e-9) && near(l.fov, 57.0, 1e-9));
+        assert(!l.add({0, 0, 0}, 50, 1.0 / 60));   // done: no more
+        // A jump (the camera moved: another view) starts again.
+        EyeLearner j;
+        for (int i = 0; i < 25; ++i) j.add({-0.36, -0.1, 0.63}, 57, 1.0 / 60);
+        j.add({0, -5, 2}, 50, 1.0 / 60);
+        assert(!j.done && j.n == 1);
+        // The game's own head bob (a few cm) doesn't restart it.
+        EyeLearner bob;
+        bool got = false;
+        for (int i = 0; i < 60 && !got; ++i) got = bob.add({-0.36, -0.1, 0.63 + 0.03 * std::sin(i * 0.7)}, 57, 1.0 / 60);
+        assert(got);
+    }
+    // --- Taking over the game's first person and handing back.
+    {
+        const double dt = 1.0 / 60;
+        FpTakeover t;
+        bool on = false;
+        for (int i = 0; i < 20; ++i) on = t.step(true, true, false, false, true, false, dt);
+        assert(!on);                                                // not yet (0.33 s)
+        for (int i = 0; i < 15; ++i) on = t.step(true, true, false, false, true, false, dt);
+        assert(on);                                                 // after half a second
+        // Ours on screen: the game's first person can't be seen; it stays on.
+        for (int i = 0; i < 100; ++i) on = t.step(true, false, false, false, true, false, dt);
+        assert(on);
+        // The game's camera under ours leaves the eyes (F7 off): hand back after 0.3 s.
+        for (int i = 0; i < 10; ++i) on = t.step(true, false, false, false, true, true, dt);
+        assert(on);
+        for (int i = 0; i < 15; ++i) on = t.step(true, false, false, false, true, true, dt);
+        assert(!on);
+        // Can't read under ours: only the button or key hands back.
+        FpTakeover u;
+        for (int i = 0; i < 40; ++i) u.step(true, true, false, false, false, false, dt);
+        assert(u.on);
+        for (int i = 0; i < 100; ++i) assert(u.step(true, false, false, false, false, true, dt));
+        assert(!u.step(true, false, false, true, false, false, dt));   // button: back to the game
+        // Still the game's first person after the button: no take-over again...
+        for (int i = 0; i < 100; ++i) assert(!u.step(true, true, false, false, true, false, dt));
+        // ...until it goes and comes back.
+        u.step(true, false, false, false, true, false, dt);
+        for (int i = 0; i < 40; ++i) on = u.step(true, true, false, false, true, false, dt);
+        assert(on);
+        // While the camera button shows ours, it never starts.
+        FpTakeover w;
+        for (int i = 0; i < 100; ++i) assert(!w.step(true, true, true, false, true, false, dt));
+        // Option off: never.
+        FpTakeover x;
+        for (int i = 0; i < 100; ++i) assert(!x.step(false, true, false, false, true, false, dt));
+    }
+
     std::puts("camera: all tests passed");
     return 0;
 }

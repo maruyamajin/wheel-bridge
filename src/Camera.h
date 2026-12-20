@@ -301,4 +301,77 @@ inline Vec eyeFromSeat(Vec seat, bool& plausible) {
     return {seat.x, seat.y + kEyeForward, seat.z + kEyeUp};
 }
 
+// ---------------------------------------------------------------------------
+// Hiding the driver's own head: the camera sits at the eyes, so everything
+// closer than a hand's width in front of it is the head itself (hair, a cap's
+// brim, the face). The near clip leaves that out; the hands on the wheel and
+// the dash are further away. Turned toward the back (look behind, over the
+// shoulder) the back of the head is a little further, so the clip grows.
+inline double nearClip(bool hideHead, double headYawDeg) {
+    if (!hideHead) return 0.05;
+    return 0.16 + 0.10 * smooth01(70.0, 160.0, std::fabs(wrap180(headYawDeg)));
+}
+
+// The game's own first person, as a camera position: inside the car, near
+// where the driver's eyes are (within half a metre of our seat estimate).
+inline bool looksFirstPerson(Vec camInCar, Vec eyeEstimate) {
+    return length(camInCar - eyeEstimate) < 0.5;
+}
+
+// Learns a car's eye point and field of view from the game's own first
+// person: samples that agree (within 8 cm of their average: the game's own
+// head bob stays inside that) for half a second. A sample that jumps starts
+// it again.
+struct EyeLearner {
+    Vec sum; double fovSum = 0, time = 0; int n = 0;
+    bool done = false;
+    Vec eye; double fov = 0;
+    void reset() { *this = EyeLearner{}; }
+    // True when this sample finished the learning.
+    bool add(Vec p, double f, double dt) {
+        if (done) return false;
+        if (n > 0 && length(p - sum * (1.0 / n)) > 0.08) { sum = {}; fovSum = 0; time = 0; n = 0; }
+        sum = sum + p; fovSum += f; time += dt; ++n;
+        if (n >= 20 && time >= 0.5) {
+            eye = sum * (1.0 / n);
+            fov = fovSum / n;
+            done = true;
+            return true;
+        }
+        return false;
+    }
+};
+
+// Taking over the game's own first person: when it comes on in a car,
+// the cockpit camera takes its place (same eye point and view, with the
+// head's movement added); it hands back when the game's camera under ours
+// leaves the driver's eyes, or on the camera button or the first-person
+// key. After such a hand-back it waits for the game's first person to go
+// and come back before taking over again.
+struct FpTakeover {
+    bool on = false, armed = true;
+    double seen = 0, away = 0;
+    void reset() { *this = FpTakeover{}; }
+    // enabled: the option; gameFp: the game shows its first person now (only
+    // meaningful while ours is not on screen); ours: ours is on screen for
+    // the camera button's stop; handBack: the camera button or the key was
+    // pressed; underKnown / underAway: whether the game's camera under ours
+    // can be read, and whether it has left the eyes.
+    bool step(bool enabled, bool gameFp, bool ours, bool handBack, bool underKnown, bool underAway, double dt) {
+        if (!enabled) { reset(); return false; }
+        if (on) {
+            if (handBack) { on = false; armed = false; away = 0; return false; }
+            away = (underKnown && underAway) ? away + dt : 0;
+            if (away > 0.3) { on = false; armed = true; away = 0; return false; }
+            return true;
+        }
+        if (ours) { seen = 0; return false; }
+        if (!gameFp) { armed = true; seen = 0; return false; }
+        if (!armed) return false;
+        seen += dt;
+        if (seen >= 0.5) { on = true; seen = 0; away = 0; return true; }
+        return false;
+    }
+};
+
 }  // namespace wb::cam
