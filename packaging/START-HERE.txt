@@ -5,6 +5,16 @@ Unofficial, single-player only, use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
 
+BEFORE YOU START (everyone)
+- Update ViceHook to the latest (0.25.0 or newer), only from
+  github.com/0x000NULL/vicehook/releases. Check the zip against the .sha256
+  file next to it, close the game, run its install.bat (it asks for a menu;
+  "none" is fine for Wheel Bridge).
+- Install SDL3 in VODKA: launcher > System > Runtimes > SDL3, then restart
+  the game. Without it the wheel's throttle, brake and steering can't reach
+  the game (the menu and pedal calibration still work). Wheel Bridge tells
+  you on screen when SDL3 is missing.
+
 UPDATING
 Exit the game. Back up WheelBridge.asi, WheelBridge.ini and the WheelBridge
 folder outside mods. Replace the ASI and merge the supplied WheelBridge
