@@ -45,6 +45,16 @@
   network" to 127.0.0.1 port 4242. Head turn, lean, smoothing and invert
   settings in the menu. Wheel Bridge listens on this computer only.
 
+### Input check (issue #7)
+- If Wheel Bridge sends throttle or brake but neither the engine nor the car
+  responds, it now says so once on screen and in `WheelBridge.log`. That
+  means the game is taking its triggers from another controller, and the
+  log line names the usual causes to check: VODKA's controller settings,
+  another wheel mod, Steam Input, DS4Windows, a G HUB game profile.
+  Steering and clutch can still work then, as they don't use the triggers.
+  It only checks a fresh press in a forward gear with nothing (ignition,
+  launch control, cruise, limiter, creep) holding the pedals on purpose.
+
 ### Logitech rev lights (test, off by default)
 - **RPM LEDs > Logitech rev lights (test):** lights the five rev-light steps
   on a Logitech G27, G29 or G923 for PlayStation/PC, following the same
