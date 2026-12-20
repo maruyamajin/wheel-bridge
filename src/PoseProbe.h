@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "CabinWheel.h"
 
 namespace wb::probe {
 
@@ -63,9 +64,34 @@ struct Parts { uintptr_t at[8]{}; uint32_t n[8]{}; int count = 0;
 inline Parts g_car, g_ped;   // written before the hook is on, read only while it is
 inline std::atomic<uint64_t> g_calls{0}, g_carHits{0}, g_pedHits{0};
 
+// The cabin wheel (CabinWheel.h): the car's steering-wheel bone record, the
+// real wheel (-1..1 of its lock, and degrees), and whether it has been held
+// near the middle for a moment. Written by Wheel Bridge's threads.
+inline std::atomic<uintptr_t> g_wheelRec{0};
+inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f};
+inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
+inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
+inline wb::cabin::Learner g_wheelLearn;
+inline std::atomic_flag g_wheelLock = ATOMIC_FLAG_INIT;
+inline std::atomic<bool> g_probing{false};
+
 inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* places, const float* record) {
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
+    if (r && r == g_wheelRec.load(std::memory_order_relaxed)) {
+        g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
+        if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
+            auto& l = g_wheelLearn;
+            l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed), g_wheelCentred.load(std::memory_order_relaxed));
+            if (l.ready() && g_wheelApply.load(std::memory_order_relaxed)) {
+                const auto q = l.pose(g_wheelDeg.load(std::memory_order_relaxed));
+                out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
+                g_wheelSet.fetch_add(1, std::memory_order_relaxed);
+            }
+            g_wheelLock.clear(std::memory_order_release);
+        }
+    }
+    if (!g_probing.load(std::memory_order_relaxed)) return;
     g_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_car.has(r)) g_carHits.fetch_add(1, std::memory_order_relaxed);
     if (g_ped.has(r)) g_pedHits.fetch_add(1, std::memory_order_relaxed);

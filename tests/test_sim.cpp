@@ -34,5 +34,11 @@ int main() {
       assert(o > 0.99);
       assert(c.step(0.1, 0.8, 0.01, 1) == 0.1);
       ClutchLag off; off.out = 0; assert(off.step(1, 0.8, 0.01, 0) == 1); }
+    // Wet roads: dry is unchanged, wet is lighter, aquaplaning only at speed.
+    { assert(wetFactor(0, 40, 1, 1) == 1.0);
+      assert(wetFactor(1, 10, 1, 1) < 0.85 && wetFactor(1, 10, 1, 1) > 0.8);
+      double lo = 1; for (int i = 0; i < 1000; ++i) lo = std::min(lo, wetFactor(1, 40, i * 0.05, 1));
+      assert(lo < 0.5 && lo >= 0.3);
+      assert(wetFactor(1, 40, 1, 0) == 1.0); }
     std::puts("sim: all tests passed");
 }

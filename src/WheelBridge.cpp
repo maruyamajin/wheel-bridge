@@ -236,7 +236,7 @@ struct FfbConfig {
     double cornering = 50;       // % of the centering that only comes with cornering load
     double gripLoss = 70;        // % lighter when the car slides
     double stiffness = 40;       // % spring coefficient: lower gives under the hands
-    double contactDetail = 0;
+    double contactDetail = 50;   // % tyre load detail (0.9: 50 after the 2026-12-21 drive; 25 was hard to feel)
     double roadTexture = 60;     // % vibration from the car bouncing over rough ground
     bool invert = false;         // flip the centering direction (wheels that report it reversed)
     double style = 0;            // centering: 0 realistic (cornering weight, none at rest), 1 classic spring, 2 off
@@ -263,6 +263,7 @@ struct FfbConfig {
     double softClip = 80;        // % of the limit where strong forces start to bend instead of clipping (0 = off)
     double endstop = 60;         // % push back past the car's steering lock (0 = off)
     // Simulation (0.9, all off by default).
+    double wetRoads = 50;        // % how much a wet road changes the feel (lighter, aquaplaning at speed)
     double rackFriction = 0;     // % steering rack friction: resists every turn of the rim
     double rackInertia = 0;      // % rack and wheel mass: resists speeding up and stopping a turn
     double tyreScrub = 0;        // % buzz through the rim past the front tyres' grip limit (needs tyre data)
@@ -344,6 +345,7 @@ struct Config {
     FfbConfig ffb;
     bool logRawAxes = false;
     double cabinVolume = 0;
+    bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool soundShift = true, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
@@ -473,7 +475,8 @@ std::atomic<uint32_t> g_rumble{0};       // game rumble: low << 16 | high
 std::atomic<float> g_load{1.0f};         // cornering load 0..1 (1 when unknown)
 std::atomic<float> g_grip{1.0f};         // grip 0..1 (1 when unknown)
 std::atomic<uint64_t> g_roadAt{0}, g_bumpAt{0};
-std::atomic<float> g_rough{0.0f};        // road roughness 0..1
+std::atomic<float> g_rough{0.0f};
+std::atomic<float> g_rain{0.0f};          // the game's rain level 0..1 (script thread, once a second)        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
@@ -1067,8 +1070,10 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.invert = iniBool(L"ForceFeedback", L"Invert", false);
     c.ffb.cornering = pct(L"ForceFeedback", L"CorneringWeight", 50);
     c.ffb.gripLoss = pct(L"ForceFeedback", L"GripLoss", 70);
-    c.ffb.contactDetail=pct(L"ForceFeedback",L"ContactDetail",0);
+    c.ffb.contactDetail=pct(L"ForceFeedback",L"ContactDetail",50);
     c.ffb.rackFriction = pct(L"Simulation", L"RackFriction", 0);
+    c.ffb.wetRoads = pct(L"Simulation", L"WetRoads", 50);
+    c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
     c.ffb.weightTransfer = pct(L"Simulation", L"WeightTransfer", 0);
@@ -1472,6 +1477,18 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     simAt = now;
     const double speedNow = g_speedMs.load(std::memory_order_relaxed);
     strength *= transfer.step(speedNow, simDt, f.weightTransfer / 100.0);
+    {
+        // Wet roads: the road wets in about 20 s of rain and dries over about
+        // 2 minutes. Wet: lighter steering; at speed in heavy wet the front
+        // floats now and then (aquaplaning).
+        static double wet = 0, t = 0;
+        const double rain = std::clamp(static_cast<double>(g_rain.load(std::memory_order_relaxed)), 0.0, 1.0);
+        if (simDt > 0 && simDt < 0.2) {
+            wet += (rain - wet) * (1.0 - std::exp(-simDt / (rain > wet ? 20.0 : 120.0)));
+            t += simDt;
+        }
+        strength *= wb::sim::wetFactor(wet, speedNow, t, f.wetRoads / 100.0);
+    }
     double force = dir * strength;
     {
         double r = rack.step(static_cast<double>(steeringRaw) / 32767.0, simDt, f.rackFriction / 100.0, f.rackInertia / 100.0);
@@ -2915,6 +2932,13 @@ void runWheel() {
             const long steerRaw = axisValue(ws, g_cfg.steeringAxis);
             const float wheel = static_cast<float>(std::clamp((steerRaw - 32767.5) / 32767.5, -1.0, 1.0) *
                                                    (g_live.steering.invert ? -1.0 : 1.0));
+            {   // the cabin wheel (CabinWheel.h): the real wheel's place, 1:1
+                static uint64_t centredSince = 0;
+                wb::probe::g_wheelFrac.store(wheel, std::memory_order_relaxed);
+                wb::probe::g_wheelDeg.store(static_cast<float>(wheel * g_live.wheelRotation / 2.0), std::memory_order_relaxed);
+                if (std::fabs(wheel) > 0.03f) centredSince = 0; else if (!centredSince) centredSince = now;
+                wb::probe::g_wheelCentred.store(centredSince && now - centredSince > 400, std::memory_order_relaxed);
+            }
             const long clutchRaw = axisValue(pedalState, g_setup.clutchAxis);
             const double clutch = g_setup.clutchEnabled ? pedal(L"Clutch", g_setup.clutch, g_clutchPedal, clutchRaw, g_setup.clutchAxis) : 0.0;
             const double bite = g_live.gear.bite / 100.0;
@@ -5120,6 +5144,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Tap to start. To stop just after entering or when taking over from a gamepad, hold for half a second."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
+    {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
+    {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
     {"Braking weight", "Simulation: braking loads the front tyres (heavier steering), accelerating unloads them (lighter). Try 50%. 0 = off."},
@@ -5364,6 +5390,7 @@ void buildMenu() {
         btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
         num("Speed limit", L"Assists", L"LimiterKmh", &c.gear.limiterKmh, 1, 20, 250, 5, " km/h", 0),
         head("Cabin"),
+        tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
         tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
         tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
@@ -5492,6 +5519,8 @@ void buildMenu() {
         sub("Engine and clutch"),
         num("Engine braking", L"Simulation", L"EngineBraking", &c.gear.engineBraking, 1, 0, 100, 5, "%", 0),
         num("Clutch inertia", L"Simulation", L"ClutchInertia", &c.gear.clutchInertia, 1, 0, 100, 5, "%", 0),
+        sub("Road"),
+        num("Wet roads", L"Simulation", L"WetRoads", &c.ffb.wetRoads, 1, 0, 100, 5, "%", 0),
         head("Menu"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         head("Button test"),
@@ -8695,84 +8724,153 @@ void nativeSwingTick(Natives& n, const Entity& veh, double t) {
     }
 }
 
-// Research (changes nothing): for 3 s, count the bone poses the game builds
-// for this car and for the driver through the per-frame pose function that
-// ViceHook's pedBoneRotationSet uses. Car bones there mean a 1:1 cabin wheel is
-// possible the same way. Runs once per load, 2 s after getting in.
-namespace probe_state {
-int state = 0;   // 0 waiting, 1 counting, 2 done
-uint64_t since = 0;
-uint8_t* call = nullptr;
-void* local = nullptr;
+// The cabin's steering wheel, 1:1 with the real wheel (CabinWheel.h): the
+// game's per-frame pose function (the one ViceHook's pedBoneRotationSet
+// uses) is pointed at ours once, and stays so until unload. For the car's
+// steering-wheel bone the game's pose is replaced by its pose at rest turned
+// by the real wheel's angle; every other bone passes through untouched. The
+// bone's record is shared by every car of that model (its skeleton data), so
+// another car of the same model nearby turns its wheel with yours.
+namespace cabin_state {
+uint8_t* call = nullptr;   // the pass's call of the fetch, once pointed at ours
+void* before = nullptr;    // what it called before
+bool tried = false;
+Entity veh;
+uint64_t vehAt = 0, report = 0;
 }
-void poseProbeStop() {
-    using namespace probe_state;
-    if (state == 1 && call) wb::probe::restore(call, local);
+void cabinWheelStop() {
+    using namespace cabin_state;
+    wb::probe::g_wheelRec = 0;
+    if (call && wb::probe::restore(call, before)) call = nullptr;
 }
-void poseProbeTick(const Entity& veh, const Entity& ped) {
-    using namespace probe_state;
-    if (state == 2) return;
-    const uint64_t now = GetTickCount64();
-    if (state == 0) {
-        if (!veh.valid() || !ped.valid()) { since = 0; return; }
-        if (!since) since = now;
-        if (now - since < 2000) return;
-        state = 2;   // one go, whatever happens
-        HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
-        auto gameFn = proc<void* (*)(const char*)>(hook, "gameFn");
-        auto* ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
-        if (!ref || ref[5] != 0xE8) { log(L"Pose probe: ViceHook has no entity lookup here; skipped."); return; }
-        using RefFn = void*(__fastcall*)(const Entity*);
-        auto inner = reinterpret_cast<RefFn>(ref + 10 + *reinterpret_cast<int32_t*>(ref + 6));
-        const void* carEnt = inner(&veh);
-        const void* pedEnt = inner(&ped);
-        uintptr_t clo = 0, chi = 0, plo = 0, phi = 0;
-        int cb = 0, pb = 0;
-        wb::probe::g_car = {}; wb::probe::g_ped = {};
-        const bool car = wb::probe::recordRange(carEnt, clo, chi, cb, &wb::probe::g_car);
-        const bool drv = wb::probe::recordRange(pedEnt, plo, phi, pb, &wb::probe::g_ped);
-        log(fmt(L"Pose probe: car skeleton %ls (%d bones in %d parts), driver skeleton %ls (%d bones in %d parts).", car ? L"found" : L"not found", cb,
-                wb::probe::g_car.count, drv ? L"found" : L"not found", pb, wb::probe::g_ped.count));
-        for (int i = 0; i < wb::probe::g_car.count; ++i)
-            for (int j = 0; j < wb::probe::g_ped.count; ++j)
-                if (wb::probe::g_car.at[i] == wb::probe::g_ped.at[j]) log(L"Pose probe: the car and the driver share a part's records (shared data).");
-        if (!car || !drv) return;
-        int n1 = 0, n2 = 0;
-        // Found by its body: ViceHook's own hook (once a bone pose was set this
-        // session) replaces the first bytes. The 19 bytes of pushes are skipped.
-        auto* body = wb::probe::findOnce(ref,
-            "C5 78 29 9C 24 10 01 00 00 C5 78 29 94 24 00 01 00 00 C5 78 29 8C 24 F0 00 00 00 "
-            "C5 78 29 84 24 E0 00 00 00 C5 F8 29 BC 24 D0 00 00 00 C5 F8 29 B4 24 C0 00 00 00 8B 41 14 4C 89 44 24 68 48 89 94 24 80 00 00 00 "
-            "48 89 44 24 60 48 85 C0 0F 84 ? ? ? ? 8B 81 D8 01 00 00", &n1);
-        auto* pass = body ? body - 19 : nullptr;
-        auto* fetch = wb::probe::findOnce(ref,
-            "41 0F B7 40 02 C5 E1 76 DB 25 FF 7F 00 00 C5 F9 6F 04 82 41 0F B7 00 25 FF 7F 00 00 C5 F9 6F 0C 82 41 0F B7 40 04 C5 F9 76 E3 25 FF 7F 00 00", &n2);
-        if (!pass || !fetch) { log(fmt(L"Pose probe: pose code not found (%d and %d matches); skipped.", n1, n2)); return; }
-        void* now0 = wb::probe::target(pass + 0x251);
-        if (!now0) { log(L"Pose probe: the pose call is not where it was in 1.0.2.1; skipped."); return; }
-        log(fmt(L"Pose probe: the pose call goes to %ls.", now0 == fetch ? L"the game's own code" : L"another hook (ViceHook's): ours runs after it"));
-        wb::probe::g_carLo = clo; wb::probe::g_carHi = chi; wb::probe::g_pedLo = plo; wb::probe::g_pedHi = phi;
-        wb::probe::g_calls = 0; wb::probe::g_carHits = 0; wb::probe::g_pedHits = 0;
-        wb::probe::g_local = reinterpret_cast<wb::probe::LocalFn>(now0);
-        if (!wb::probe::redirect(pass + 0x251, now0, reinterpret_cast<void*>(&wb::probe::hkLocal))) {
-            log(L"Pose probe: could not point the pose call at ours; skipped.");
-            return;
+bool cabinWheelHook() {
+    using namespace cabin_state;
+    if (call) return true;
+    if (tried) return false;
+    tried = true;
+    HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+    auto gameFn = proc<void* (*)(const char*)>(hook, "gameFn");
+    auto* ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
+    if (!ref) { log(L"Cabin wheel: this ViceHook can't find the game's code; off."); return false; }
+    int n1 = 0, n2 = 0;
+    auto* body = wb::probe::findOnce(ref,
+        "C5 78 29 9C 24 10 01 00 00 C5 78 29 94 24 00 01 00 00 C5 78 29 8C 24 F0 00 00 00 "
+        "C5 78 29 84 24 E0 00 00 00 C5 F8 29 BC 24 D0 00 00 00 C5 F8 29 B4 24 C0 00 00 00 8B 41 14 4C 89 44 24 68 48 89 94 24 80 00 00 00 "
+        "48 89 44 24 60 48 85 C0 0F 84 ? ? ? ? 8B 81 D8 01 00 00", &n1);
+    auto* fetch = wb::probe::findOnce(ref,
+        "41 0F B7 40 02 C5 E1 76 DB 25 FF 7F 00 00 C5 F9 6F 04 82 41 0F B7 00 25 FF 7F 00 00 C5 F9 6F 0C 82 41 0F B7 40 04 C5 F9 76 E3 25 FF 7F 00 00", &n2);
+    if (!body || !fetch) { log(fmt(L"Cabin wheel: the pose code isn't in this game build (%d and %d matches); off.", n1, n2)); return false; }
+    uint8_t* c = body - 19 + 0x251;
+    void* now0 = wb::probe::target(c);
+    if (!now0) { log(L"Cabin wheel: the pose call isn't where it was in 1.0.2.1; off."); return false; }
+    wb::probe::g_local = reinterpret_cast<wb::probe::LocalFn>(now0);
+    if (!wb::probe::redirect(c, now0, reinterpret_cast<void*>(&wb::probe::hkLocal))) { log(L"Cabin wheel: couldn't hook the pose call; off."); return false; }
+    call = c; before = now0;
+    log(fmt(L"Cabin wheel: hooked the game's pose code%ls.", now0 == fetch ? L"" : L" (after ViceHook's own bone poses)"));
+    return true;
+}
+// The steering-wheel bone of this car: by its name, else the bone just
+// ahead of and below the driver's eyes. Its record in the skeleton data.
+uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& eye) {
+    constexpr uint64_t kBoneByName = 0x3893EDB145357016ull, kBonePos = 0xCB97E35A7D305AF1ull;
+    HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+    auto gameFn = proc<void* (*)(const char*)>(hook, "gameFn");
+    auto* ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
+    if (!ref || ref[5] != 0xE8) return 0;
+    using RefFn = void*(__fastcall*)(const Entity*);
+    const void* ent = reinterpret_cast<RefFn>(ref + 10 + *reinterpret_cast<int32_t*>(ref + 6))(&veh);
+    wb::probe::Parts parts;
+    uintptr_t lo, hi;
+    int bones = 0;
+    if (!wb::probe::recordRange(ent, lo, hi, bones, &parts)) { log(L"Cabin wheel: no skeleton for this car."); return 0; }
+    int index = -1;
+    const wchar_t* how = L"";
+    for (const char* name : {"steeringwheel", "steering_wheel", "steer_wheel"}) {
+        if (!n.has(kBoneByName)) break;
+        uint64_t* r = n.run(kBoneByName, {veh.a, veh.b, joaat(name)});
+        const int i = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+        if (i >= 0) { index = i; how = L"by name"; break; }
+    }
+    auto local = [&](int i, wb::cam::Vec& l) {
+        wb::cam::Vec w;
+        if (!n.has(kBonePos) || !vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(i)}), w)) return false;
+        uint64_t a, b;
+        vcells(w, a, b);
+        return vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), l);
+    };
+    wb::cam::Vec at;
+    if (index < 0) {
+        // Where a steering wheel sits: about 0.45 m ahead of the eyes and 0.2 m down.
+        const wb::cam::Vec guess = eye + wb::cam::Vec{0.0, 0.45, -0.2};
+        double best = 0.18;
+        for (int i = 0; i < bones && i < 1000; ++i) {
+            wb::cam::Vec l;
+            if (!local(i, l)) continue;
+            const double d = wb::cam::length(l - guess);
+            if (d < best) { best = d; index = i; }
         }
-        fetch = static_cast<uint8_t*>(now0);   // put back to what it was
-        call = pass + 0x251; local = fetch;
-        state = 1; since = now;
-        log(L"Pose probe: counting for 3 seconds.");
+        how = L"by its place (no name found)";
+    }
+    if (index < 0) { log(L"Cabin wheel: no steering-wheel bone found in this car."); return 0; }
+    const bool placed = local(index, at);
+    int i = index;
+    for (int p = 0; p < parts.count; ++p) {
+        if (i < static_cast<int>(parts.n[p])) {
+            log(fmt(L"Cabin wheel: steering wheel is bone %d (%ls), at %.2f %.2f %.2f in the car.", index, how,
+                    placed ? at.x : 0.0, placed ? at.y : 0.0, placed ? at.z : 0.0));
+            return parts.at[p] + static_cast<uintptr_t>(i) * 0x50;
+        }
+        i -= static_cast<int>(parts.n[p]);
+    }
+    return 0;
+}
+void cabinWheelTick(Natives& n, const Entity& veh) {
+    using namespace cabin_state;
+    {   // the rain, for wet roads (SimFeel.h)
+        static uint64_t rainAt = 0;
+        static int rainLogged = -1;
+        const uint64_t t = GetTickCount64();
+        constexpr uint64_t kRainLevel = 0x3ECFDDB46CE4A0B3ull;
+        if (t - rainAt >= 1000 && n.has(kRainLevel)) {
+            rainAt = t;
+            float rain = 0;
+            if (uint64_t* r = n.run(kRainLevel, {})) std::memcpy(&rain, r, sizeof(rain));
+            if (std::isfinite(rain)) {
+                g_rain.store(std::clamp(rain, 0.0f, 1.0f));
+                const int tenth = static_cast<int>(std::lround(std::clamp(rain, 0.0f, 1.0f) * 10));
+                if (tenth != rainLogged) { rainLogged = tenth; log(fmt(L"Weather: rain %d%%.", tenth * 10)); }
+            }
+        }
+    }
+    wb::probe::g_wheelApply.store(g_cfg.cabinWheel, std::memory_order_relaxed);
+    if (!g_cfg.cabinWheel || !veh.valid()) {
+        wb::probe::g_wheelRec = 0;
+        cabin_state::veh = {};
         return;
     }
-    if (state == 1 && now - since >= 3000) {
-        const bool back = wb::probe::restore(call, local);
-        state = 2;
-        log(fmt(L"Pose probe: %llu bone poses built in 3 s; this car's bones %llu, the driver's %llu. The game's code %ls.",
-                static_cast<unsigned long long>(wb::probe::g_calls.load()), static_cast<unsigned long long>(wb::probe::g_carHits.load()),
-                static_cast<unsigned long long>(wb::probe::g_pedHits.load()), back ? L"is put back as it was" : L"could NOT be put back"));
-        log(wb::probe::g_carHits.load() ? L"Pose probe: the car's bones go through it: a 1:1 cabin wheel can be done this way."
-                                        : L"Pose probe: no car bones there: the cabin wheel is set somewhere else.");
+    const uint64_t now = GetTickCount64();
+    if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; return; }
+    if (wb::probe::g_wheelRec.load() || now - vehAt < 1500 || vehAt == 0) {
+        if (wb::probe::g_wheelRec.load() && now >= report) {
+            report = now + 10000;
+            const auto& l = wb::probe::g_wheelLearn;
+            log(fmt(L"Cabin wheel: %llu poses seen, %llu set to the real wheel (%.0f deg now); %ls.",
+                    static_cast<unsigned long long>(wb::probe::g_wheelSeen.load()), static_cast<unsigned long long>(wb::probe::g_wheelSet.load()),
+                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : l.haveRest ? L"turn the wheel to teach its axis" : L"hold the wheel straight to learn its rest"));
+        }
+        return;
     }
+    vehAt = 0;   // one look per car
+    if (!cabinWheelHook()) return;
+    const auto& c = g_cockpit;
+    const wb::cam::Vec eye = c.learned ? c.learnedEye : wb::cam::Vec{-0.35, -0.15, 0.75};
+    const uintptr_t rec = cabinWheelRecord(n, veh, eye);
+    while (wb::probe::g_wheelLock.test_and_set(std::memory_order_acquire)) {}
+    wb::probe::g_wheelLearn = {};
+    wb::probe::g_wheelLock.clear(std::memory_order_release);
+    wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
+    wb::probe::g_wheelRec = rec;
+    report = now + 3000;
 }
 
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
@@ -9863,7 +9961,7 @@ void cabinTick() {
 // an engine the manual gearbox stalled, since the reloaded plugin would not
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
-    poseProbeStop();
+    cabinWheelStop();
     finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
@@ -9925,7 +10023,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 sim features test 2) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: 1:1 wheel, wet roads) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -9975,8 +10073,7 @@ void scriptMain() {
     for (;;) {
         // A reloaded copy runs now: this one does nothing more.
         if (supersededByReload()) {
-            poseProbeStop();
-            probe_state::state = 2;
+            cabinWheelStop();
             if (g_track.ws) trackShutdown();
             releaseKeyClaims();
             finishRoadCapture();
@@ -10494,7 +10591,7 @@ void scriptMain() {
             }
             const double camStart = hudSeconds();
             cockpitTick(natives, camVeh, ped);
-            poseProbeTick(camVeh, ped);
+            cabinWheelTick(natives, camVeh);
             nativeSwingTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
             // Script cadence includes render waits. Time in cockpitTick is CPU-side only.

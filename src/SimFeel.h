@@ -96,4 +96,17 @@ struct ClutchLag {
     }
 };
 
+// Wet roads: a multiplier on the steering's weight. `wet` 0..1 (the road,
+// not the rain), `t` a running clock for the aquaplaning waves.
+inline double wetFactor(double wet, double speed, double t, double amount) {
+    if (!(amount > 0) || !(wet > 0) || !std::isfinite(speed)) return 1.0;
+    const double w = std::clamp(wet, 0.0, 1.0) * std::clamp(amount, 0.0, 1.0);
+    double k = 1.0 - 0.18 * w;   // less grip, lighter all the time
+    // Aquaplaning: from 70 km/h in heavy wet, in slow waves, up to 60% lighter.
+    const double a = smooth01(0.5, 1.0, w) * smooth01(70 / 3.6, 130 / 3.6, std::fabs(speed));
+    const double wave = 0.5 + 0.5 * std::sin(t * 1.7) * std::sin(t * 0.63 + 1.0);
+    k *= 1.0 - std::clamp(a * (0.25 + 0.35 * wave), 0.0, 0.6);
+    return std::clamp(k, 0.3, 1.0);
+}
+
 }  // namespace wb::sim
