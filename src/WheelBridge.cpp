@@ -69,6 +69,7 @@
 #include "SimFeel.h"
 #include "InputPolicy.h"
 #include "SuspensionResearch.h"
+#include "SuspFeel.h"
 
 namespace {
 
@@ -266,6 +267,8 @@ struct FfbConfig {
     double endstop = 60;         // % push back past the car's steering lock (0 = off)
     // Simulation (0.9, all off by default).
     double wetRoads = 50;        // % how much a wet road changes the feel (lighter, aquaplaning at speed)
+    double kerbKicks = 50;       // % a kerb or pothole under one front wheel turns the rim toward it (suspension data)
+    double offroadRumble = 50;   // % coarse rumble with the front wheels off the road (the game's off-road flag)
     double rackFriction = 0;     // % steering rack friction: resists every turn of the rim
     double rackInertia = 0;      // % rack and wheel mass: resists speeding up and stopping a turn
     double tyreScrub = 0;        // % buzz through the rim past the front tyres' grip limit (needs tyre data)
@@ -305,9 +308,9 @@ struct GearConfig {
     // Driving assists (Assists.h).
     bool creep = false;          // idle creep in 1st, 2nd and reverse (manual gearbox); revs the engine (no idle torque in the game)
     double creepStrength = 15;   // % throttle that stands in for idle torque
-    bool autoBlip = true;        // a blip of throttle on downshifts off the brake
+    bool autoBlip = false;        // a blip of throttle on downshifts off the brake
     bool ignitionCut = true;     // the throttle cut for a moment on upshifts with it held
-    bool launch = true;          // launch control: clutch (or brake) + full throttle in 1st when stopped
+    bool launch = false;          // launch control: clutch (or brake) + full throttle in 1st when stopped
     double launchRevs = 65;      // % of top revs held during a launch
     double driftMode = 0, weightFeel = 60, clutchLoad = 0;
     double engineBraking = 0, clutchInertia = 0;   // % (Simulation, off by default)
@@ -481,6 +484,9 @@ std::atomic<uint64_t> g_roadAt{0}, g_bumpAt{0};
 std::atomic<float> g_rough{0.0f};
 std::atomic<float> g_simWet{0}, g_simWetScale{1}, g_simRack{0}, g_simScrub{0}, g_simTransfer{1};
 std::atomic<float> g_simRT{0}, g_simLT{0}, g_simCoupling{1};
+std::atomic<float> g_suspKick{0.0f};      // suspension: last kerb kick (+ right), script thread -> wheel thread
+std::atomic<uint64_t> g_suspKickAt{0};
+std::atomic<float> g_offroad{0.0f};       // the front wheels off the road, 0..1
 std::atomic<float> g_rain{0.0f};          // the game's rain level 0..1 (script thread, once a second)        // road roughness 0..1
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
@@ -1080,6 +1086,8 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.contactDetail=pct(L"ForceFeedback",L"ContactDetail",50);
     c.ffb.rackFriction = pct(L"Simulation", L"RackFriction", 0);
     c.ffb.wetRoads = pct(L"Simulation", L"WetRoads", 50);
+    c.ffb.kerbKicks = pct(L"Simulation", L"KerbKicks", 50);
+    c.ffb.offroadRumble = pct(L"Simulation", L"OffroadRumble", 50);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
@@ -1206,9 +1214,9 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.display = iniBool(L"Gearbox", L"GearDisplay", true);
     c.gear.creep = iniBool(L"Assists", L"Creep", false);
     c.gear.creepStrength = std::clamp(iniDouble(L"Assists", L"CreepStrength", 15), 0.0, 40.0);
-    c.gear.autoBlip = iniBool(L"Assists", L"AutoBlip", true);
+    c.gear.autoBlip = iniBool(L"Assists", L"AutoBlip", false);
     c.gear.ignitionCut = iniBool(L"Assists", L"IgnitionCut", true);
-    c.gear.launch = iniBool(L"Assists", L"LaunchControl", true);
+    c.gear.launch = iniBool(L"Assists", L"LaunchControl", false);
     c.gear.launchRevs = std::clamp(iniDouble(L"Assists", L"LaunchRevs", 65), 30.0, 95.0);
     const UINT driftChoice=GetPrivateProfileIntW(L"Drift2",L"Mode",0,iniFile().c_str());
     c.gear.driftMode=driftChoice<=3 ? driftChoice : 0;
@@ -1521,6 +1529,28 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         g_simRack.store(float(r), std::memory_order_relaxed);
         g_simScrub.store(float(sc), std::memory_order_relaxed);
         force += (r + sc) * std::clamp(fade, 0.0, 1.0);
+    }
+    {
+        // The suspension (SuspFeel.h): a kerb under one front wheel kicks
+        // the rim toward it, fading over about 60 ms; the fronts off the
+        // road rumble coarsely.
+        const uint64_t at = g_suspKickAt.load(std::memory_order_relaxed);
+        const uint64_t nowMs = GetTickCount64();
+        if (at && nowMs - at < 300 && f.kerbKicks > 0) {
+            double k = g_suspKick.load(std::memory_order_relaxed) * f.kerbKicks / 100.0 *
+                       std::exp(-static_cast<double>(nowMs - at) / 60.0);
+            if (g_live.steering.invert) k = -k;   // steering right -> axis direction, as the impact kick
+            if (f.invert) k = -k;
+            force += k * std::clamp(fade, 0.0, 1.0);
+        }
+        static double rumblePhase = 0;
+        const double off = g_offroad.load(std::memory_order_relaxed);
+        if (off > 0.01 && f.offroadRumble > 0 && simDt > 0 && simDt < 0.1) {
+            const double hz = 9.0 + std::min(std::fabs(speedNow), 30.0) * 0.4;
+            rumblePhase = std::fmod(rumblePhase + simDt * hz * 6.283185307, 6.283185307);
+            const double amp = off * f.offroadRumble / 100.0 * 0.07 * std::clamp(std::fabs(speedNow) / 8.0, 0.0, 1.0);
+            force += amp * (0.6 * std::sin(rumblePhase) + 0.4 * std::sin(rumblePhase * 2.37 + 1.0)) * std::clamp(fade, 0.0, 1.0);
+        }
     }
     // Impact kick: a hit that shoves the nose sideways yanks the rim the same
     // way for a moment (fading over about 0.1 s), on top of the centering.
@@ -5195,6 +5225,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Tap to start. To stop just after entering or when taking over from a gamepad, hold for half a second."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
+    {"Kerb kicks", "A kerb or pothole under one front wheel turns the rim toward that side for a moment, from each wheel's suspension. Needs Tyre force feedback. 0 = off."},
+    {"Off-road rumble", "A coarse rumble while the front wheels are off the road (grass, dirt, gravel). Needs Tyre force feedback. 0 = off."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Only controller buttons", "On: only a controller's buttons and D-pad pause the wheel; its sticks and triggers never do (a drifting stick can't take over). Off: sticks count too."},
@@ -5575,6 +5607,8 @@ void buildMenu() {
         num("Clutch inertia", L"Simulation", L"ClutchInertia", &c.gear.clutchInertia, 1, 0, 100, 5, "%", 0),
         sub("Road"),
         num("Wet roads", L"Simulation", L"WetRoads", &c.ffb.wetRoads, 1, 0, 100, 5, "%", 0),
+        num("Kerb kicks", L"Simulation", L"KerbKicks", &c.ffb.kerbKicks, 1, 0, 100, 5, "%", 0),
+        num("Off-road rumble", L"Simulation", L"OffroadRumble", &c.ffb.offroadRumble, 1, 0, 100, 5, "%", 0),
         head("Menu"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         head("Button test"),
@@ -10126,7 +10160,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9-test (suspension research 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9-test (suspension feel 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -10604,6 +10638,25 @@ void scriptMain() {
                             }
                             g_rough=float(road.texture);
                             g_roadAt=now;
+                            {   // the suspension (SuspFeel.h), with the same checks as its research capture
+                                static wb::suspfeel::Feel suspFeel;
+                                bool ok=false;
+                                double depth[4]{};
+                                unsigned off[4]{};
+                                auto* const mine=g_playerGbPub.load();
+                                const uint64_t owner=g_tyres.obj;
+                                if (g_cfg.ffb.tyreData && (g_cfg.ffb.kerbKicks>0 || g_cfg.ffb.offroadRumble>0) && !roadBlocked &&
+                                    mine && owner && g_ownerOkGb.load()==mine && g_mineOwner.load()==owner) {
+                                    const auto fr=wb::susp::sample(g_link.mem,owner,reinterpret_cast<uint64_t>(mine),g_ownerOff.load());
+                                    if (fr.status==wb::susp::sampled && mine==g_playerGbPub.load() && owner==g_mineOwner.load()) {
+                                        ok=true;
+                                        for (int w=0;w<4;++w) { depth[w]=fr.wheels[w].depth; off[w]=fr.wheels[w].offroad; }
+                                    }
+                                }
+                                suspFeel.step(depth,off,tq,ok && grounded);
+                                if (std::fabs(suspFeel.kick)>0.02) { g_suspKick=float(suspFeel.kick); g_suspKickAt=GetTickCount64(); }
+                                g_offroad=float(suspFeel.offroad);
+                            }
                             captureRoad(tq,speed,vz,loads,air,road,roadBlocked);
                         }
                         // The feel now: your settings with the driving feel preset on top.

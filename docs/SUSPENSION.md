@@ -36,4 +36,4 @@ The research format appends 17 columns to the 51-column session format. For each
 
 Unavailable research fields are -1. Samples use script cadence. A brief kerb impact can fall between frames. Readability checks cannot guarantee an atomic snapshot of game physics.
 
-Credit to kipavy for the build 1.0.2.1 layout research in [player.rs](https://github.com/kipavy/gta6-wheel/blob/v0.8.4/crates/game-gta6-xbox-1021/src/player.rs) and [road.rs](https://github.com/kipavy/gta6-wheel/blob/v0.8.4/crates/game-gta6-xbox-1021/src/road.rs). The Wheel Bridge reader and tests are independent implementations. The shared gearbox location suggests that Wheel Bridge's existing tyre owner is at simulation base + 0x2e30. The older wheel recordings begin at owner - 0x1000 and cannot verify the candidate list at owner - 0x2b38.
+The shared gearbox location suggests that Wheel Bridge's existing tyre owner is at simulation base + 0x2e30. The older wheel recordings begin at owner - 0x1000 and cannot verify the candidate list at owner - 0x2b38.
