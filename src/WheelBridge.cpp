@@ -8014,7 +8014,7 @@ struct CamMotion { double yawLeft = 0, vRight = 0, vForward = 0, at = 0; } g_cam
 struct Cockpit {
     int cam = -1;
     bool rendering = false, yielded = false;
-    uint64_t renderSince = 0, seatSince = 0;
+    uint64_t renderSince = 0, seatSince = 0, phoneAt = 0;
     Entity veh;
     wb::cam::Vec seatEye;                 // eyes estimated from where the driver sits
     wb::cam::Vec learnedEye;              // this car's eyes, from the game's own first person
@@ -8073,7 +8073,9 @@ bool cockpitNatives(Natives& n) {
     return true;
 }
 
-std::wstring cockpitEyeKey(uint64_t model) { return fmt(L"CockpitEye.%016llX", static_cast<unsigned long long>(model)); }
+// Saved per car model. "CockpitEyeFP." since the phone fix: the first test
+// build also learned from the phone's camera (old "CockpitEye." keys are ignored).
+std::wstring cockpitEyeKey(uint64_t model) { return fmt(L"CockpitEyeFP.%016llX", static_cast<unsigned long long>(model)); }
 
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     Cockpit& c = g_cockpit;
@@ -8159,10 +8161,16 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     // ours is off the screen, and only the game's own driving camera: not
     // the aiming camera or a cutscene's): learn this car's eyes and view from it.
     const bool aiming = flag(kIsAimCamActive, {});
+    // The phone: with it out the game moves its camera to the driver's eyes
+    // too (a test drive: two take-overs, each right after "Phone out."), so
+    // it never counts as first person, and ours steps aside while it is out
+    // and for a second after.
+    if (g_phoneUp.load()) c.phoneAt = now;
+    const bool phone = c.phoneAt && now - c.phoneAt < 1000;
     const bool gameView = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) ||
                           flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
     bool gameFp = false;
-    if (!c.rendering && !c.yielded && !aiming && gameView) {
+    if (!c.rendering && !c.yielded && !aiming && !phone && gameView) {
         wb::cam::Vec camW, camL;
         if (n.has(kGetFinalCamCoord) && vecOf(n.run(kGetFinalCamCoord, {}), camW) && toCar(camW, camL)) {
             gameFp = wb::cam::looksFirstPerson(camL, c.seatEye) || flag(kIsFirstPersonVehicleCam, {});
@@ -8211,8 +8219,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     const int show = mode != wb::cam::kGame ? mode : (takeover ? (cfg.headTracking ? wb::cam::kTracked : wb::cam::kCockpit) : wb::cam::kGame);
     if (show != wb::cam::kTracked && g_track.open()) trackClose();
     if (show == wb::cam::kGame) { if (c.cam >= 0) cockpitHide(n); return; }
-    // Aiming (a drive-by): the game's aiming camera, then back.
-    if (aiming) {
+    // Aiming (a drive-by) or the phone: the game's own camera, then back.
+    if (aiming || phone) {
         if (c.rendering) {
             n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
             c.rendering = false;

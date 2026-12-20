@@ -40,7 +40,10 @@
   first-person view (VODKA's F7 or Kerosene) in a car and Wheel Bridge
   learns that car's eye point and field of view from it, saves them, and
   takes its place with the head movement and head tracking added. F7 or the
-  change camera button gives the game's view back.
+  change camera button gives the game's view back. The phone doesn't count
+  (with the phone out the game's camera also sits at the driver's eyes), and
+  the cockpit camera steps aside while the phone is out, like it does for
+  aiming and cutscenes.
 - **Head tracking with opentrack:** in opentrack choose the output "UDP over
   network" to 127.0.0.1 port 4242. Head turn, lean, smoothing and invert
   settings in the menu. Wheel Bridge listens on this computer only.
