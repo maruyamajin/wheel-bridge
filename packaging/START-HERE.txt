@@ -1,28 +1,12 @@
-Wheel Bridge 0.8.1-beta cabin test for Windows x64
-===============================================================
+Wheel Bridge 0.9.0-beta for Windows x64
+=======================================
 
 Unofficial, single-player only, use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Save your game before trying the manual gearbox.
 
-LOCAL TEST BUILD
-- Back up the existing plugin, manifest, INI and WheelBridge folder outside
-  mods. Keep your existing INI when upgrading.
-- Menu > Cabin > Sound volume starts muted. Try 20%. Toggle indicator
-  ticks, gear grind and shift beep separately. The shift beep follows the
-  active shift light in forward gears with live RPM data.
-- Game notifications are optional. The regular toast is the fallback.
-- To report a problem, save settings first, then select Create local report
-  ZIP on the main menu. Look in mods for WheelBridge-report-*.zip.
-  It includes the last 2 MiB each of WheelBridge.log and ViceHook.log
-  plus the saved WheelBridge.ini (up to 2 MiB), when readable. No upload.
-  Review paths, device details and other mods' log lines before sharing.
-- Test while parked first. Check steering and pedals. Try both indicators,
-  change the menu key, then exit and re-enter a running vehicle. Check
-  the camera at speed and after switching views. Restore backups to undo.
-
 BEFORE YOU START (everyone)
-- Update ViceHook to the latest (0.25.0 or newer), only from
+- Update ViceHook to the latest (0.27.1 or newer), only from
   github.com/0x000NULL/vicehook/releases. Check the zip against the .sha256
   file next to it, close the game, run its install.bat (it asks for a menu;
   "none" is fine for Wheel Bridge).
@@ -38,27 +22,36 @@ and merge the supplied WheelBridge folder. Keep your own INI (new settings use t
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
 
-NEW IN 0.8 (menu: backslash key)
-- Driving assists (menu > Driving assists): launch control, ignition cut on
-  upshifts, auto-blip on downshifts (all on), counter-steer assist and
-  creep (off). Cruise control and the speed limiter need a button each:
-  pick them in the same menu page, then press the wheel button.
-  Launch control: stopped in 1st, hold the clutch (or the brake) and floor
-  the throttle until "Launch control armed", then let go.
-- Force feedback: ABS pulse when braking hard, heavier wheel when stopped.
-- Tyre force feedback from the game's own tyre forces: on by default (the
-  wheel's weight comes from what the front tyres really do). Force feedback >
-  Tyre force feedback switches it off. Telemetry > Tyres shows each tyre's
-  grip. It is new: tell us how it feels.
-- Menu with a gamepad: hold the DualSense touchpad button (Xbox: View +
-  Menu) to open it; D-pad, Cross / A, Circle / B. Hold a direction to go
-  faster; a held Left / Right fills a slider quickly. Park first: the game
-  sees the pad too.
+NEW IN 0.9 (menu: backslash key)
+- The road through the wheel (menu > Simulation): each wheel's suspension
+  is read. A kerb under one front wheel kicks the rim toward it, both fronts
+  together thump, the rears shake softly, crests go light, small bumps are
+  texture, bottoming out and landings hit from their side. Each surface is
+  learned in about 2 s and gets its own feel: cobble chatter, grass and sand
+  wobble, gravel and dirt crunch. Needs Tyre force feedback (on).
+- Wet roads: in rain the steering goes lighter, and fast in heavy rain the
+  front can float (aquaplaning).
+- Crash jolt: any hard hit shakes the rim (Force feedback > Slides and crashes).
+- 1:1 steering wheel in the car (Cabin): hold your wheel straight a moment,
+  then turn past a quarter lock once to teach it.
+- First person (Camera): a still cockpit camera at the driver's eyes, no
+  roadside flicker. Head swing is experimental (the roadside flickers while
+  it moves). Head tracking with opentrack: UDP to 127.0.0.1 port 4242.
+- Only a controller's buttons and D-pad pause the wheel now, so a drifting
+  stick can't take over.
+- Auto-blip and launch control are now off for new installs. An INI kept
+  from 0.8 still has them on: switch them off under Driving assists.
+- Simpler menu: Show advanced settings (bottom of the main menu) shows the rest.
+- Extra steering and drivetrain feel, off by default (Simulation): rack
+  friction and weight, braking weight, tyre scrub, engine braking, clutch
+  inertia. Try rack friction 30% and rack weight 20%.
+- To report a problem: Create local report ZIP (main menu). Nothing is
+  uploaded; review it before sharing.
 
 LOGITECH
-- G HUB: the cut-outs every few seconds are fixed (0.7.3), and 0.8 no
-  longer looks for MOZA LEDs on other wheels. Rev LEDs on Logitech wheels
-  are not supported yet; the on-screen shift light works with any wheel.
+- G HUB: the cut-outs every few seconds are fixed (0.7.3). Rev lights on a
+  G27, G29 or G923 for PlayStation/PC: RPM LEDs > Logitech rev lights (test,
+  off by default). The on-screen shift light works with any wheel.
 - G920: G920SmoothFFB=1 (default, [ForceFeedback]) smooths the force
   timing; 0 goes back to the old timing. Report which feels better.
 
@@ -68,7 +61,7 @@ a second to stop within two seconds of entry or on controller takeover.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
-- ViceHook 0.25.0 recommended in VODKA's mods folder
+- ViceHook 0.27.1 or newer in VODKA's mods folder
 - A racing wheel (MOZA, Logitech G29/G920/G923, Thrustmaster, Fanatec)
 
 INSTALL
@@ -113,6 +106,9 @@ IN THE GAME
   no pull when parked, the wheel unwinds once rolling).
 - Speedometer and Telemetry: off by default, turn them on in the menu.
   Telemetry has a drift meter (angle and score).
+- Driving assists (manual gearbox): ignition cut on upshifts is on; auto-blip,
+  launch control, creep and counter-steer assist are off. Cruise control and
+  the speed limiter need a wheel button each (Driving assists page).
 - Manual gearbox: Button mapping > Shift up / Shift down, then
   Gearbox & clutch > Manual gearbox On.
 - Car functions: lights, indicators, doors, windows and engine on wheel

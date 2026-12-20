@@ -1,94 +1,107 @@
 # Changelog
 
-## 0.8.1-beta (in progress)
+## 0.9.0-beta (2026-12-21)
 
-### Cabin test (unreleased)
-- Optional indicator clicks, gear grind and shift beep under Cabin. Volume starts at zero.
-- Optional game notifications for driving assists and missing SDL3.
-- Register the menu shortcut with ViceHook and fix a crash when changing it.
-- Create a local report ZIP from the settings menu. Review the logs and configuration before sharing.
-- Reset camera acceleration on stale samples and improve tracking and pedal diagnostics.
+0.9 brings the road into the rim. Wheel Bridge now reads each wheel's
+suspension, the surface under it and the rain, and turns what each one does
+into its own feel. 0.8.1 was never released on its own; its changes are here.
 
-### Force feedback limits (menu > Force feedback > Limits)
-- **Soft clipping (on, from 80%):** strong forces bend smoothly toward the
-  limit instead of stopping at a flat wall, so a hard corner still builds a
-  little and the rim never goes dead at the top. It also keeps room for the
-  road, kerb, ABS and engine shakes the wheel adds on top (up to 30%), so
-  they still come through when you're leaning on the tyres. `SoftClip=0`
-  turns it off. The telemetry force bar now turns red only when the force
-  you asked for reaches the limit.
-- **Steering lock endstop (on, 60%):** past the car's full steering lock
-  (where turning further does nothing for your steering speed and the
-  current high-speed boost), the rim pushes back like a steering rack at its
-  end. It firms up over 6 degrees and glides as speed changes the lock.
-  Only with a steering speed above 1x. `Endstop=0` turns it off.
+### The road through the wheel (menu > Simulation, ini [Simulation])
+- **Suspension feel, per wheel.** Wheel Bridge reads how far each of the four
+  wheels' suspension is compressed and keeps the physical effects apart:
+  - **Kerb kicks (50%):** a kerb or pothole under one front wheel turns the
+    rim toward that side for a moment. Front-left goes left, front-right goes right.
+  - **Front thump (50%):** both fronts hitting at once (a dip, a speed bump)
+    is a short thump with no pull either way.
+  - **Rear vibration (40%):** bumps under the rear wheels come through as a
+    softer shake, never a pull on the rim.
+  - **Light over crests (50%):** the fronts extending fast makes the steering
+    go light for a moment.
+  - **Suspension texture (40%):** many small movements as fine road texture.
+  - **Bottoming out:** a wheel slamming into the end of its travel gives a
+    hard thump, toward that side for a front wheel.
+  - **Landings per wheel:** for 0.4 s after a jump, the first wheels down hit
+    harder and from their side.
+  - Normal body roll and pitch are filtered out. The thresholds come from
+    recorded drives, so ordinary driving sets nothing off.
+- **Surface feel (50%):** each surface the game reports is learned in about
+  2 s of driving on it and gets its own feel: chatter on cobbles and broken
+  tarmac, a soft wobble and slightly lighter steering on grass and sand,
+  crunch on gravel and dirt. The log names each one as it is learned.
+- **Wet roads (50%):** in rain the road wets over about 20 s and dries over
+  about 2 minutes. Wet steering is lighter, and at 70-130 km/h in heavy rain
+  the front can float now and then (aquaplaning).
+- **Crash jolt (60%, Force feedback > Slides and crashes):** any hard hit,
+  head-on and from behind too, shakes the rim hard for a moment, stronger the
+  more speed it took off. A side hit still adds the impact kick's pull.
+- **Steering and drivetrain, off by default:** steering rack friction and
+  weight, braking weight (weight transfer), tyre scrub at full lock, engine
+  braking and clutch inertia. Try rack friction 30% and rack weight 20%.
+- **Tyre load detail (ContactDetail) is now 50%.**
+- **Soft clipping and a steering-lock endstop (Force feedback > Limits):**
+  strong forces bend toward the limit instead of hitting a flat wall, leaving
+  room for the shakes on top; past full steering lock the rim pushes back
+  like a rack at its end.
 
-### Cameras (test, menu > Camera, ini [Camera])
-- **One button for every camera:** the change camera button (Button mapping >
-  Back / View - change camera) goes through the game's car cameras, then
-  Wheel Bridge's **cockpit camera**, then the **head-tracked** one (with
-  head tracking on), and back to the game. Every game view still comes round
-  each time, whichever one you start on. Set how many views the game has
-  under Game camera views (3).
-- **Cockpit camera:** fixed to the car at the driver's eyes (found from where
-  the driver sits in each car), with sliders for field of view, seat forward
-  / back, height, left / right and look down. Look behind turns it round.
-  It steps aside for the aiming camera and for cutscenes, and comes back.
-- **A driver's head that moves** (our own take on what Assetto Corsa's
-  NeckFX does): in a drift it turns toward where the car is going; it looks
-  a little into corners; cornering, braking and speeding up sway and nod
-  it; it holds the horizon steadier than the car leans; and a neck you can
-  make looser so it swings past and settles. Each one has its own slider.
-- **Your own head hidden:** the camera leaves out what's right in front of
-  your eyes (hair, a cap's brim, your face) and keeps your hands on the
-  wheel. **Hide the driver** hides the whole driver while the cockpit camera
-  shows, and brings them back as soon as it doesn't.
-- **The game's own first person, improved:** turn on the game's hidden
-  first-person view (VODKA's F7 or Kerosene) in a car and Wheel Bridge
-  learns that car's eye point and field of view from it, saves them, and
-  takes its place with the head movement and head tracking added. F7 or the
-  change camera button gives the game's view back. The phone doesn't count
-  (with the phone out the game's camera also sits at the driver's eyes), and
-  the cockpit camera steps aside while the phone is out, like it does for
-  aiming and cutscenes.
-- **Head tracking with opentrack:** in opentrack choose the output "UDP over
-  network" to 127.0.0.1 port 4242. Head turn, lean, smoothing and invert
-  settings in the menu. Wheel Bridge listens on this computer only.
+### In the car
+- **1:1 steering wheel (Cabin, on):** the steering wheel in the car turns
+  exactly as far as yours. Hold it straight a moment, then turn past a
+  quarter lock once so it learns the wheel's axis.
+- **First person (Camera):** a still cockpit camera at the driver's eyes,
+  the one view with no roadside flicker. Seat, height, side, field of view and
+  look-down sliders. **Head swing (experimental, off)** looks into slides and
+  corners and sways with the g-forces; the roadside flickers while it moves.
+  **Head tracking with opentrack** (UDP to 127.0.0.1:4242). Hide the driver's
+  head or the whole driver. Wheel Bridge no longer takes over VODKA's F7
+  first person.
+- **Cabin sounds** (volume starts muted): indicator ticks and gear grind.
+  The shift beep is now off by default.
 
-### Input check (issue #7)
-- **No SDL3 in VODKA:** SDL3 is an optional runtime in VODKA, and without it
-  Wheel Bridge's virtual controller can't exist, so the wheel's throttle,
-  brake and steering never reach the game (pedal calibration, the menu and
-  the gearbox still work, which made it look like a pedal problem). Wheel
-  Bridge now says so on screen once you sit in a car, and the log says what
-  to do: install SDL3 under System > Runtimes in VODKA's launcher, then
-  restart the game.
-- If Wheel Bridge sends throttle or brake but neither the engine nor the car
-  responds, it now says so once on screen and in `WheelBridge.log`. That
-  means the game is taking its triggers from another controller, and the
-  log line names the usual causes to check: VODKA's controller settings,
-  another wheel mod, Steam Input, DS4Windows, a G HUB game profile.
-  Steering and clutch can still work then, as they don't use the triggers.
-  It only checks a fresh press in a forward gear with nothing (ignition,
-  launch control, cruise, limiter, creep) holding the pedals on purpose.
+### Controls and devices
+- **Stick drift can't take the car:** by default only a
+  controller's buttons and D-pad pause the wheel. Steering > Only controller
+  buttons switches sticks back on.
+- **Smooth centre:** deadzone compensation ramps through zero, so small turns
+  no longer step past the game's stick dead zone.
+- **Pauses and the map (#6):** the wheel and virtual pad stay connected
+  through pauses and the map, so steering comes back at once.
+- **ODDOR-GEAR shifter (478A:7353) and SIMAKER handbrake (102A:1888)** are
+  found as extra devices (#8).
+- **Missing SDL3 (#7):** without VODKA's SDL3 runtime the wheel can't reach
+  the game. Wheel Bridge now says so on screen and in the log.
+- **Input check:** if throttle or brake is sent but nothing responds, it says
+  so once and names the usual causes (another controller has the triggers).
+- **Logitech rev lights (test, off):** G27, G29 and G923 for PlayStation/PC.
 
-### Newer ViceHook
-- **Please update ViceHook** to the latest (0.25.0). Wheel Bridge says so
-  once on screen when yours is older (it still runs).
-- **The menu on a gamepad no longer moves the game's menus:** while the
-  Wheel Bridge menu is open, a newer ViceHook keeps the pad's D-pad, A and
-  B from the game. Sticks and triggers still reach it, so park first.
-- **Update notices:** `WheelBridge.manifest.ini` (next to the ASI) lets
-  ViceHook's own update check tell you when a newer Wheel Bridge is out, if
-  you turned that check on in ViceHook. Nothing is downloaded.
+### Assists
+- **Auto-blip and launch control are now off by default.** Both rev the
+  engine for you; turn them on under Driving assists. Auto-blip no longer
+  fires when stopped.
 
-### Logitech rev lights (test, off by default)
-- **RPM LEDs > Logitech rev lights (test):** lights the five rev-light steps
-  on a Logitech G27, G29 or G923 for PlayStation/PC, following the same
-  start, full and flash settings as MOZA. Wheel Bridge sends the wheel's own
-  rev-light command through its USB connection; G HUB can stay open. The
-  G920 and the G923 for Xbox/PC use a different command and aren't
-  supported yet. Please tell us if it works on your wheel.
+### Menu
+- **Simpler menu:** the everyday settings show first; **Show advanced
+  settings** at the bottom brings back the rest. New Simulation and Menu
+  pages, new page icons and instant selection.
+- **Recorders:** Record driving session, Record suspension test and Record
+  road test write CSV files to mods for tuning and bug reports.
+  `tools/Session-review.html` opens a session in the browser.
+- **Create local report ZIP** collects the logs and INI for an issue. Nothing
+  is uploaded. Review it before sharing.
+
+### ViceHook
+- **ViceHook 0.27.1 or newer**, which fixes the 0.25.0/0.26.0 startup crash
+  (ViceHook #87). With a newer ViceHook the pad's D-pad, A and B stay out of
+  the game while the menu is open.
+- `WheelBridge.manifest.ini` lets ViceHook's opt-in update check tell you when
+  a newer Wheel Bridge is out. Nothing is downloaded.
+
+### For developers
+- New: `src/SuspFeel.h` (suspension and surface feel), `src/SuspensionResearch.h`
+  (per-wheel reader), `src/SimFeel.h` (rack, scrub, transfer, engine braking,
+  clutch lag, wet roads), `src/CabinWheel.h` and `src/PoseProbe.h` (1:1 cabin
+  wheel), with tests. Research notes in `docs/SUSPENSION.md`.
+- Thanks to Codex (OpenAI) for the 0.9 audit (a high-resolution clock for the
+  simulation, the wet-road onset fix) and the suspension research reader.
 
 ## 0.8.0-beta (2026-12-20)
 
