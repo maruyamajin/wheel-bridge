@@ -269,7 +269,7 @@ struct FfbConfig {
     // Simulation (0.9, all off by default).
     double wetRoads = 50;        // % how much a wet road changes the feel (lighter, aquaplaning at speed)
     double kerbKicks = 50;       // % a kerb or pothole under one front wheel turns the rim toward it (suspension data)
-    double offroadRumble = 50;   // % coarse rumble with the front wheels off the road (the game's off-road flag)
+    double surfaceFeel = 50;     // % each surface's own feel: cobble chatter, grass wobble, gravel crunch (learned per surface)
     double frontThump = 50;      // % both front wheels hitting together: a central thump
     double rearVibration = 40;   // % the rear wheels' hits as a soft chassis vibration
     double extensionLight = 50;  // % the fronts extending fast (a crest) makes the steering light
@@ -491,7 +491,7 @@ std::atomic<float> g_simWet{0}, g_simWetScale{1}, g_simRack{0}, g_simScrub{0}, g
 std::atomic<float> g_simRT{0}, g_simLT{0}, g_simCoupling{1};
 std::atomic<float> g_suspKick{0.0f};      // suspension: last kerb kick (+ right), script thread -> wheel thread
 std::atomic<uint64_t> g_suspKickAt{0};
-std::atomic<float> g_offroad{0.0f};       // the front wheels off the road, 0..1
+std::atomic<float> g_surfRough{0.0f}, g_surfSoft{0.0f}, g_surfLoose{0.0f};   // front wheels on each surface kind, 0..1
 std::atomic<float> g_suspThump{0.0f};     // last central thump 0..0.5
 std::atomic<uint64_t> g_suspThumpAt{0};
 std::atomic<float> g_suspRear{0.0f};      // rear vibration level 0..1
@@ -1100,7 +1100,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.rackFriction = pct(L"Simulation", L"RackFriction", 0);
     c.ffb.wetRoads = pct(L"Simulation", L"WetRoads", 50);
     c.ffb.kerbKicks = pct(L"Simulation", L"KerbKicks", 50);
-    c.ffb.offroadRumble = pct(L"Simulation", L"OffroadRumble", 50);
+    c.ffb.surfaceFeel = pct(L"Simulation", L"SurfaceFeel", 50);
     c.ffb.frontThump = pct(L"Simulation", L"FrontThump", 50);
     c.ffb.rearVibration = pct(L"Simulation", L"RearVibration", 40);
     c.ffb.extensionLight = pct(L"Simulation", L"ExtensionLight", 50);
@@ -1520,6 +1520,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     const double speedNow = g_speedMs.load(std::memory_order_relaxed);
     const double transferScale = transfer.step(speedNow, simDt, f.weightTransfer / 100.0);
     strength *= transferScale;
+    strength *= 1.0 - 0.12 * f.surfaceFeel / 100.0 * g_surfSoft.load(std::memory_order_relaxed);   // soft ground: lighter
     strength *= 1.0 - (1.0 - std::clamp(static_cast<double>(g_suspLight.load(std::memory_order_relaxed)), 0.6, 1.0)) * f.extensionLight / 100.0;
     g_simTransfer.store(float(transferScale), std::memory_order_relaxed);
     {
@@ -1578,13 +1579,26 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
             force += (rr * std::sin(rearPhase) + tx * (0.7 * std::sin(texPhase) + 0.3 * std::sin(texPhase * 1.73 + 2.0))) *
                      std::clamp(fade, 0.0, 1.0);
         }
-        static double rumblePhase = 0;
-        const double off = g_offroad.load(std::memory_order_relaxed);
-        if (off > 0.01 && f.offroadRumble > 0 && simDt > 0 && simDt < 0.1) {
-            const double hz = 9.0 + std::min(std::fabs(speedNow), 30.0) * 0.4;
-            rumblePhase = std::fmod(rumblePhase + simDt * hz * 6.283185307, 6.283185307);
-            const double amp = off * f.offroadRumble / 100.0 * 0.07 * std::clamp(std::fabs(speedNow) / 8.0, 0.0, 1.0);
-            force += amp * (0.6 * std::sin(rumblePhase) + 0.4 * std::sin(rumblePhase * 2.37 + 1.0)) * std::clamp(fade, 0.0, 1.0);
+        // Surfaces (SuspFeel.h): chatter on rough road, a soft wobble and
+        // lighter steering off-road on soft ground, crunch on loose ground.
+        static double chatPhase = 0, wobPhase = 0, crunchPhase = 0, crunchAmp = 0;
+        static uint32_t seed = 12345;
+        const double sf = f.surfaceFeel / 100.0;
+        if (sf > 0 && simDt > 0 && simDt < 0.1) {
+            const double v = std::fabs(speedNow), go = std::clamp(v / 6.0, 0.0, 1.0);
+            const double rough = g_surfRough.load(std::memory_order_relaxed);
+            const double soft = g_surfSoft.load(std::memory_order_relaxed);
+            const double loose = g_surfLoose.load(std::memory_order_relaxed);
+            chatPhase = std::fmod(chatPhase + simDt * (18.0 + std::min(v, 30.0) * 0.5) * 6.283185307, 6.283185307);
+            wobPhase = std::fmod(wobPhase + simDt * (4.0 + std::min(v, 25.0) * 0.12) * 6.283185307, 6.283185307);
+            crunchPhase = std::fmod(crunchPhase + simDt * 52.0 * 6.283185307, 6.283185307);
+            seed = seed * 1664525u + 1013904223u;
+            const double rnd = static_cast<double>(seed >> 8) / 16777216.0;   // 0..1
+            crunchAmp += (rnd - crunchAmp) * 0.5;                              // grains, not a tone
+            double add = rough * 0.05 * (std::sin(chatPhase) > 0 ? 1.0 : -1.0) * 0.6
+                       + soft * 0.05 * std::sin(wobPhase)
+                       + loose * 0.07 * crunchAmp * std::sin(crunchPhase);
+            force += add * sf * go * std::clamp(fade, 0.0, 1.0);
         }
     }
     // Impact kick: a hit that shoves the nose sideways yanks the rim the same
@@ -5273,7 +5287,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Rear vibration", "Bumps under the rear wheels: a softer shake through the car, never a pull on the rim. Needs Tyre force feedback. 0 = off."},
     {"Light over crests", "The front suspension extending fast (over a crest, off a bump) makes the steering go light for a moment. Needs Tyre force feedback. 0 = off."},
     {"Suspension texture", "Many small movements of the front suspension as a fine road texture. Needs Tyre force feedback. 0 = off."},
-    {"Off-road rumble", "A coarse rumble while the front wheels are off the road (grass, dirt, gravel). Needs Tyre force feedback. 0 = off."},
+    {"Surface feel", "Each surface gets its own feel: chatter on cobbles and broken tarmac, a soft wobble and lighter steering on grass and sand, crunch on gravel and dirt. It learns each surface in about 2 s of driving on it. Needs Tyre force feedback. 0 = off."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Only controller buttons", "On: only a controller's buttons and D-pad pause the wheel; its sticks and triggers never do (a drifting stick can't take over). Off: sticks count too."},
@@ -5661,7 +5675,7 @@ void buildMenu() {
         num("Rear vibration", L"Simulation", L"RearVibration", &c.ffb.rearVibration, 1, 0, 100, 5, "%", 0),
         num("Light over crests", L"Simulation", L"ExtensionLight", &c.ffb.extensionLight, 1, 0, 100, 5, "%", 0),
         num("Suspension texture", L"Simulation", L"SuspensionTexture", &c.ffb.suspTexture, 1, 0, 100, 5, "%", 0),
-        num("Off-road rumble", L"Simulation", L"OffroadRumble", &c.ffb.offroadRumble, 1, 0, 100, 5, "%", 0),
+        num("Surface feel", L"Simulation", L"SurfaceFeel", &c.ffb.surfaceFeel, 1, 0, 100, 5, "%", 0),
         head("Menu"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         head("Button test"),
@@ -10707,26 +10721,37 @@ void scriptMain() {
                             g_roadAt=now;
                             {   // the suspension (SuspFeel.h), with the same checks as its research capture
                                 static wb::suspfeel::Feel suspFeel;
+                                static uint64_t suspCar = 0;
+                                static bool suspAir = false;
                                 bool ok=false;
                                 double depth[4]{};
-                                unsigned off[4]{};
+                                unsigned mat[4]{}, off[4]{};
                                 auto* const mine=g_playerGbPub.load();
                                 const uint64_t owner=g_tyres.obj;
+                                if (owner && owner!=suspCar) { suspCar=owner; suspFeel.newCar(); }
                                 if (g_cfg.ffb.tyreData && !roadBlocked &&
                                     mine && owner && g_ownerOkGb.load()==mine && g_mineOwner.load()==owner) {
                                     const auto fr=wb::susp::sample(g_link.mem,owner,reinterpret_cast<uint64_t>(mine),g_ownerOff.load());
                                     if (fr.status==wb::susp::sampled && mine==g_playerGbPub.load() && owner==g_mineOwner.load()) {
                                         ok=true;
-                                        for (int w=0;w<4;++w) { depth[w]=fr.wheels[w].depth; off[w]=fr.wheels[w].offroad; }
+                                        for (int w=0;w<4;++w) { depth[w]=fr.wheels[w].depth; mat[w]=fr.wheels[w].material; off[w]=fr.wheels[w].offroad; }
                                     }
                                 }
-                                suspFeel.step(depth,off,tq,ok && grounded);
+                                const bool landedNow=suspAir && !air;
+                                suspAir=air;
+                                suspFeel.step(depth,mat,off,speed,tq,ok && !air,landedNow);
+                                if (suspFeel.learned)
+                                    log(fmt(L"Surface %u learned: %ls.",suspFeel.learnedMaterial,
+                                        wb::suspfeel::surfaceName(suspFeel.surfaces.of(suspFeel.learnedMaterial,false))));
                                 if (std::fabs(suspFeel.kick)>0.02) { g_suspKick=float(suspFeel.kick); g_suspKickAt=GetTickCount64(); }
-                                g_offroad=float(suspFeel.offroad);
                                 if (suspFeel.thump>0.02) { g_suspThump=float(suspFeel.thump); g_suspThumpAt=GetTickCount64(); }
                                 g_suspRear=float(suspFeel.rear);
                                 g_suspLight=float(suspFeel.light);
                                 g_suspTexture=float(suspFeel.texture);
+                                using S=wb::suspfeel::Surface;
+                                g_surfRough=float(suspFeel.surf[int(S::RoughRoad)]);
+                                g_surfSoft=float(suspFeel.surf[int(S::Soft)]);
+                                g_surfLoose=float(suspFeel.surf[int(S::Loose)]);
                             }
                             captureRoad(tq,speed,vz,loads,air,road,roadBlocked);
                         }
