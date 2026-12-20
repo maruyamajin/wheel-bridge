@@ -321,6 +321,7 @@ struct Config {
     DeviceMatch wheel;
     bool separatePedals = false;
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
+    bool padButtonsOnly = true;      // only its buttons and D-pad do: a drifting stick never takes over (0.9)
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
@@ -518,6 +519,7 @@ void requestJolt(float event, int kind, bool always = false) {
 }
 std::atomic<bool> g_dynamics{false};     // load and grip come from the game
 std::atomic<bool> g_stopWorker{false};
+std::atomic<bool> g_unloadAware{false};   // ViceHook tells us before an unload: pauses need not let the wheel go
 // Gearbox state shared by the script, the wheel thread and the game's physics
 // threads (which run the hook).
 std::atomic<bool> g_manualActive{false};  // the hook acts (manual mode, installed)
@@ -1027,6 +1029,7 @@ void loadConfig(Config& c = g_cfg) {
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
+    c.padButtonsOnly = iniBool(L"Wheel", L"ControllerButtonsOnly", true);
     c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
@@ -2597,13 +2600,18 @@ void runWheel() {
         const uint64_t now = GetTickCount64();
         const uint64_t age = ageMs(now, g_heartbeat.load());
         if (supersededByReload()) { log(L"A reloaded copy took over: this copy lets the wheel go and ends."); break; }
-        if (age > kHeartbeatExitMs) { log(L"No game ticks for 7 s; wheel thread closing."); break; }
+        // Issue #6: the pause menu and the map stop the game's ticks. With an
+        // unload handler (ViceHook 0.19+) the wheel and the virtual pad stay
+        // through them (neutral, no forces), so steering is back the moment
+        // the game is: letting them go cost about a second to get them back.
+        const bool keepThroughPause = g_unloadAware.load();
+        if (age > (keepThroughPause ? 600000 : kHeartbeatExitMs)) { log(L"No game ticks for a long time; wheel thread closing."); break; }
         const bool live = age <= kHeartbeatLiveMs;
         const bool calibrating = g_calibrating.load();
         if (g_wheel && g_reloadPedals.exchange(false)) loadPedalSetup(g_setup.profile, false);
         const bool wasPausedForPad = g_wheelPaused.load();
         const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !wasPausedForPad;
-        if (age > kHeartbeatReleaseMs) {
+        if (age > kHeartbeatReleaseMs && !keepThroughPause) {
             // No ticks (paused, loading, or this copy was reloaded): give the
             // wheel back so a reloaded copy can take exclusive access.
             // The gamepad goes too, so a reloaded copy never leaves a stale
@@ -2738,7 +2746,7 @@ void runWheel() {
                             padUsed = (gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80);
                         }
                         if (LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) padUsed = true;
-                        for (int ax = 0; ax < kAxisIdCount && !padUsed; ++ax)
+                        for (int ax = 0; ax < kAxisIdCount && !padUsed && !g_cfg.padButtonsOnly; ++ax)
                             padUsed = std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span;
                     }
                     // Compare against a slowly refreshed reading so slow stick moves count too
@@ -5149,6 +5157,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
+    {"Only controller buttons", "On: only a controller's buttons and D-pad pause the wheel; its sticks and triggers never do (a drifting stick can't take over). Off: sticks count too."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
     {"Braking weight", "Simulation: braking loads the front tyres (heavier steering), accelerating unloads them (lighter). Try 50%. 0 = off."},
@@ -5276,6 +5285,7 @@ void buildMenu() {
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
         tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
+        tog("Only controller buttons", L"Wheel", L"ControllerButtonsOnly", &c.padButtonsOnly),
         tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
         head("Force feedback"),
         sub("Basics"),
@@ -6609,7 +6619,8 @@ bool basicItem(int page, const Item& it) {
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
     static const char* const kBasic[] = {
-        "Wheel rotation (Pit House)", "Steering speed (gain)", "Invert steering", "Center dead zone",
+        "Wheel rotation (Pit House)", "Steering speed (gain)", "Invert steering", "Center dead zone", "Small-turn boost",
+        "Controller pauses the wheel", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "Engine can stall", "Clutch bite point", "Gear display",
@@ -9964,6 +9975,7 @@ void cabinTick() {
 // an engine the manual gearbox stalled, since the reloaded plugin would not
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
+    g_stopWorker.store(true);   // the wheel thread lets the wheel and pad go and ends
     cabinWheelStop();
     finishRoadCapture();
     trackShutdown();
@@ -10026,7 +10038,7 @@ void sampleCarMass(Entity veh,uint64_t now,bool reset) {
 
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: 1:1 wheel, wet roads, Oddor) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.8.1-beta (0.9 test: issues pass 1) starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -10037,6 +10049,7 @@ void scriptMain() {
     if (HMODULE hook = GetModuleHandleW(L"ViceHook.dll")) {
         if (auto reg = proc<UnloadHandlerRegister>(hook, "unloadHandlerRegister")) {
             reg(g_module, onPluginUnload);
+            g_unloadAware.store(true);
             log(L"ViceHook will let Wheel Bridge tidy up before a reload.");
         }
     }

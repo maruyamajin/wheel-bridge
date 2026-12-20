@@ -47,7 +47,11 @@ inline int16_t steeringToStick(long raw, const SteeringConfig& c) {
     if (mag <= inner) return kStickNeutral;
     double scaled = (mag - inner) / (1.0 - inner);
     const double comp = std::clamp(c.deadzoneComp, 0.0, 0.5);
-    scaled = comp + (1.0 - comp) * scaled;
+    // The jump over the game's stick dead zone is spread over the first 0.4%
+    // of the wheel's travel (about 2 degrees on 900): straight through zero,
+    // no step from nothing to the boost when the rim crosses the middle.
+    constexpr double kRamp = 0.004;
+    scaled = scaled >= kRamp ? comp + (1.0 - comp) * scaled : scaled / kRamp * (comp + (1.0 - comp) * kRamp);
     const double out = std::copysign(std::clamp(scaled, 0.0, 1.0), x) * 32767.0;
     return static_cast<int16_t>(std::lround(out));
 }

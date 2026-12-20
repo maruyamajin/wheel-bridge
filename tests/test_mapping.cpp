@@ -64,7 +64,10 @@ int main() {
     CHECK(steeringToStick(32768 + 16384, s) > 32700);  // half rotation -> full lock
     s = {}; s.deadzoneComp = 0.2;
     CHECK(steeringToStick(32768, s) == 0);              // center stays zero
-    CHECK(steeringToStick(32769, s) >= 6553);           // tiny turn jumps past game deadzone
+    CHECK(steeringToStick(32769, s) > 0 && steeringToStick(32769, s) < 2000);   // no step at the middle (0.9)
+    CHECK(steeringToStick(32768 + 132, s) >= 6553);     // past the game's dead zone within 0.4% of the travel
+    for (long r = 32768; r < 32768 + 400; ++r)          // and smoothly: no jump between neighbours
+        CHECK(steeringToStick(r + 1, s) - steeringToStick(r, s) < 200);
     s = {}; s.innerDeadzone = 0.05;
     CHECK(steeringToStick(32768 + 1000, s) == 0);
 
