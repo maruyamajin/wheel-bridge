@@ -49,6 +49,13 @@
   settings in the menu. Wheel Bridge listens on this computer only.
 
 ### Input check (issue #7)
+- **No SDL3 in VODKA:** SDL3 is an optional runtime in VODKA, and without it
+  Wheel Bridge's virtual controller can't exist, so the wheel's throttle,
+  brake and steering never reach the game (pedal calibration, the menu and
+  the gearbox still work, which made it look like a pedal problem). Wheel
+  Bridge now says so on screen once you sit in a car, and the log says what
+  to do: install SDL3 under System > Runtimes in VODKA's launcher, then
+  restart the game.
 - If Wheel Bridge sends throttle or brake but neither the engine nor the car
   responds, it now says so once on screen and in `WheelBridge.log`. That
   means the game is taking its triggers from another controller, and the
