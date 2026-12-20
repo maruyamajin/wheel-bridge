@@ -87,6 +87,7 @@ using VhCreateTexture = int (*)(const char* utf8Path);   // -1 when the file is 
 using VhDrawImage = void (*)(int texture, float x, float y, float w, float h, float opacity);
 using GetGameBase = void* (*)();
 constexpr uint32_t kBlockKeyboard = 1;  // VH_BLOCK_KEYBOARD
+constexpr uint32_t kBlockPadNav = 2;    // VH_BLOCK_PAD_NAV: a pad's D-pad, A and B (XInput, SDL 3 pads)
 using BlockGameKey = void (*)(int vk);                       // ViceHook 0.7+
 using GetHookBuild = int (*)(char* out, int cap);            // ViceHook 0.9.1+
 using GetHookVersion = uint32_t (*)();
@@ -5843,6 +5844,7 @@ void selectPreset(int preset) {
 // A short message shown at the top of the screen (ViceHook's own
 // notifications do not show in this game).
 std::string g_toast;
+std::string g_oldHook;   // "update ViceHook" nudge to show once the game runs ("" = none)
 uint64_t g_toastAt = 0;
 void toast(const char* text) {
     g_toast = text;
@@ -7605,6 +7607,14 @@ void drawMenu() {
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
+    if (!g_oldHook.empty() && !g_hudBlocked.load()) {
+        static uint64_t firstFree = 0;
+        if (!firstFree) firstFree = GetTickCount64();
+        else if (GetTickCount64() - firstFree > 8000) {   // after the loading screens settle
+            toast(g_oldHook.c_str());
+            g_oldHook.clear();
+        }
+    }
     if (g_noSdlNotice.exchange(false))
         toast("No SDL3 in VODKA - install it under System > Runtimes");
     if (const int ip = g_inputProblem.exchange(0))
@@ -7621,7 +7631,10 @@ void drawMenu() {
     }
     if (!g_menuOpen || g_guideStep >= 0) g_menuOpenedAt = 0;
     if (!g_menuOpen || !g_ui.ok) return;
-    if (g_ui.block) g_ui.block(kBlockKeyboard);
+    // The keyboard, and a gamepad's D-pad, A and B: menu moves stay in the menu
+    // (newer ViceHooks; an older one ignores the pad bit). Sticks and triggers
+    // still reach the game: park first.
+    if (g_ui.block) g_ui.block(kBlockKeyboard | kBlockPadNav);
     if (g_blockKey) {
         // Our own keys, one by one (works under the compatibility layers on newer ViceHooks).
         for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_DELETE, VK_OEM_5, VK_OEM_102})
@@ -7748,6 +7761,9 @@ void drawMenu() {
     }
 }
 
+// The ViceHook that Wheel Bridge follows (README asks everyone to update).
+constexpr unsigned kViceHookWanted = 2500;   // 0.25.0
+
 void loadUi() {
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
     if (!hook) return;
@@ -7761,10 +7777,27 @@ void loadUi() {
         char build[96] = "";
         auto hookBuild = proc<GetHookBuild>(hook, "getHookBuild");
         auto hookVersion = proc<GetHookVersion>(hook, "getHookVersion");
-        if (hookBuild && hookBuild(build, sizeof(build)) > 0) log(fmt(L"ViceHook %hs.", build));
-        else if (hookVersion) {
+        unsigned major = 0, minor = 0, patch = 0;
+        bool known = false;
+        if (hookBuild && hookBuild(build, sizeof(build)) > 0) {
+            log(fmt(L"ViceHook %hs.", build));
+            known = std::sscanf(build, "%u.%u.%u", &major, &minor, &patch) == 3;
+        } else if (hookVersion) {
             const uint32_t v = hookVersion();
-            log(fmt(L"ViceHook %u.%u.%u.", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF));
+            major = (v >> 16) & 0xFF; minor = (v >> 8) & 0xFF; patch = v & 0xFF;
+            known = true;
+            log(fmt(L"ViceHook %u.%u.%u.", major, minor, patch));
+        }
+        // An old ViceHook: ask once to update (README > Install). Wheel Bridge
+        // still runs; newer ones keep the menu's keys and pad from the game and
+        // let it tidy up on a reload.
+        if (known && (major * 10000 + minor * 100 + patch) < kViceHookWanted) {
+            char nudge[96];
+            std::snprintf(nudge, sizeof(nudge), "ViceHook %u.%u.%u is old - please update it (see Wheel Bridge's README)", major, minor, patch);
+            g_oldHook = nudge;
+            log(fmt(L"ViceHook %u.%u.%u is older than %u.%u.%u: please update it from github.com/0x000NULL/vicehook/releases "
+                    L"(check the zip's .sha256). Wheel Bridge still runs.",
+                    major, minor, patch, kViceHookWanted / 10000, (kViceHookWanted / 100) % 100, kViceHookWanted % 100));
         }
         if (g_blockKey) log(L"ViceHook can keep the menu's keys from the game.");
     }
