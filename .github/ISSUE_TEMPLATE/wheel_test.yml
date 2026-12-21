@@ -1,5 +1,5 @@
 name: Wheel test report
-description: Tried Wheel Bridge on a wheel that isn't marked as tested? Tell us how it went.
+description: Tell us how your wheel feels, even if everything works.
 labels: [wheel test]
 body:
   - type: markdown
@@ -17,7 +17,7 @@ body:
     id: version
     attributes:
       label: Wheel Bridge version
-      placeholder: 0.5.0-beta
+      placeholder: 0.9.0-beta
     validations:
       required: true
   - type: checkboxes
@@ -33,6 +33,8 @@ body:
         - label: Force feedback goes the right way (not reversed)
         - label: Shifter
         - label: Rev lights (LEDs)
+        - label: Steering returns after opening and closing the map
+        - label: Left and right kerbs give feedback on the expected side
   - type: textarea
     id: notes
     attributes:
@@ -41,5 +43,5 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Log file
-      description: Drag in MozaWheelBridge.log / WheelBridge.log from the mods folder. The first lines list your devices.
+      label: Log file (optional)
+      description: Review WheelBridge.log before attaching it. Remove personal details. This report is public.

@@ -1,29 +1,29 @@
 <a id="top"></a>
 
-# Wheel Bridge driver guide · 0.8 beta
+# Wheel Bridge driver guide · 0.9 beta
 
-[Back to Wheel Bridge](README.md)
+[Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
-**Drive with a wheel, pedals and shifter.** Feel the front tyres load up as you turn in, catch the rear as it slides and pick up your controller when you get out.
+Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.27.1 or newer
 
-<p align="center">
-  <strong><a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.8.0-beta/WheelBridge-0.8.0-beta.zip">Download 0.8.0 beta for Windows x64</a></strong> &nbsp; · &nbsp; <a href="#install">Install</a> &nbsp; · &nbsp; <a href="#supported-hardware">Check your wheel</a> &nbsp; · &nbsp; <a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.8.0-beta">Release notes</a>
-</p>
+## What's new in 0.9 beta
 
-<a id="night-drift-on-the-moza-r5"></a>
-<p align="center">
-  <a href="https://youtu.be/kjk8xyQRXvA"><img src="docs/wheel-bridge-drift-loop.gif" width="100%" alt="A night drift in GTA VI alongside the driver catching the slide on a MOZA R5"></a>
-</p>
+**0.9 brings the road into the rim.** Wheel Bridge now reads every wheel's suspension, the surface under each tyre and the rain, and gives each one its own feel. Clip a kerb with the left front and the wheel jerks left. Land a jump nose-first and both fronts thump. Leave the tarmac and the gravel crunches.
 
-<p align="center">
-  <strong><a href="https://youtu.be/kjk8xyQRXvA">Watch the night drift</a></strong> &nbsp; · &nbsp; <a href="https://raw.githubusercontent.com/maruyamajin/wheel-bridge/main/docs/wheel-bridge-drift-phone.mp4">Wheel cam only · 14s</a> &nbsp; · &nbsp; <a href="https://youtu.be/OppZ_-Zfwko">Uncut H-shifter drive · 6:37</a>
-</p>
+| Try this | What to feel |
+|---|---|
+| **Clip a kerb with one front wheel** | The rim jerks toward that side. Both fronts over a speed bump give a thump with no pull. The rear wheels only shake. [Road and suspension](#road-and-suspension-feel) |
+| **Drive off the road** | Each surface is learned in about 2 s on it: chatter on cobbles, a soft wobble on grass and sand, crunch on gravel and dirt. |
+| **Drive in the rain** | The steering goes lighter as the road gets wet. Fast in heavy rain, the front floats now and then. |
+| **Look at your hands** | The steering wheel in the car turns exactly as far as yours. [1:1 wheel and first person](#11-steering-wheel-and-first-person) |
+| **Hit a wall (gently)** | Any crash jolts the rim, harder the more speed it takes off. |
 
-**Free and open source** · Unofficial · Single-player only · GTA VI build **1.0.2.1** · VODKA **0.7.0+** with **SDL3** · [ViceHook](#install)
+The road effects are on the **Simulation** page, and each one turns down to 0. A pad with a drifting stick can no longer take the car away from the wheel, and **auto-blip and launch control are now off by default**. If you kept your INI from 0.8, they stay on until you switch them off under **Driving assists**. [Full 0.9 changelog](https://github.com/maruyamajin/wheel-bridge/blob/2c3b4c040317587fba299a2aed52e16774cf11d0/CHANGELOG.md)
 
-[First drive](#first-drive) · [What’s new](#whats-new-in-08-beta) · [Drift challenge](#drift-challenge) · [Presets](#find-your-driving-feel) · [Tuning](#documentation) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
+<details>
+<summary><strong>Earlier: what was new in 0.8 and 0.7.3</strong></summary>
 
-## What's new in 0.8 beta
+### What's new in 0.8 beta
 
 **0.8 is our biggest update yet.** You can feel the front tyres start to give up. Turn into a long bend and the rim gets heavier. Push a little too far and it lightens as the car starts to run wide. In 0.8, Wheel Bridge uses the game’s forces, load and wheel speed at each tyre to calculate that change.
 
@@ -36,12 +36,9 @@
 
 Tyre feedback is **on by default**. To compare it with the previous feel, turn off **Force feedback → Tyre force feedback**. The game still decides how much grip the car has.
 
-<details>
-<summary><strong>USB devices, RPM lights and earlier Logitech fixes</strong></summary>
-
 0.8 moves RPM light updates to a separate thread, skips MOZA port searches on other brands and detects a USB device swap even when the device count stays the same.
 
-## What's new in 0.7.3 beta
+### What's new in 0.7.3 beta
 
 Some Logitech drivers felt the wheel freeze mid-turn. The giveaway was the three-second rhythm. That's how often Wheel Bridge asked Windows for a list of controllers. With G HUB, each check could take a full second.
 
@@ -69,28 +66,30 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!IMPORTANT]
 > **Install SDL3 before testing your pedals.** Open **System → Runtimes** in the VODKA launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
 
-**ViceHook** — If your setup works, keep your current version. For a new installation, use the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
+**ViceHook** — Use version 0.27.1 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
 
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [ViceHook 0.27.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) or newer. Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.8.0-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.8.0-beta/WheelBridge-0.8.0-beta.zip)** from the release assets. GitHub’s *Source code* archives are for building the plugin.
-2. Extract the ZIP and open the **WheelBridge-0.8.0-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
-3. Copy `WheelBridge.asi`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
+1. Close the game. Download **[WheelBridge-0.9.0-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip)** from the release assets. For the matching 0.9 source, see [Building](#building).
+2. Extract the ZIP and open the **WheelBridge-0.9.0-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
+3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
 
 ```text
 mods/
 ├── ViceHook.dll
 ├── WheelBridge.asi
 ├── WheelBridge.ini
+├── WheelBridge.manifest.ini
 └── WheelBridge/
     ├── menu/
-    └── skins/
+    ├── skins/
+    └── sounds/
 ```
 
-**Already installed?** Close the game and back up all three Wheel Bridge items outside `mods`. Replace the ASI, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, including tyre feedback on.
+**Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel is on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
 
-**To remove or roll back**, close the game and move the same three items out of `mods`. Restore the three backup items together to roll back. Leave ViceHook and your other mods in place.
+**To remove or roll back**, close the game and move the same Wheel Bridge items out of `mods`. Restore the backup items together to roll back. Leave ViceHook and your other mods in place.
 
 <details>
 <summary>Upgrading from MozaWheelBridge 0.5 or earlier</summary>
@@ -124,7 +123,7 @@ Start with **low strength** in your wheel software, set rotation to **900°** an
 
 ## Supported hardware
 
-The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift is a separate shifter. The VelocityOne Race wheelbase has its own test status below. Some reports come from earlier builds, so [0.8 test results are welcome](#reporting-issues).
+The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift is a separate shifter. The VelocityOne Race wheelbase has its own test status below. Some reports come from earlier builds, so [0.9 test results are welcome](#reporting-issues).
 
 | Wheel or accessory | Test status |
 |---|---|
@@ -134,6 +133,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | **Logitech G923 (PlayStation / PC) and shifter** | [Working inputs and feedback, with periodic cutouts reported](https://github.com/maruyamajin/wheel-bridge/issues/6). FairySkies [confirmed that installing SDL3 restored throttle and brake input](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114) on a G923. The periodic cutouts are a separate issue. |
 | **Logitech G920 and Driving Force Shifter** | [Tested with local fixes on 0.6.1](https://github.com/maruyamajin/wheel-bridge/issues/5). [Compare the feedback timing](#force-feedback) on your setup. |
 | **Turtle Beach VelocityOne Race** | Detection added. [Wheelbase confirmation still needed](https://github.com/maruyamajin/wheel-bridge/issues/3). |
+| **ODDOR-GEAR shifter and SIMAKER handbrake** | Found as extra USB devices since 0.9 ([#8](https://github.com/maruyamajin/wheel-bridge/issues/8)). Map the gears under **Shifter**. |
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
 | **Other MOZA, Thrustmaster and Fanatec bases** | Vendor detection included. Individual models still need testing. |
 
@@ -196,6 +196,35 @@ Choose any of the seven presets in any car. They tune your steering, wheel feedb
   <img src="docs/speedometer-preview.png" alt="Racing speedometer with gear display and shift light" width="49%">
 </p>
 
+### Road and suspension feel
+
+**Clip the same kerb with each front wheel.** Wheel Bridge reads how far each wheel's suspension is compressed and keeps the effects apart, because they are different physics:
+
+| Under the car | Through the rim | Simulation setting |
+|---|---|---|
+| One front wheel hits a kerb or pothole | A kick toward that side | Kerb kicks 50% |
+| Both fronts hit together | A thump with no pull either way | Front thump 50% |
+| The rear wheels hit | A softer shake, never a pull | Rear vibration 40% |
+| The fronts extend fast over a crest | The steering goes light for a moment | Light over crests 50% |
+| Lots of small bumps | Fine road texture | Suspension texture 40% |
+| A wheel reaches the end of its travel | A hard thump, from that side for a front wheel | (with Front thump) |
+| The first wheels down after a jump | A harder hit from their side for 0.4 s | (with Kerb kicks) |
+| The surface under the front tyres | Cobble chatter, grass and sand wobble, gravel and dirt crunch | Surface feel 50% |
+
+Normal body roll and pitch are filtered out, so ordinary driving sets nothing off. The thresholds come from recorded drives. Each surface the game reports is learned in about 2 s of driving on it, and the log names it, for example `Surface 21 learned: loose off-road (gravel, dirt): crunch`. Sand and grass feel the same for now. These effects need **Tyre force feedback**, which is on by default.
+
+**Wet roads (50%)** · In rain the road wets over about 20 s and dries over about 2 minutes. Wet steering is lighter. Between 70 and 130 km/h in heavy rain, the front floats now and then.
+
+**Crash jolt (60%)** · Any hard hit, head-on or from behind, shakes the rim for a moment. A side hit also gets the **Impact kick** pull toward where the nose was shoved. Both are under **Force feedback → Slides and crashes**.
+
+**Steering and drivetrain** · Off by default: **steering rack friction** and **weight**, **braking weight**, **tyre scrub** at full lock, **engine braking** and **clutch inertia**. Try rack friction 30% and rack weight 20%. [Suspension research notes](https://github.com/maruyamajin/wheel-bridge/blob/2c3b4c040317587fba299a2aed52e16774cf11d0/docs/SUSPENSION.md)
+
+### 1:1 steering wheel and first person
+
+**1:1 steering wheel** (Cabin, on) · The steering wheel in the car turns exactly as far as yours. Hold your wheel straight for a moment, then turn past a quarter lock once so it learns the wheel's axis. Set **Wheel rotation** to match your wheel software.
+
+**First person** (Camera) · Map **First person on / off** to a wheel button. You get a still cockpit camera at the driver's eyes with seat, height, side, field of view and look-down sliders. It's the one camera view that doesn't make the roadside flicker. **Head swing (experimental)** looks into slides and corners and sways with the g-forces, but the roadside flickers while the camera moves. **Head tracking** works with opentrack: choose the output "UDP over network" to `127.0.0.1` port `4242`. You can hide the driver's head or the whole driver.
+
 ### Tyre feedback
 
 **Try one long bend in the same car at two speeds.** Steering weight builds as the front tyres work, reaching full cornering weight around 80% of estimated grip. Near the limit, **Light at the grip limit** controls how much the rim eases off. Its default is 50%.
@@ -223,11 +252,11 @@ These are results from two cars. Tell me how other cars feel, especially after a
 
 ### Driving assists
 
-Set cruise control for a highway run, switch on a speed limiter in town or try launch control from a standstill. With the manual gearbox, a brief throttle cut on full-throttle upshifts lets the next gear go in cleanly, and a blip on downshifts matches the revs.
+Set cruise control for a highway run, switch on a speed limiter in town or try launch control from a standstill. With the manual gearbox, a brief throttle cut on full-throttle upshifts lets the next gear go in cleanly. Turn on auto-blip if you want a blip on downshifts to match the revs.
 
 - **Launch control** · Stopped in first, hold the clutch (or the brake) and floor the throttle until **Launch control armed**, then let go. The default target is 65% of redline. Shifting to second, travelling above 60 km/h, lifting off or braking ends the launch.
 - **Cruise control and speed limiter** · Map a button for each under **Driving assists**. Cruise works from 20 km/h. The brake or the clutch cancels it and the throttle can always ask for more. The limiter caps you at 50 km/h by default.
-- **Ignition cut and auto-blip** are on with the manual gearbox. Turn either off under **Driving assists**.
+- **Ignition cut** is on with the manual gearbox. **Auto-blip and launch control are off** since 0.9. Turn them on under **Driving assists**.
 
 **Creep and counter-steer assist are off by default.** Creep adds a little throttle in first, second or reverse when you let the clutch out. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.
 
@@ -236,7 +265,7 @@ Set cruise control for a highway run, switch on a speed limiter in town or try l
 <details>
 <summary>Wheel rotation, controller handoff and steering filters</summary>
 
-Wheel Bridge reads DirectInput devices and creates a virtual gamepad inside VODKA. By default it only sends driving input while you're in the driver's seat. Pick up a controller to hand driving back to the game. Turn the wheel, press a pedal deliberately, shift or press a wheel button to take over again.
+Wheel Bridge reads DirectInput devices and creates a virtual gamepad inside VODKA. By default it only sends driving input while you're in the driver's seat. Press a button or the D-pad on a controller to hand driving back to the game. A controller's sticks and triggers don't count, so a drifting stick can't take over. **Steering → Only controller buttons** switches the sticks back on. Turn the wheel, press a pedal deliberately, shift or press a wheel button to take over again.
 
 Match **Wheel rotation** to your wheel software. Adjust gain, inversion and inner deadzone to suit the wheel. **Deadzone compensation** helps small movements get past the game's stick deadzone. **High-speed steering boost** adds steering as speed rises, leaving parking manoeuvres alone. The game still applies its own steering filters.
 
@@ -313,7 +342,7 @@ A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini`
 
 ### RPM LEDs (MOZA)
 
-The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit House while playing so Wheel Bridge can use the base's serial port. If the lights stay dark, try the other **RPM LEDs → LED message type** for your firmware. Other wheels use the speedometer's shift light. Rev lights on Logitech wheels are [on the roadmap](#also-coming).
+The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit House while playing so Wheel Bridge can use the base's serial port. If the lights stay dark, try the other **RPM LEDs → LED message type** for your firmware. On a Logitech G27, G29 or G923 for PlayStation/PC, try **RPM LEDs → Logitech rev lights (test)**. Other wheels use the speedometer's shift light.
 
 ### Telemetry
 
@@ -321,7 +350,7 @@ Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that t
 
 ### In-game settings menu
 
-Pick **Racing** or **Neon** under **Speedometer → Menu look → Menu theme**. Use **Button test** to identify inputs, then save layouts by wheel brand. **Del** resets one setting. **Undo** restores the settings from when you opened the menu. Holding a direction speeds up, and a held **← / →** takes bigger steps on a slider. You can also [use a DualSense or Xbox pad](#first-drive). The menu saves to `WheelBridge.ini` beside the ASI.
+The menu shows the everyday settings first. **Show advanced settings** at the bottom of the main menu brings back the rest. Pick **Racing** or **Neon** under **Menu → Menu theme**. Use **Button test** to identify inputs, then save layouts by wheel brand. **Del** resets one setting. **Undo** restores the settings from when you opened the menu. Holding a direction speeds up, and a held **← / →** takes bigger steps on a slider. You can also [use a DualSense or Xbox pad](#first-drive). The menu saves to `WheelBridge.ini` beside the ASI.
 
 <details>
 <summary>Preview the Neon theme</summary>
@@ -344,7 +373,7 @@ The latency log measures the interval from sending throttle to the game's gearbo
 ## Settings reference
 
 <details>
-<summary>Show common defaults for 0.8 beta</summary>
+<summary>Show common defaults for 0.9 beta</summary>
 
 These are base values. Presets and saved profiles can change how the wheel feels.
 
@@ -382,11 +411,20 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | ABS pulse | 30% | Rim pulse under hard braking and lock-up |
 | Standstill weight | 30% | Extra weight when stopped |
 | Wheelspin rumble | 10% | Short rumble as the tyres break loose |
-| Launch control | On | Revs held for a standing start (manual gearbox) |
-| Ignition cut / auto-blip | On / On | Clean upshifts / rev-matched downshifts (manual gearbox) |
+| Launch control | Off | Revs held for a standing start (manual gearbox) |
+| Ignition cut / auto-blip | On / Off | Clean upshifts / rev-matched downshifts (manual gearbox) |
 | Creep / counter-steer assist | Off / Off | Idle creep / steering help in a slide |
 | Speed limit | 50 km/h | The speed limiter's cap |
 | Hide when paused | Off | Hide the speedometer during a pause |
+| Kerb kicks / front thump | 50% / 50% | One front wheel hitting / both fronts at once |
+| Rear vibration / suspension texture | 40% / 40% | Rear wheels' bumps / small quick bumps |
+| Light over crests / surface feel | 50% / 50% | Fronts extending fast / each surface's own feel |
+| Wet roads / crash jolt | 50% / 60% | Lighter steering in rain / any hard hit |
+| Rack friction, rack weight, braking weight, tyre scrub, engine braking, clutch inertia | Off | Extra steering and drivetrain feel (Simulation) |
+| Tyre load detail | 50% | How much each tyre's load changes the road feel |
+| 1:1 steering wheel | On | The in-car wheel follows yours |
+| Only controller buttons | On | A pad's sticks and triggers don't pause the wheel |
+| Head swing (experimental) | Off | Camera sways and looks into slides (the roadside flickers) |
 
 </details>
 
@@ -401,33 +439,32 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | VODKA crashes at startup with ViceHook 0.25.0 or 0.26.0 | A `0xC0000005` in `ViceHook.dll` before the game appears is [ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87), fixed in ViceHook 0.27.1. Close the game and update ViceHook. If it still crashes there, add `[natives] file_bytes=0` to `ViceHook.ini` and report it with your crash file and `ViceHook.log`, after checking them for personal details. |
 | Steering pulls away from centre | Stop and get out. Check **Force feedback → Invert force direction** before another low-strength test. |
 | Wheel skips during turns | [Compare G920 timing](#force-feedback) or [report periodic G923 cutouts](https://github.com/maruyamajin/wheel-bridge/issues/6). Include your G HUB version. |
-| Kerbs feel inconsistent | 0.8 estimates bumps from body movement. A short hit on a straight can be missed. [Road feel plans](#roadmap) |
+| Kerbs and surfaces feel too busy or too quiet | Adjust Kerb kicks, Front thump, Suspension texture and Surface feel under **Simulation**. They need **Tyre force feedback** on. |
+| The in-car steering wheel doesn't follow yours | Hold your wheel straight a moment, then turn past a quarter lock once. The log line `Cabin wheel:` shows how many poses it set. |
+| The roadside flickers in first person | Turn **Head swing (experimental)** off. The still cockpit camera doesn't flicker. |
+| A pad keeps taking the car | Check **Steering → Only controller buttons** is on, then look in the log for the takeover cause. |
 | Manual mode or RPM features unavailable | The gearbox hook checks game build 1.0.2.1. Another build can disable manual shifting, the rev needle, engine vibration and RPM LEDs. |
 | Inputs feel filtered | The game applies stick smoothing and speed-sensitive steering. Tune gain and speed boost in small steps. |
 | The wheel lightens early in a new car | Tyre feedback learns each car's grip in its first hard corners, then keeps it. |
 | Menu on a gamepad also moves the game | The game sees the pad too. Park before using it. |
-| Only the right indicator flashes with Hazard lights | Reported on one setup and being looked into. |
+| Only one indicator flashes with Hazard lights | Both indicators work in our 0.9 tests. If it still happens, [add to #6](https://github.com/maruyamajin/wheel-bridge/issues/6) with your car. |
 | No force feedback | Another application may be holding exclusive access to the wheel. Check your wheel software and close other driving applications. |
 | Menu keys also move the game | ViceHook older than 0.7 passes arrow keys and Enter through. See the [ViceHook install notes](#install) before updating. |
 | Car recognition takes a few seconds | If the saved gearbox link fails validation, the plugin can fall back to matching your throttle while it learns again. |
 | Indicators are reversed | Try **Car functions → Swap indicators**. |
-| RPM lights stay dark | Wheel LED output currently supports MOZA only. Close Pit House and check the LED message type. |
+| RPM lights stay dark | MOZA: close Pit House and check the LED message type. Logitech G27, G29 and G923 for PlayStation/PC: turn on **Logitech rev lights (test)**. |
 
 [Back to top](#top) · [Calibration](#setup-guide) · [Report an issue](#reporting-issues)
 
 ## Roadmap
 
-<a id="next-09-the-road-through-the-wheel"></a>
+### Next
 
-### Road feel in 0.9
-
-First I want to get 0.8’s tyre feedback consistent across more cars and wheels. Reports about long slides, hard braking and switching cars are especially useful.
-
-For **0.9**, I want a kerb to feel different depending on which side of the car hits it. The first test is simple. Drive over the same seam straight ahead and then while turning. Both runs should register the hit. From there, I’ll compare individual wheel loads on asphalt, dirt and gravel and record short impacts more frequently.
-
-### Also coming
-
-I’m looking into the one-sided hazard light report and planning opt-in RPM light tests for Logitech G29 and G923 wheels. The G923 command still needs hardware confirmation. Physical wheel LEDs in **0.8** are MOZA only.
+- **Telemetry out to SimHub**, so bass shakers, motion seats and dashboards can use Wheel Bridge's data, including each wheel's suspension.
+- **Auto-tune for each car** from one recorded lap: strength and weight set from the forces it actually used.
+- **Sand that drags the wheel**, told apart from grass.
+- **A flicker-free moving first-person camera.** Any camera movement from a script currently makes the roadside flicker.
+- More wheel tests, especially the G920, G923 cutouts ([#6](https://github.com/maruyamajin/wheel-bridge/issues/6)) and the VelocityOne Race ([#3](https://github.com/maruyamajin/wheel-bridge/issues/3)).
 
 ### Longer-term plans
 
@@ -439,6 +476,8 @@ Longer-term ideas include a wheel-button lap timer with splits, movable HUD layo
 
 **[Share a wheel test or report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose)**. Include your wheelbase, pedals, shifter, how they're connected, and the versions of Wheel Bridge, VODKA and ViceHook. Tell me what you did, what you expected and what happened.
 
+The quickest way: save your settings, then choose **Create local report ZIP** on the main menu. It collects the logs and INI into `mods\WheelBridge-report-*.zip`. Nothing is uploaded; check it for personal details before attaching it. For a driving problem, **Record driving session** writes a CSV of what the wheel and car did.
+
 For gearbox problems, set `GearboxLog=1` under `[Debug]` in the INI. For pedal issues, use `LogRawAxes=1`. Reload, reproduce the problem and attach `WheelBridge.log` and `ViceHook.log` from `mods`. Check for personal details such as folder names before sharing. Turn the extra logging back off afterwards.
 
 The optional `WheelResearch=1` setting under `[Debug]` records vehicle data for analysis. Recording leaves feedback unchanged. Keep raw research recordings private and review any logs before sharing them. With `FeelLog=1`, the log also notes the tyre readings every two seconds, which helps with feedback reports.
@@ -449,7 +488,8 @@ The optional `WheelResearch=1` setting under `[Debug]` records vehicle data for 
 - Thanks to [@GPTSol6-1](https://github.com/GPTSol6-1) for tracking down the G920's missing neutral and measuring feedback updates in [#5](https://github.com/maruyamajin/wheel-bridge/issues/5).
 - Thanks to Trevor [@trevorkinzer](https://github.com/trevorkinzer) for the [T300 and TH8A test](https://github.com/maruyamajin/wheel-bridge/issues/2) and [six sessions investigating gearbox delays and freezes](https://github.com/maruyamajin/wheel-bridge/issues/4).
 - Thanks to [@TheKidiKehT](https://github.com/TheKidiKehT) for flagging the [VelocityOne Race detection problem](https://github.com/maruyamajin/wheel-bridge/issues/3).
-- Thanks to Codex (OpenAI) for code reviews and audits of 0.7.3 and 0.8, including the downshift blip fix.
+- Thanks to the reporter of [#8](https://github.com/maruyamajin/wheel-bridge/issues/8) for the ODDOR-GEAR and SIMAKER device details, and to the Discord drivers who found the stick-drift takeovers.
+- Thanks to Codex (OpenAI) for code reviews and audits of 0.7.3, 0.8 and 0.9, including the downshift blip fix, the simulation clock and the suspension reader.
 
 ## Why Wheel Bridge exists
 
@@ -462,7 +502,7 @@ Of all things, it was the traffic that made me want a wheel in GTA VI. Someone s
 <details>
 <summary>Build the Windows x64 plugin and run the tests</summary>
 
-To build **0.8 beta**, use the [release source at `0.8.0-beta`](https://github.com/maruyamajin/wheel-bridge/tree/0.8.0-beta). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.8.0-beta/WheelBridge-0.8.0-beta.zip).
+To build **0.9 beta**, use the [0.9 beta build source](https://github.com/maruyamajin/wheel-bridge/tree/2c3b4c040317587fba299a2aed52e16774cf11d0). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip).
 
 With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
 
@@ -476,7 +516,7 @@ To cross-compile from Linux with MinGW-w64, use the following command.
 
 ```sh
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -static -static-libgcc -static-libstdc++ -s \
-  src/WheelBridge.cpp -o WheelBridge.asi -ldinput8 -ldxguid -luser32 -lsetupapi -ladvapi32 -lpsapi
+  src/WheelBridge.cpp -o WheelBridge.asi -ldinput8 -ldxguid -luser32 -lsetupapi -ladvapi32 -lpsapi -lws2_32
 ```
 
 For individual tests on Linux x86-64, run the following commands.
@@ -485,7 +525,7 @@ For individual tests on Linux x86-64, run the following commands.
 g++ -std=c++17 -Isrc tests/test_mapping.cpp -o test_mapping && ./test_mapping
 g++ -std=c++17 -O2 -Isrc tests/test_hook.cpp tests/fake_update.S -o test_hook && ./test_hook
 g++ -std=c++17 -O2 -Isrc tests/test_link.cpp -o test_link && ./test_link
-for t in ignition driver_input downshift handbrake latency assists tyres padmenu; do
+for t in ignition driver_input downshift handbrake latency assists tyres padmenu sim cabin_wheel susp_feel camera road contact; do
   g++ -std=c++17 -O2 -Isrc tests/test_$t.cpp -o test_$t && ./test_$t
 done
 g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a research recording
@@ -499,6 +539,11 @@ g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a rese
 | `src/TyreFeel.h` | Tyre feedback from each tyre's forces, load and wheel speed |
 | `src/Assists.h` | Launch control, ignition cut, auto-blip, cruise, limiter and creep |
 | `src/PadMenu.h` | The menu on a gamepad |
+| `src/SuspFeel.h` | Suspension and surface feel from each wheel's travel |
+| `src/SuspensionResearch.h` | Reads each wheel's travel, surface and off-road flag |
+| `src/SimFeel.h` | Rack, scrub, braking weight, engine braking, clutch lag and wet roads |
+| `src/CabinWheel.h` and `src/PoseProbe.h` | The 1:1 steering wheel in the car |
+| `src/Camera.h` | First-person camera, head swing and head tracking |
 | `docs/research/` | Where the game keeps tyre forces, loads and wheel speeds |
 | `tools/tyre_replay.cpp` | Replays a research recording through the tyre model |
 | `config/WheelBridge.ini` | Default settings |
@@ -511,4 +556,4 @@ g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a rese
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) for the terms and [NOTICE.md](NOTICE.md) for third-party credits and trademark notices.
 
-[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.8.0-beta)
+[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip)

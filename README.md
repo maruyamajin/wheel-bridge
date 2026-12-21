@@ -5,8 +5,8 @@
 
 **Racing wheels, pedals and H-shifters for GTA VI**
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="#preview"><img alt="0.9 beta preview" src="https://img.shields.io/badge/Preview-0.9_beta-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.0"><img alt="0.9 release notes" src="https://img.shields.io/badge/Release_notes-0.9-F64187?style=for-the-badge"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
 <a href="https://youtu.be/kjk8xyQRXvA"><img width="100%" src="docs/wheel-bridge-drift-loop.gif" alt="Night drift with the game and MOZA R5 wheel cam side by side. Click to watch with game audio."></a>
@@ -18,7 +18,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
 [![GPL 3 or later](https://img.shields.io/badge/license-GPL_3.0_or_later-7954cf)](LICENSE)
 
-[Install](#install) · [First drive](#first-drive) · [Wheel support](#supported-hardware) · [Drift challenge](#drift-challenge) · [Help](#troubleshooting) · [Support](#support)
+[Install](#install) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Drift challenge](#drift-challenge) · [Help](#troubleshooting) · [Support](#support)
 
 </div>
 
@@ -28,13 +28,9 @@ I started Wheel Bridge because I wanted to do something ordinary in GTA VI. Wait
 
 Some of you sent logs from wheels I’ve never owned. Trevor drove six test sessions to help track down gearbox delays. Others spotted things as small as a controller stick drifting enough to steal the steering. **Thank you for helping me get the little things right.**
 
-<a id="preview"></a>
+## Wheel Bridge 0.9 beta · Feel the road
 
-## 0.9 beta preview
-
-> **Available now** · [Download 0.8.0 beta for Windows x64](https://github.com/maruyamajin/wheel-bridge/releases/download/0.8.0-beta/WheelBridge-0.8.0-beta.zip) · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.8.0-beta)
->
-> The features below are in testing for 0.9.
+**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.0) · [First drive](#first-drive)
 
 **Try the same stretch of road twice.** Keep both front tyres on the asphalt on your first pass. On the second, let one run along the shoulder. Wheel Bridge reads suspension travel at each corner and uses it to shape what you feel through the rim.
 
@@ -51,12 +47,10 @@ The road effects use **Tyre force feedback**. You can dial each effect down to z
 
 ## Install
 
-These steps cover the public **0.8.0 beta**.
-
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** · **Single-player only** · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Open [Wheel Bridge releases](https://github.com/maruyamajin/wheel-bridge/releases) and download the packaged **WheelBridge ZIP** under **Assets**. The source archives require a build.
+2. Download [WheelBridge-0.9.0-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip). Use this package to play. The source archives attached to the tag contain older code.
 3. Choose **Mods → Open folder**. Extract the package and place the files below beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -64,12 +58,13 @@ These steps cover the public **0.8.0 beta**.
 mods/
 ├── ViceHook.dll
 ├── WheelBridge.asi
+├── WheelBridge.manifest.ini
 ├── WheelBridge.ini
 └── WheelBridge/
 ```
 
 > [!TIP]
-> **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, merge the asset folder and **keep your INI** for bindings and calibration.
+> **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, copy the manifest beside it, merge the asset folder and **keep your INI** for bindings and calibration.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 
@@ -85,11 +80,26 @@ Open **Setup guide → Pedals**. Release all pedals, press **Right**, then press
 
 Make a slow turn. If the wheel pulls away from centre, stop and check **Force feedback → Invert force direction**. Save your game before trying the manual gearbox.
 
+## My R5 settings
+
+I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Here are the settings people have been asking for. Park, open the menu with <kbd>&#92;</kbd> and select **Futo** under **Driving feel preset** first. Turn on **Show advanced settings** at the bottom of the main menu to see all the sliders.
+
+| Menu | My settings |
+|---|---|
+| Steering | Wheel rotation **900°**, steering speed **1.45×**, center dead zone **0%**, small-turn boost **26%** |
+| Steering at speed | High-speed steering boost **200%**, boost complete at **80 km/h** |
+| Force feedback | Centering **55%**, damper **40%**, lighter when sliding **70%**, road texture **45%** |
+| Simulation | Steering rack friction **30%**, steering rack weight **20%**, braking weight **50%**, tyre scrub **40%** |
+| Suspension | Kerb kicks **50%**, front thump **50%**, rear vibration **40%**, surface feel **50%** |
+| Speedometer | **km/h**, size **24%**, horizontal position **79%**, vertical position **84%**, shift light **92%** |
+
+These are my in-game values. Keep your own pedal calibration, bindings and force direction. Start with low force and try the steering at low speed before adding the high-speed boost. If the car feels twitchy, reduce that boost first.
+
 ## Supported hardware
 
-I drive with a **MOZA R5** and **VelocityOne Multi-Shift**. Community reports cover Thrustmaster, Logitech and other devices. Check your exact model for known issues, especially the G923 cutouts and VelocityOne Race detection.
+Community reports cover Thrustmaster, Logitech and other devices. Check your exact model for known issues, especially the G923 cutouts and VelocityOne Race detection.
 
-**[Check your wheel and shifter](DRIVER-GUIDE.md#supported-hardware)** · [Send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new/choose)
+**[Check your wheel and shifter](DRIVER-GUIDE.md#supported-hardware)** · [Send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)
 
 ## Drift challenge
 
@@ -100,6 +110,15 @@ I drive with a **MOZA R5** and **VelocityOne Multi-Shift**. Community reports co
 | <img src="docs/menu-preview-neon.png" width="415" alt="Wheel Bridge settings in the Neon theme"> | <img src="docs/speedometer-preview.png" width="415" alt="Custom speedometer and RPM display"> |
 
 [Challenge rules](DRIVER-GUIDE.md#drift-challenge) · [Manual gearbox](DRIVER-GUIDE.md#manual-gearbox-optional) · [Force feedback](DRIVER-GUIDE.md#force-feedback) · [Telemetry](DRIVER-GUIDE.md#telemetry)
+
+## Share a drive
+
+**Show me what you drive.** A clean parking job, a missed shift or a drift you barely saved all count. A 15-second phone clip is plenty. If you can, get the wheel and screen in the same shot.
+
+- **[Share a clip or setup](https://github.com/maruyamajin/wheel-bridge/issues/new?template=community_drive.yml)** · Link your video or post the few settings that made the biggest difference. Include your wheel model so another driver can try them.
+- **[Report a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)** · Even if everything works, tell me. Try a slow turn, brake, open the map and go back to driving. Did the steering come straight back?
+
+I’m setting up a Discord server for clips and setups. Until then, these GitHub posts are public. Please keep personal details out of screenshots and share selected settings instead of your entire configuration.
 
 ## Troubleshooting
 
@@ -113,9 +132,12 @@ I drive with a **MOZA R5** and **VelocityOne Multi-Shift**. Community reports co
 
 ## Building
 
-Use CMake and Visual Studio’s x64 C++ tools from the repository root.
+For **0.9 beta**, use the [source used for the published ZIP](https://github.com/maruyamajin/wheel-bridge/tree/2c3b4c040317587fba299a2aed52e16774cf11d0). The current release tag points to older source. Run these commands with Git, CMake and Visual Studio’s x64 C++ tools.
 
 ```powershell
+git clone https://github.com/maruyamajin/wheel-bridge.git
+cd wheel-bridge
+git switch --detach 2c3b4c040317587fba299a2aed52e16774cf11d0
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
