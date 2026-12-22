@@ -1,10 +1,26 @@
 <a id="top"></a>
 
-# Wheel Bridge driver guide · 0.9 beta
+# Wheel Bridge driver guide · 0.9.1 beta
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
 Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.27.1 or newer
+
+## What's new in 0.9.1 beta
+
+**0.9.1 is about hill starts and an easier setup.** Stop on a slope with the clutch in and the car rolls back. Pull away in 2nd and the engine labours. Restart after a stall and it wants the clutch down first.
+
+| Try this | What happens |
+|---|---|
+| **Stop on a hill, clutch in, foot off the brake** | The car rolls back. Bring the clutch to the bite with some throttle and it holds. [Stalls and hill starts](#stalls-and-hill-starts) |
+| **Pull away uphill in 2nd** | The engine labours and needs revs and a slipping clutch. In 3rd it stalls. |
+| **Press Engine in gear with the clutch up** | **CLUTCH IN TO START**. Press the clutch or shift to neutral. |
+| **Auto-tune force (drive 45 s)** | Drive normally and it sets Force level and Overall strength for your wheel. |
+| **Map gears with the shifter** | The menu asks for each gear in turn. Put the stick there. |
+| **Copy setup code** | Your tuning as a WB1 code to share, without bindings or calibration. |
+| **Press H with the menu open (parked)** | Move the speedometer and telemetry with the mouse. |
+
+The stall and hill settings have their own **Stalls & hill starts** page. [Full 0.9.1 changelog](CHANGELOG.md)
 
 ## What's new in 0.9 beta
 
@@ -18,7 +34,7 @@ Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.27.1 o
 | **Look at your hands** | The steering wheel in the car turns exactly as far as yours. [1:1 wheel and first person](#11-steering-wheel-and-first-person) |
 | **Hit a wall (gently)** | Any crash jolts the rim, harder the more speed it takes off. |
 
-The road effects are on the **Simulation** page, and each one turns down to 0. A pad with a drifting stick can no longer take the car away from the wheel, and **auto-blip and launch control are now off by default**. If you kept your INI from 0.8, they stay on until you switch them off under **Driving assists**. [Full 0.9 changelog](https://github.com/maruyamajin/wheel-bridge/blob/2c3b4c040317587fba299a2aed52e16774cf11d0/CHANGELOG.md)
+The road effects are on the **Simulation** page, and each one turns down to 0. A pad with a drifting stick can no longer take the car away from the wheel, and **auto-blip and launch control are now off by default**. If you kept your INI from 0.8, they stay on until you switch them off under **Driving assists**. [Full 0.9 changelog](CHANGELOG.md#090-beta-2026-12-21)
 
 <details>
 <summary><strong>Earlier: what was new in 0.8 and 0.7.3</strong></summary>
@@ -71,8 +87,8 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [ViceHook 0.27.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) or newer. Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.9.0-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip)** from the release assets. For the matching 0.9 source, see [Building](#building).
-2. Extract the ZIP and open the **WheelBridge-0.9.0-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
+1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
+2. Extract the ZIP and open the **WheelBridge-0.9.1-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
 3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
 
 ```text
@@ -87,7 +103,7 @@ mods/
     └── sounds/
 ```
 
-**Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel is on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
+**Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel and 0.9.1's **Roll back on hills** are on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
 
 **To remove or roll back**, close the game and move the same Wheel Bridge items out of `mods`. Restore the backup items together to roll back. Leave ViceHook and your other mods in place.
 
@@ -123,17 +139,17 @@ Start with **low strength** in your wheel software, set rotation to **900°** an
 
 ## Supported hardware
 
-The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift is a separate shifter. The VelocityOne Race wheelbase has its own test status below. Some reports come from earlier builds, so [0.9 test results are welcome](#reporting-issues).
+The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift is a separate shifter. The VelocityOne Race wheelbase has its own test status below. Some reports come from earlier builds, so [0.9.1 test results are welcome](#reporting-issues).
 
 | Wheel or accessory | Test status |
 |---|---|
 | **MOZA R5** | My driving setup. Physical RPM lights are supported on MOZA. |
 | **Turtle Beach VelocityOne Multi-Shift** | Tested as a separate USB shifter. |
-| **Thrustmaster T300 RS GT, T3PA GT and TH8A** | [Trevor tested steering, feedback, pedals, clutch and shifts](https://github.com/maruyamajin/wheel-bridge/issues/2). |
-| **Logitech G923 (PlayStation / PC) and shifter** | [Working inputs and feedback, with periodic cutouts reported](https://github.com/maruyamajin/wheel-bridge/issues/6). FairySkies [confirmed that installing SDL3 restored throttle and brake input](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114) on a G923. The periodic cutouts are a separate issue. |
-| **Logitech G920 and Driving Force Shifter** | [Tested with local fixes on 0.6.1](https://github.com/maruyamajin/wheel-bridge/issues/5). [Compare the feedback timing](#force-feedback) on your setup. |
+| **Thrustmaster T300 RS GT, T3PA GT and TH8A** | [Trevor tested steering, feedback, pedals, clutch and shifts](https://github.com/maruyamajin/wheel-bridge/issues/2), and [confirmed everything works](https://github.com/maruyamajin/wheel-bridge/issues/4) after the gearbox-lookup fix. |
+| **Logitech G923 (PlayStation / PC) and shifter** | Working inputs and feedback. The [periodic G HUB cutouts are fixed](https://github.com/maruyamajin/wheel-bridge/issues/6), confirmed by ThamaKlara. FairySkies [confirmed that installing SDL3 restored throttle and brake input](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114). |
+| **Logitech G920 and Driving Force Shifter** | [Both reported problems are fixed](https://github.com/maruyamajin/wheel-bridge/issues/5): neutral on a wheel-base shifter, and smoother feedback timing (on by default). [Compare the feedback timing](#force-feedback) on your setup. |
 | **Turtle Beach VelocityOne Race** | Detection added. [Wheelbase confirmation still needed](https://github.com/maruyamajin/wheel-bridge/issues/3). |
-| **ODDOR-GEAR shifter and SIMAKER handbrake** | Found as extra USB devices since 0.9 ([#8](https://github.com/maruyamajin/wheel-bridge/issues/8)). Map the gears under **Shifter**. |
+| **ODDOR-GEAR shifter and SIMAKER handbrake** | Found as extra USB devices since 0.9, and an ODDOR 7R shifter was [confirmed working](https://github.com/maruyamajin/wheel-bridge/issues/8). Map the gears under **Shifter → Map gears with the shifter**. |
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
 | **Other MOZA, Thrustmaster and Fanatec bases** | Vendor detection included. Individual models still need testing. |
 
@@ -258,7 +274,7 @@ Set cruise control for a highway run, switch on a speed limiter in town or try l
 - **Cruise control and speed limiter** · Map a button for each under **Driving assists**. Cruise works from 20 km/h. The brake or the clutch cancels it and the throttle can always ask for more. The limiter caps you at 50 km/h by default.
 - **Ignition cut** is on with the manual gearbox. **Auto-blip and launch control are off** since 0.9. Turn them on under **Driving assists**.
 
-**Creep and counter-steer assist are off by default.** Creep adds a little throttle in first, second or reverse when you let the clutch out. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.
+**Counter-steer assist is off by default.** Idle creep is now on the [Stalls & hill starts](#stalls-and-hill-starts) page. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.
 
 ### Steering and pedals
 
@@ -296,9 +312,19 @@ Spring and damper effects last 300 ms **after their last renewal**. The plugin c
 
 Start in neutral. Use the paddles to go through **R → N → 1 → 2 → 3** and up, or select a gear with the stick. In manual mode the brake normally just brakes. Select **R** and use the throttle to reverse. **Brake reverses (stock)** restores the game's original behaviour.
 
-With the default clutch settings, releasing the pedal through **50%** starts the bite. At **35%** half the throttle gets through. By **20%** you have full drive. Set **Clutch travel** to zero for a simple switch. Wheel Bridge approximates slip by scaling throttle through the bite zone. Flywheel inertia is outside this model. Idle creep is an option under **Driving assists**.
+With the default clutch settings, releasing the pedal through **50%** starts the bite. At **35%** half the throttle gets through. By **20%** you have full drive. Set **Clutch travel** to zero for a simple switch. Wheel Bridge approximates slip by scaling throttle through the bite zone. Flywheel inertia is outside this model. **This car gearbox** remembers Manual or Automatic for each car model. The gear display shows the selected gear and **M** or **A**.
 
-**Engine stall** is optional. Dumping the clutch, stopping in gear or lugging the engine can stall it. With a mapped **Engine** button, press it to restart. The gear display shows the selected gear and **M** or **A**.
+### Stalls and hill starts
+
+Everything on the **Stalls & hill starts** page works with the manual gearbox.
+
+- **Engine can stall (off)** · Dumping the clutch, stopping in gear or lugging the engine stalls it. The slope, the car's weight and the gear set how much the engine has to pull. With the clutch fully up the engine turns with the wheels, so revving can't save a stopped car in gear. "Engine struggling" warns you first.
+- **Restarting** · Press **Engine** with the clutch down or in neutral. In gear with the clutch up you get **CLUTCH IN TO START**, and letting the clutch out before the engine catches stops the start. With **Engine only with its button** off, pressing the clutch (or selecting N) and the throttle restarts it too.
+- **Hill load (100%)** · Uphill, the engine labours more in taller gears. On a 10% slope 1st pulls away, 2nd needs revs and a slipping clutch and 3rd stalls. 0 gives flat-road behaviour.
+- **Roll back on hills (on)** · With the clutch in or in neutral and off the brake and handbrake, the car rolls back down a slope. Gentle slopes stay put. Stalled in gear with the clutch up, the car holds. Braking while rolling backward brakes; it no longer revs the engine.
+- **Creep in 1st, 2nd and R (off)** · A little throttle stands in for idle when you let the clutch out, so the car rolls off at walking pace. **Creep strength** sets how much.
+
+**A proper hill start:** hold the brake, bring the clutch up to the bite with some throttle, release the brake, then let the clutch out.
 
 ### Driving feel presets
 
@@ -396,7 +422,9 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Rumble | 70% | Game rumble strength |
 | Manual gearbox | Off | Enable paddles or a mapped stick |
 | Brake reverses (stock) | Off | Original brake-to-reverse behaviour in manual |
-| Engine stall | Off | Engine can stall in manual |
+| Engine can stall | Off | Engine can stall in manual (Stalls & hill starts) |
+| Hill load | 100% | How hard the engine labours uphill, more in taller gears |
+| Roll back on hills | On | Clutch in or neutral on a slope: the car rolls back |
 | Gear display | On | Gear indicator at the bottom right |
 | Centering style | Realistic | The wheel starts unwinding as the car rolls |
 | Engine only with its button | On | Block wheel pedal starts when parked and confirmed off |
@@ -414,6 +442,11 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Launch control | Off | Revs held for a standing start (manual gearbox) |
 | Ignition cut / auto-blip | On / Off | Clean upshifts / rev-matched downshifts (manual gearbox) |
 | Creep / counter-steer assist | Off / Off | Idle creep / steering help in a slide |
+| Steering assist | Custom | Custom, Off, Street or Training (was Drift mode) |
+| Force level | 100% | The forces' level before clipping (Auto-tune force sets it) |
+| Minimum force | 0% | Lifts small forces past a gear-driven base's dead band |
+| Wheel type | Auto | Gear, belt or direct drive, for **Use settings for this wheel type** |
+| Live preview / Auto brightness | On / Off | Sample HUD while parked / HUD dims in dark scenes |
 | Speed limit | 50 km/h | The speed limiter's cap |
 | Hide when paused | Off | Hide the speedometer during a pause |
 | Kerb kicks / front thump | 50% / 50% | One front wheel hitting / both fronts at once |
@@ -438,7 +471,10 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Pedals move in **Calibrate pedals** but do nothing while driving | Check `WheelBridge.log` for repeated `SDL3.dll is not loaded yet` messages. If you see them, install **SDL3** under **System → Runtimes** in VODKA, restart the game and check the log for `SDL3.dll version 3.x`. If SDL3 already loads, [report the issue](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with `LogRawAxes=1` under `[Debug]`. |
 | VODKA crashes at startup with ViceHook 0.25.0 or 0.26.0 | A `0xC0000005` in `ViceHook.dll` before the game appears is [ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87), fixed in ViceHook 0.27.1. Close the game and update ViceHook. If it still crashes there, add `[natives] file_bytes=0` to `ViceHook.ini` and report it with your crash file and `ViceHook.log`, after checking them for personal details. |
 | Steering pulls away from centre | Stop and get out. Check **Force feedback → Invert force direction** before another low-strength test. |
-| Wheel skips during turns | [Compare G920 timing](#force-feedback) or [report periodic G923 cutouts](https://github.com/maruyamajin/wheel-bridge/issues/6). Include your G HUB version. |
+| Wheel skips during turns | [Compare G920 timing](#force-feedback). If a Logitech wheel still cuts out every few seconds, [report it](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with your G HUB version and log. |
+| **CLUTCH IN TO START** or **DIDN'T START** | The car is in gear. Keep the clutch down (or select N) until the engine runs. |
+| The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off under **Stalls & hill starts**. |
+| Stalls too easily uphill | Use 1st and slip the clutch with some revs, or lower **Hill load**. |
 | Kerbs and surfaces feel too busy or too quiet | Adjust Kerb kicks, Front thump, Suspension texture and Surface feel under **Simulation**. They need **Tyre force feedback** on. |
 | The in-car steering wheel doesn't follow yours | Hold your wheel straight a moment, then turn past a quarter lock once. The log line `Cabin wheel:` shows how many poses it set. |
 | The roadside flickers in first person | Turn **Head swing (experimental)** off. The still cockpit camera doesn't flicker. |
@@ -447,7 +483,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Inputs feel filtered | The game applies stick smoothing and speed-sensitive steering. Tune gain and speed boost in small steps. |
 | The wheel lightens early in a new car | Tyre feedback learns each car's grip in its first hard corners, then keeps it. |
 | Menu on a gamepad also moves the game | The game sees the pad too. Park before using it. |
-| Only one indicator flashes with Hazard lights | Both indicators work in our 0.9 tests. If it still happens, [add to #6](https://github.com/maruyamajin/wheel-bridge/issues/6) with your car. |
+| Only one indicator flashes with Hazard lights | Wheel Bridge switches both on. If only one flashes, [report it](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with your car. |
 | No force feedback | Another application may be holding exclusive access to the wheel. Check your wheel software and close other driving applications. |
 | Menu keys also move the game | ViceHook older than 0.7 passes arrow keys and Enter through. See the [ViceHook install notes](#install) before updating. |
 | Car recognition takes a few seconds | If the saved gearbox link fails validation, the plugin can fall back to matching your throttle while it learns again. |
@@ -461,16 +497,16 @@ These are base values. Presets and saved profiles can change how the wheel feels
 ### Next
 
 - **Telemetry out to SimHub**, so bass shakers, motion seats and dashboards can use Wheel Bridge's data, including each wheel's suspension.
-- **Auto-tune for each car** from one recorded lap: strength and weight set from the forces it actually used.
+- **Auto-tune for each car**: the force tuner (0.9.1) per car, so each keeps its own level.
 - **Sand that drags the wheel**, told apart from grass.
 - **A flicker-free moving first-person camera.** Any camera movement from a script currently makes the roadside flicker.
-- More wheel tests, especially the G920, G923 cutouts ([#6](https://github.com/maruyamajin/wheel-bridge/issues/6)) and the VelocityOne Race ([#3](https://github.com/maruyamajin/wheel-bridge/issues/3)).
+- More wheel tests, especially the VelocityOne Race ([#3](https://github.com/maruyamajin/wheel-bridge/issues/3)).
 
 ### Longer-term plans
 
 More wheel tests are welcome, especially on the G920 and VelocityOne Race. I'd like to get better starting settings for each wheel and make the setup guide catch problems like reversed feedback and a busy MOZA serial port.
 
-Longer-term ideas include a wheel-button lap timer with splits, movable HUD layouts, rev lights for more wheel brands, more car controls and support for additional runtimes and game builds. I'd love to cruise with friends on wheels one day. The current plugin is for single-player use.
+Longer-term ideas include a wheel-button lap timer with splits, rev lights for more wheel brands, more car controls and support for additional runtimes and game builds. I'd love to cruise with friends on wheels one day. The current plugin is for single-player use.
 
 ## Reporting issues
 
@@ -502,7 +538,7 @@ Of all things, it was the traffic that made me want a wheel in GTA VI. Someone s
 <details>
 <summary>Build the Windows x64 plugin and run the tests</summary>
 
-To build **0.9 beta**, use the [0.9 beta build source](https://github.com/maruyamajin/wheel-bridge/tree/2c3b4c040317587fba299a2aed52e16774cf11d0). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip).
+To build **0.9.1 beta**, check out the `0.9.1` release tag (`git switch --detach 0.9.1`). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip).
 
 With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
 
@@ -556,4 +592,4 @@ g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a rese
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) for the terms and [NOTICE.md](NOTICE.md) for third-party credits and trademark notices.
 
-[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip)
+[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip)
