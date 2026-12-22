@@ -59,7 +59,8 @@ struct Editor {
     float dx=0,dy=0;
     Place p[3]{};
     void start(Place dial,Place tele,Place radio){
-        *this=Editor{}; active=true; p[0]=dial;p[1]=tele;p[2]=radio;
+        // Field by field: GCC 13 fails on *this=Editor{} here (internal compiler error).
+        active=true; drag=-1; selected=0; dx=dy=0; p[0]=dial;p[1]=tele;p[2]=radio;
     }
     void move(int hover,float x,float y,const Input& in,const double ratio[3]){
         if(!(in.held&1)) drag=-1;

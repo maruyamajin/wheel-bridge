@@ -9,7 +9,7 @@ add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelH
   src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/Handbrake.h src/Latency.h src/Assists.h src/TyreFeel.h src/PadMenu.h src/FfbLimits.h src/LogiLeds.h src/Camera.h src/CameraKeys.h src/InputWatch.h src/Cabin.h src/LocalReport.h src/Drift2.h src/RoadFeel.h src/Session.h)
 target_compile_features(WheelBridge PRIVATE cxx_std_17)
 target_compile_definitions(WheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(WheelBridge PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi winhttp ole32 oleaut32)
+target_link_libraries(WheelBridge PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi)
 set_target_properties(WheelBridge PROPERTIES PREFIX "" SUFFIX ".asi")
 if(MSVC)
   set_property(TARGET WheelBridge PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -25,25 +25,18 @@ foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake la
   add_test(NAME ${suite} COMMAND test_${suite})
 endforeach()
 
-add_executable(test_radio tests/test_radio.cpp)
-target_include_directories(test_radio PRIVATE src)
-target_compile_features(test_radio PRIVATE cxx_std_17)
-target_compile_definitions(test_radio PRIVATE UNICODE _UNICODE)
-target_link_libraries(test_radio PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi winhttp ole32 oleaut32)
-add_test(NAME radio COMMAND test_radio)
-
 add_executable(test_city_game tests/test_city_game.cpp)
 target_include_directories(test_city_game PRIVATE src)
 target_compile_features(test_city_game PRIVATE cxx_std_17)
 target_compile_definitions(test_city_game PRIVATE UNICODE _UNICODE)
-target_link_libraries(test_city_game PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi winhttp ole32 oleaut32)
+target_link_libraries(test_city_game PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi)
 add_test(NAME city_game COMMAND test_city_game)
 
 add_executable(test_gear_study tests/test_gear_study.cpp)
 target_include_directories(test_gear_study PRIVATE src)
 target_compile_features(test_gear_study PRIVATE cxx_std_17)
 target_compile_definitions(test_gear_study PRIVATE UNICODE _UNICODE)
-target_link_libraries(test_gear_study PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi winhttp ole32 oleaut32)
+target_link_libraries(test_gear_study PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi)
 add_test(NAME gear_study COMMAND test_gear_study)
 
 # Offline: replays a wheel research recording through the tyre model.

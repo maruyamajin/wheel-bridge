@@ -36,9 +36,9 @@ void reset(){input={};slider=-1;}
 void startLayout() {
     if(!mousehud::canEdit()) {toast("Park first. HUD editor needs ViceHook mouse support.");return;}
     auto& h=g_cfg.hud;auto& t=g_cfg.tele;
-    g_edit.start({h.x,h.y,h.size},{t.x,t.y,t.size},{h.radioRight,h.radioTop,h.radioSize});
+    g_edit.start({h.x,h.y,h.size},{t.x,t.y,t.size},{});
     double r[3];mousehud::ratios(r);
-    for(int i=0;i<3;i++) wb::layout::fit(i,g_edit.p[i],r[i]);
+    for(int i=0;i<2;i++) wb::layout::fit(i,g_edit.p[i],r[i]);
     mousehud::reset();
 }
 void finishLayout(bool save){
@@ -47,18 +47,17 @@ void finishLayout(bool save){
     if(save) {
         auto* p=g_edit.p;
         double r[3];mousehud::ratios(r);
-        for(int i=0;i<3;i++)wb::layout::snap(i,p[i],r[i]);
+        for(int i=0;i<2;i++)wb::layout::snap(i,p[i],r[i]);
         auto round1=[](double x){return std::round(x*10)*.1;};
         {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             auto& h=g_cfg.hud;auto& t=g_cfg.tele;
             h.x=std::round(p[0].x);h.y=std::round(p[0].y);h.size=std::round(p[0].size);
             t.x=round1(p[1].x);t.y=round1(p[1].y);t.size=std::round(p[1].size);
-            h.radioRight=round1(p[2].x);h.radioTop=round1(p[2].y);h.radioSize=round1(p[2].size);
         }
         saveMenu();rememberSaved();g_menuDirty=false;
     }
-    g_edit={};mousehud::reset();
+    g_edit.active=false;g_edit.drag=-1;mousehud::reset();
     toast(save?"HUD layout saved":"HUD layout cancelled");
 }
 namespace mousehud {
@@ -114,15 +113,10 @@ void menu(const Mouse& m) {
     }
     for(int i=0;i<std::abs(input.steps);++i)moveSelection(input.steps>0?-1:1);
 }
-void layout(const Mouse& m,radiohud::Api& api) {
-    static radiohud::Card sample;
-    if(sample.title.empty()){
-        sample.name="NOW PLAYING";sample.title="Radio preview";sample.artist="Artist";
-    }
-    sample.draw(api);
+void layout(const Mouse& m) {
     double ratio[3];ratios(ratio);
     int hover=-1;
-    for(int i=0;i<3;i++){
+    for(int i=0;i<2;i++){
         const Rect b=box(i,g_edit.p[i],ratio[i]);
         if(b.hit(m.x,m.y)) hover=i;
         border(b,i==g_edit.selected?0x4BF8DFFF:0xC0CBDAB0);
@@ -137,8 +131,8 @@ void layout(const Mouse& m,radiohud::Api& api) {
         return (input.pressed&1) && b.hit(m.x,m.y);
     };
     if(input.pressed&2){finishLayout(false);return;}
-    const char* labels[]={"DIAL","TELE","RADIO"};
-    for(int i=0;i<3;i++) if(button(.455f+i*.067f,.062f,labels[i],g_edit.selected==i))g_edit.selected=i;
+    const char* labels[]={"DIAL","TELE"};
+    for(int i=0;i<2;i++) if(button(.522f+i*.067f,.062f,labels[i],g_edit.selected==i))g_edit.selected=i;
     if(button(.665f,.062f,"SAVE",true)){finishLayout(true);return;}
     if(button(.732f,.079f,"CANCEL",false)){finishLayout(false);return;}
     int selected=g_edit.selected;
@@ -148,17 +142,17 @@ void layout(const Mouse& m,radiohud::Api& api) {
     if(hover>=0)border(box(hover,g_edit.p[hover],ratio[hover]),0xFFFFFFFF);
     g_edit.move(hover,m.x,m.y,input,ratio);
 }
-void frame(radiohud::Api& api) {
+void frame() {
     if(!canEdit() || g_learning>=0 || g_keyLearning || g_clutchOnly || onPedalPage()) {reset();return;}
     static auto top=proc<int(*)(char*,int)>(GetModuleHandleW(L"ViceHook.dll"),"inputOwnerTop");
     char owner[128]{};
     if(top && top(owner,sizeof owner)>0){if(g_edit.active)finishLayout(false);reset();return;}
-    Mouse m{sizeof(Mouse)};
+    Mouse m{sizeof(Mouse),0,0,FALSE,0,0};
     if(!reader()(&m)) {if(g_edit.active)finishLayout(false);reset();return;}
     g_ui.block(kBlockKeyboard|kBlockPadNav|4u|8u);
     if(!m.inside || !std::isfinite(m.x) || !std::isfinite(m.y)) {reset();g_edit.drag=-1;return;}
     input.sample(m.buttons,m.wheel);
-    if(g_edit.active)layout(m,api); else menu(m);
+    if(g_edit.active)layout(m); else menu(m);
     const float d=.002f/windowAspect();
     g_ui.rect(m.x-d,m.y-.002f,4*d,.025f,0x091322FF);
     g_ui.rect(m.x-d,m.y-.002f,12*d,.008f,0x091322FF);

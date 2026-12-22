@@ -23,10 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <winhttp.h>
-#include <msxml6.h>
 #include "DashTools.h"
-#include "RadioCard.h"
 #include "MouseLayout.h"
 #include "CityClutch.h"
 #include "GearStudy.h"
@@ -376,10 +373,7 @@ struct Config {
     double feelPreset = 0;       // 0 off, 1 Elegy, 2 Futo, 3 City, 4 Muscle, 5 Supercar, 6 Rally, 7 SUV
     double menuTheme = 0;        // 0 Racing (black, white, red), 1 Neon (pink, purple, cyan)
     struct Hud {
-        bool preview = true, autoDim = true;
-        bool radio = true;
-        double radioRight=98,radioTop=5.5,radioSize=9.6;
-        bool onlineCovers = false;
+        bool preview = true, autoDim = false;
         double darkLevel = 65;
         bool enabled = false;
         bool mph = false;
@@ -1176,12 +1170,7 @@ void loadConfig(Config& c = g_cfg) {
     c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 84.0), 0.0, 100.0);
     c.hud.shiftAt = std::clamp(iniDouble(L"HUD", L"ShiftLightAt", 92.0), 50.0, 100.0);
     c.hud.preview = iniBool(L"HUD", L"LivePreview", true);
-    c.hud.autoDim = iniBool(L"HUD", L"AutoDim", true);
-    c.hud.radioRight=std::clamp(iniDouble(L"HUD",L"RadioRight",98),0.,100.);
-    c.hud.radioTop=std::clamp(iniDouble(L"HUD",L"RadioTop",5.5),0.,100.);
-    c.hud.radioSize=std::clamp(iniDouble(L"HUD",L"RadioSize",9.6),6.,16.);
-    c.hud.radio = iniBool(L"HUD", L"NowPlaying", true);
-    c.hud.onlineCovers = iniBool(L"HUD", L"OnlineCovers", false);
+    c.hud.autoDim = iniBool(L"HUD", L"AutoDim", false);
     c.hud.darkLevel = std::clamp(iniDouble(L"HUD",L"DarkLevel",65),40.,100.);
     c.hud.opacity = std::clamp(iniDouble(L"HUD", L"Opacity", 100.0), 10.0, 100.0);
     c.hud.portraitOpacity = std::clamp(iniDouble(L"HUD", L"PortraitOpacity", 60.0), 0.0, 100.0);
@@ -5312,8 +5301,6 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Gearbox & clutch", "Manual gearbox, clutch, neutral, reverse and stalling."},
     {"Live preview", "Sample speed, gear and revs while parked on this page. Close it or move to exit."},
     {"Auto brightness", "Adjust HUD opacity from light in the game window. Disable if it affects frame rate."},
-    {"Now playing", "Show song, artist, station and cover in the car. Radio off hides just this card."},
-    {"Online covers", "Send artist and title to MusicBrainz. Save matching Cover Art Archive thumbnails locally."},
     {"Dark level", "Minimum percentage of your chosen opacity in dark areas."},
     {"Copy setup code", "Copies steering, feedback, simulation and HUD tuning. No bindings, strength or calibration."},
     {"Read setup code", "Park and copy a WB1 code to the clipboard. Check the summary before applying."},
@@ -5719,11 +5706,6 @@ void buildMenu() {
         head("Speedometer"),
         sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
-        tog("Now playing", L"HUD", L"NowPlaying", &c.hud.radio),
-        tog("Online covers", L"HUD", L"OnlineCovers", &c.hud.onlineCovers),
-        num("Radio right edge",L"HUD",L"RadioRight",&c.hud.radioRight,1,0,100,.5,"%",1),
-        num("Radio top",L"HUD",L"RadioTop",&c.hud.radioTop,1,0,100,.5,"%",1),
-        num("Radio size",L"HUD",L"RadioSize",&c.hud.radioSize,1,6,16,.5,"%",1),
         tog("Live preview", L"HUD", L"LivePreview", &c.hud.preview),
         tog("Auto brightness", L"HUD", L"AutoDim", &c.hud.autoDim),
         num("Dark level", L"HUD", L"DarkLevel", &c.hud.darkLevel, 1, 40, 100, 5, "%", 0),
@@ -6649,7 +6631,7 @@ double roadStart=0;
 std::atomic<int> roadState{0}; // 0 idle, 1 armed, 2 writing, 3 saved, -1 failed
 bool gearRun=false;
 constexpr unsigned kStudyRows=37502;
-wb::study::Row studyRows[kStudyRows];
+wb::study::Row* studyRows=nullptr;   // 8 MB, allocated on the first gearbox recording (not in the DLL file)
 wb::study::Timing studyTiming;
 uint64_t studyModel=0,studySession=0,studyGradeAt=0;
 int64_t studyStart=0,studyLast=0;
@@ -6754,6 +6736,8 @@ void toggleRoadCapture(bool session=false,bool suspension=false,bool gearbox=fal
         gearRun=gearbox;
         roadCount=0; suspensionRun=suspension; suspCount=0; lastSusp={}; longRun=session; driveSession={}; roadState=1;
         if(gearRun){
+            if(!studyRows) studyRows=new(std::nothrow) wb::study::Row[kStudyRows];
+            if(!studyRows){roadState=0;gearRun=false;toast("Not enough memory for the gearbox test");return;}
             studySession=g_driverSession.load();studyModel=g_carModel;
             studyTiming={};studyLast=qpcNow();gearSlot.enabled=true;
             toast("Gearbox armed - close menu and drive");return;
@@ -7109,7 +7093,7 @@ bool basicItem(int page, const Item& it) {
         "Steering assist", "Weight transfer",
         "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
-        "Speedometer on", "Now playing", "Online covers", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
+        "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
         "RPM LEDs on", "Logitech rev lights (test)",
         "Telemetry on", "Telemetry size"};
@@ -10629,13 +10613,8 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
     r.s.owner=0;
     if(++roadCount>=kStudyRows)finishRoadCapture();
 }
-#include "RadioCovers.inl"
-#include "RadioCard.inl"
 #include "HudMouse.inl"
 void scriptMain() {
-    radiohud::Card radioCard;
-    radiohud::Api radioApi;
-    const bool radioSupported=radioApi.ready();
     takeGeneration();
     log(fmt(L"Wheel Bridge 0.9.1-test controller-first wheel study starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
@@ -11308,7 +11287,6 @@ void scriptMain() {
             }
             g_driving.store(driving);
             g_speedMs.store(std::isfinite(speed) ? speed : 0.0f);
-            radioCard.tick(natives,g_reloadVeh,driving,radioApi,radioSupported);
         }
         g_heartbeat.store(GetTickCount64());
         ensureWheelThread();
@@ -11345,7 +11323,7 @@ void scriptMain() {
         cabinTick();
         g_mouseRows.clear();
         drawMenu();
-        mousehud::frame(radioApi);
+        mousehud::frame();
         waitMs(0);
     }
 }
