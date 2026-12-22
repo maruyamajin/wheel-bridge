@@ -10344,8 +10344,24 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
     const uint64_t session = g_driverSession.load();
     const bool keyDown = g_engineHeld.load() == session && g_wheelConnected.load() &&
                          !g_menuOpenNow.load() && !g_wheelPaused.load();
-    const bool keyPress = g_enginePress.exchange(0) == session && n.engineControl &&
-                          !g_menuOpenNow.load() && g_wheelConnected.load();
+    bool keyPress = g_enginePress.exchange(0) == session && n.engineControl &&
+                    !g_menuOpenNow.load() && g_wheelConnected.load();
+    // Clutch interlock: a manual car in gear only cranks with the clutch
+    // down. Starting in gear with the clutch up let the car crawl off a
+    // hill during the start grace, which no real car does.
+    {
+        static uint64_t toldAt = 0;
+        const bool notRunning = g_stalled.load() || c.ignition.off || g_engineRadS.load() < 30.f;
+        if (keyPress && notRunning && g_manualActive.load() && g_hasClutch.load() && !g_neutral.load() &&
+            g_clutchPct.load() < 90) {
+            keyPress = false;
+            if (tNow - toldAt > 1500) {
+                toldAt = tNow;
+                toast("CLUTCH IN TO START  /  Or shift to neutral");
+                log(L"Engine button: in gear with the clutch up; clutch in or neutral to start.");
+            }
+        }
+    }
     const bool stationary = std::fabs(speed) < 0.4f;
     const bool keyOnly = engineButtonOnly() && n.engineControl && !g_wheelPaused.load();
     const uint64_t stamp = g_playerGbPub.load() && !g_wheelPaused.load() ? g_revsAt.load() : 0;
@@ -10524,7 +10540,10 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
     const double rad=g_engineRadS.load();
     if(!g_roadCar.load() || !gb || !g_manualActive.load() || !g_hasClutch.load() || ig.off || ig.stopped ||
        g_airborne.load() || !std::isfinite(rad) || ageMs(now,g_revsAt.load())>=300 ||
-       (ig.started && ageMs(now,ig.started)<1500) || (restartAt && ageMs(now,restartAt)<1500)) {
+       // The start grace only holds while the clutch is down or in neutral:
+       // letting the clutch out during it is a launch like any other.
+       (((ig.started && ageMs(now,ig.started)<1500) || (restartAt && ageMs(now,restartAt)<1500)) &&
+        (clutch>=.75 || g_neutral.load()))) {
         clear();g_hillGrade=0;gradeAt=0;seenRunning=false;return;
     }
     if(rad>30)seenRunning=true;
