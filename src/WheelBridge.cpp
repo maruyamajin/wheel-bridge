@@ -321,7 +321,7 @@ struct GearConfig {
     bool brakeReverses = false;  // stock: holding the brake when stopped reverses (else only via R)
     double hillLoad=100;
     bool stall = false;          // the engine can stall
-    bool hillRoll = false;       // experimental: clutch in on a slope, the car rolls back (HillPhysics.h)
+    bool hillRoll = true;        // clutch in or neutral on a slope: the car rolls back (HillPhysics.h)
     bool display = true;         // gear display at the bottom right
     // Driving assists (Assists.h).
     bool creep = false;          // idle creep in 1st, 2nd and reverse (manual gearbox); revs the engine (no idle torque in the game)
@@ -1268,7 +1268,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.hillLoad=std::clamp(iniDouble(L"Gearbox",L"HillLoad",100),0.,150.);
     if(!std::isfinite(c.gear.hillLoad)) c.gear.hillLoad=100;
     c.gear.stall = iniBool(L"Gearbox", L"EngineStall", false);
-    c.gear.hillRoll = iniBool(L"Gearbox", L"HillRoll", false);
+    c.gear.hillRoll = iniBool(L"Gearbox", L"HillRoll", true);
     c.gear.display = iniBool(L"Gearbox", L"GearDisplay", true);
     c.gear.creep = iniBool(L"Assists", L"Creep", false);
     c.gear.creepStrength = std::clamp(iniDouble(L"Assists", L"CreepStrength", 15), 0.0, 40.0);
@@ -5337,7 +5337,8 @@ uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Steering", "How the wheel turns into steering."},
     {"Force feedback", "What the wheel pushes back with."},
-    {"Gearbox & clutch", "Manual gearbox, clutch, neutral, reverse and stalling."},
+    {"Gearbox & clutch", "Manual gearbox, clutch, neutral and reverse."},
+    {"Stalls & hill starts", "Manual gearbox: stalling, hill starts, rolling back and idle creep."},
     {"Live preview", "Sample speed, gear and revs while parked on this page. Close it or move to exit."},
     {"Auto brightness", "Adjust HUD opacity from light in the game window. Disable if it affects frame rate."},
     {"Dark level", "Minimum percentage of your chosen opacity in dark areas."},
@@ -5533,7 +5534,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Brake reverses (stock)", "On: holding the brake when stopped reverses. Off: the brake only brakes; shift to R to reverse."},
     {"Engine can stall", "Clutch load, slope, gear and revs affect stalls. Restart with Engine, or clutch in / N + tap gas if button-only is off."},
     {"Hill load", "How hard a hill start is: the engine labours and can stall uphill, more in taller gears (2nd needs revs and a slipping clutch). 0 = flat-road behaviour."},
-    {"Roll back on hills (experimental)", "Manual gearbox: with the clutch in or in neutral, off the brake and handbrake, the car rolls back down a slope. Known issue: the game can select reverse while rolling and rev the engine."},
+    {"Roll back on hills", "Manual gearbox: with the clutch in or in neutral, off the brake and handbrake, the car rolls back down a slope. Stalled in gear with the clutch up, it holds."},
     {"This car gearbox", "Remember Manual or Automatic for this model. Default follows Manual gearbox. Park first."},
     {"Gear display", "Shows the gear (R, N, 1, 2 ...) and M/A at the bottom right."},
     {"Detect clutch pedal", "Enter, press the clutch fully, then release: finds and calibrates it."},
@@ -5694,11 +5695,17 @@ void buildMenu() {
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
         num("This car gearbox",L"",L"",&g_transmission,1,0,2,1,"",0),
-        num("Hill load",L"Gearbox",L"HillLoad",&c.gear.hillLoad,1,0,150,5,"%",0),
-        tog("Roll back on hills (experimental)", L"Gearbox", L"HillRoll", &c.gear.hillRoll),
-        tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
+        head("Stalls & hill starts"),
+        sub("Stalling"),
+        tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
+        sub("Hills"),
+        num("Hill load",L"Gearbox",L"HillLoad",&c.gear.hillLoad,1,0,150,5,"%",0),
+        tog("Roll back on hills", L"Gearbox", L"HillRoll", &c.gear.hillRoll),
+        sub("Idle creep"),
+        tog("Creep in 1st, 2nd and R", L"Assists", L"Creep", &c.gear.creep),
+        num("Creep strength", L"Assists", L"CreepStrength", &c.gear.creepStrength, 1, 0, 40, 1, "%", 0),
         head("Steering and assists"),
         num("Steering assist", L"Drift2", L"Mode", &c.gear.driftMode, 1, 0, 3, 1, "", 0),
         num("Weight transfer", L"Drift2", L"WeightFeel", &c.gear.weightFeel, 1, 0, 100, 5, "%", 0),
@@ -5706,8 +5713,6 @@ void buildMenu() {
         tog("Tandem distance", L"Drift2", L"Tandem", &c.gear.tandem),
         head("Driving assists"),
         sub("Manual gearbox"),
-        tog("Creep in 1st, 2nd and R", L"Assists", L"Creep", &c.gear.creep),
-        num("Creep strength", L"Assists", L"CreepStrength", &c.gear.creepStrength, 1, 0, 40, 1, "%", 0),
         tog("Auto-blip on downshifts", L"Assists", L"AutoBlip", &c.gear.autoBlip),
         tog("Ignition cut on upshifts", L"Assists", L"IgnitionCut", &c.gear.ignitionCut),
         tog("Launch control", L"Assists", L"LaunchControl", &c.gear.launch),
@@ -7255,7 +7260,7 @@ void learnButton() {
 // Advanced settings: off, each page shows only its main settings (these
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
-    static const char* const kPages[] = {"Shifter", "Driving assists", "Simulation", "Button mapping", "Car functions", "Button test", "Menu", "Cabin"};
+    static const char* const kPages[] = {"Shifter", "Stalls & hill starts", "Driving assists", "Simulation", "Button mapping", "Car functions", "Button test", "Menu", "Cabin"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
     static const char* const kBasic[] = {
@@ -7263,7 +7268,7 @@ bool basicItem(int page, const Item& it) {
         "Controller pauses the wheel", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
-        "Manual gearbox", "This car gearbox", "Hill load", "Engine can stall", "Clutch bite point", "Gear display",
+        "Manual gearbox", "This car gearbox", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
         "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
@@ -8296,6 +8301,11 @@ std::string categorySummary(int header) {
     if (header == itemIndex(g_carHeader)) return "";
     if (name == "Shifter") return countSet(header);
     if (name == "Gearbox & clutch") return manualForModel(c.gear.manual) ? "Manual" : "Automatic";
+    if (name == "Stalls & hill starts") {
+        if (!manualForModel(c.gear.manual)) return "Manual only";
+        if (!c.gear.stall && !c.gear.hillRoll) return "Off";
+        return c.gear.stall ? (c.gear.hillRoll ? "Stall + roll back" : "Stall") : "Roll back";
+    }
     if (name == "Speedometer") {
         if (!c.hud.enabled) return "Off";
         return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
@@ -8387,7 +8397,7 @@ const char* pageIcon(const char* label) {
     if (l == "Force feedback") return "force";
     if (label == g_carHeader) return "preset";
     if (l == "Shifter") return "shifter";
-    if (l == "Gearbox & clutch") return "gearbox";
+    if (l == "Gearbox & clutch" || l == "Stalls & hill starts") return "gearbox";
     if (l == "Speedometer") return "speedo";
     if (l == "RPM LEDs") return "leds";
     if (l == "Telemetry") return "tele";
