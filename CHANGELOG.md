@@ -55,6 +55,13 @@ wizard, and merged both.
   The retired Light Drift setting becomes Off.
 - The car's heading is now read in the right unit (VODKA gives radians).
 
+### Other runtimes
+- **Runtime detection:** the log names the runtime (VODKA, larp and its forks
+  such as larp-more-better, Project ReVIve, Kelvaroq or a VIctory fork), and
+  the "no SDL3" message says where that runtime expects SDL3.dll. Each one
+  loads SDL3.dll and lists pads with SDL_GetGamepads, as VODKA does, so the
+  virtual controller should reach the game. Untested outside VODKA so far.
+
 ### HUD and menu
 - **Research recorders left out of the release:** the Record gearbox,
   driving session, suspension and road test actions, and the [Debug]

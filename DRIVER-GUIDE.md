@@ -103,6 +103,8 @@ mods/
     └── sounds/
 ```
 
+**Another runtime?** larp-more-better, Project ReVIve, Kelvaroq and VIctory forks need ViceHook and SDL3.dll too. See [Other runtimes](README.md#other-runtimes) for their mods folders.
+
 **Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel and 0.9.1's **Roll back on hills** are on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
 
 **To remove or roll back**, close the game and move the same Wheel Bridge items out of `mods`. Restore the backup items together to roll back. Leave ViceHook and your other mods in place.

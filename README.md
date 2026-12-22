@@ -62,7 +62,7 @@ All of it lives on the new **Stalls & hill starts** page: **Engine can stall**, 
 
 ## Install
 
-**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** · **Single-player only** · Unofficial
+**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Single-player only** · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
 2. Download [WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip). Use this package to play.
@@ -80,6 +80,19 @@ mods/
 
 > [!TIP]
 > **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, copy the manifest beside it, merge the asset folder and **keep your INI** for bindings and calibration. New settings start at their defaults, so **Roll back on hills** is on for you too. Turn it off under **Stalls & hill starts** if you prefer.
+
+### Other runtimes
+
+VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 1.0.2.1 should work when they run **ViceHook** and load **SDL3.dll**, because that's all Wheel Bridge needs from them. They're untested so far, so please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one. Put the same files beside `ViceHook.dll` in the runtime's mods folder.
+
+| Runtime | Mods folder | SDL3 |
+|---|---|---|
+| **larp, larp-more-better and other larp forks** | `mods` beside `larp.exe`, or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH` |
+| **Project ReVIve** | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
+| **Kelvaroq** | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) added on Kelvaroq's Mods page | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
+| **VIctory and its forks** (such as VIctory Bogdy) | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
+
+`WheelBridge.log` names the runtime it found on its `Runtime:` line. If the pedals move in the menu but not the car, the log says where that runtime expects `SDL3.dll`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 

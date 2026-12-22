@@ -537,7 +537,63 @@ std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle al
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
 std::atomic<int> g_inputProblem{0};       // wheel thread -> script: 1 throttle, 2 brake don't reach the game (toast)
-std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: VODKA has no SDL3 loaded (toast, once)
+std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: the runtime has no SDL3 loaded (toast, once)
+
+// Which compatibility runtime runs the game. Wheel Bridge needs the same two
+// things from each: ViceHook, and SDL3.dll loaded by the runtime (it reads its
+// pads with SDL_GetGamepads, where our virtual controller appears). Only the
+// advice on where SDL3 comes from differs.
+enum class Runtime { Unknown, Vodka, Larp, Revive, Kelvaroq, Victory };
+Runtime g_runtime = Runtime::Unknown;
+const wchar_t* runtimeName(Runtime r) {
+    switch (r) {
+        case Runtime::Vodka: return L"VODKA";
+        case Runtime::Larp: return L"larp (or a larp fork such as larp-more-better)";
+        case Runtime::Revive: return L"Project ReVIve";
+        case Runtime::Kelvaroq: return L"Kelvaroq";
+        case Runtime::Victory: return L"a VIctory-family runtime";
+        default: return L"an unknown runtime";
+    }
+}
+Runtime detectRuntime(const std::string& layer) {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring path = buf;
+    for (auto& ch : path) ch = static_cast<wchar_t>(towlower(ch));
+    std::string l = layer;
+    for (auto& ch : l) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    auto has = [&](const wchar_t* w, const char* a) { return path.find(w) != std::wstring::npos || l.find(a) != std::string::npos; };
+    if (has(L"kelvaroq", "kelvaroq")) return Runtime::Kelvaroq;
+    if (has(L"revive", "revive") || has(L"victoryx", "victoryx")) return Runtime::Revive;
+    if (has(L"vodka", "vodka")) return Runtime::Vodka;
+    if (has(L"larp", "larp")) return Runtime::Larp;
+    if (has(L"victory", "victory")) return Runtime::Victory;
+    return Runtime::Unknown;
+}
+// Where SDL3.dll comes from, for the message when it isn't loaded.
+const wchar_t* sdlAdvice(Runtime r) {
+    switch (r) {
+        case Runtime::Vodka:
+            return L"In VODKA's launcher install SDL3 under System > Runtimes and restart the game. If this line comes "
+                   L"back, set Settings > Controls > PlayStation controller input to SDL.";
+        case Runtime::Larp:
+            return L"Put SDL3.dll beside larp.exe (or name its folder in LARP_SDL_PATH) and restart the game.";
+        case Runtime::Revive:
+            return L"Put SDL3.dll beside revive-runtime.exe (or name its folder in VICTORYX_SDL_PATH) and restart the game.";
+        case Runtime::Kelvaroq:
+            return L"Put SDL3.dll beside the Kelvaroq engine (or name its folder in KELVAROQ_SDL_PATH) and restart the game.";
+        default:
+            return L"Your runtime has to load SDL3.dll for its controllers (VODKA: launcher > System > Runtimes > SDL3; "
+                   L"larp forks: SDL3.dll beside the program). Restart the game after adding it.";
+    }
+}
+const char* sdlToast(Runtime r) {
+    switch (r) {
+        case Runtime::Vodka: return "No SDL3 in VODKA - install it under System > Runtimes";
+        case Runtime::Kelvaroq: case Runtime::Revive: case Runtime::Larp: return "No SDL3 - put SDL3.dll beside the game runtime";
+        default: return "No SDL3 loaded - see WheelBridge.log";
+    }
+}
 std::atomic<int> g_nativeLookX{0};
 std::atomic<int> g_nativeLookY{0};
 std::atomic<uint64_t> g_nativeLookUntil{0};
@@ -2824,10 +2880,9 @@ void runWheel() {
             static bool told = false;
             if (!told && !g_pad && !sdlUnusable && !g_sdl.module && driving && drivingSince && now - drivingSince > 5000) {
                 told = true;
-                log(L"No virtual controller: VODKA hasn't loaded SDL3.dll, so the wheel's throttle, brake and steering can't "
-                    L"reach the game (the menu, pedal calibration and the gearbox still work). In VODKA's launcher install SDL3 "
-                    L"under System > Runtimes and restart the game. If this line comes back, set Settings > Controls > "
-                    L"PlayStation controller input to SDL.");
+                log(std::wstring(L"No virtual controller: ") + runtimeName(g_runtime) +
+                    L" hasn't loaded SDL3.dll, so the wheel's throttle, brake and steering can't reach the game (the menu, "
+                    L"pedal calibration and the gearbox still work). " + sdlAdvice(g_runtime));
                 g_noSdlNotice.store(true);
             }
         }
@@ -8801,7 +8856,7 @@ void drawMenu() {
                          "Partial ZIP in mods - review before sharing");
     }
     if (g_noSdlNotice.exchange(false))
-        cabinNotice("No SDL3 in VODKA - install it under System > Runtimes");
+        cabinNotice(sdlToast(g_runtime));
     if (const int ip = g_inputProblem.exchange(0))
         toast(ip == 1 ? "No throttle response detected - see WheelBridge.log" : "No braking response detected - see WheelBridge.log");
     tuneTick();
@@ -8987,6 +9042,16 @@ void loadUi() {
         auto hookVersion = proc<GetHookVersion>(hook, "getHookVersion");
         unsigned major = 0, minor = 0, patch = 0;
         bool known = false;
+        {
+            char layer[128]{};
+            auto layerName = proc<int (*)(char*, int)>(hook, "getLayerName");
+            if (layerName) layerName(layer, sizeof(layer));
+            g_runtime = detectRuntime(layer);
+            wchar_t exe[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            const wchar_t* slash = wcsrchr(exe, L'\\');
+            log(fmt(L"Runtime: %ls (layer \"%hs\", %ls).", runtimeName(g_runtime), layer, slash ? slash + 1 : exe));
+        }
         if (hookBuild && hookBuild(build, sizeof(build)) > 0) {
             log(fmt(L"ViceHook %hs.", build));
             known = std::sscanf(build, "%u.%u.%u", &major, &minor, &patch) == 3;
