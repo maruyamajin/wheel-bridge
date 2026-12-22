@@ -10526,11 +10526,17 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
         clear();attempt=false;restartAt=now;
         if(engineButtonOnly()){pedalArmed=false;return;}
         if(gas<.08)pedalArmed=true;
+        // Armed once the throttle has been released after the stall. Gas
+        // with the clutch up keeps it armed and says why it won't start, so
+        // pressing the clutch with the gas still down then starts it.
         if(pedalArmed && gas>.30) {
-            pedalArmed=false;
             if(clutch>=.90 || g_neutral.load() || !g_manualActive.load()) {
+                pedalArmed=false;
                 n.engineOn(veh,true,false,false);g_stalled=false;g_stalledVeh={};
                 log(L"Engine restarted with pedal.");
+            } else if(now-lastWarning>2500) {
+                lastWarning=now;
+                toast("CLUTCH IN TO START  /  Or shift to neutral");
             }
         }
         return;
@@ -10538,6 +10544,18 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
     const int gear=g_heldGearNo.load();
     const auto& ig=g_car.ignition;
     const double rad=g_engineRadS.load();
+    // Letting the clutch out in gear while the engine is still cranking
+    // drags the starter down: the engine doesn't catch.
+    if(g_cfg.gear.stall && g_roadCar.load() && gb && g_manualActive.load() && g_hasClutch.load() &&
+       !g_neutral.load() && gear>=0 && ig.started && ageMs(now,ig.started)<4000 && std::isfinite(rad) && rad<30 &&
+       clutch<.60 && !g_clutchIn.load()) {
+        n.engineOn(veh,false,true,true);
+        g_stalled=true;g_stalledVeh=veh;pedalArmed=false;restartAt=now;
+        log(fmt(L"Engine didn't catch: clutch let out in gear %d while cranking (clutch %.0f%%).",gear,clutch*100));
+        toast("DIDN'T START  /  Keep the clutch in until it runs");
+        clear();
+        return;
+    }
     if(!g_roadCar.load() || !gb || !g_manualActive.load() || !g_hasClutch.load() || ig.off || ig.stopped ||
        g_airborne.load() || !std::isfinite(rad) || ageMs(now,g_revsAt.load())>=300 ||
        // The start grace only holds while the clutch is down or in neutral:
