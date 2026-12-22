@@ -93,7 +93,12 @@ struct Load {
         const double road=std::max(.28,(1.05+4.6*uphill)*ratio[std::min(n,7)]+.46*rollback+.62*braking);
         const double load=mass*road*mismatch*c;
         const double idle=s.creeping && n==1 && braking==0 ? 1.12*mass : .58;
-        const double engine=idle+3.65*s.gas;
+        // With the clutch fully up the engine turns with the wheels: stopped
+        // or crawling in gear it can't rev, so throttle adds little. Only a
+        // slipping clutch lets revs (and the flywheel's banked energy) work.
+        const double locked=std::clamp((c-.6)/.3,0.,1.);
+        const double turn=std::clamp(kmh/idleSpeed,.15,1.);
+        const double engine=idle+3.65*s.gas*(1.-locked*(1.-turn));
         const double rpmPenalty=std::clamp((55.-s.rad)/55.,0.,1.)*.36*c;
         // Abrupt engagement spends the reserve. Smooth releases spread the
         // load over time, allowing the engine to recover between increments.

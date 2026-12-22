@@ -27,10 +27,19 @@ int main(){
     TakeUp t;
     assert(t.step(.7,.01,0,false)<.1 && !t.step(0,.01,0,false)&&t.step(.8,.01,5,false)==.8);
     Input in;in.gear=1;in.rad=85;in.gas=.2;
+    // The car moves as the game would once the clutch bites (a fully
+    // engaged clutch with a car that never moves must stall: the engine
+    // turns with the wheels). Speed stays as given while the clutch slips.
     auto stall=[](Input s,int dt=10){
         Load l;
+        const double dir=s.gear==0?-1.:1.;
+        static const double ratio[]={1,1,1.65,2.4};
+        double v=s.forward!=0?s.forward:s.speed*dir;
         for(int i=0;i<4000;i+=dt){
             s.coupling=std::min(1.,i/800.);
+            const double push=s.gas*5.*s.coupling/ratio[std::clamp(s.gear,0,3)]-9.81*s.grade*s.hill*dir*.9-8.*s.brake;
+            if(s.coupling>.5 && push>0) v+=dir*push*dt*.001;
+            s.forward=v;s.speed=std::abs(v);
             if(l.step(100+i,s))return i;
         }
         return 0;
@@ -41,7 +50,8 @@ int main(){
     in.hill=0;assert(!stall(in));in.hill=1;
     in.forward=-.6;in.speed=.6;assert(stall(in)<1100 && stall(in)>0);
     in.speed=in.forward=0;
-    in.gas=.5;assert(!stall(in));in.gas=.2;
+    in.gas=.5;assert(stall(in));   // 20% hill: half throttle and a quick release stalls
+    in.gas=.9;assert(!stall(in));in.gas=.2;
     in.gear=0;assert(!stall(in));in.grade=-.2;assert(stall(in));
     in.gear=1;in.grade=0;in.brake=1;assert(stall(in));
     in.brake=0;in.gas=0;assert(stall(in));
