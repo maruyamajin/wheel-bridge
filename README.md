@@ -7,6 +7,7 @@
 
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.0/WheelBridge-0.9.0-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.0"><img alt="0.9 release notes" src="https://img.shields.io/badge/Release_notes-0.9-F64187?style=for-the-badge"></a>
+<a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
 <a href="https://youtu.be/kjk8xyQRXvA"><img width="100%" src="docs/wheel-bridge-drift-loop.gif" alt="Night drift with the game and MOZA R5 wheel cam side by side. Click to watch with game audio."></a>
@@ -18,7 +19,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
 [![GPL 3 or later](https://img.shields.io/badge/license-GPL_3.0_or_later-7954cf)](LICENSE)
 
-[Install](#install) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Drift challenge](#drift-challenge) · [Help](#troubleshooting) · [Support](#support)
+[Install](#install) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Drift challenge](#drift-challenge) · [Help](#troubleshooting) · [Discord](https://discord.gg/p3cAEgYJYh) · [Support](#support)
 
 </div>
 
@@ -118,7 +119,7 @@ Community reports cover Thrustmaster, Logitech and other devices. Check your exa
 - **[Share a clip or setup](https://github.com/maruyamajin/wheel-bridge/issues/new?template=community_drive.yml)** · Link your video or post the few settings that made the biggest difference. Include your wheel model so another driver can try them.
 - **[Report a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)** · Even if everything works, tell me. Try a slow turn, brake, open the map and go back to driving. Did the steering come straight back?
 
-I’m setting up a Discord server for clips and setups. Until then, these GitHub posts are public. Please keep personal details out of screenshots and share selected settings instead of your entire configuration.
+**[Join the Wheel Bridge Discord](https://discord.gg/p3cAEgYJYh)** for clips, setups and quick help. Post clips in #clips, share settings in #setups-and-presets, and ask in #help. GitHub posts and Discord are both public, so keep personal details out of screenshots and check an INI before you share it.
 
 ## Troubleshooting
 
@@ -128,7 +129,7 @@ I’m setting up a Discord server for clips and setups. Until then, these GitHub
 | Game stopped launching with ViceHook 0.25.0 | [Update ViceHook](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) before changing wheel settings. |
 | Steering pulls away from centre | Stop and check **Force feedback → Invert force direction**. |
 
-[Full driver guide](DRIVER-GUIDE.md) · [Settings reference](DRIVER-GUIDE.md#settings-reference) · [Troubleshooting](DRIVER-GUIDE.md#troubleshooting) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose)
+[Full driver guide](DRIVER-GUIDE.md) · [Settings reference](DRIVER-GUIDE.md#settings-reference) · [Troubleshooting](DRIVER-GUIDE.md#troubleshooting) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)
 
 ## Building
 
@@ -151,6 +152,6 @@ Wheel Bridge stays **free and open source**. If you enjoy driving with it, you c
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy_me_a_coffee-E63779?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/mrmjin)
 
-A star, a driving clip or a test report from your wheel helps too.
+A star, a driving clip or a test report from your wheel helps too. Come say hi on [Discord](https://discord.gg/p3cAEgYJYh).
 
 [GPL-3.0-or-later](LICENSE) · [Third-party credits](NOTICE.md) · [Back to top ↑](#top)
