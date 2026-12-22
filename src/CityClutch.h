@@ -87,7 +87,10 @@ struct Load {
         const double rollback=std::clamp(-forward*1.6,0.,1.);
         // Approximate clutch demand relative to idle torque. A real slope
         // adds m*g*sin(angle). Coefficients here are gameplay estimates.
-        const double road=std::max(.28,1.05+.32*(n-1)+4.6*uphill+.46*rollback+.62*braking);
+        // Taller gears multiply the demand like their ratio (HillPhysics.h:
+        // 2nd ~1.65x, 3rd ~2.4x of 1st), so a hill start in 2nd is hard work.
+        static const double ratio[]={1.,1.,1.65,2.4,3.2,4.,4.8,5.6};
+        const double road=std::max(.28,(1.05+4.6*uphill)*ratio[std::min(n,7)]+.46*rollback+.62*braking);
         const double load=mass*road*mismatch*c;
         const double idle=s.creeping && n==1 && braking==0 ? 1.12*mass : .58;
         const double engine=idle+3.65*s.gas;
