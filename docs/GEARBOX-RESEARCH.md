@@ -1,5 +1,7 @@
 # Gearbox research drive
 
+> Developer builds only: the recorders are left out of release builds. Build with `-DWB_RESEARCH=1` to use them.
+
 Start with the Futo and Elegy. Use the same flat stretch of road for both. Leave the clutch and brake calibration unchanged.
 
 1. Park in the driver's seat. Open the backslash menu, go to **Gearbox & clutch**, and note the current **This car gearbox** choice. Select **Automatic** and return to the main menu.

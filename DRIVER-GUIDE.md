@@ -516,7 +516,7 @@ The quickest way: save your settings, then choose **Create local report ZIP** on
 
 For gearbox problems, set `GearboxLog=1` under `[Debug]` in the INI. For pedal issues, use `LogRawAxes=1`. Reload, reproduce the problem and attach `WheelBridge.log` and `ViceHook.log` from `mods`. Check for personal details such as folder names before sharing. Turn the extra logging back off afterwards.
 
-The optional `WheelResearch=1` setting under `[Debug]` records vehicle data for analysis. Recording leaves feedback unchanged. Keep raw research recordings private and review any logs before sharing them. With `FeelLog=1`, the log also notes the tyre readings every two seconds, which helps with feedback reports.
+Review any logs before sharing them. With `FeelLog=1`, the log also notes the tyre readings every two seconds, which helps with feedback reports.
 
 ### Community credits
 

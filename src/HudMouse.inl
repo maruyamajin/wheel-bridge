@@ -11,6 +11,10 @@ Read& reader() {
 }
 Input input;
 int slider=-1;
+// The editor reads the mouse and moves the panel before the HUD is drawn
+// (early), so the speedometer and its outline move in the same frame.
+bool sampled=false;
+Mouse early_m{sizeof(Mouse),0,0,FALSE,0,0};
 bool canEdit(){
     return g_menuOpen && g_ui.ok && g_ui.block && reader() && g_guideStep<0 && !g_clutchOnly &&
         safe(g_speedMs.load(),g_hudBlocked.load(),g_phoneUp.load());
@@ -31,7 +35,7 @@ void border(Rect b,uint32_t col) {
     g_ui.rect(b.x,b.y,b.w,.002f,col);g_ui.rect(b.x,b.y+b.h-.002f,b.w,.002f,col);
     g_ui.rect(b.x,b.y,d,b.h,col);g_ui.rect(b.x+b.w-d,b.y,d,b.h,col);
 }
-void reset(){input={};slider=-1;}
+void reset(){input={};slider=-1;sampled=false;}
 }
 void startLayout() {
     if(!mousehud::canEdit()) {toast("Park first. HUD editor needs ViceHook mouse support.");return;}
@@ -140,7 +144,23 @@ void layout(const Mouse& m) {
     if(b.hit(m.x,m.y))hover=selected;
     if(toolbar.hit(m.x,m.y)&&g_edit.drag<0)return;
     if(hover>=0)border(box(hover,g_edit.p[hover],ratio[hover]),0xFFFFFFFF);
-    g_edit.move(hover,m.x,m.y,input,ratio);
+    if(!sampled)g_edit.move(hover,m.x,m.y,input,ratio);
+}
+// Before drawHud: read the mouse once and move the dragged panel, so the
+// HUD drawn this frame is already where the pointer is.
+void early() {
+    sampled=false;
+    if(!g_edit.active || !canEdit() || g_learning>=0 || g_keyLearning || g_clutchOnly || onPedalPage()) return;
+    Mouse m{sizeof(Mouse),0,0,FALSE,0,0};
+    if(!reader()(&m) || !m.inside || !std::isfinite(m.x) || !std::isfinite(m.y)) return;
+    input.sample(m.buttons,m.wheel);
+    double ratio[3];ratios(ratio);
+    int hover=-1;
+    for(int i=0;i<2;i++) if(box(i,g_edit.p[i],ratio[i]).hit(m.x,m.y)) hover=i;
+    if(box(g_edit.selected,g_edit.p[g_edit.selected],ratio[g_edit.selected]).hit(m.x,m.y)) hover=g_edit.selected;
+    const Rect toolbar{.18f,.012f,.64f,.057f};
+    if(!(toolbar.hit(m.x,m.y)&&g_edit.drag<0)) g_edit.move(hover,m.x,m.y,input,ratio);
+    early_m=m;sampled=true;
 }
 void frame() {
     if(!canEdit() || g_learning>=0 || g_keyLearning || g_clutchOnly || onPedalPage()) {reset();return;}
@@ -148,15 +168,17 @@ void frame() {
     char owner[128]{};
     if(top && top(owner,sizeof owner)>0){if(g_edit.active)finishLayout(false);reset();return;}
     Mouse m{sizeof(Mouse),0,0,FALSE,0,0};
-    if(!reader()(&m)) {if(g_edit.active)finishLayout(false);reset();return;}
+    if(sampled) m=early_m;
+    else if(!reader()(&m)) {if(g_edit.active)finishLayout(false);reset();return;}
     g_ui.block(kBlockKeyboard|kBlockPadNav|4u|8u);
     if(!m.inside || !std::isfinite(m.x) || !std::isfinite(m.y)) {reset();g_edit.drag=-1;return;}
-    input.sample(m.buttons,m.wheel);
+    if(!sampled) input.sample(m.buttons,m.wheel);
     if(g_edit.active)layout(m); else menu(m);
     const float d=.002f/windowAspect();
     g_ui.rect(m.x-d,m.y-.002f,4*d,.025f,0x091322FF);
     g_ui.rect(m.x-d,m.y-.002f,12*d,.008f,0x091322FF);
     g_ui.rect(m.x,m.y,2*d,.021f,0x62FFDDFF);
     g_ui.rect(m.x,m.y,10*d,.004f,0x62FFDDFF);
+    sampled=false;
 }
 }

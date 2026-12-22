@@ -48,8 +48,6 @@ wizard, and merged both.
   1st, 2nd and so on. Esc stops.
 - **This car gearbox (Gearbox & clutch):** remembers Manual or Automatic
   for each car model. Park first.
-- **Record gearbox test:** records up to 5 minutes of the game's own gearbox
-  for research.
 - **Drift catch on road cars:** when the rim spins back fast in a slide, the
   pull eases just before the wheels line up so the rim doesn't overshoot.
   Rear slip on road cars builds in smoothly, with no snap as grip returns.
@@ -58,6 +56,14 @@ wizard, and merged both.
 - The car's heading is now read in the right unit (VODKA gives radians).
 
 ### HUD and menu
+- **Research recorders left out of the release:** the Record gearbox,
+  driving session, suspension and road test actions, and the [Debug]
+  WheelResearch and NitroScan switches, are only in developer builds
+  (-DWB_RESEARCH=1). Create local report ZIP stays for bug reports.
+- **Smoother HUD editor:** the dragged panel is moved before the HUD is
+  drawn, so the speedometer and its outline move together. Auto brightness
+  no longer reads the game's picture while the menu or editor is open,
+  which could make the mouse stutter.
 - **Edit HUD:** park, open the menu and press H (or click EDIT HUD) to move
   the speedometer and telemetry with the mouse. Enter saves, Esc cancels.
   Needs ViceHook's mouse support.

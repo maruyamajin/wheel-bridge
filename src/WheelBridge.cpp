@@ -20,6 +20,12 @@
 //
 // Settings: WheelBridge.ini beside the plugin. Never writes VODKA files.
 #define DIRECTINPUT_VERSION 0x0800
+// Research tools (the Record ... menu actions, [Debug] WheelResearch and
+// NitroScan) are left out of release builds. Build with -DWB_RESEARCH=1 to
+// bring them back for development.
+#ifndef WB_RESEARCH
+#define WB_RESEARCH 0
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -1174,8 +1180,8 @@ void loadConfig(Config& c = g_cfg) {
     c.soundTick = iniBool(L"Cabin", L"Indicators", true);
     c.gameNotices = iniBool(L"Cabin", L"GameNotices", false);
     c.gearboxLog = iniBool(L"Debug", L"GearboxLog", false);
-    c.wheelResearch = iniBool(L"Debug", L"WheelResearch", false);
-    c.nitroScan = iniBool(L"Debug", L"NitroScan", false);
+    c.wheelResearch = WB_RESEARCH && iniBool(L"Debug", L"WheelResearch", false);
+    c.nitroScan = WB_RESEARCH && iniBool(L"Debug", L"NitroScan", false);
     c.feelLog = iniBool(L"Debug", L"FeelLog", false);
     c.feelPreset = std::clamp(std::round(iniDouble(L"Feel", L"Preset", 0.0)), 0.0, kPresetCount - 1.0);
     c.menuTheme = std::clamp(std::round(iniDouble(L"Menu", L"Theme", 0.0)), 0.0, 1.0);
@@ -5489,10 +5495,18 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
     {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
+#if WB_RESEARCH
     {"Record suspension test", "Research only. Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
+#endif
+#if WB_RESEARCH
     {"Record gearbox test", "Up to 5 minutes in this car. Select again to save. Choose Automatic first for stock shifts."},
+#endif
+#if WB_RESEARCH
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
+#endif
+#if WB_RESEARCH
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
+#endif
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
     {"Front grip drop-off", "How much lighter the wheel gets past the grip limit, the warning before the front washes wide."},
     {"Engine vibration", "Engine hum through the rim: follows the revs and throttle, with a bounce on the rev limiter."},
@@ -5874,10 +5888,12 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
+#if WB_RESEARCH
         Item{ItemKind::Action, "Record gearbox test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGearStudy},
         Item{ItemKind::Action, "Record driving session", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSession},
         Item{ItemKind::Action, "Record suspension test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSuspension},
         Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
+#endif
         Item{ItemKind::Action, g_advancedLabel, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActAdvanced},
         Item{ItemKind::Action, "Copy setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActCopySetup},
         Item{ItemKind::Action, "Read setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReadSetup},
@@ -6829,7 +6845,7 @@ void finishRoadCapture() {
     }
     roadState=-1;
 }
-void toggleRoadCapture(bool session=false,bool suspension=false,bool gearbox=false) {
+[[maybe_unused]] void toggleRoadCapture(bool session=false,bool suspension=false,bool gearbox=false) {
     if (roadState.load()==1) {
         if(gearRun!=gearbox){toast("Stop the current recording first");return;}
         if(gearRun){finishRoadCapture();return;}
@@ -6993,10 +7009,12 @@ void runAction(int action) {
             undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
             toast("Changes undone, menu closed");
             break;
+#if WB_RESEARCH
         case kActGearStudy: toggleRoadCapture(false,false,true); break;
         case kActSession: toggleRoadCapture(true); break;
         case kActSuspension: toggleRoadCapture(true,true); break;
         case kActRoad: toggleRoadCapture(); break;
+#endif
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActAdvanced:
@@ -7866,7 +7884,9 @@ void drawHud() {
             hs.shownSpeed=int(std::lround(hs.kmh/(c.mph?1.609344:1.)));
         }
     }
-    g_sampleLight.store(c.autoDim && (demo || hudVisible()) && !g_phoneUp.load());
+    // Reading the game window's pixels can stutter the frame, so never while
+    // the menu or the HUD editor is open (where the mouse is in use).
+    g_sampleLight.store(c.autoDim && hudVisible() && !g_menuOpen && !g_edit.active && !g_phoneUp.load());
     const int ambient=g_sceneLight.load();
     const double targetDim=c.autoDim && ambient>=0 ? wb::dash::dim(ambient*.01,c.darkLevel) : 1.;
     const double delta=std::clamp(lightT-hs.lastDraw,0.,.1);
@@ -11571,6 +11591,7 @@ void scriptMain() {
         }
         updateGearMode(g_driving.load());
         if(g_edit.active && !mousehud::canEdit()) finishLayout(false);
+        mousehud::early();
         drawHud();
         drawTelemetry();
         drawGear();
