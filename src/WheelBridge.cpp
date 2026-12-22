@@ -76,6 +76,7 @@
 #include "InputPolicy.h"
 #include "SuspensionResearch.h"
 #include "SuspFeel.h"
+#include "FfbTune.h"
 
 namespace {
 
@@ -271,6 +272,9 @@ struct FfbConfig {
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
     double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
     double softClip = 80;        // % of the limit where strong forces start to bend instead of clipping (0 = off)
+    double forceLevel = 100;     // % internal force level before clipping (set by the force tuner)
+    double minForce = 0;         // % minimum force: small forces lifted past a gear-driven base's dead band
+    double wheelType = 0;        // 0 auto, 1 gear, 2 belt, 3 direct drive (for the recommended settings)
     double endstop = 60;         // % push back past the car's steering lock (0 = off)
     // Simulation (0.9, all off by default).
     double wetRoads = 50;        // % how much a wet road changes the feel (lighter, aquaplaning at speed)
@@ -506,10 +510,14 @@ std::atomic<uint64_t> g_suspThumpAt{0};
 std::atomic<float> g_suspRear{0.0f};      // rear vibration level 0..1
 std::atomic<float> g_suspLight{1.0f};     // steering weight scale 0.6..1
 std::atomic<float> g_suspTexture{0.0f};   // road texture level 0..1
-std::atomic<float> g_rain{0.0f};          // the game's rain level 0..1 (script thread, once a second)        // road roughness 0..1
+std::atomic<float> g_rain{0.0f};          // the game's rain level 0..1 (script thread, once a second)
 std::atomic<float> g_hillGrade{0}, g_lugWarning{0};
 std::atomic<bool> g_hasClutch{false};
 std::atomic<bool> g_roadCar{false};
+// Force tuner (FfbTune.h): the wheel thread samples, the menu applies.
+wb::tune::Tuner g_tuner;
+std::mutex g_tuneLock;
+std::atomic<bool> g_tuning{false};
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<uint64_t> g_alignAt{0};
 std::atomic<int> g_studyPadX{-1},g_studyPadRx{-1},g_studyPadRy{-1};
@@ -1149,6 +1157,9 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.tyreLimitLight = pct(L"ForceFeedback", L"TyreLimitLight", 50);
     c.ffb.wheelspinRumble = pct(L"ForceFeedback", L"WheelspinRumble", 10);
     c.ffb.softClip = pct(L"ForceFeedback", L"SoftClip", 80);
+    c.ffb.forceLevel = std::clamp(iniDouble(L"ForceFeedback", L"ForceLevel", 100), 40.0, 160.0);
+    c.ffb.minForce = std::clamp(iniDouble(L"ForceFeedback", L"MinimumForce", 0), 0.0, 20.0);
+    c.ffb.wheelType = std::clamp(std::round(iniDouble(L"ForceFeedback", L"WheelType", 0)), 0.0, 3.0);
     c.ffb.endstop = pct(L"ForceFeedback", L"Endstop", 60);
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
@@ -1656,6 +1667,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     static uint64_t limitAt = 0;
     const double limitDt = limitAt ? static_cast<double>(now - limitAt) / 1000.0 : 1.0;
     limitAt = now;
+    force *= f.forceLevel / 100.0;
     const double requested = std::fabs(force);
     double ceiling = 1.0;
     if (f.softClip > 0.0) {
@@ -1667,6 +1679,10 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         force = std::clamp(force, -1.0, 1.0);
     }
     const bool clipping = requested > 0.05 && requested >= 0.98 * ceiling;
+    if (g_tuning.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lock(g_tuneLock);
+        g_tuner.add(requested, clipping, limitDt, std::fabs(speedNow) > 3.0 && fade > 0.5);
+    }
     // Endstop at the car's steering lock: where more wheel steers no further
     // (the stick is at full lock for this speed's steering gain).
     static wb::LockGlide lockGlide;
@@ -1678,6 +1694,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         if (f.invert) stop = -stop;                                               // same device rule as centering
         force = std::clamp(force + stop, -1.0, 1.0);
     }
+    force = wb::tune::minForce(force, f.minForce / 100.0);
     dir = force >= 0.0 ? 1.0 : -1.0;
     strength = std::fabs(force);
     // Low-pass the spring's center point (30 ms) so it glides instead of
@@ -5247,8 +5264,8 @@ struct Ui {
 };
 Ui g_ui;
 
-enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub };  // Sub: a small heading inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy };
+enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -5292,6 +5309,8 @@ bool g_menuOpen = false, g_menuDirty = false;
 int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
 int g_learning = -1;             // menu item waiting for a wheel button
+int g_wizardStep = -1;           // shifter wizard: the gear it asks for next (-1 = off)
+int g_tuneShown = -1;            // force tuner: the last progress step shown
 uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
@@ -5433,6 +5452,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Invert steering", "Swap left and right."},
     {"Force feedback on", "All forces on or off."},
     {"Overall strength", "Master strength of every force. Your wheel's own software scales it too."},
+    {"Auto-tune force (drive 45 s)", "Press, then drive normally for about 45 s (corners, a few bumps). It sets Force level so the strongest forces stay below clipping, and moves Overall strength so the wheel feels as strong as before."},
+    {"Wheel type", "Your wheel base: Auto detects it from its name. Gear-driven bases (G29, G923, T150) need a little minimum force; direct drive needs none."},
+    {"Use settings for this wheel type", "Sets Minimum force, Damper, Spring stiffness and Soft clipping to suit the wheel type above. Undo changes brings back your own."},
+    {"Force level", "The forces' level before clipping (the force tuner sets it). Lower: fewer clipped peaks; higher: more detail on a weak base."},
+    {"Minimum force", "Lifts small forces past the dead band of gear-driven bases so the centre isn't vague. 0 for direct drive."},
+    {"Map gears with the shifter", "Press, then put the shifter in Reverse, 1st, 2nd and so on as the menu asks. Esc stops."},
     {"Centering", "Strongest pull. Realistic: the weight in hard corners. Classic spring: how hard it pulls back to straight."},
     {"Centering at standstill", "Part of the centering kept when stopped: lower = lighter parking."},
     {"Full centering at", "Speed where centering reaches full strength."},
@@ -5551,6 +5576,9 @@ void buildMenu() {
         sub("Basics"),
         tog("Force feedback on", L"ForceFeedback", L"Enabled", &c.ffb.enabled),
         num("Overall strength", L"ForceFeedback", L"Strength", &c.ffb.strength, 1, 0, 100, 5, "%", 0),
+        Item{ItemKind::Run, "Auto-tune force (drive 45 s)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActTune},
+        num("Wheel type", L"ForceFeedback", L"WheelType", &c.ffb.wheelType, 1, 0, 3, 1, "", 0),
+        Item{ItemKind::Run, "Use settings for this wheel type", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActWheelType},
         sub("Pull back to center"),
         num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 2, 1, "", 0),
         num("Centering", L"ForceFeedback", L"Centering", &c.ffb.centering, 1, 0, 100, 5, "%", 0),
@@ -5563,6 +5591,8 @@ void buildMenu() {
         sub("Limits"),
         num("Soft clipping from", L"ForceFeedback", L"SoftClip", &c.ffb.softClip, 1, 0, 95, 5, "%", 0),
         num("Steering lock endstop", L"ForceFeedback", L"Endstop", &c.ffb.endstop, 1, 0, 100, 5, "%", 0),
+        num("Force level", L"ForceFeedback", L"ForceLevel", &c.ffb.forceLevel, 1, 40, 160, 5, "%", 0),
+        num("Minimum force", L"ForceFeedback", L"MinimumForce", &c.ffb.minForce, 1, 0, 20, 1, "%", 0),
         sub("Road and grip"),
         num("Cornering weight", L"ForceFeedback", L"CorneringWeight", &c.ffb.cornering, 1, 0, 100, 5, "%", 0),
         num("Lighter when sliding", L"ForceFeedback", L"GripLoss", &c.ffb.gripLoss, 1, 0, 100, 5, "%", 0),
@@ -5620,6 +5650,7 @@ void buildMenu() {
         num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
         head("Shifter"),
         sub("H-pattern gears"),
+        Item{ItemKind::Run, "Map gears with the shifter", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActShifterWizard},
         btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
         btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
         btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
@@ -5941,8 +5972,56 @@ void updatePedals() {
     if (g_clutchOnly && g_learn.phase == wb::PedalLearn::Review) commitPedals();
 }
 
+// The wheel base's type: as set, or detected from the wheel's name.
+wb::tune::Base detectedBase() {
+    std::wstring w = deviceName(g_wheelName);
+    std::string n(w.begin(), w.end());
+    return wb::tune::detect(n, g_wheelVid.load());
+}
+wb::tune::Base currentBase() {
+    const auto t = static_cast<wb::tune::Base>(std::lround(g_cfg.ffb.wheelType));
+    return t == wb::tune::Base::Auto ? detectedBase() : t;
+}
+
+// Shifter wizard: Reverse, then 1st to 6th, each learned from the shifter.
+const int kWizardGears[] = {0, 1, 2, 3, 4, 5, 6};
+const char* const kWizardAsk[] = {"Shift into Reverse", "Now 1st gear", "Now 2nd gear", "Now 3rd gear",
+                                  "Now 4th gear", "Now 5th gear", "Now 6th gear"};
+void wizardLearn() {
+    const int gear = kWizardGears[g_wizardStep];
+    for (int i = 0; i < static_cast<int>(g_items.size()); ++i)
+        if (g_items[i].kind == ItemKind::Button && g_items[i].button == &g_cfg.shifterGear[gear]) {
+            g_learning = i;
+            g_learnBaseline = g_buttonsDown.load();
+            for (int k = 0; k < kExtraMax; ++k) g_learnShBaseline[k] = g_extraDown[k].load();
+            toast(kWizardAsk[g_wizardStep]);
+            return;
+        }
+    g_wizardStep = -1;
+}
+void startShifterWizard() {
+    g_wizardStep = 0;
+    log(L"Shifter wizard: started.");
+    wizardLearn();
+}
+
 std::string itemValue(const Item& it, bool learning) {
     char buf[96];
+    if (it.kind == ItemKind::Run) {
+        if (it.action == kActTune && g_tuning.load()) {
+            std::lock_guard<std::mutex> lock(g_tuneLock);
+            std::snprintf(buf, sizeof(buf), "Drive... %d%%", static_cast<int>(g_tuner.progress() * 100));
+            return buf;
+        }
+        if (it.action == kActShifterWizard && g_wizardStep >= 0) return "Shift as asked...";
+        return "Enter to start";
+    }
+    if (it.value == &g_cfg.ffb.wheelType) {
+        const auto t = static_cast<wb::tune::Base>(std::lround(g_cfg.ffb.wheelType));
+        if (t != wb::tune::Base::Auto) return wb::tune::baseName(t);
+        std::snprintf(buf, sizeof(buf), "Auto (%s)", wb::tune::baseName(detectedBase()));
+        return buf;
+    }
     if (it.kind == ItemKind::ClutchDetect) {
         if (g_clutchOnly) {
             if (g_learn.phase == wb::PedalLearn::Retry) return "Release all, then retry";
@@ -6901,6 +6980,35 @@ void runAction(int action) {
         case kActMenuKey:
             g_keyLearning = true;
             break;
+        case kActTune:
+            if (g_tuning.exchange(false)) { toast("Force tuning stopped"); break; }
+            { std::lock_guard<std::mutex> lock(g_tuneLock); g_tuner.start(); }
+            g_tuning = true;
+            g_tuneShown = -1;
+            log(L"Force tuner: started (drive for about 45 s).");
+            toast("Close the menu and drive for 45 s");
+            break;
+        case kActWheelType: {
+            const wb::tune::Base b = currentBase();
+            const auto r = wb::tune::recommended(b);
+            {
+                std::lock_guard<std::mutex> lock(g_cfgLock);
+                g_cfg.ffb.minForce = r.minForce;
+                g_cfg.ffb.damper = r.damper;
+                g_cfg.ffb.stiffness = r.stiffness;
+                g_cfg.ffb.softClip = r.softClip;
+            }
+            g_menuDirty = true;
+            log(fmt(L"Wheel type %hs: minimum force %.0f%%, damper %.0f%%, stiffness %.0f%%, soft clipping %.0f%%.",
+                    wb::tune::baseName(b), r.minForce, r.damper, r.stiffness, r.softClip));
+            char msg[80];
+            std::snprintf(msg, sizeof(msg), "%s settings applied - Save to keep", wb::tune::baseName(b));
+            toast(msg);
+            break;
+        }
+        case kActShifterWizard:
+            startShifterWizard();
+            break;
         case kActGuide:
             startGuide();
             break;
@@ -6913,6 +7021,45 @@ void runAction(int action) {
             break;
         default: break;
     }
+}
+
+// Force tuner: progress toasts while you drive, then the result applied
+// and saved (Force level and Overall strength only).
+void tuneTick() {
+    if (!g_tuning.load()) return;
+    bool ready;
+    double prog;
+    wb::tune::Tuner::Result r{};
+    {
+        std::lock_guard<std::mutex> lock(g_tuneLock);
+        prog = g_tuner.progress();
+        ready = g_tuner.ready();
+        if (ready) r = g_tuner.result(g_cfg.ffb.forceLevel, g_cfg.ffb.strength);
+    }
+    const int step = static_cast<int>(prog * 4);
+    if (!ready && step != g_tuneShown && step > 0) {
+        g_tuneShown = step;
+        char msg[64];
+        std::snprintf(msg, sizeof(msg), "Force tuning: %d%% - keep driving", step * 25);
+        toast(msg);
+    }
+    if (!ready) return;
+    g_tuning = false;
+    const double oldLevel = g_cfg.ffb.forceLevel, oldStrength = g_cfg.ffb.strength;
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        g_cfg.ffb.forceLevel = r.level;
+        g_cfg.ffb.strength = r.strength;
+    }
+    iniWrite(L"ForceFeedback", L"ForceLevel", fmt(L"%.0f", r.level).c_str(), iniFile().c_str());
+    iniWrite(L"ForceFeedback", L"Strength", fmt(L"%.0f", r.strength).c_str(), iniFile().c_str());
+    log(fmt(L"Force tuner: peaks (95%%) %.0f%% of the limit, clipping %.1f%% of the time. Force level %.0f%% -> %.0f%%, "
+            L"Overall strength %.0f%% -> %.0f%%%ls (saved).", r.p95 * 100, r.clip * 100, oldLevel, r.level,
+            oldStrength, r.strength, r.capped ? L" (at its maximum: a little lighter than before)" : L""));
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "Force tuned: level %.0f%%, strength %.0f%%%s", r.level, r.strength,
+                  r.capped ? " (max)" : "");
+    toast(msg);
 }
 
 // Built-in defaults, for "reset to default" and the changed-value colour.
@@ -6970,6 +7117,7 @@ void changeItem(int dir) {
     if (it.kind == ItemKind::Action) { runAction(it.action); return; }
     if (it.kind == ItemKind::Info || it.kind == ItemKind::Sub || it.kind == ItemKind::Header) return;
     if (it.kind == ItemKind::ClutchDetect) { if (dir > 0) beginPedals(true); return; }
+    if (it.kind == ItemKind::Run) { if (dir > 0) runAction(it.action); return; }
     if (it.kind == ItemKind::Button && dir > 0) {
         g_learning = g_menuSel;
         g_learnBaseline = g_buttonsDown.load();
@@ -7075,6 +7223,10 @@ void learnButton() {
     }
     toast("Button saved");
     g_learning = -1;
+    if (g_wizardStep >= 0) {
+        if (++g_wizardStep < static_cast<int>(std::size(kWizardGears))) wizardLearn();
+        else { g_wizardStep = -1; toast("Gears R and 1-6 mapped"); log(L"Shifter wizard: done."); }
+    }
 }
 
 // The rows on screen: the category headers, or the open category's items.
@@ -7096,7 +7248,8 @@ bool basicItem(int page, const Item& it) {
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
         "RPM LEDs on", "Logitech rev lights (test)",
-        "Telemetry on", "Telemetry size"};
+        "Telemetry on", "Telemetry size",
+        "Auto-tune force (drive 45 s)", "Wheel type", "Use settings for this wheel type"};
     for (const char* k : kBasic) if (std::strcmp(it.label, k) == 0) return true;
     return false;
 }
@@ -7123,6 +7276,7 @@ std::vector<int> visibleItems() {
 
 void moveSelection(int dir) {
     g_learning = -1;
+    g_wizardStep = -1;
     const std::vector<int> rows = visibleItems();
     if (rows.empty()) return;
     auto at = std::find(rows.begin(), rows.end(), g_menuSel);
@@ -7202,7 +7356,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     if (!g_menuOpen) return;
     if (key == VK_ESCAPE || key == VK_BACK) {
         if (wasDownBefore) return;
-        if (g_learning >= 0) g_learning = -1;
+        if (g_learning >= 0) { g_learning = -1; if (g_wizardStep >= 0) { g_wizardStep = -1; toast("Shifter wizard stopped"); } }
         else if (g_category >= 0) closeCategory();
         else if (key == VK_ESCAPE) onKey(g_menuKey ? g_menuKey : VK_OEM_5, 0, 0, FALSE, FALSE, FALSE, FALSE);   // Esc on the first page: save & close
         return;
@@ -8408,7 +8562,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.0");
+        else std::snprintf(pos, sizeof(pos), "v0.9.1 test");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -8598,6 +8752,7 @@ void drawMenu() {
         cabinNotice("No SDL3 in VODKA - install it under System > Runtimes");
     if (const int ip = g_inputProblem.exchange(0))
         toast(ip == 1 ? "No throttle response detected - see WheelBridge.log" : "No braking response detected - see WheelBridge.log");
+    tuneTick();
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
     if (g_menuOpen) { learnButton(); updatePedals(); }
     else if (g_learn.phase != wb::PedalLearn::Off) finishPedals("");
@@ -10616,7 +10771,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.1-test controller-first wheel study starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.1-test starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));

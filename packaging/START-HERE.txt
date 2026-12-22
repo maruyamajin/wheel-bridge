@@ -3,6 +3,7 @@ Wheel Bridge 0.9.0-beta for Windows x64
 
 Unofficial, single-player only, use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
+Help, clips and setups: Discord https://discord.gg/p3cAEgYJYh
 Save your game before trying the manual gearbox.
 
 BEFORE YOU START (everyone)
