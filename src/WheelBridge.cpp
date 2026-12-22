@@ -321,7 +321,7 @@ struct GearConfig {
     bool brakeReverses = false;  // stock: holding the brake when stopped reverses (else only via R)
     double hillLoad=100;
     bool stall = false;          // the engine can stall
-    bool hillRoll = true;        // clutch in on a slope: the car rolls back (HillPhysics.h)
+    bool hillRoll = false;       // experimental: clutch in on a slope, the car rolls back (HillPhysics.h)
     bool display = true;         // gear display at the bottom right
     // Driving assists (Assists.h).
     bool creep = false;          // idle creep in 1st, 2nd and reverse (manual gearbox); revs the engine (no idle torque in the game)
@@ -695,6 +695,8 @@ inline void latencyGame(float gameThrottle) {
 std::atomic<float> g_padBrake{0.0f};      // brake we send, 0..1
 std::atomic<bool> g_neutral{false};       // manual gearbox in neutral
 std::atomic<float> g_rollGrade{0};        // the slope under the car (+ = nose up), for hill starts (script thread)
+std::atomic<float> g_forwardMs{0};        // the car's speed along its own length, + = forward (script thread)
+std::atomic<uint64_t> g_forwardAt{0};
 std::atomic<bool> g_brakeReverses{false};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
@@ -1266,7 +1268,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.hillLoad=std::clamp(iniDouble(L"Gearbox",L"HillLoad",100),0.,150.);
     if(!std::isfinite(c.gear.hillLoad)) c.gear.hillLoad=100;
     c.gear.stall = iniBool(L"Gearbox", L"EngineStall", false);
-    c.gear.hillRoll = iniBool(L"Gearbox", L"HillRoll", true);
+    c.gear.hillRoll = iniBool(L"Gearbox", L"HillRoll", false);
     c.gear.display = iniBool(L"Gearbox", L"GearDisplay", true);
     c.gear.creep = iniBool(L"Assists", L"Creep", false);
     c.gear.creepStrength = std::clamp(iniDouble(L"Assists", L"CreepStrength", 15), 0.0, 40.0);
@@ -3296,8 +3298,14 @@ void runWheel() {
                     rt = reverseGear ? 0.0 : throttle;
                     lt = reverseGear ? throttle : 0.0;
                     if (brake > 0.02) {
+                        // GTA brakes with the trigger against the motion: LT
+                        // while rolling forward, RT while rolling backward
+                        // (LT backward is reverse throttle and revs the engine).
+                        const bool fresh = ageMs(now, g_forwardAt.load()) < 250;
+                        const float fwd = g_forwardMs.load(std::memory_order_relaxed);
+                        const bool backward = fresh ? fwd < -0.3f : reverseGear;
                         if (stopped) handbrake = true;           // hold the car, no reverse intent
-                        else if (reverseGear) rt = std::max(rt, brake);
+                        else if (backward) rt = std::max(rt, brake);
                         else lt = std::max(lt, brake);
                     }
                 }
@@ -5525,7 +5533,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Brake reverses (stock)", "On: holding the brake when stopped reverses. Off: the brake only brakes; shift to R to reverse."},
     {"Engine can stall", "Clutch load, slope, gear and revs affect stalls. Restart with Engine, or clutch in / N + tap gas if button-only is off."},
     {"Hill load", "How hard a hill start is: the engine labours and can stall uphill, more in taller gears (2nd needs revs and a slipping clutch). 0 = flat-road behaviour."},
-    {"Roll back on hills", "Manual gearbox: with the clutch in or in neutral, off the brake and handbrake, the car rolls back down a slope like a real one. Gentle slopes stay put."},
+    {"Roll back on hills (experimental)", "Manual gearbox: with the clutch in or in neutral, off the brake and handbrake, the car rolls back down a slope. Known issue: the game can select reverse while rolling and rev the engine."},
     {"This car gearbox", "Remember Manual or Automatic for this model. Default follows Manual gearbox. Park first."},
     {"Gear display", "Shows the gear (R, N, 1, 2 ...) and M/A at the bottom right."},
     {"Detect clutch pedal", "Enter, press the clutch fully, then release: finds and calibrates it."},
@@ -5687,7 +5695,7 @@ void buildMenu() {
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
         num("This car gearbox",L"",L"",&g_transmission,1,0,2,1,"",0),
         num("Hill load",L"Gearbox",L"HillLoad",&c.gear.hillLoad,1,0,150,5,"%",0),
-        tog("Roll back on hills", L"Gearbox", L"HillRoll", &c.gear.hillRoll),
+        tog("Roll back on hills (experimental)", L"Gearbox", L"HillRoll", &c.gear.hillRoll),
         tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
         tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
@@ -7255,7 +7263,7 @@ bool basicItem(int page, const Item& it) {
         "Controller pauses the wheel", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
-        "Manual gearbox", "This car gearbox", "Hill load", "Roll back on hills", "Engine can stall", "Clutch bite point", "Gear display",
+        "Manual gearbox", "This car gearbox", "Hill load", "Engine can stall", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
         "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
@@ -10455,7 +10463,9 @@ void rollTick(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCount
         n.dynamics && !g_wheelPaused.load() && !g_menuOpen && !g_hudBlocked.load() && !g_calibrating.load() &&
         (g_clutchIn.load() || g_neutral.load()) && g_padBrake.load()<.05f && ageMs(now,g_handbrakeAt.load())>=150;
     float lx=0,ly=0,lz=0;
-    if(want && !n.localVelocity(veh,lx,ly,lz)) {roll.step(false,0,0,dt);return;}
+    const bool haveVel=g_driving.load() && g_car.veh==veh && n.dynamics && n.localVelocity(veh,lx,ly,lz);
+    if(haveVel){g_forwardMs.store(ly);g_forwardAt.store(now);}
+    if(want && !haveVel) {roll.step(false,0,0,dt);return;}
     const double target=roll.step(want,slope,ly,dt);
     if(!std::isfinite(target)) return;
     // The car's forward axis in the world, from two points one metre apart.
