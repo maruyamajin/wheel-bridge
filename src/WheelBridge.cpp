@@ -3009,7 +3009,8 @@ void runWheel() {
             g_live.shifterHbDevice = static_cast<int>(g_cfg.shifterHbDevice);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
             g_live.shifterHbAnalog = g_cfg.shifterHbAnalog;
-            g_clutchToShift.store(g_cfg.shifterClutch && g_setup.clutchEnabled);
+            // Clutch realism (clutch to shift, grind, rough clutch shock) only with Engine can stall on.
+            g_clutchToShift.store(g_cfg.shifterClutch && g_setup.clutchEnabled && g_cfg.gear.stall);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
             g_live.cameraKeys=g_cfg.cameraKeys;
@@ -3600,7 +3601,7 @@ void runWheel() {
                     static wb::shock::Detector shockDet;
                     static uint64_t shockAt = 0;
                     static double shockMag = 0;
-                    const bool can = manualOn && g_setup.clutchEnabled && g_playerGbPub.load() && gc.clutchShock > 0 &&
+                    const bool can = manualOn && g_setup.clutchEnabled && g_playerGbPub.load() && gc.clutchShock > 0 && gc.stall &&
                                      !g_stalled.load() && revsKnown && engNow > 30 && !block;
                     double shock = 0.0;
                     if (!can) shockDet.reset();
@@ -5907,7 +5908,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Handbrake device", "Which shifter or handbrake has the analog handbrake. Auto: a device named like a handbrake, or else the shifter. Pull it on the Button test page to see its device number."},
     {"Handbrake axis", "The analog handbrake's axis. Auto works for a separate handbrake: pulling any of its axes applies it. For a shifter with a handbrake mode, pull it on the Button test page and set the axis shown."},
     {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
-    {"Clutch to shift", "H-pattern: a gear goes in only with the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel). Needs a clutch pedal."},
+    {"Clutch to shift", "Every shift (H-pattern, paddles or sequential) needs the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel) and stays in gear. Needs a clutch pedal and Engine can stall on."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
     {"High beam", "Turns the high beam on or off."},
     {"Flash headlights", "High beam while the button is held: flash to pass."},
@@ -6024,7 +6025,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Clutch travel", "Pedal travel from first bite to full drive. Larger values soften takeoff. 0 restores the switch."},
     {"Downshift rev limit", "A downshift that would rev the engine past this is refused."},
     {"Brake reverses (stock)", "On: holding the brake when stopped reverses. Off: the brake only brakes; shift to R to reverse."},
-    {"Rough clutch shock", "Letting the clutch up too fast after a gear change, or from N into 1st, jolts the car, judders the engine and kicks the wheel; more with throttle and in low gears. A smooth release (about a third of a second) gives nothing. 0 = off."},
+    {"Rough clutch shock", "Letting the clutch up too fast after a gear change, or from N into 1st, jolts the car, judders the engine and kicks the wheel; more with throttle and in low gears. A smooth release (about a third of a second) gives nothing. 0 = off. Needs Engine can stall on."},
     {"Analog handbrake", "A handbrake lever brakes as much as you pull it: the game's handbrake is pulsed, held longer the further you pull, fully held near the top. Off: on/off at Handbrake at. A handbrake button stays on/off."},
     {"Engine can stall", "Clutch load, slope, gear and revs affect stalls. Restart with Engine, or clutch in / N + tap gas if button-only is off."},
     {"Hill load", "How hard a hill start is: the engine labours and can stall uphill, more in taller gears (2nd needs revs and a slipping clutch). 0 = flat-road behaviour."},
@@ -6612,6 +6613,7 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "%d: %s", i, n.empty() ? "not connected" : n.c_str());
         return buf;
     }
+    if (!g_cfg.gear.stall && (it.flag == &g_cfg.shifterClutch || it.value == &g_cfg.gear.clutchShock)) return "Needs Engine can stall";
     if (it.value == &g_cfg.tele.driftStyle) return g_cfg.tele.driftStyle > 0.5 ? "Analysis" : "Points";
     if (it.value == &g_cfg.shifterHbAxis) {
         const int i = std::clamp(static_cast<int>(g_cfg.shifterHbAxis), 0, 8);
@@ -10563,13 +10565,16 @@ uintptr_t cabinStickRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
     if (index < 0) {
         // Where a stick sits: the car's middle (x 0), about 0.3 m ahead of the eyes, 0.45 m down.
         const wb::cam::Vec guess{0.0, eye.y + 0.30, eye.z - 0.45};
-        double best = 0.14;
+        double best = 0.20;
+        std::wstring near;   // for the log: every bone around the console, to find the stick in new cars
         for (int i = 0; i < bones && i < 1000; ++i) {
             wb::cam::Vec l;
             if (!local(i, l) || recordOf(i) == wheelRec) continue;
             const double d = wb::cam::length(l - guess);
+            if (d < 0.45 && near.size() < 900) near += fmt(L" %d@(%.2f %.2f %.2f)", i, l.x, l.y, l.z);
             if (d < best) { best = d; index = i; }
         }
+        log(fmt(L"Cabin gear stick: looking near %.2f %.2f %.2f; bones close by:%ls", guess.x, guess.y, guess.z, near.empty() ? L" none" : near.c_str()));
         how = L"by its place (no name found)";
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
