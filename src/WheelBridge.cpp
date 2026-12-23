@@ -12261,6 +12261,11 @@ struct NitroScan {
     // fell or rose with no nitro anywhere near (an ordinary physics value).
     std::vector<uint16_t> hits, refills, idleMoves;
     std::vector<uint8_t> roseThisRefill;
+    // Any 4 bytes (a whole number, a timestamp or a float) that change with each
+    // nitro use and never in plain driving: uses it changed in / quiet changes.
+    std::vector<uint32_t> raw, rawPrev, rawPress;
+    std::vector<uint8_t> rawOk;
+    std::vector<uint16_t> changedUses, quietMoves;
     bool held = false, havePrev = false;
     uint64_t pressedAt = 0, releasedAt = 0;
     int uses = 0;
@@ -12276,6 +12281,7 @@ struct NitroScan {
     void reset(uint8_t* g) {
         gb = g; havePrev = held = false; uses = 0;
         hits.assign(kCount, 0); refills.assign(kCount, 0); idleMoves.assign(kCount, 0); roseThisRefill.assign(kCount, 0);
+        changedUses.assign(kCount, 0); quietMoves.assign(kCount, 0); rawPrev.clear(); rawPress.clear();
         readable.assign(2 * kSpan / 4096 + 2, 0);
         log(fmt(L"Nitro scan: watching %d KiB around the %ls at %p.", 2 * kSpan / 1024, name, static_cast<void*>(g)));
     }
@@ -12284,9 +12290,11 @@ struct NitroScan {
         const uintptr_t first = reinterpret_cast<uintptr_t>(base()) & ~uintptr_t(4095);
         // Pages are checked on every read: memory of a car that is gone is never touched.
         for (size_t i = 0; i < readable.size(); ++i) readable[i] = pageOk(reinterpret_cast<uint8_t*>(first + i * 4096)) ? 1 : 0;
+        raw.assign(kCount, 0); rawOk.assign(kCount, 0);
         for (int i = 0; i < kCount; ++i) {
             uint8_t* a = base() + i * 4;
             if (!readable[(reinterpret_cast<uintptr_t>(a) - first) / 4096]) continue;
+            std::memcpy(&raw[i], a, 4); rawOk[i] = 1;
             float f; std::memcpy(&f, a, 4);
             if (std::isfinite(f) && std::fabs(f) < 1e6f) out[i] = f;
         }
@@ -12312,11 +12320,15 @@ struct NitroScan {
         if (!g) return;
         if (g != gb) reset(g);
         std::vector<float> cur; snap(cur);
-        if (nitro && !held) { held = true; pressedAt = now; atPress = cur; }
+        if (nitro && !held) { held = true; pressedAt = now; atPress = cur; rawPress = raw; }
         else if (!nitro && held) {
             held = false; releasedAt = now; atRelease = cur;
             if (now - pressedAt >= 400) {
                 ++uses;
+                if (rawPress.size() == size_t(kCount))
+                    for (int i = 0; i < kCount; ++i)
+                        if (rawOk[i] && raw[i] != rawPress[i] && changedUses[i] < 60000) ++changedUses[i];
+                reportEvents();
                 for (int i = 0; i < kCount; ++i) {
                     const float a = atPress[i], b = cur[i];
                     // A real fall from a non-zero value (0 -> 0 is no evidence).
@@ -12344,7 +12356,27 @@ struct NitroScan {
                 }
             }
         }
+        // Plain driving: before the first use, or 35 s after the last one.
+        if (!held && rawPrev.size() == size_t(kCount) && (!uses || now - releasedAt > 35000))
+            for (int i = 0; i < kCount; ++i)
+                if (rawOk[i] && raw[i] != rawPrev[i] && quietMoves[i] < 60000) ++quietMoves[i];
+        rawPrev = raw;
         prev.swap(cur); havePrev = true;
+    }
+    // Changed in every use so far (2 or more) and never in plain driving.
+    void reportEvents() {
+        if (uses < 2) return;
+        int n = 0;
+        for (int i = 0; i < kCount; ++i) if (changedUses[i] == uses && !quietMoves[i]) ++n;
+        log(fmt(L"Nitro scan (%ls) events: %d place(s) changed in all %d uses and never in plain driving:", name, n, uses));
+        int shown = 0;
+        for (int i = 0; i < kCount && shown < 16; ++i) {
+            if (changedUses[i] != uses || quietMoves[i]) continue;
+            ++shown;
+            float fp, fr; std::memcpy(&fp, &rawPress[i], 4); std::memcpy(&fr, &raw[i], 4);
+            log(fmt(L"  %ls%+#07lx: at press %u / %.4g, at release %u / %.4g (whole number / float)",
+                    name, static_cast<long>(i * 4) - kSpan, rawPress[i], double(fp), raw[i], double(fr)));
+        }
     }
 };
 NitroScan g_nitroScan, g_nitroScanCar(L"car object");
