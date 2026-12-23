@@ -295,8 +295,9 @@ struct HeadMotion {
     HeadPose target;   // last aim, for tests and logs
     double slipPeak = 0;      // the slide's biggest angle so far (degrees, signed)
     bool returning = false;   // turning back toward the road ahead
+    double backMix = 0;       // 0 turning away .. 1 turning back, eased so the speed never jumps
 
-    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; slipPeak = 0; returning = false; }
+    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; slipPeak = 0; returning = false; backMix = 0; }
 
     HeadPose step(const MotionInput& in, const MotionConfig& c) {
         const double dt = std::clamp(in.dt, 0.0, 0.1);
@@ -331,7 +332,13 @@ struct HeadMotion {
         // the view is forward again as the slide ends.
         const bool back = std::fabs(target.yaw) < std::fabs(yaw.x) - 1.0 || target.yaw * yaw.x < 0;
         returning = back && std::fabs(yaw.x) > 3.0;
-        yaw.step(target.yaw, dt, back ? 1.6 * std::clamp(c.returnSpeed, 0.5, 4.0) : 1.6, back ? std::max(zeta, 0.85) : zeta);
+        // Ease between turning away and turning back over about a fifth of a
+        // second, so the head's speed changes smoothly (no hitch as it turns).
+        backMix += ((back ? 1.0 : 0.0) - backMix) * (1.0 - std::exp(-dt / 0.2));
+        const double rs = std::clamp(c.returnSpeed, 0.5, 4.0);
+        const double hz = 1.6 * (1.0 + (rs - 1.0) * backMix);
+        const double z = zeta + (std::max(zeta, 0.9) - zeta) * backMix;   // no overshoot past the middle
+        yaw.step(target.yaw, dt, hz, z);
         pitch.step(target.pitch, dt, 2.2, zeta);
         roll.step(target.roll, dt, 2.0, zeta);
         x.step(target.x, dt, 2.0, zeta);

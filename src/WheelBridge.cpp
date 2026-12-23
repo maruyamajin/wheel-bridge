@@ -10293,7 +10293,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         // Head tracking follows your real head: glides of at most 100 ms keep it quick.
         const bool tracking = show == wb::cam::kTracked && cfg.headTracking;
         // Turning back to the road: shorter glides, so the camera adds little delay.
-        const double glide = tracking ? std::min(cfg.swingGlide, 100.0) : c.head.returning ? std::max(50.0, cfg.swingGlide * 0.5) : cfg.swingGlide;
+        // One glide length throughout: changing it as the head turns back made a
+        // hitch at the switch (the aim-ahead already keeps the return quick).
+        const double glide = tracking ? std::min(cfg.swingGlide, 100.0) : cfg.swingGlide;
         const uint64_t ms = static_cast<uint64_t>(std::lround(glide));
         // The head's speed, smoothed over about a tenth of a second.
         if (c.haveLast && dt > 0.001) {
