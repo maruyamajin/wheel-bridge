@@ -300,10 +300,11 @@ struct HeadMotion {
         // Look into the drift: a drifter looks out of the inside window,
         // toward the corner (in a slide to the right, the car drifts left
         // and the head turns left), a little more than the slide angle.
-        const double look = slipDeg(in.vRight, in.vForward) * 1.3 * c.driftLook * moving;
+        // At most 45 degrees at 100%: past that the far side of the road is gone.
+        const double look = std::clamp(slipDeg(in.vRight, in.vForward) * 0.9, -45.0, 45.0) * c.driftLook * moving;
         // Look into the corner: about a third of a second of the car's turning.
         const double ahead = std::clamp(in.yawRate * 0.3, -25.0, 25.0) * c.lookAhead * smooth01(2.0, 6.0, in.speed);
-        target.yaw = std::clamp(look + ahead, -80.0, 80.0);
+        target.yaw = std::clamp(look + ahead, -55.0, 55.0);
         // G-forces: cornering pushes the head to the outside, braking forward
         // and down, speeding up back and up.
         const double aSide = in.yawRate * kDeg * in.speed;   // + toward the left (the turn)
@@ -314,7 +315,10 @@ struct HeadMotion {
         target.roll = std::clamp(-in.carRoll * c.horizon, -15.0, 15.0);
         // Swing: a looser neck overshoots a little in quick changes.
         const double zeta = 1.0 - 0.55 * std::clamp(c.swing, 0.0, 1.0);
-        yaw.step(target.yaw, dt, 1.6, zeta);
+        // Turning back toward the road ahead is quicker than turning away, so
+        // the view is forward again as the slide ends.
+        const bool back = std::fabs(target.yaw) < std::fabs(yaw.x) - 1.0 || target.yaw * yaw.x < 0;
+        yaw.step(target.yaw, dt, back ? 3.0 : 1.6, back ? std::max(zeta, 0.85) : zeta);
         pitch.step(target.pitch, dt, 2.2, zeta);
         roll.step(target.roll, dt, 2.0, zeta);
         x.step(target.x, dt, 2.0, zeta);

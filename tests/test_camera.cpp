@@ -177,10 +177,24 @@ int main() {
             for (int i = 0; i < 600; ++i) p = h.step(in, cfg);
             return p;
         };
-        // Sliding to the right at 18 deg (the car drifts left): look left into the drift, about 14 deg.
+        // Sliding to the right at 18 deg (the car drifts left): look left into the drift, about 10 deg.
         MotionInput slide; slide.speed = 16; slide.vRight = 5; slide.vForward = 15;
         const HeadPose s = settle(slide);
-        assert(s.yaw > 12 && s.yaw < 16);
+        assert(s.yaw > 8.5 && s.yaw < 11.5);
+        // A big slide at full Look into the slide: never past 45 deg, so the road ahead stays in view.
+        {
+            MotionConfig full = cfg; full.driftLook = 1.0;
+            MotionInput big; big.speed = 16; big.vRight = 14; big.vForward = 10;
+            HeadMotion h; HeadPose p;
+            big.dt = 1.0 / 60;
+            for (int i = 0; i < 600; ++i) p = h.step(big, full);
+            assert(p.yaw > 40 && p.yaw < 45.5);
+            // Straight again: back toward the road ahead within half a second.
+            MotionInput straight; straight.speed = 16; straight.vForward = 16; straight.dt = 1.0 / 60;
+            int k = 0;
+            do { p = h.step(straight, full); ++k; } while (std::fabs(p.yaw) > 5 && k < 600);
+            assert(k < 30);
+        }
         // Turning left at 30 deg/s, 20 m/s: look left into the corner, pushed right.
         MotionInput corner; corner.speed = 20; corner.vForward = 20; corner.yawRate = 30;
         const HeadPose c = settle(corner);

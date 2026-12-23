@@ -439,7 +439,7 @@ struct Config {
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
         bool freezeTest = false;
         bool headSwing = false;       // experimental: the cockpit camera moves with the head
-        double swingGlide = 300;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
+        double swingGlide = 200;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
         bool turnOnlyTest = false;
         bool rotTest = false;
         bool swayOnlyTest = false;
@@ -1313,7 +1313,7 @@ void loadConfig(Config& c = g_cfg) {
     // Still in the car (the only flicker-free camera) unless the experimental
     // head swing is on: then the camera moves, and the roadside flickers.
     c.cam.headSwing = iniBool(L"Camera", L"HeadSwing", false);
-    c.cam.swingGlide = std::clamp(iniDouble(L"Camera", L"SwingGlide", 300), 0.0, 1000.0);
+    c.cam.swingGlide = std::clamp(iniDouble(L"Camera", L"SwingGlide", 200), 0.0, 1000.0);
     c.cam.freezeTest = !c.cam.headSwing;
     c.cam.turnOnlyTest = c.cam.rotTest = c.cam.swayOnlyTest = false;
     c.cam.holdFirstPerson = false;
@@ -5616,7 +5616,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine braking", "Simulation: off the throttle in gear, the engine slows the car, more at high revs and in low gears. Manual gearbox. Try 40%. 0 = off."},
     {"Clutch inertia", "Simulation: dumping the clutch takes a moment to bite, longer at high revs. Manual gearbox with a clutch pedal. Try 50%. 0 = off."},
     {"Head swing (experimental)", "Experimental: the cockpit camera looks into slides and corners and sways with the g-forces. The roadside flickers while it moves."},
-    {"Head swing glide", "The view moves by gliding between two cameras, which the game does itself: meant to stop the roadside flicker. Lower follows the head sooner. 0 = the old direct way (flickers)."},
+    {"Head swing glide", "The view moves by gliding between two cameras, which the game does itself: this stops the roadside flicker. Lower follows sooner. Head tracking uses at most 100 ms. 0 = the old direct way (flickers)."},
     {"Show advanced settings", "Shows every setting. Off: only the main ones on each page."},
     {"Menu theme", "How this menu looks. Racing: black, white and red. Neon: pink, purple and cyan."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
@@ -10265,13 +10265,19 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             vcells({g.x + headAngles.pitch, g.y + headAngles.roll, g.z + headAngles.yaw}, a, b);
             n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
         }
-    } else if (cfg.headSwing && cfg.swingGlide >= 50 && c.rendering && n.has(kSetCamActiveWithInterp)) {
+    } else if ((cfg.headSwing || (show == wb::cam::kTracked && cfg.headTracking)) && cfg.swingGlide >= 50 && c.rendering &&
+               n.has(kSetCamActiveWithInterp)) {
         // Glide: set the spare camera up where the head is now (off screen, so
         // nothing on screen moves), then let the game glide to it. One glide
         // at a time; small changes wait for the next.
-        const uint64_t ms = static_cast<uint64_t>(std::lround(cfg.swingGlide));
+        // Head tracking follows your real head: glides of at most 100 ms keep it quick.
+        const bool tracking = show == wb::cam::kTracked && cfg.headTracking;
+        const uint64_t ms = static_cast<uint64_t>(std::lround(tracking ? std::min(cfg.swingGlide, 100.0) : cfg.swingGlide));
         const bool moved = wb::cam::length(eye - c.attachedEye) > 0.002 || wb::cam::length(target - c.aimedTarget) > 0.01;
-        if (moved && (!c.glideAt || now - c.glideAt >= ms)) {
+        constexpr uint64_t kIsCamInterpolating = 0x55E842D4A87070E3ull;
+        const bool gliding = c.glideAt && now - c.glideAt < ms + 100 && n.has(kIsCamInterpolating) &&
+                             flag(kIsCamInterpolating, {icell(c.cam)});
+        if (moved && !gliding && (!c.glideAt || now - c.glideAt + 20 >= ms)) {
             if (c.spare < 0) {
                 vcells(pos, a, b);
                 static const uint32_t kScriptedCam = joaat("DEFAULT_SCRIPTED_CAMERA");
@@ -10287,12 +10293,13 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
                 if (n.has(kSetCamNearClip))
                     n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
-                n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 1, 1});
+                // No easing: back-to-back glides then join into one steady movement.
+                n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 0, 0});
                 std::swap(c.cam, c.spare);
                 c.attachedEye = eye;
                 c.aimedTarget = target;
                 c.glideAt = now;
-                if (!c.glideLogged) { c.glideLogged = true; log(fmt(L"Cockpit camera: head swing glides between two cameras (%llu ms).", static_cast<unsigned long long>(ms))); }
+                if (!c.glideLogged) { c.glideLogged = true; log(fmt(L"Cockpit camera: %ls glides between two cameras (%llu ms).", tracking ? L"head tracking" : L"head swing", static_cast<unsigned long long>(ms))); }
             }
         }
     } else if (!c.rendering || wb::cam::length(eye - c.attachedEye) > 0.0001) {
