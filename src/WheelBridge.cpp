@@ -12304,6 +12304,45 @@ struct NitroScan {
 };
 NitroScan g_nitroScan, g_nitroScanCar(L"car object");
 
+// Nitro research, part 2: the game's unnamed vehicle getters that take only
+// the car and return a number (ViceHook's native table: "e" -> "f" / "i";
+// GET_VEHICLE_DIRT_LEVEL left out). Each change is logged with whether
+// nitro is held, so a nitro amount shows as a value that falls while held
+// and climbs back after. Read only; logs at most 5 lines a second each.
+struct NitroNativeWatch {
+    struct Getter { uint64_t hash; bool isFloat; double last; bool have; uint64_t loggedAt; int lines; };
+    Getter g[3] = {{0x44C7D18B3358FD04ull, true, 0, false, 0, 0},
+                   {0x67DBA2EBEC606795ull, true, 0, false, 0, 0},
+                   {0xC5FDA9F7CD48D9FFull, false, 0, false, 0, 0}};
+    bool announced = false;
+    void tick(Natives& n, const Entity& veh, bool nitro, uint64_t now) {
+        if (!announced) {
+            announced = true;
+            for (auto& x : g) log(fmt(L"Nitro natives: %016llX (%ls) %ls.", static_cast<unsigned long long>(x.hash),
+                                      x.isFloat ? L"float" : L"int", n.has(x.hash) ? L"watched" : L"not in this game"));
+        }
+        for (auto& x : g) {
+            if (!n.has(x.hash)) continue;
+            uint64_t* r = n.run(x.hash, {veh.a, veh.b});
+            if (!r) continue;
+            double v;
+            if (x.isFloat) { float f; std::memcpy(&f, r, sizeof f); v = f; }
+            else { int32_t i; std::memcpy(&i, r, sizeof i); v = i; }
+            if (!std::isfinite(v)) continue;
+            const bool changed = !x.have || std::fabs(v - x.last) > (x.isFloat ? 1e-4 * std::max(1.0, std::fabs(x.last)) : 0.5);
+            if (!changed) continue;
+            if (now / 1000 != x.loggedAt / 1000) x.lines = 0;
+            if (x.lines < 5) {
+                ++x.lines;
+                x.loggedAt = now;
+                log(fmt(L"Nitro natives: %016llX = %.4f (was %ls%.4f), nitro %ls.", static_cast<unsigned long long>(x.hash), v,
+                        x.have ? L"" : L"none ", x.have ? x.last : 0.0, nitro ? L"HELD" : L"off"));
+            }
+            x.last = v; x.have = true;
+        }
+    }
+} g_nitroNatives;
+
 Natives loadNatives() {
     Natives n;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -12889,6 +12928,7 @@ void scriptMain() {
                             // And around the car's own object (tyres, suspension), once it is confirmed.
                             uint8_t* const car = g_tyres.live ? reinterpret_cast<uint8_t*>(g_tyres.obj) : nullptr;
                             g_nitroScanCar.tick(car, nitroNow, t);
+                            g_nitroNatives.tick(natives, veh, nitroNow, t);
                         }
                     }
                     if (driving && natives.dynamics) {
