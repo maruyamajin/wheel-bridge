@@ -461,7 +461,8 @@ struct Config {
         double turn = 100, move = 100, smooth = 30;   // %, %, ms
         bool invertYaw = false, invertPitch = false;
         bool hideHead = true;          // leave out the driver's own head (near clip)
-        bool insideHint = true;        // tell the game our camera is inside the car (cabin lighting, test)
+        bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
+        double motionBlur = 0;         // the cockpit camera's motion blur, % (the game's blur haze at speed)
         bool hideDriver = true;       // hide the whole driver while the cockpit camera shows
         bool nativeSwing = false;     // old test (Codex): pulsed right-stick swing; replaced by holdFirstPerson
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
@@ -1370,7 +1371,8 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
-    c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", true);
+    c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
+    c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
     c.cam.holdFirstPerson = iniBool(L"Camera", L"HoldFirstPerson", false);
@@ -5770,6 +5772,7 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Motion blur", "Motion blur on the first-person camera. The game's own blur turns the view hazy and too bright as you speed up; 0 (default) keeps it sharp."},
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
     {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
     {"Record drive", "Records one drive to WheelBridge-session-<n>.csv in mods (inputs, steering, force feedback, tyres, motion and slides on one clock). Press again to stop and save. Open tools\\drive-report.html to read it. Driving is the same with it on or off."},
@@ -6231,6 +6234,7 @@ void buildMenu() {
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
         sub("Driver"),
         tog("Hide the driver's head", L"Camera", L"HideHead", &c.cam.hideHead),
+        num("Motion blur", L"Camera", L"MotionBlur", &c.cam.motionBlur, 1, 0, 100, 10, "%", 0),
         tog("Cabin lighting (test)", L"Camera", L"CabinLighting", &c.cam.insideHint),
         tog("Hide the driver", L"Camera", L"HideDriver", &c.cam.hideDriver),
         sub("First-person seat"),
@@ -10106,8 +10110,16 @@ constexpr uint64_t kDoesCamExist = 0x89B028FBEAC52BA8ull;         // (cam)
 // Unnamed in the GTA VI NativeDB: the CAM namespace's only (cam, bool) setter
 // left unnamed; GTA V's matching one is SET_CAM_IS_INSIDE_VEHICLE. A test.
 constexpr uint64_t kCamInsideVehicle = 0x3348F633E2487727ull;     // (cam, inside)
+constexpr uint64_t kSetCamMotionBlur = 0x9BE7E061BA0276ECull;     // SET_CAM_MOTION_BLUR_STRENGTH (cam, strength)
 void cockpitCamHints(Natives& n, int cam) {
-    if (cam < 0 || !g_cfg.cam.insideHint || !n.has(kCamInsideVehicle)) return;
+    if (cam < 0) return;
+    // The blur at speed washed the view out (bright haze when speeding up).
+    if (n.has(kSetCamMotionBlur)) {
+        const float k = static_cast<float>(g_cfg.cam.motionBlur / 100.0);
+        uint32_t bits; std::memcpy(&bits, &k, 4);
+        n.run(kSetCamMotionBlur, {static_cast<uint64_t>(static_cast<uint32_t>(cam)), bits});
+    }
+    if (!g_cfg.cam.insideHint || !n.has(kCamInsideVehicle)) return;
     n.run(kCamInsideVehicle, {static_cast<uint64_t>(static_cast<uint32_t>(cam)), 1});
     static bool logged = false;
     if (!logged) { logged = true; log(L"Cockpit camera: marked as inside the car (Cabin lighting test)."); }
@@ -11215,6 +11227,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 vcells(aimTarget, a, b);
                 n.run(kPointCamAtEntity, {icell(c.spare), veh.a, veh.b, a, b, 1});
                 n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
+                if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.spare), fcell(g_cfg.cam.motionBlur / 100.0)});
                 if (n.has(kSetCamNearClip))
                     n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
                 // No easing: back-to-back glides then join into one steady movement.
@@ -11242,6 +11255,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     }
     if (!c.rendering || c.appliedFov != fovNow) {
         n.run(kSetCamFov, {icell(c.cam), fcell(fovNow)});
+        if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
         c.appliedFov = fovNow;
     }
     const double clip = cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
