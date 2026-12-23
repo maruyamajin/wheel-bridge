@@ -425,6 +425,9 @@ struct Config {
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
+        // Each block's own place (pedals, G-meter, drift, tyres, graph) once
+        // moved apart in the HUD editor; x < 0: it sits in the strip above.
+        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
     } tele;
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
@@ -1091,6 +1094,7 @@ long iniLong(const wchar_t* section, const wchar_t* key, long fallback) {
     return (end && *end == L'\0') ? v : fallback;
 }
 
+const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph"};
 double iniDouble(const wchar_t* section, const wchar_t* key, double fallback) {
     const std::wstring s = iniString(section, key, L"");
     if (s.empty()) return fallback;
@@ -1289,6 +1293,13 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
+    for (int k = 0; k < wb::layout::kTeleParts; ++k) {
+        const std::wstring n = kTelePartKey[k];
+        const double px = iniDouble(L"Telemetry", (n + L"X").c_str(), -1.0);
+        if (px < 0) continue;
+        c.tele.part[k] = {std::clamp(px, 0.0, 100.0), std::clamp(iniDouble(L"Telemetry", (n + L"Y").c_str(), c.tele.y), 0.0, 100.0),
+                          std::clamp(iniDouble(L"Telemetry", (n + L"Size").c_str(), c.tele.size), 6.0, 40.0)};
+    }
     c.cam.enabled = iniBool(L"Camera", L"Enabled", true);
     c.cam.gameViews = std::clamp(iniDouble(L"Camera", L"GameViews", 3.0), 1.0, 6.0);
     c.cam.fov = std::clamp(iniDouble(L"Camera", L"Fov", 55.0), 30.0, 110.0);
@@ -5642,7 +5653,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Graph", "The last 5 seconds: throttle (green), brake (red), steering (white) and speed (cyan)."},
     {"Drift meter", "Slide angle and a drift score: angle x speed while sliding, a multiplier (up to x5) for holding it, banked when the slide ends, lost in a crash."},
     {"Telemetry size", "Height of the panel, in % of the screen."},
-    {"Telemetry left / right", "Where its left edge sits, in % of the screen."},
+    {"Telemetry left / right", "Where its left edge sits, in % of the screen. Blocks moved apart in the HUD editor stay where you put them (JOIN there puts them back in one strip)."},
     {"Telemetry up / down", "Where its top edge sits, in % of the screen."},
     {"Telemetry opacity", "How solid the panel is drawn."},
     {"Button mapping", "Which wheel button does what. Select an item, Enter, then press the button."},
@@ -6667,6 +6678,15 @@ void saveMenu() {
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
     iniWrite(L"HUD", L"Skin", g_cfg.hud.skin.c_str(), ini.c_str());
+    for (int k = 0; k < wb::layout::kTeleParts; ++k) {   // telemetry blocks moved apart (none: keys removed)
+        const auto& pt = g_cfg.tele.part[k];
+        const std::wstring n = kTelePartKey[k];
+        wchar_t bx[32], by[32], bs[32];
+        swprintf_s(bx, L"%.1f", pt.x); swprintf_s(by, L"%.1f", pt.y); swprintf_s(bs, L"%.0f", pt.size);
+        iniWrite(L"Telemetry", (n + L"X").c_str(), pt.x >= 0 ? bx : nullptr, ini.c_str());
+        iniWrite(L"Telemetry", (n + L"Y").c_str(), pt.x >= 0 ? by : nullptr, ini.c_str());
+        iniWrite(L"Telemetry", (n + L"Size").c_str(), pt.x >= 0 ? bs : nullptr, ini.c_str());
+    }
     log(L"Settings saved from the in-game menu.");
 }
 
@@ -8333,7 +8353,7 @@ void drawTelemetry() {
     }
     if(g_edit.active) {
         c.enabled=true;
-        c.x=g_edit.p[1].x;c.y=g_edit.p[1].y;c.size=g_edit.p[1].size;
+        for(int k=0;k<wb::layout::kTeleParts;k++) c.part[k]=g_edit.p[wb::layout::Inputs+k];   // every block where the editor has it
     }
     if (!g_ui.ok || !c.enabled || (!g_driving.load() && !g_edit.active)) return;
     if (!g_edit.active && g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
@@ -8349,12 +8369,19 @@ void drawTelemetry() {
         g_tele.head = (g_tele.head + 1) % 150;
         g_tele.count = std::min(g_tele.count + 1, 150);
     }
-    // Units: the panel is 100 units high; u / ux convert to screen fractions.
-    const float u = static_cast<float>(c.size / 100.0) / 100.0f, ux = u / windowAspect();
+    // Units: a block is 100 units high; u / ux convert to screen fractions.
+    // Each block has its own place: moved apart in the HUD editor, or in the
+    // strip (side by side from X / Y).
+    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph};
+    float u = 0, ux = 0, x0 = 0, y0 = 0;
+    auto place = [&](int k) {
+        const wb::layout::Place pl = c.part[k].x >= 0 ? c.part[k]
+            : wb::layout::stripPlace({c.x, c.y, c.size}, k, shownPart, std::max(0.5f, windowAspect()));
+        u = static_cast<float>(pl.size / 100.0) / 100.0f; ux = u / windowAspect();
+        x0 = static_cast<float>(pl.x / 100.0); y0 = static_cast<float>(pl.y / 100.0);
+    };
     const float a = static_cast<float>(c.opacity / 100.0);
     auto col = [a](uint32_t rgba) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>((rgba & 0xFF) * a); };
-    float x0 = static_cast<float>(c.x / 100.0);
-    const float y0 = static_cast<float>(c.y / 100.0);
     auto R = [&](float x, float y, float w, float h, uint32_t rgba) { g_ui.rect(x0 + x * ux, y0 + y * u, w * ux, h * u, col(rgba)); };
     GlyphFont* font = nullptr;
     {
@@ -8367,6 +8394,7 @@ void drawTelemetry() {
     };
     const uint32_t bg = 0x0E1116C8, track = 0x2A2E36FF;
     if (c.inputs) {
+        place(0);
         R(0, 0, 100, 100, bg);
         struct Bar { const char* label; float v; uint32_t rgba; } bars[] = {
             {"C", clu, 0x3D8BFFFF}, {"B", brk, 0xFF3A4AFF}, {"T", thr, 0x2EE66BFF},
@@ -8384,9 +8412,9 @@ void drawTelemetry() {
         const float sx = 50 + 41 * std::clamp(steer, -1.0f, 1.0f);
         R(std::min(50.0f, sx), 88, std::fabs(sx - 50), 5, 0x1AEBE6FF);
         R(sx - 1.2f, 85, 2.4f, 11, 0xFFFFFFFF);
-        x0 += 104 * ux;
     }
     if (c.gmeter) {
+        place(1);
         R(0, 0, 100, 100, bg);
         // Rings at 1 g and 2 g as dots, crosshair, then the dot.
         for (int ring = 1; ring <= 2; ++ring)
@@ -8402,10 +8430,10 @@ void drawTelemetry() {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%.1fg", std::sqrt(gx * gx + gy * gy));
         T(buf, 50, 82, 14);
-        x0 += 104 * ux;
     }
     if (c.drift) {
         // Drift meter: angle, the combo being built (or how the last one ended), best.
+        place(2);
         R(0, 0, 100, 100, bg);
         auto score = [](double v) {
             const long long n = std::llround(v);
@@ -8455,12 +8483,12 @@ void drawTelemetry() {
         if (advanced && stats.run.points>0) std::snprintf(buf,sizeof(buf),"PEAK %.0f DEG",run.peak);
         else std::snprintf(buf, sizeof(buf), "BEST %s", score(g_driftBest.load()).c_str());
         T(buf, 50, 86, 10);
-        x0 += 104 * ux;
     }
     if (c.tyres) {
         // Tyres (tyre data): each tyre filled by how much of its grip it uses,
         // green, then yellow from 70%, red at the limit; blue while it
         // locks, orange while it spins.
+        place(3);
         R(0, 0, 100, 100, bg);
         T("TYRES", 50, 4, 11);
         R(34, 18, 32, 66, 0x1C2028FF);                          // the car
@@ -8480,10 +8508,10 @@ void drawTelemetry() {
         if (live) std::snprintf(buf, sizeof(buf), "GRIP %.2f", g_tyreMu.load());
         else std::snprintf(buf, sizeof(buf), "NO TYRE DATA");
         T(buf, 50, 88, 10);
-        x0 += 104 * ux;
     }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
+        place(4);
         R(0, 0, W, 100, bg);
         R(6, 50, W - 12, 0.6f, 0x3A4050FF);
         const int n = g_tele.count;
