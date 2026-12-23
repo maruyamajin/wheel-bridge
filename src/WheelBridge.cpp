@@ -5539,6 +5539,27 @@ std::wstring buttonSection() {
 bool g_menuOpen = false, g_menuDirty = false;
 int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
+int g_group = -1;                // -1: the first page; else the open folder's item
+int g_groupFirst = 1 << 30;      // the folders' items sit at the end of g_items
+// The first page shows these folders (and Save / Undo / close); each folder
+// holds pages and tools. "*preset" is the Driving feel preset page.
+struct MenuGroup { const char* name; const char* icon; const char* help; std::vector<const char*> members; };
+const MenuGroup kGroups[] = {
+    {"Wheel & feel", "steering", "Steering, force feedback, the driving feel preset and steering assists.",
+     {"Steering", "Force feedback", "*preset", "Steering and assists"}},
+    {"Gears & clutch", "gearbox", "Shifter, gearbox, clutch, stalls and hill starts.",
+     {"Shifter", "Gearbox & clutch", "Stalls & hill starts"}},
+    {"Driving", "assist", "Driving assists and simulation detail.", {"Driving assists", "Simulation"}},
+    {"View", "camera", "Cabin and first-person camera.", {"Camera", "Cabin"}},
+    {"HUD", "speedo", "Speedometer, RPM LEDs and telemetry.", {"Speedometer", "RPM LEDs", "Telemetry"}},
+    {"Buttons", "buttons", "Wheel button mapping, car functions and the button test.",
+     {"Button mapping", "Car functions", "Button test"}},
+    {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings and the menu itself.",
+     {"Setup guide", "Calibrate pedals", "*advanced", "Copy setup code", "Read setup code", "Apply setup code",
+      "Record gearbox test", "Record driving session", "Record suspension test", "Record road test",
+      "Create local report ZIP", "Change menu key", "Menu"}},
+};
+bool isGroup(int i) { return i >= g_groupFirst; }
 int g_learning = -1;             // menu item waiting for a wheel button
 int g_wizardStep = -1;           // shifter wizard: the gear it asks for next (-1 = off)
 int g_tuneShown = -1;            // force tuner: the last progress step shown
@@ -6122,10 +6143,14 @@ void buildMenu() {
         Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
+    // Folders on the first page; each holds a few pages (see kGroups).
+    g_groupFirst = static_cast<int>(g_items.size());
+    for (const auto& gr : kGroups) g_items.push_back(head(gr.name));
     for (Item& it : g_items)
         for (const auto& h : kHelp)
             if (std::strcmp(it.label, h.label) == 0 ||
                 (it.label == g_advancedLabel && std::strcmp(h.label, "Show advanced settings") == 0)) { it.help = h.help; break; }
+    for (int i = g_groupFirst; i < static_cast<int>(g_items.size()); ++i) g_items[i].help = kGroups[i - g_groupFirst].help;
 }
 
 std::string narrow(const wchar_t* w);
@@ -7523,12 +7548,34 @@ bool basicItem(int page, const Item& it) {
     return false;
 }
 
+// The folder (kGroups index) a page or tool belongs to, or -1.
+int groupIndexOf(int i) {
+    if (isGroup(i)) return -1;
+    const char* l = g_items[i].label;
+    for (int gi = 0; gi < static_cast<int>(std::size(kGroups)); ++gi)
+        for (const char* m : kGroups[gi].members) {
+            if (std::strcmp(m, "*preset") == 0 ? l == g_carHeader
+                : std::strcmp(m, "*advanced") == 0 ? l == g_advancedLabel : std::strcmp(m, l) == 0) return gi;
+        }
+    return -1;
+}
+
 std::vector<int> visibleItems() {
     std::vector<int> rows;
     const int n = static_cast<int>(g_items.size());
-    if (g_category < 0) {
-        for (int i = 0; i < n; ++i)
-            if (g_items[i].kind == ItemKind::Header || g_items[i].kind == ItemKind::Action) rows.push_back(i);
+    auto topLevel = [&](int i) { return g_items[i].kind == ItemKind::Header || g_items[i].kind == ItemKind::Action; };
+    if (g_category < 0 && g_group < 0) {
+        for (int i = g_groupFirst; i < n; ++i) rows.push_back(i);   // folders first
+        for (int i = 0; i < std::min(n, g_groupFirst); ++i)
+            if (topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
+    } else if (g_category < 0) {
+        const MenuGroup& gr = kGroups[g_group - g_groupFirst];
+        for (const char* m : gr.members)                             // in the folder's own order
+            for (int i = 0; i < std::min(n, g_groupFirst); ++i)
+                if (topLevel(i) && groupIndexOf(i) == g_group - g_groupFirst &&
+                    (std::strcmp(m, "*preset") == 0 ? g_items[i].label == g_carHeader
+                     : std::strcmp(m, "*advanced") == 0 ? g_items[i].label == g_advancedLabel
+                     : std::strcmp(m, g_items[i].label) == 0)) { rows.push_back(i); break; }
     } else {
         for (int i = g_category + 1; i < n && g_items[i].kind != ItemKind::Header && g_items[i].kind != ItemKind::Action; ++i)
             if (g_showAdvanced || g_items[i].kind == ItemKind::Sub || basicItem(g_category, g_items[i])) rows.push_back(i);
@@ -7559,6 +7606,13 @@ void moveSelection(int dir) {
 }
 
 void openCategory() {
+    if (isGroup(g_menuSel)) {
+        g_group = g_menuSel;
+        const std::vector<int> rows = visibleItems();
+        if (rows.empty()) { g_group = -1; return; }
+        g_menuSel = rows.front();
+        return;
+    }
     g_category = g_menuSel;
     const std::vector<int> rows = visibleItems();
     if (rows.empty()) { g_category = -1; return; }
@@ -7567,9 +7621,8 @@ void openCategory() {
 }
 
 void closeCategory() {
-    if (g_category < 0) return;
-    g_menuSel = g_category;
-    g_category = -1;
+    if (g_category >= 0) { g_menuSel = g_category; g_category = -1; return; }
+    if (g_group >= 0) { g_menuSel = g_group; g_group = -1; }
 }
 
 wb::layout::Editor g_edit;
@@ -7626,7 +7679,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     if (key == VK_ESCAPE || key == VK_BACK) {
         if (wasDownBefore) return;
         if (g_learning >= 0) { g_learning = -1; if (g_wizardStep >= 0) { g_wizardStep = -1; toast("Shifter wizard stopped"); } }
-        else if (g_category >= 0) closeCategory();
+        else if (g_category >= 0 || g_group >= 0) closeCategory();
         else if (key == VK_ESCAPE) onKey(g_menuKey ? g_menuKey : VK_OEM_5, 0, 0, FALSE, FALSE, FALSE, FALSE);   // Esc on the first page: save & close
         return;
     }
@@ -8527,6 +8580,15 @@ std::string menuHelpText() {
 
 // A page's current state, shown beside it on the first menu page.
 std::string categorySummary(int header) {
+    if (isGroup(header)) {
+        std::string list;
+        for (const char* m : kGroups[header - g_groupFirst].members) {
+            if (*m == '*' || std::strncmp(m, "Record ", 7) == 0) continue;
+            if (list.size() > 26) { list += "..."; break; }
+            list += (list.empty() ? "" : ", ") + std::string(m);
+        }
+        return list;
+    }
     const Config& c = g_cfg;
     const std::string name = g_items[header].label;
     auto countSet = [&](int from) {
@@ -8638,6 +8700,7 @@ float glyphWidth(GlyphFont& f, const std::string& text, float sizeX) {
 
 const char* pageIcon(const char* label) {
     const std::string l = label;
+    for (const auto& gr : kGroups) if (l == gr.name) return gr.icon;
     if (l == "Steering") return "steering";
     if (l == "Force feedback") return "force";
     if (label == g_carHeader) return "preset";
@@ -8796,7 +8859,7 @@ void drawMenuStyled(MenuArt& art) {
     const std::vector<int> rows = visibleItems();
     constexpr int kMaxRows = 14;
     static int scroll = 0, scrollPage = -2;
-    if (scrollPage != g_category) { scrollPage = g_category; scroll = 0; }
+    if (scrollPage != g_category * 64 + g_group) { scrollPage = g_category * 64 + g_group; scroll = 0; }
     const int n = static_cast<int>(rows.size());
     int selPos = 0;
     for (int k = 0; k < n; ++k) if (rows[k] == g_menuSel) selPos = k;
@@ -8825,7 +8888,7 @@ void drawMenuStyled(MenuArt& art) {
 
     // Header: title, page name, position.
     auto upper = [](std::string v) { for (auto& ch : v) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); return v; };
-    std::string page = g_category >= 0 ? g_items[g_category].label : "Settings";
+    std::string page = g_category >= 0 ? g_items[g_category].label : g_group >= 0 ? g_items[g_group].label : "Settings";
     if (art.title) {
         text(art.text, "WHEEL BRIDGE", x + 0.022f, top + 0.014f, 0.030f, 0);
         text(art.text, page, x + 0.023f, top + 0.050f, 0.024f, 0, 0.88f);
@@ -9004,7 +9067,7 @@ void processPadKeys() {
             case kLeft: vk = VK_LEFT; break;
             case kRight: vk = VK_RIGHT; break;
             case kConfirm: vk = VK_RETURN; break;
-            case kBack: vk = (g_menuOpen && g_category < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
+            case kBack: vk = (g_menuOpen && g_category < 0 && g_group < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
             case kToggle: vk = g_menuKey ? g_menuKey : VK_OEM_5; break;
             default: break;
         }
@@ -9084,7 +9147,7 @@ void drawMenu() {
     constexpr int kMaxRows = 16;
     static int scroll = 0;
     static int scrollPage = -2;
-    if (scrollPage != g_category) { scrollPage = g_category; scroll = 0; }
+    if (scrollPage != g_category * 64 + g_group) { scrollPage = g_category * 64 + g_group; scroll = 0; }
     const int n = static_cast<int>(rows.size());
     int selPos = 0;
     for (int k = 0; k < n; ++k) if (rows[k] == g_menuSel) selPos = k;
@@ -9105,6 +9168,7 @@ void drawMenu() {
     g_ui.rect(x, top, w, row * 1.25f, 0xD9502AFF);
     g_ui.rect(x, top + row * 1.25f, w, 0.002f, 0xFF9060FF);
     std::string title = "WHEEL BRIDGE";
+    if (g_group >= 0) title += std::string("  >  ") + g_items[g_group].label;
     if (g_category >= 0) title += std::string("  >  ") + g_items[g_category].label;
     g_ui.text(title.c_str(), x + 0.01f, top + 0.007f, 0.02f, 0xFFFFFFFF, 0);
     {
