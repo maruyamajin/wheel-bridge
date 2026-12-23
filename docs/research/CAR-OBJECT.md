@@ -46,10 +46,19 @@ Five other cars make the same torque whatever the gauge says and never more than
 turbo, and only then is the gauge shown.
 
 **Nitro** fires for 3.0 s in all, in one go or in parts (0.11 s and 2.94 s once).
-How much is left is not in either object: NITRO.md.
+How much is left is in the drive part, below.
 
 The gearbox object holds an odometer at +0x98 and +0x9C (miles). It counts the
 wheels' turns: 2% over the distance driven, up to 23% with wheelspin.
+
+## Drive part (the engine object is its +0xF8)
+
+| Offset | Value | How it was confirmed (one 145 s run, three nitro uses) |
+| --- | --- | --- |
+| +0xA4 | nitro left, 0..1 | of about 20,000 changing words, the only one that falls through every use and at no other time: -0.336/s firing (3.0 s), +0.033/s after (30 s); a crash cut a use short at 0.76 and it refilled from there |
+| +0xD0 | fuel tank, litres (50 in an Elegy) | neighbouring vehicles in older recordings: 15 to 500 |
+| +0xD4 | fuel left, litres | 37.48 to 32.95, never rises, follows the engine's work (r 0.998, 0.15 litres per MJ) |
+| +0xF0 | the engine object | |
 
 ## How far the front wheels turn
 
@@ -72,14 +81,18 @@ The game keeps a vehicle's parts in pools: a u16 table (rows = vehicles, columns
 = kinds of part) gives the slot, `part = pool.base + slot * pool.stride`. The
 getter's code (ViceHook's `veh_trans` pattern) leads to all three. Known kinds:
 0x0C driver inputs, 0x10 transmission (gearbox at +0x10), 0x12 drive (engine
-object at +0xF0), 0x17 handling. `src/VehicleParts.h` reads them; still to be
-checked in game.
+object at +0xF0), 0x17 handling. `src/VehicleParts.h` reads them (checked in
+game: 51 kinds, 29 of them in an Elegy). Rows of vehicles that are gone keep old
+numbers, so a gearbox can be named by two rows.
+
+The game's controls by name while driving: INPUT_VEH_MOVE_LR, _ACCELERATE,
+_BRAKE, _HANDBRAKE; nitro is INPUT_VEH_HORN. Body and engine health run 0..1.
 
 ## Next: one guided drive (research build)
 
 Setup & tools > **Car research run** (`src/CarResearch.inl`) says on screen what
 to do and records every part, the four wheel objects and what the parts point
-at, for: how much nitro is left, tyre temperature and wear, damage per wheel.
+at, for: tyre temperature and wear, damage per wheel.
 At the end, hands off, it asks the game to steer and to pull the handbrake, by
 name: with SET_CONTROL_VALUE_NEXT_FRAME (0x045C4FA1175DA798, controls named as
 INPUT_VEH_MOVE_LR) and with the driver-input function behind ViceHook's

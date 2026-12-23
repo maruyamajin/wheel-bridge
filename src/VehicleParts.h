@@ -57,22 +57,25 @@ inline bool pool(const link::Mem& m, const Tables& t, int kind, uint64_t& base, 
     return link::plausiblePtr(base) && stride >= 8 && stride <= 0x100000;
 }
 
-// The vehicle whose part of this kind is at `part`: its row, -1 for none, -2
-// when more than one row says so.
-inline int rowOf(const link::Mem& m, const Tables& t, int kind, uint64_t part, int maxRows = 8192) {
+// Every row that says it has this part. The rows of vehicles that are gone keep
+// their old numbers, so there can be more than one.
+inline std::vector<int> rowsOf(const link::Mem& m, const Tables& t, int kind, uint64_t part, int maxRows = 8192) {
+    std::vector<int> found;
     uint64_t base, stride;
-    if (!pool(m, t, kind, base, stride) || part < base || (part - base) % stride) return -1;
+    if (!pool(m, t, kind, base, stride) || part < base || (part - base) % stride) return found;
     const uint64_t slot = (part - base) / stride;
-    if (slot >= 0xFFFF) return -1;
+    if (slot >= 0xFFFF) return found;
     std::vector<uint16_t> row(t.kinds);
-    int found = -1;
     for (int r = 0; r < maxRows; ++r) {
         if (!m.get(t.index + 2ull * t.kinds * static_cast<uint64_t>(r), row.data(), 2ull * t.kinds)) break;
-        if (row[static_cast<size_t>(kind)] != slot) continue;
-        if (found >= 0) return -2;
-        found = r;
+        if (row[static_cast<size_t>(kind)] == slot) found.push_back(r);
     }
     return found;
+}
+// The one row that has it: -1 for none, -2 when more than one says so.
+inline int rowOf(const link::Mem& m, const Tables& t, int kind, uint64_t part, int maxRows = 8192) {
+    const auto v = rowsOf(m, t, kind, part, maxRows);
+    return v.empty() ? -1 : v.size() > 1 ? -2 : v[0];
 }
 
 // Every part of the vehicle in this row (ok() false where it has none).

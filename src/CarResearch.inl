@@ -1,8 +1,7 @@
 // One guided drive that records everything the game keeps for your car
 // (research builds only): Tools > Car research run. The screen says what to do
 // and it ends by itself. It writes WheelBridge\research\parts-*.bin (format in
-// VehicleParts.h) for what is still to be found: how much nitro is left, the
-// tyres' temperature and wear, damage per wheel, and the names of the driver's
+// VehicleParts.h) for what is still to be found: the tyres' temperature and wear, damage per wheel, and the names of the driver's
 // inputs. Reads only, but for the last steps: hands off, the game is asked to
 // steer and to pull the handbrake, by its own script function
 // (SET_CONTROL_VALUE_NEXT_FRAME) and by the driver-input function ViceHook's
@@ -10,20 +9,17 @@
 namespace carresearch {
 using wb::parts::Recorder;
 
-enum Step { kOff, kFind, kStill, kNitro, kDrive, kNitroAgain, kBurnout, kCrash, kPark, kInputs, kRolling, kDone, kSteps };
+enum Step { kOff, kFind, kStill, kBurnout, kPark, kInputs, kRolling, kCrash, kDone, kSteps };
 const char* const kPrompt[kSteps] = {
     "", "DRIVE A FEW METRES",
-    "1/8   STAND STILL FOR 3 SECONDS",
-    "2/8   FULL THROTTLE AND NITRO UNTIL IT ENDS",
-    "3/8   DRIVE ON WITHOUT NITRO: STEER, BRAKE, HANDBRAKE",
-    "4/8   FULL THROTTLE AND NITRO AGAIN UNTIL IT ENDS",
-    "5/8   BURNOUT: HOLD BRAKE AND FULL THROTTLE",
-    "6/8   HIT A WALL HARD WITH THE FRONT LEFT CORNER",
-    "7/8   PARK AND LET GO OF EVERYTHING",
-    "7/8   HANDS OFF: THE GAME STEERS BY ITSELF",
-    "8/8   DRIVE STRAIGHT AT 40 KM/H: HANDBRAKE TEST",
+    "1/5   STAND STILL FOR 3 SECONDS",
+    "2/5   BURNOUT: HOLD BRAKE AND FULL THROTTLE",
+    "3/5   PARK AND LET GO OF EVERYTHING",
+    "3/5   HANDS OFF: THE GAME STEERS BY ITSELF",
+    "4/5   DRIVE STRAIGHT AT 40 KM/H: HANDBRAKE TEST",
+    "5/5   HIT A WALL WITH THE FRONT LEFT CORNER",
     "SAVED. TELL CLAUDE: CHECK"};
-const unsigned kLimitS[kSteps] = {0, 60, 25, 120, 60, 120, 75, 100, 90, 90, 60, 0};   // a step is left after this long
+const unsigned kLimitS[kSteps] = {0, 60, 25, 45, 60, 90, 60, 60, 0};   // a step is left after this long
 
 // The names asked for (joaat), INPUT_... by the script function, the others by
 // the driver-input function, where throttle and brake are known. Parked first;
@@ -141,7 +137,19 @@ bool sendInput(void* fn, uint64_t control, uint32_t action, float value, int ms)
 }
 
 // Does this look like one of the car's wheels? (ViceHook's vehicleWheels, MIT)
+// Its radius and drive share have to be exactly ones ViceHook reads for this car.
+struct KnownWheel { float radius, rotation, load, driveShare; uint32_t driven; };
+KnownWheel g_known[8];
+int g_knownCount = 0;
+void knowWheels(const Entity& veh) {
+    using Wheels = int (*)(Entity, KnownWheel*, int);
+    static const auto wheels = proc<Wheels>(GetModuleHandleW(L"ViceHook.dll"), "vehicleWheels");
+    g_knownCount = wheels ? std::clamp(wheels(veh, g_known, 8), 0, 8) : 0;
+}
 bool wheelAt(const uint8_t* p) {
+    bool known = false;
+    for (int i = 0; i < g_knownCount; ++i) known = known || (!std::memcmp(p + 0xA7C, &g_known[i].radius, 4) && !std::memcmp(p + 8, &g_known[i].driveShare, 4));
+    if (!known) return false;
     auto f = [&](int off) { float v; std::memcpy(&v, p + off, 4); return v; };
     const float radius = f(0xA7C), grip = f(0xB08), load = f(0xBBC), share = f(8), turn = f(0x14);
     return radius > 0.15f && radius < 1.5f && grip > 0.0f && grip < 10.0f && load > -1.0f && load < 200000.0f &&
@@ -161,10 +169,27 @@ bool collect() {
     if (!wb::parts::readTables(m, reinterpret_cast<uint64_t>(getter), run.tables)) { note(L"its tables don't look right."); return false; }
     run.gearbox = g_playerGbPub.load();
     const uint64_t trans = reinterpret_cast<uint64_t>(run.gearbox) - wb::parts::kGearboxAt;
-    run.row = wb::parts::rowOf(m, run.tables, wb::parts::kTransmission, trans);
-    if (run.row < 0) { note(fmt(L"no vehicle row holds this gearbox (%d; %u kinds).", run.row, run.tables.kinds)); return false; }
-    const auto v = wb::parts::all(m, run.tables, run.row);
-    run.control = v[wb::parts::kControl].at;
+    // Rows of vehicles that are gone can still name our gearbox: ours has our engine too.
+    auto rows = wb::parts::rowsOf(m, run.tables, wb::parts::kTransmission, trans);
+    const auto withEngine = wb::parts::rowsOf(m, run.tables, wb::parts::kDrive, g_gameCar.engineAt - wb::gamecar::kDriveBack);
+    const size_t named = rows.size();
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](int r) { return std::find(withEngine.begin(), withEngine.end(), r) == withEngine.end(); }), rows.end());
+    if (rows.empty()) { note(fmt(L"no vehicle row has this gearbox and engine (%d have the gearbox; %u kinds).", static_cast<int>(named), run.tables.kinds)); return false; }
+    // Several left: the fullest one (a removed vehicle's row is partly cleared).
+    std::vector<wb::parts::Part> v;
+    int most = -1;
+    bool sameControl = true;
+    uint64_t control = 0;
+    for (int r : rows) {
+        auto p = wb::parts::all(m, run.tables, r);
+        const int have = static_cast<int>(std::count_if(p.begin(), p.end(), [](const wb::parts::Part& x) { return x.ok(); }));
+        const uint64_t c = p[wb::parts::kControl].at;
+        if (control && c != control) sameControl = false;
+        control = c;
+        if (have > most) { most = have; run.row = r; v = std::move(p); }
+    }
+    if (rows.size() > 1) note(fmt(L"%d rows fit, %ls input part.", static_cast<int>(rows.size()), sameControl ? L"all with the same" : L"with different"));
+    run.control = sameControl ? v[wb::parts::kControl].at : 0;   // the input function only on a part that is surely ours
     uint64_t engine = 0;
     if (v[wb::parts::kDrive].ok()) m.get(v[wb::parts::kDrive].at + wb::parts::kEngineAt, &engine, 8);
     note(fmt(L"row %d of %u kinds; the drive's engine %ls the car object's (%llX).", run.row, run.tables.kinds,
@@ -210,7 +235,25 @@ bool collect() {
                     wheels.push_back(blocks[i].at + k);
                     note(fmt(L"wheel %d inside part %02X+%X.", static_cast<int>(wheels.size()) - 1, blocks[i].id, static_cast<unsigned>(k)));
                 }
-    if (wheels.empty()) note(L"no wheel objects found.");
+    if (wheels.empty()) {   // one pointer further away
+        const std::vector<uint64_t> near1(seen.begin(), seen.end());
+        uint64_t deep[0x60];
+        const uint64_t until = GetTickCount64() + 1500;
+        for (const uint64_t at : near1) {
+            if (wheels.size() >= 8 || GetTickCount64() > until) break;
+            if (!m.get(at, deep, sizeof(deep))) continue;
+            for (size_t k = 0; k < std::size(deep) && wheels.size() < 8; ++k) {
+                const uint64_t q = deep[k];
+                if (!wb::link::plausiblePtr(q) || (q >= imageAt && q < imageAt + imageSize) || !seen.insert(q).second) continue;
+                if (m.get(q, one.data(), 0xBC0) && wheelAt(one.data())) {
+                    wheels.push_back(q);
+                    note(fmt(L"wheel %d at %llX, behind %llX+%X.", static_cast<int>(wheels.size()) - 1, static_cast<unsigned long long>(q),
+                             static_cast<unsigned long long>(at), static_cast<unsigned>(k * 8)));
+                }
+            }
+        }
+    }
+    if (wheels.empty()) note(fmt(L"no wheel objects found (ViceHook reads %d wheels).", g_knownCount));
     for (size_t w = 0; w < wheels.size(); ++w) blocks.push_back({5, static_cast<int32_t>(w), wheels[w], kWheelBytes});
     blocks.push_back({2, 0, g_gameCar.object - 0x200, 0x1400});
     blocks.push_back({3, 0, g_gameCar.engineAt, 0x600});
@@ -303,7 +346,7 @@ void inputs(Natives& n, uint64_t now, double speed) {
     if (!rolling && std::fabs(speed) > 1.5) { note(fmt(L"input test: the car moved at '%hs'; on to the next step.", kNames[run.name])); run.name = kParkedNames; }
     if (run.name >= (rolling ? kNameCount : kParkedNames)) {
         run.nameAt = 0;
-        if (rolling) finish(L"input test: done."); else to(kRolling);
+        to(rolling ? kCrash : kRolling);
         return;
     }
     const Seen is = look();
@@ -350,6 +393,7 @@ void tick(Natives& n, const Entity& veh, bool driving, double speed) {
     const GameCar& car = g_gameCar;
     if (r.step == kFind) {
         if (car.carOk && car.engineOk) {
+            knowWheels(veh);
             if (!open()) { finish(L"couldn't start."); return; }
             handling(veh);
             std::wstring known = L"controls the game knows by name (pads 0 1 2):";   // asked for 0, so nothing is pressed
@@ -370,7 +414,6 @@ void tick(Natives& n, const Entity& veh, bool driving, double speed) {
         note(L"the game moved the car's parts.");
         if (!collect()) { finish(L"its new parts couldn't be read."); return; }
     }
-    const bool nitro = car.engineOk && car.engine.nitro();
     const float body = floatNative(n, 0x81CC3E91BDEEC47Aull, veh);
     // The steps.
     auto held = [&](bool ok, uint64_t ms) { if (!ok) r.okSince = 0; else if (!r.okSince) r.okSince = now; return ok && now - r.okSince >= ms; };
@@ -378,11 +421,6 @@ void tick(Natives& n, const Entity& veh, bool driving, double speed) {
     if (next) note(L"that step took too long: going on.");
     switch (r.step) {
         case kStill: next = held(std::fabs(speed) < 0.2, 3000) || next; break;
-        case kNitro: case kNitroAgain:
-            if (nitro) r.progress += dt;
-            next = held(r.progress > 1.0 && !nitro, 700) || next;
-            break;
-        case kDrive: r.progress += dt; next = r.progress > 34.0 || next; break;
         case kBurnout: {
             double spin = 0;   // the fastest wheel over the ground (rad/s, 3 is 1 m/s)
             if (g_tyres.live) for (int w = 0; w < 4; ++w) spin = std::max(spin, std::fabs(g_tyres.latest.spin[w]) - std::fabs(g_tyres.latest.road[w]));
@@ -392,14 +430,14 @@ void tick(Natives& n, const Entity& veh, bool driving, double speed) {
         }
         case kCrash:
             if (r.bodyWas < 0) r.bodyWas = body;
-            next = held(body >= 0 && r.bodyWas - body > 20, 2500) || next;
+            next = held(body >= 0 && r.bodyWas - body > 0.02 * std::max(1.0f, r.bodyWas), 2500) || next;
             break;
         case kPark: next = held(std::fabs(speed) < 0.1 && car.carOk && car.car.throttle < 0.02 && car.car.brake < 0.02 && std::fabs(car.car.steer) < 0.03, 2000) || next; break;
         case kInputs: case kRolling: {
             const int was = r.step;
             if (next) {   // no quiet moment in all that time
-                if (was == kRolling) { finish(L"input test: done, without the handbrake."); return; }
-                r.name = kParkedNames; r.nameAt = 0; to(kRolling);
+                if (was == kRolling) to(kCrash);
+                else { r.name = kParkedNames; r.nameAt = 0; to(kRolling); }
             } else inputs(n, now, speed);
             if (r.step == kDone) return;
             next = false;
@@ -436,9 +474,9 @@ void draw() {
     const Run& r = run;
     if (r.step == kOff || !g_ui.ok || g_menuOpen || g_hudBlocked.load()) return;
     char line[160];
-    const double left = r.step == kDrive ? std::max(0.0, 34.0 - r.progress) : r.step == kBurnout ? std::max(0.0, 10.0 - r.progress) : 0.0;
+    const double left = r.step == kBurnout ? std::max(0.0, 10.0 - r.progress) : 0.0;
     const GameCar& car = g_gameCar;
-    const char* hint = r.step < kPark || r.step == kDone || !car.carOk ? "" :
+    const char* hint = r.step < kPark || r.step >= kCrash || !car.carOk ? "" :
                        r.step != kRolling && std::fabs(g_speedMs.load()) > 0.3f ? "   (STOP)" :
                        !r.nameAt && std::fabs(car.car.steer) > (r.step == kRolling ? 0.3 : 0.03) ? "   (WHEEL STRAIGHT)" :
                        !r.nameAt && r.step != kRolling && (car.car.throttle > 0.02 || car.car.brake > 0.02) ? "   (OFF THE PEDALS)" : "";

@@ -62,6 +62,7 @@ int main() {
     assert(rowOf(mem, t, kTransmission, 0x310000000ull + 11 * 0x200) == -1);      // nobody's
     assert(rowOf(mem, t, kTransmission, 0x100000000ull) == -1 && rowOf(mem, t, 0x99, trans) == -1);
     slot(2, kTransmission, 7); assert(rowOf(mem, t, kTransmission, trans) == -2); // two claim it: not trusted
+    assert((rowsOf(mem, t, kTransmission, trans) == std::vector<int>{2, 300}));
     slot(2, kTransmission, 0xFFFF);
     const auto v = all(mem, t, 300);
     assert(v.size() == kKinds && !v[3].ok() && v[kTransmission].at == trans && v[kTransmission].size == 0x200);

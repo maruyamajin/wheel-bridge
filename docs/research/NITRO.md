@@ -22,8 +22,7 @@ recorded. From it, a full one fires for 3.0 s in all, in one go or in parts; the
 3.3-4.6 s noted before came from judging the car's push. It is ready again about
 30 s later. The speedometer's nitro light and the nitro kick use it.
 
-## Still open: how much is left
+## Found: how much is left
 
-Not in the places above, nor in the engine object or the first 0x600 bytes
-behind the car object's pointers. Most likely in another of the vehicle's parts:
-the Car research run records them all. Until then SimHub's fuel gauge stays full.
+A float 0..1 at +0xA4 of the vehicle's drive part, 0x54 bytes before the engine
+object (CAR-OBJECT.md, Drive part). The first Car research run found it.

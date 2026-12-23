@@ -3052,6 +3052,7 @@ struct SimSnap {
     // The engine as the game has it (GameCar): 0 when it can't be read.
     float idle = 0;                          // rad/s
     float torque = 0, power = 0;             // N m, W (negative: engine braking)
+    float fuel = 1;                          // 0..1 of the tank, full when it can't be read
     float boost = 0;                         // PSI, only for a car with a turbo
     int32_t drivetrain = 0;                  // 0 front, 1 rear, 2 all
     float throttle = 0, brake = 0, steer = 0;   // what the game takes from the driver, any input device
@@ -3166,7 +3167,7 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
     f.torque = sn.torque;
     f.boost = sn.boost;
     f.drivetrain = sn.drivetrain;
-    f.fuel = 1.0f;   // full: the game has no fuel, and how much nitro is left isn't read yet (no estimates)
+    f.fuel = sn.fuel;
     f.distance = sn.distance;
     f.raceTime = f.currentLap = sn.raceTime;
     if (g_wheelConnected.load() && !g_wheelPaused.load()) {   // the wheel and pedals, at their own rate
@@ -5945,7 +5946,8 @@ struct GameCar {
     double speed = 0, idle = 0, redline = 0;
     bool gearNamed = false;
     int gear = -1;                    // 0 reverse, 1.. forward, -1 neutral
-    bool carOk = false, engineOk = false;
+    bool carOk = false, engineOk = false, tanksOk = false;
+    wb::gamecar::Tanks tanks;         // nitro and fuel left
     wb::gamecar::Car car;
     wb::gamecar::Engine engine;
     wb::gamecar::Turbo turbo;
@@ -5957,6 +5959,7 @@ struct GameCar {
     bool fresh(uint64_t now) const { return at && now - at < 300; }
 } g_gameCar;   // script thread
 std::atomic<int> g_gameNitro{-1};     // the game's own nitro state: 1 firing, 0 not, -1 can't be read
+std::atomic<bool> g_nitroKnown{false};  // how much is left was read in this car: g_nitroLevel is the game's
 std::atomic<bool> g_nitroExact{false};  // it could be read in this car: no guessing from the push
 
 void gameCarTick(const Entity& veh, bool driving, double speed) {
@@ -5974,6 +5977,7 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
     if (!driving || !(veh == car)) {
         g = {};
         if (g_nitroExact.exchange(false)) g_nitroFiring.store(false);
+        g_nitroKnown.store(false);
         g_gameNitro.store(-1);
         g_namedAt.store(0);
         car = driving ? veh : Entity{};
@@ -6001,7 +6005,7 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
     CarLink& L = g_link;
     uint8_t* const mine = g_playerGbPub.load();
     if (mine != g.gearbox) { g.gearbox = mine; g.object = g.engineAt = 0; }
-    g.carOk = g.engineOk = false;
+    g.carOk = g.engineOk = g.tanksOk = false;
     const int reg = g_ownerReg.load();
     if (mine && L.readsOk) {
         uint8_t block[wb::gamecar::kCarLen];
@@ -6024,6 +6028,9 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
             wb::gamecar::decodeEngine(block, sizeof(block), e) && wb::gamecar::sameEngine(e, g.speed, g.idle, g.redline)) {
             g.engine = e;
             g.engineOk = true;
+            uint8_t drive[wb::gamecar::kDriveLen];
+            g.tanksOk = L.mem.get(g.engineAt - wb::gamecar::kDriveBack, drive, sizeof(drive)) &&
+                        wb::gamecar::decodeTanks(drive, sizeof(drive), g.engineAt, g.tanks);
             if (g.turbo.step(e) && !g.loggedTurbo) {
                 g.loggedTurbo = true;
                 turbos.push_back(veh);
@@ -6038,6 +6045,7 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
         log(fmt(L"Nitro (the game's): firing, %.0f%% more power.", g.engine.nitroPower * 100.0));
     }
     if (g_nitroExact.load()) g_nitroFiring.store(nitro == 1);
+    if (g.tanksOk) { g_nitroLevel.store(static_cast<float>(g.tanks.nitro)); g_nitroKnown.store(true); }   // else the last reading stands
     // Which wheels are driven: every 5 s (each second until known).
     if (wheels && now - g.drivetrainAt >= (g.drivetrain < 0 ? 1000u : 5000u)) {
         g.drivetrainAt = now;
@@ -6337,7 +6345,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"SimHub output", "Sends your car to SimHub on this PC (dashboards, shift lights, bass shakers), 60 times a second, with a wheel or a controller. In SimHub pick Forza Horizon 5 and set its UDP port to SimHub port below. Nothing leaves your computer. Off by default."},
     {"SimHub port", "The UDP port SimHub listens on for Forza Horizon (SimHub: Game config). Both must match. 5300 by default."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
-    {"Engine data", "Your car's engine as the game has it: power, torque, temperature, the boost gauge of a turbo car, and a light while nitro fires. Works with a controller too."},
+    {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
     {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
@@ -6408,7 +6416,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"With the phone out", "When a call or a message brings the phone up: hide the speedometer, dim it, or leave it."},
     {"Dimmed opacity", "How see-through the speedometer gets with the phone out, when set to Dimmed."},
     {"Hide when paused", "The pause menu and loading screens stop the game, which would leave the speedometer frozen on screen. This hides it until the game runs again."},
-    {"Nitro bar follows nitro", "The bar lights up exactly while nitro fires (the game's own state). Off: it always looks full. On: it also drains and refills, on time; how much is really left isn't read yet."},
+    {"Nitro bar follows nitro", "Only for cars whose nitro can't be read: On drains and refills the bar on time, Off keeps it full. In every other car the bar is the game's own nitro, whatever this says."},
     {"Nitro bar: full burn", "Only for cars whose nitro state can't be read: seconds a full bottle lasts, learned when one runs out."},
     {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
     {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
@@ -6545,7 +6553,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
     {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
     {"Record suspension test", "Research only. Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
-    {"Car research run", "One guided drive of about 3 minutes: the top line says what to do. It records what the game keeps for your car to WheelBridge\\research. Select again to stop and save."},
+    {"Car research run", "One guided drive of about 2 minutes: the top line says what to do. It records what the game keeps for your car to WheelBridge\\research. Select again to stop and save."},
     {"Record gearbox test", "Up to 5 minutes in this car. Select again to save. Choose Automatic first for stock shifts."},
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
@@ -9239,6 +9247,8 @@ double hudValue(const std::string& v) {
     // Nitro "on": firing, or held with some left (so an empty bottle does not glow).
     // The game's own state where it can be read: the light needs no setting then.
     if (g_nitroExact.load() && (v == "nitro" || v == "nitro_firing")) return g_nitroFiring.load() ? 1 : 0;
+    if (g_nitroKnown.load() && v == "nitro_empty") return g_nitroLevel.load() <= 0.01f ? 1 : 0;
+    if (g_nitroKnown.load() && v == "nitro_level") return h.nitro;
     if (!g_cfg.hud.nitroLive && (v == "nitro" || v == "nitro_firing" || v == "nitro_empty")) return 0;
     if (!g_cfg.hud.nitroLive && v == "nitro_level") return 1;
     if (v == "nitro") return (g_nitroFiring.load() || (g_nitroHeld.load() && g_nitroLevel.load() > 0.01f)) ? 1 : 0;
@@ -9382,9 +9392,10 @@ void drawHud() {
         log(fmt(L"HUD: %.0f km/h, engine %.1f rad/s (%.0f rpm), redline %.1f rad/s (%.0f rpm), %.0f%%, gear %d",
                 g_speedMs.load() * 3.6, eng, hs.rpm, top, hs.redline, frac * 100.0, hs.gear));
         if (const GameCar& game = g_gameCar; game.fresh(now) && game.engineOk)
-            log(fmt(L"HUD: the game's engine: %.0f N m, %.0f kW, boost %.2f%ls, %.0f C, nitro %ls; inputs %ls gas %.2f brake %.2f steer %.2f.",
+            log(fmt(L"HUD: the game's engine: %.0f N m, %.0f kW, boost %.2f%ls, %.0f C, nitro %ls (%.2f left%ls), fuel %.1f of %.0f L; inputs %ls gas %.2f brake %.2f steer %.2f.",
                     game.engine.torque, game.engine.watts() / 1000.0, game.engine.boost, game.turbo.fitted() ? L"" : L" (no turbo seen)",
-                    game.engine.temperature, game.engine.nitro() ? L"firing" : L"off", game.carOk ? L"" : L"(old)",
+                    game.engine.temperature, game.engine.nitro() ? L"firing" : L"off", game.tanks.nitro, game.tanksOk ? L"" : L", not read",
+                    game.tanks.fuel, game.tanks.tank, game.carOk ? L"" : L"(old)",
                     game.car.throttle, game.car.brake, game.car.steer));
     }
     // Canvas -> screen: Size is the canvas height in % of the screen; X/Y its centre.
@@ -9706,9 +9717,13 @@ void drawTelemetry() {
             std::snprintf(buf, sizeof(buf), "BOOST %.1f BAR", tenth == 0.0 ? 0.0 : tenth);
             T(buf, 50, 74, 9);
         }
-        if (live) { std::snprintf(buf, sizeof(buf), "%ld C", whole(e.temperature)); T(buf, 25, 87, 10); }
-        const bool nitro = live && e.nitro();
-        R(52, 86, 40, 11, nitro ? 0x2F7BFFFF : track);
+        const bool tanks = live && game.tanksOk;
+        if (tanks && game.tanks.tank > 0) std::snprintf(buf, sizeof(buf), "%ld C  %ld L", whole(e.temperature), whole(game.tanks.fuel));
+        else if (live) std::snprintf(buf, sizeof(buf), "%ld C", whole(e.temperature));
+        if (live) T(buf, 27, 87.5f, 8);
+        const bool nitro = live && e.nitro();   // the box fills with what is left, bright while it fires
+        R(52, 86, 40, 11, track);
+        R(52, 86, 40.0f * (tanks ? static_cast<float>(game.tanks.nitro) : nitro ? 1.0f : 0.0f), 11, nitro ? 0x2F7BFFFF : 0x1F4A8CFF);
         T("NITRO", 72, 87.5f, 8);
     }
     if (c.radar) {
@@ -13079,6 +13094,7 @@ void simhubTick(Natives& n, const Entity& veh, float speed) {
         if (game.engineOk) {
             s.torque = float(game.engine.torque);
             s.power = float(game.engine.watts());
+            if (game.tanksOk) s.fuel = float(game.tanks.fuelLevel());
             if (game.turbo.fitted()) s.boost = float(game.engine.boost * wb::gamecar::kPsiPerBar);
         }
         s.drivetrain = std::max(0, game.drivetrain);
@@ -13200,8 +13216,8 @@ void publishSlideEnd(uint64_t now) {
 // The nitro light and bar, script thread, each physics reading (dt seconds,
 // `accel` in m/s^2). Whether it fires is the game's own state. Only where that
 // has never been readable in this car is it judged from the car's push, as
-// before 0.9.3. How much is left isn't read from the game yet: with NitroLive
-// the bar drains and refills on time, otherwise it stays full.
+// before 0.9.3. How much is left is the game's too (gameCarTick); where it
+// can't be read, NitroLive drains and refills the bar on time.
 void nitroTick(double dt, double accel, double speed, uint64_t now) {
     static wb::NitroModel nitro;
     static uint64_t nitroCar = 0, gearAt = 0;
@@ -13214,7 +13230,7 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
     if (g_nitroExact.load()) {
         wb::nitroFollow(nitro, dt, g_gameNitro.load() == 1);
         if (nitro.event == 2) log(fmt(L"Nitro (the game's): ended after %.1f s.", nitro.fireTime));
-        g_nitroLevel.store(static_cast<float>(nitro.level));
+        if (!g_nitroKnown.load()) g_nitroLevel.store(static_cast<float>(nitro.level));
         return;
     }
     const double before = nitro.baseline;

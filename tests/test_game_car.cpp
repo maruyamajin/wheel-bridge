@@ -161,5 +161,15 @@ int main() {
         assert(drivetrain(none, 4) == -1 && drivetrain(bad, 4) == -1 && drivetrain(bike, 2) == 1 && drivetrain(six, 6) == 1);
         assert(drivetrain(nullptr, 4) == -1 && drivetrain(rwd, 1) == -1);
     }
+    {   // Nitro and fuel, in the part the engine object sits in (an Elegy, 0.77 of its nitro and 33.8 of 50 litres left).
+        std::vector<uint8_t> d(kDriveLen, 0); const uint64_t engine = 0x260FEFE50ull; Tanks k;
+        std::memcpy(d.data() + 0xF0, &engine, 8); put(d, 0xA4, 0, 0.7724f); put(d, 0xD0, 0, 50); put(d, 0xD4, 0, 33.8f);
+        assert(decodeTanks(d.data(), d.size(), engine, k) && near_(k.nitro, 0.7724, 1e-6) && near_(k.fuel, 33.8, 1e-5) && near_(k.fuelLevel(), 0.676, 1e-6));
+        assert(!decodeTanks(d.data(), d.size(), engine + 8, k) && !decodeTanks(d.data(), d.size() - 1, engine, k) && !decodeTanks(nullptr, kDriveLen, engine, k));
+        auto refused = [&](int off, float v) { auto b = d; put(b, off, 0, v); return !decodeTanks(b.data(), b.size(), engine, k); };
+        assert(refused(0xA4, 1.5f) && refused(0xA4, NAN) && refused(0xD0, -1) && refused(0xD4, 60) && refused(0xD4, NAN));
+        put(d, 0xD0, 0, 0); put(d, 0xD4, 0, 0);                                    // no tank: never shown empty
+        assert(decodeTanks(d.data(), d.size(), engine, k) && k.fuelLevel() == 1);
+    }
     std::puts("game_car ok");
 }

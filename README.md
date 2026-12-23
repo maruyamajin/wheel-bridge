@@ -196,8 +196,8 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
   - Telemetry is on by default, showing the drift meter and the radar.
 - **Car radar:** a spotter showing cars within 20 m from above. The side a car is alongside glows orange.
-- **Engine data:** power, torque and temperature, the boost gauge of a turbo car, and a light while nitro fires. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.
-- **Nitro light.** The speedometer's nitro bar lights up exactly while nitro fires. How much is left isn't read from the game yet.
+- **Engine data:** power, torque and temperature, fuel left in litres, the boost gauge of a turbo car and the nitro left. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.
+- **Nitro bar.** The speedometer's nitro bar shows the game's own nitro: how much is left, and lit exactly while it fires.
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
 - **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.
 
@@ -216,7 +216,7 @@ It works with a wheel or a controller. What's sent:
 - **Motion:** g-forces, velocity, yaw, pitch and roll with their rates, position, distance and time in the car.
 - **Each wheel:** spin, slip and grip use (when the tyres are read) and suspension compression.
 
-Anything that can't be read is sent as 0: tyre temperatures, laps and car class. Fuel always reads full, since the game has none.
+Anything that can't be read is sent as 0: tyre temperatures, laps and car class. The fuel gauge is the car's own tank: GTA VI cars really burn fuel. It reads full only when the tank can't be read.
 
 ### Drift challenge
 

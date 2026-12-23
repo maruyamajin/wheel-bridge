@@ -366,7 +366,7 @@ Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The nitro bar lights up exactly while nitro fires; that's the game's own state. How much is left isn't read from the game yet, so the bar looks full by default. **Nitro bar follows nitro** also drains it while nitro fires (three seconds in all) and refills it over 30 seconds, on time.
+A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
 
 </details>
 
@@ -376,7 +376,7 @@ The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit H
 
 ### Telemetry
 
-Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, a turbo's boost and a light while nitro fires, all read from the game. Choose the panels, size, position and opacity you want.
+Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, fuel left, a turbo's boost and the nitro left, all read from the game. Choose the panels, size, position and opacity you want.
 
 ### In-game settings menu
 

@@ -17,6 +17,9 @@
 //     +0x30 throttle  +0x34 speed  +0x3C torque, N m  +0x44 boost gauge, -1..1
 //     +0x68 temperature, deg C  +0x70 redline  +0x74 idle  +0x78 rated torque, N m
 //     +0xBC nitro's extra power (0 = not firing)  +0xD0 rev limit factor
+//   drive part, which holds the engine object at its +0xF8
+//     +0xA4 nitro left, 0..1   +0xD0 fuel tank, litres   +0xD4 fuel left, litres
+//     +0xF0 pointer to the engine object
 // Speeds in rad/s. ViceHook gives speed, idle and redline by name as well
 // (vehicle.engine.*): the engine object is only believed when they agree.
 
@@ -33,6 +36,8 @@ constexpr int kCarOff = 0x1A8;                    // one read: +0x1A8 .. +0x2B0
 constexpr size_t kCarLen = 0x2B0 - 0x1A8;
 constexpr int kEngineOff = 0x30;                  // one read: +0x30 .. +0xD4
 constexpr size_t kEngineLen = 0xD4 - 0x30;
+constexpr int kDriveBack = 0xF8;                  // the drive part starts this far before the engine object
+constexpr size_t kDriveLen = 0xF8;
 
 struct Engine {
     double throttle = 0, speed = 0, torque = 0, boost = 0, temperature = 0;
@@ -105,6 +110,24 @@ inline bool decodeEngine(const uint8_t* p, size_t n, Engine& e) {
     q.throttle = std::clamp(q.throttle, 0.0, 1.0);
     q.speed = std::max(0.0, q.speed);
     e = q;
+    return true;
+}
+
+struct Tanks {
+    double nitro = 0;        // left, 0..1
+    double fuel = 0, tank = 0;   // litres; tank 0: this vehicle has none
+    double fuelLevel() const { return tank > 0 ? std::clamp(fuel / tank, 0.0, 1.0) : 1.0; }
+};
+// `p`: kDriveLen bytes from the engine object - kDriveBack. False unless the
+// part points at that engine and holds what it should.
+inline bool decodeTanks(const uint8_t* p, size_t n, uint64_t engine, Tanks& out) {
+    using namespace detail;
+    if (!p || n < kDriveLen || !engine || ptr(p, 0xF0) != engine) return false;
+    const double nitro = at(p, 0xA4), tank = at(p, 0xD0), fuel = at(p, 0xD4);
+    if (!in(nitro, -0.001, 1.001) || !in(tank, 0, 20000) || !in(fuel, -0.01, tank + 0.01)) return false;
+    out.nitro = std::clamp(nitro, 0.0, 1.0);
+    out.tank = tank;
+    out.fuel = std::clamp(fuel, 0.0, tank);
     return true;
 }
 
