@@ -10566,15 +10566,15 @@ uintptr_t cabinStickRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
         // Where a stick sits: the car's middle (x 0), about 0.3 m ahead of the eyes, 0.45 m down.
         const wb::cam::Vec guess{0.0, eye.y + 0.30, eye.z - 0.45};
         double best = 0.20;
-        std::wstring near;   // for the log: every bone around the console, to find the stick in new cars
+        std::wstring closeBy;   // for the log: every bone around the console, to find the stick in new cars
         for (int i = 0; i < bones && i < 1000; ++i) {
             wb::cam::Vec l;
             if (!local(i, l) || recordOf(i) == wheelRec) continue;
             const double d = wb::cam::length(l - guess);
-            if (d < 0.45 && near.size() < 900) near += fmt(L" %d@(%.2f %.2f %.2f)", i, l.x, l.y, l.z);
+            if (d < 0.45 && closeBy.size() < 900) closeBy += fmt(L" %d@(%.2f %.2f %.2f)", i, l.x, l.y, l.z);
             if (d < best) { best = d; index = i; }
         }
-        log(fmt(L"Cabin gear stick: looking near %.2f %.2f %.2f; bones close by:%ls", guess.x, guess.y, guess.z, near.empty() ? L" none" : near.c_str()));
+        log(fmt(L"Cabin gear stick: looking closeBy %.2f %.2f %.2f; bones close by:%ls", guess.x, guess.y, guess.z, closeBy.empty() ? L" none" : closeBy.c_str()));
         how = L"by its place (no name found)";
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
