@@ -5,9 +5,9 @@ namespace wb::cam {
 // Direct camera selections are local. Only the legacy Back action may
 // forward a game camera press, and only Start may send a pause press.
 struct Bindings {
-    int next=-1, cockpit=-1, tracked=-1, game=-1;
+    int next=-1, cockpit=-1, tracked=-1, game=-1, record=-1;
     bool owns(int b) const {
-        return b>=0 && (next==b || cockpit==b || tracked==b || game==b);
+        return b>=0 && (next==b || cockpit==b || tracked==b || game==b || record==b);
     }
 };
 struct CameraKeys {
@@ -25,9 +25,9 @@ struct CameraKeys {
             held=true;
             return true;
         }
-    } next,cockpit,tracked,game,back,start;
+    } next,cockpit,tracked,game,record,back,start;
     bool pass=false;
-    struct Output { bool back=false,start=false,pressed=false; int mode=kGame; };
+    struct Output { bool back=false,start=false,pressed=false; int mode=kGame; bool record=false; };
     template<class Read>
     Output step(const CycleConfig& cfg,const Bindings& keys,int backId,int startId,
                 bool active,Read read) {
@@ -41,6 +41,7 @@ struct CameraKeys {
         const bool toCockpit=key(cockpit,keys.cockpit,cfg.enabled);
         const bool toTracked=key(tracked,keys.tracked,cfg.enabled && cfg.headTracking);
         const bool advance=key(next,keys.next,cfg.enabled);
+        const bool film=key(record,keys.record,cfg.enabled);   // the next recording view: over any mode
         const bool legacy=key(back,backId,!keys.owns(backId));
         key(start,startId,!keys.owns(startId) && startId!=backId);
         bool local=toGame||toCockpit||toTracked||advance;
@@ -55,7 +56,7 @@ struct CameraKeys {
             pass=false;
         } else if (legacy) pass=cycle.press(cfg);
         if (!back.held) pass=false;
-        return {pass && back.held, start.held, local || legacy, cycle.mode};
+        return {pass && back.held, start.held, local || legacy, cycle.mode, film};
     }
 };
 } // namespace wb::cam

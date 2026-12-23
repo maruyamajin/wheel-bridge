@@ -78,6 +78,7 @@ Everything here is a setting with a description, and it starts at sensible defau
 - **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. **Head turn limit** and **Head return speed** are adjustable.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
+- **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🛟 Assists (optional, none drives for you)

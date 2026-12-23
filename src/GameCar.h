@@ -151,7 +151,7 @@ public:
     // One reading, any rate; each has to be a new one.
     bool step(const Engine& e) {
         if (fitted_) return true;
-        above_ = !e.nitro() && e.boost > 0.1 && e.torque > 1.05 * e.ratedTorque ? above_ + 1 : 0;
+        above_ = !e.nitro() && e.boost > 0.1 && e.torque > 1.02 * e.ratedTorque ? above_ + 1 : 0;
         if (above_ >= 3) fitted_ = true;
         return fitted_;
     }

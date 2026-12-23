@@ -41,6 +41,7 @@
 #include "TripComputer.h"
 #include "TurboSound.h"
 #include "TrueSteer.h"
+#include "RecordViews.h"
 #if WB_RESEARCH
 #include "VehicleParts.h"
 #include <set>
@@ -377,7 +378,7 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
     L"ShiftUpButton", L"ShiftDownButton", L"ReverseButton", L"ToggleButton",
     L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
     L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
-    L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame"};
+    L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord"};
 
 struct Config {
     GearConfig gear;
@@ -483,6 +484,8 @@ struct Config {
         bool invertYaw = false, invertPitch = false;
         bool hideHead = true;          // leave out the driver's own head (near clip)
         bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
+        double recordCut = 0;          // recording views: cut to the next one every so many seconds, 0 = stay
+        bool recordHideHud = false;    // no Wheel Bridge HUD while a recording view shows
         double motionBlur = 0;         // the cockpit camera's motion blur, % (the game's blur haze at speed)
         bool hideDriver = true;       // hide the whole driver while the cockpit camera shows
         bool nativeSwing = false;     // old test (Codex): pulsed right-stick swing; replaced by holdFirstPerson
@@ -575,6 +578,10 @@ std::atomic<uint64_t> g_engineLoadAt{0};
 std::atomic<float> g_turboBoost{-1}, g_turboRevs{0}, g_turboBlow{0}, g_turboVolume{0};
 std::atomic<uint64_t> g_turboAt{0};      // last heard: a turbo car, driving, nothing in the way
 void resetTrip();                        // EngineDash.inl
+extern double g_recordView;              // RecordViews.inl
+extern wb::cam::RecordAdjust g_recordAdjust;
+extern std::atomic<int> g_recordPresses;
+bool recordHidesHud();
 void ensureTurboThread();
 void stopTurboThread();
 double fixedShiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
@@ -1439,6 +1446,8 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
     c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
+    c.cam.recordCut = std::clamp(iniDouble(L"Camera", L"RecordCut", 0.0), 0.0, 60.0);
+    c.cam.recordHideHud = iniBool(L"Camera", L"RecordHideHud", false);
     c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
@@ -1870,7 +1879,8 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         const double keep = guard.step(rim, simDt);
         const double parked = twist.step(want, fwd, simDt) * (1.0 - wb::tyre::smoothstep(1.0, 4.0, std::fabs(fwd)));
         const double part = blend.step(live, simDt) * wb::tyre::smoothstep(1.0, 4.0, fwd);
-        double right = part * f.centering / 100.0 * ground * (pull * keep + calm) + 0.5 * f.parkingTwist / 100.0 * parked;
+        constexpr double kShare = 0.6;   // of Centering: as heavy as Realistic in an ordinary corner (first drive: too heavy at 1)
+        double right = part * kShare * f.centering / 100.0 * ground * (pull * keep + calm) + 0.5 * f.parkingTwist / 100.0 * parked;
         if (g_live.steering.invert) right = -right;   // steering right -> axis direction, as the kerb kick
         if (f.invert) right = -right;
         force = force * (1.0 - part) + right * std::clamp(fade, 0.0, 1.0);
@@ -2608,9 +2618,16 @@ bool isGamepad(const Candidate& c) {
 }
 
 void openGamepad(const std::vector<Candidate>& all, HWND window) {
-    if (g_gamepadDev) return;
-    for (const auto& c : all) {
-        if (!isGamepad(c)) continue;
+    // A PlayStation pad first: Windows can also list an emulated Xbox pad that nobody
+    // holds. One that comes later takes over from it.
+    const bool haveSony = g_gamepadDev && g_padVid.load() == 0x054C;
+    if (haveSony) return;
+    std::vector<Candidate> order;
+    for (const auto& c : all) if (isGamepad(c) && c.vid == 0x054C) order.push_back(c);
+    if (g_gamepadDev && order.empty()) return;
+    if (g_gamepadDev) closeInputDevice(g_gamepadDev);
+    for (const auto& c : all) if (isGamepad(c) && c.vid != 0x054C) order.push_back(c);
+    for (const auto& c : order) {
         if ((g_gamepadDev = openDevice(c, window, false))) {
             g_gamepadDev->Acquire();
             g_padVid.store(c.vid);
@@ -2626,11 +2643,12 @@ void openGamepad(const std::vector<Candidate>& all, HWND window) {
 // Share a single enumeration and window lookup for all optional devices.
 // False when it could not look (no game window yet): try again later.
 bool scanOptionalDevices(bool needPad) {
-    if (!g_di || !g_wheel) return false;
+    if (!g_di) return false;
     const HWND window = cooperativeWindow();
     if (!window) return false;
     std::vector<Candidate> all;
     if (FAILED(g_di->EnumDevices(DI8DEVCLASS_GAMECTRL, collectDevice, &all, DIEDFL_ATTACHEDONLY))) return false;
+    if (!g_wheel) { if (needPad) openGamepad(all, window); return true; }   // no wheel: the controller alone
     if (pedalsWanted() && openPedals(all, g_wheelGuid, window)) {   // plugged in later, or silent until now
         g_pedals->Acquire();
         g_throttle = {}; g_brake = {}; g_clutchPedal = {};
@@ -3452,7 +3470,7 @@ void runWheel() {
             // wheel back so a reloaded copy can take exclusive access.
             // The gamepad goes too, so a reloaded copy never leaves a stale
             // pad in VODKA's list (it reads only a few slots).
-            if (g_wheel || g_pad) {
+            if (g_wheel || g_pad || g_gamepadDev) {
                 log(L"No game ticks; wheel and gamepad released until they resume.");
                 releaseDevices();
                 destroyVirtualPad();
@@ -3473,7 +3491,10 @@ void runWheel() {
         // goes, so the game reads the controller (VODKA reads one SDL pad).
         static uint64_t noWheelSince = 0;
         if (g_wheel) noWheelSince = 0; else if (!noWheelSince) noWheelSince = now;
-        const bool wheelGone = noWheelSince && now - noWheelSince > 3000;
+        // A PlayStation controller alone keeps it: it is copied in, so it reaches the
+        // game even when VODKA doesn't pick the controller itself up.
+        const bool copied = g_gamepadDev && g_padVid.load() == 0x054C;
+        const bool wheelGone = noWheelSince && now - noWheelSince > 3000 && !copied;
         if (g_pad && wheelGone) {
             destroyVirtualPad();
             log(L"No wheel connected: Wheel Bridge's virtual gamepad removed, so the game reads your controller. It comes back with the wheel.");
@@ -3518,17 +3539,22 @@ void runWheel() {
 
         DIJOYSTATE2 ws{}, ps{};
         const bool ok = g_wheel && readDevice(g_wheel, ws) && (!g_pedals || readDevice(g_pedals, ps));
-        const bool needPad = ok && !g_gamepadDev;   // for the menu, and the pause if set
+        const bool needPad = (ok || !g_wheel) && (!g_gamepadDev || g_padVid.load() != 0x054C);   // for the menu, and the pause if set; with or without a wheel
         // Looking for a shifter, handbrake or gamepad plugged in later: only
         // when the set of connected devices changed. Listing DirectInput
         // devices can take about a second with some drivers (Logitech G HUB),
         // stalling this thread and cutting force feedback and input every few
         // seconds (#6); counting raw input devices takes microseconds.
-        if (g_wheel && (g_extraCount < kExtraMax || needPad || pedalsWanted()) && now - lastOptionalScan >= 3000) {
+        // A controller let go while the game was paused or loading has to be found
+        // again, and with no wheel nothing else opens it.
+        static uint64_t lastSignature = 0;
+        static bool hadPad = false;
+        if (g_gamepadDev) hadPad = true;
+        else if (hadPad) { hadPad = false; lastSignature = 0; }
+        if (((g_wheel && (g_extraCount < kExtraMax || pedalsWanted())) || needPad) && now - lastOptionalScan >= 3000) {
             lastOptionalScan = now;
             // The devices Windows knows, as a signature of their handles: a
             // swap (one out, another in) changes it even when the count stays.
-            static uint64_t lastSignature = 0;
             uint64_t signature = 0;
             {
                 UINT n = 0;
@@ -3825,8 +3851,8 @@ void runWheel() {
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
         wb::cam::Bindings camKeys=g_live.cameraKeys;
-        int* camField[4]={&camKeys.next,&camKeys.cockpit,&camKeys.tracked,&camKeys.game};
-        for (int i=0;i<4;++i) if (*camField[i]<0 && g_live.binds.any(wb::bind::kCamNext+i)) *camField[i]=kVirt+wb::bind::kCamNext+i;
+        int* camField[5]={&camKeys.next,&camKeys.cockpit,&camKeys.tracked,&camKeys.game,&camKeys.record};
+        for (int i=0;i<5;++i) if (*camField[i]<0 && g_live.binds.any(wb::bind::kCamNext+i)) *camField[i]=kVirt+wb::bind::kCamNext+i;
         const auto cameraOut=camera.step(g_live.cameraCycle,camKeys,
             g_live.buttonSource[4],g_live.buttonSource[6],allowCamera,[&](int src)->int {
                 if (!allowCamera || src<0) return -1;
@@ -3839,13 +3865,21 @@ void runWheel() {
                     if (slot<0 || !haveExtra[slot]) return -1;
                     level=(ss[slot].rgbButtons[(src-64)%64]&0x80)!=0;
                 }
-                for (int i=0;i<4;++i) if (src==*camField[i] && ((vHeld>>(wb::bind::kCamNext+i))&1)) level=1;
+                for (int i=0;i<5;++i) if (src==*camField[i] && ((vHeld>>(wb::bind::kCamNext+i))&1)) level=1;
                 return level;
             });
         if (g_camMode.exchange(cameraOut.mode)!=cameraOut.mode)
             log(cameraOut.mode==wb::cam::kCockpit ? L"Camera: cockpit." :
                 cameraOut.mode==wb::cam::kTracked ? L"Camera: head-tracked cockpit." : L"Camera: game view.");
         if (cameraOut.pressed) g_camPresses.fetch_add(1);
+        if (cameraOut.record) g_recordPresses.fetch_add(1);
+        if (!g_wheel && g_pad) {
+            if (mirrorControllerToPad(now)) {
+                static bool said = false;
+                if (!said) { said = true; log(L"Controller: no wheel connected; it drives through Wheel Bridge's virtual pad, and the menu."); }
+                g_padNeutral = false;
+            } else if (!g_padNeutral) writeNeutral();
+        }
         if (g_wheel && !ok) {
             engineKey = {};
             g_engineHeld.store(0);
@@ -4413,7 +4447,7 @@ void runWheel() {
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
         // active polled inputs or a driver that refused event notification.
-        const DWORD timeout = !g_wheel ? 100 : (live && !g_polledInputs.empty() ? 4 : 20);
+        const DWORD timeout = !g_wheel ? (g_gamepadDev ? 8 : 100) : (live && !g_polledInputs.empty() ? 4 : 20);
         MsgWaitForMultipleObjects(g_inputEvent ? 1 : 0, g_inputEvent ? &g_inputEvent : nullptr,
                                   FALSE, timeout, QS_ALLINPUT);
     }
@@ -6407,6 +6441,7 @@ int bindIdOf(const Item& it) {
     if (it.button == &c.cameraKeys.cockpit) return wb::bind::kCamCockpit;
     if (it.button == &c.cameraKeys.tracked) return wb::bind::kCamTracked;
     if (it.button == &c.cameraKeys.game) return wb::bind::kCamGame;
+    if (it.button == &c.cameraKeys.record) return wb::bind::kCamRecord;
     return -1;
 }
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
@@ -6458,6 +6493,16 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"SimHub port", "The UDP port SimHub listens on for Forza Horizon (SimHub: Game config). Both must match. 5300 by default."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
+    {"Recording view", "A fixed camera inside the car for filming, on top of any view you drive in: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat or dashboard. Map Next recording view to a button to switch while you drive. Always off when the game starts."},
+    {"Next recording view", "Shows the next recording view, and after the last one your own view again. Your driving view underneath doesn't change."},
+    {"Cut to the next view every", "Recording views change by themselves after this many seconds, like a film. Waits while this menu is open. 0 = stay on one."},
+    {"Hide the HUD while recording", "No Wheel Bridge speedometer, telemetry or messages while a recording view shows. The game's own HUD is a game setting."},
+    {"This view: forward / back", "Moves the recording view that is on toward or away from what it looks at. Each view keeps its own place, saved by itself."},
+    {"This view: up / down", "Moves the recording view that is on up or down. Saved for each view by itself."},
+    {"This view: left / right", "Moves the recording view that is on sideways. Saved for each view by itself."},
+    {"This view: turn", "Turns the recording view that is on left or right. Saved for each view by itself."},
+    {"This view: tilt", "Tilts the recording view that is on up or down. Saved for each view by itself."},
+    {"This view: zoom", "Zooms the recording view that is on in (up) or out. Saved for each view by itself."},
     {"Trip computer", "Distance, driving time, average speed, fuel use and how far the tank still goes, since the last reset. It counts on across cars and game starts. The range follows how this car used fuel over its last few kilometres."},
     {"Reset trip", "Sets the trip computer back to zero."},
     {"Dyno sheet", "This car's power (coloured) and torque (white) over its revs, drawn from your own full-throttle driving, with the highest of each. Kept for each car. A turbo car is measured on full boost."},
@@ -6944,6 +6989,16 @@ void buildMenu() {
         num("Seat height", L"Camera", L"SeatHeight", &c.cam.seatHeight, 1, -40, 40, 1, " cm", 0),
         num("Seat left / right", L"Camera", L"SeatSide", &c.cam.seatSide, 1, -40, 40, 1, " cm", 0),
         num("Look down", L"Camera", L"LookDown", &c.cam.lookDown, 1, -20, 20, 0.5, " deg", 1),
+        sub("Recording views"),
+        num("Recording view", L"", L"", &g_recordView, 1, 0, wb::cam::kRecordCount, 1, "", 0),
+        num("Cut to the next view every", L"Camera", L"RecordCut", &c.cam.recordCut, 1, 0, 60, 1, " s", 0),
+        tog("Hide the HUD while recording", L"Camera", L"RecordHideHud", &c.cam.recordHideHud),
+        num("This view: forward / back", L"", L"", &g_recordAdjust.forward, 1, -80, 80, 2, " cm", 0),
+        num("This view: up / down", L"", L"", &g_recordAdjust.up, 1, -60, 60, 2, " cm", 0),
+        num("This view: left / right", L"", L"", &g_recordAdjust.side, 1, -80, 80, 2, " cm", 0),
+        num("This view: turn", L"", L"", &g_recordAdjust.turn, 1, -180, 180, 2, " deg", 0),
+        num("This view: tilt", L"", L"", &g_recordAdjust.tilt, 1, -80, 80, 2, " deg", 0),
+        num("This view: zoom", L"", L"", &g_recordAdjust.zoom, 1, -40, 40, 2, "", 0),
         sub("Head swing (experimental)"),
         tog("Head swing (experimental)", L"Camera", L"HeadSwing", &c.cam.headSwing),
         num("Head swing glide", L"Camera", L"SwingGlide", &c.cam.swingGlide, 1, 0, 1000, 50, " ms", 0),
@@ -7070,6 +7125,7 @@ void buildMenu() {
         btn("Go to cockpit", L"CameraCockpit", &c.cameraKeys.cockpit, L"Buttons"),
         btn("Go to tracked cockpit", L"CameraTracked", &c.cameraKeys.tracked, L"Buttons"),
         btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
+        btn("Next recording view", L"CameraRecord", &c.cameraKeys.record, L"Buttons"),
         head("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
@@ -7371,6 +7427,7 @@ std::string itemValue(const Item& it, bool learning) {
         static const char* modes[]={"Custom","Off","Street","Training"};
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
+    if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.hud.phoneMode) {
         const int m = static_cast<int>(g_cfg.hud.phoneMode);
@@ -8702,7 +8759,7 @@ bool basicItem(int page, const Item& it) {
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "This car gearbox", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
-        "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Hide the driver", "Field of view", "Seat forward / back",
+        "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
@@ -9412,7 +9469,7 @@ double hudValue(const std::string& v) {
 }
 
 bool hudVisible() {
-    return g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty() && !g_hudBlocked.load() &&
+    return !recordHidesHud() && g_cfg.hud.enabled && g_driving.load() && !g_skin.layers.empty() && !g_hudBlocked.load() &&
            !(g_cfg.hud.hideFirstPerson && g_firstPerson.load()) &&
            !(g_phoneUp.load() && g_cfg.hud.phoneMode > 1.5);
 }
@@ -9634,6 +9691,7 @@ void drawTelemetry() {
         for(int k=0;k<wb::layout::kTeleParts;k++) c.part[k]=g_edit.p[wb::layout::Inputs+k];   // every block where the editor has it
     }
     if (!g_ui.ok || !c.enabled || (!g_driving.load() && !g_edit.active)) return;
+    if (!g_edit.active && recordHidesHud()) return;
     if (!g_edit.active && g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
     if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 0.5)) return;
     const uint64_t now = GetTickCount64();
@@ -10003,7 +10061,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_recordView || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10188,7 +10246,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_recordView || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -11536,6 +11594,8 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     report = now + 3000;
 }
 
+#include "RecordViews.inl"
+
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     {   // Brightness at speed (diagnostics): the game's screen effect (timecycle
         // modifier) and which camera renders, every 2 s while moving fast.
@@ -11572,11 +11632,13 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     }
     if (!usable) {
         if (c.cam >= 0 || c.veh.valid()) cockpitOff(n);
+        if (g_record.cam >= 0) recordHide(n);
         if (g_track.open()) trackClose();
         return;
     }
     if (!(veh == c.veh)) {
         cockpitOff(n);
+        recordHide(n);
         c.veh = veh;
         c.seatSince = now;
         // This car model's eyes, learned before from the game's own first person.
@@ -11598,8 +11660,10 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         uint64_t* r = n.run(id, args);
         return r && (r[0] & 0xFF) != 0;
     };
+    const int filming = recordWanted();
+    if (!filming && g_record.cam >= 0) recordHide(n);
     // With a saved calibration, native mode requires no camera calls.
-    if (mode == wb::cam::kGame && !cfg.takeOverGameFp && c.learned) {
+    if (!filming && mode == wb::cam::kGame && !cfg.takeOverGameFp && c.learned) {
         if (c.cam >= 0) cockpitHide(n);
         if (g_track.open()) trackClose();
         c.takeover.reset();
@@ -11703,6 +11767,12 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     const bool phone = c.phoneAt && now - c.phoneAt < 1000;
     const bool gameView = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) ||
                           flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
+    if (filming) {   // a recording view: over ours or the game's, which waits underneath
+        if (c.cam >= 0) cockpitHide(n);
+        if (g_track.open()) trackClose();
+        recordShow(n, veh, pos, eyeBase, filming, !aiming && !phone && (g_record.rendering || gameView));
+        return;
+    }
     bool gameFp = false;
     if (!c.rendering && !c.yielded && !aiming && !phone && gameView) {
         wb::cam::Vec camW, camL;
@@ -13111,7 +13181,7 @@ void cabinTick() {
 
     static wb::Cabin sounds;
     if (!(g_cfg.cabinVolume>0) || !g_driving.load() || g_hudBlocked.load() ||
-        g_menuOpen || g_wheelPaused.load()) { sounds={}; return; }
+        g_menuOpen) { sounds={}; return; }      // with a controller too: picking it up doesn't silence the cabin
     const auto now=GetTickCount64();
     const double top=g_topRadS.load();
     const bool fresh=g_playerGbPub.load() && ageMs(now,g_revsAt.load())<300 &&
@@ -13144,6 +13214,8 @@ void onPluginUnload() {
     finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
+    if (g_natives) recordHide(*g_natives);
+    recordSave();
     if (g_stalled.load() && g_natives && g_reloadVeh.valid() && g_reloadVeh==g_stalledVeh) {
         g_natives->engineOn(g_reloadVeh, false, true, false);
         g_stalled.store(false);

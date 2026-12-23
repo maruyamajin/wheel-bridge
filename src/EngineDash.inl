@@ -36,7 +36,7 @@ void saveTrip() {
 }
 void saveCurve() {
     EngineDash& d = g_dash;
-    if (d.key.empty() || !d.curve.learned()) return;
+    if (d.key.empty() || (!d.curve.learned() && !d.turbo)) return;
     const std::string s = (d.turbo ? "T " : "N ") + d.curve.save();
     if (s == d.saved) return;
     d.saved = s;
@@ -124,7 +124,7 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
         std::fill(std::begin(d.best), std::end(d.best), 0.0);
         return;
     }
-    if (g.turbo.fitted() && !d.turbo) { d.turbo = true; d.curve.reset(); }     // until now it was taken off boost too
+    if (g.turbo.fitted() && !d.turbo) { d.turbo = true; d.curve.reset(); saveCurve(); }     // until now it was taken off boost too; known from now on, also next time
     const double revs = g.redline > 1 ? e.speed / g.redline : 0.0;
     if (!d.key.empty() && e.throttle > 0.97 && e.torque > 0 && !e.nitro() && e.revLimit < 1.01 && (!d.turbo || e.boost > 0.95) && revs < 1.0)
         d.curve.add(revs, e.torque / e.ratedTorque);
@@ -259,7 +259,7 @@ HANDLE g_turboThread = nullptr;                  // wheel thread
 std::atomic<bool> g_turboStop{false};
 
 struct WaveOut {
-    static constexpr int kBuffers = 5, kSamples = 512;   // 58 ms at 44.1 kHz
+    static constexpr int kBuffers = 6, kSamples = 768;   // 104 ms at 44.1 kHz: rides out a busy moment in the game
     HMODULE dll{};
     decltype(&waveOutOpen) open_{}; decltype(&waveOutClose) close_{}; decltype(&waveOutReset) reset_{}; decltype(&waveOutWrite) write_{};
     decltype(&waveOutPrepareHeader) prepare_{}; decltype(&waveOutUnprepareHeader) unprepare_{};

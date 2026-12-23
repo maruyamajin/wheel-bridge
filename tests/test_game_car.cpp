@@ -143,8 +143,8 @@ int main() {
         u.newCar(); assert(!u.fitted());
         t.boost = 1; t.torque = 650; t.nitroPower = 0.3;
         for (int i = 0; i < 50; ++i) assert(!u.step(t));                 // nitro makes torque without a turbo
-        t.nitroPower = 0; t.torque = 520;
-        for (int i = 0; i < 50; ++i) assert(!u.step(t));                 // 4% over: not a turbo
+        t.nitroPower = 0; t.torque = 505;
+        for (int i = 0; i < 50; ++i) assert(!u.step(t));                 // 1% over: not a turbo
         t.torque = 600; u.step(t); u.step(t); t.torque = 400; u.step(t); t.torque = 600; u.step(t); u.step(t);
         assert(!u.fitted());                                             // three in a row
     }

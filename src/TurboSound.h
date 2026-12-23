@@ -22,7 +22,7 @@ public:
         if (boost > 0.9 * peak_) armed_ = armed_ || boost > 0.4;
         if (!armed_ || throttle > 0.4 || wait_ > 0 || peak_ - boost < 0.3) return 0.0;
         const double strong = std::clamp(peak_, 0.0, 1.0);
-        armed_ = false; wait_ = 0.5; peak_ = boost;
+        armed_ = false; wait_ = 1.0; peak_ = boost;
         return strong;
     }
 private:
