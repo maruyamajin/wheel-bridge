@@ -311,6 +311,7 @@ struct CarProfile {
     double selfSteer = 35, frontLock = 40;   // counter-steer pull (%) and front-wheel lock (deg)
     bool realLock = false;       // steering lock as in the real car (wheel turns lock to lock)
     double lockDeg = 900;
+    double centerSoft = 0;       // % softer steering around center (variable-ratio road cars)
 };
 wchar_t g_carSection[40] = L"";                 // [Preset.<name>] of the chosen preset; empty when off
 char g_carHeader[64] = "Driving feel preset";
@@ -497,6 +498,8 @@ void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotat
     s.speedBoost = s.speedBoost * p.speedBoost / 100.0;
     // Real lock: full lock where the real car has it (never past the wheel's own end).
     if (p.realLock && p.lockDeg > 0) s.gain = std::max(1.0, rotation / p.lockDeg);
+    // Softer around center: the preset's or your own (Steering page), whichever is more.
+    s.centerSoftness = std::clamp(std::max(s.centerSoftness, p.centerSoft / 100.0), 0.0, 0.8);
 }
 double shiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
 Live g_live;  // wheel thread only
@@ -5531,6 +5534,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
     {"Boost complete at", "Speed where the high-speed boost is complete. It builds smoothly from a standstill."},
     {"Softer around center", "Less steering per degree around center, without a dead zone; full lock stays where it is. 0 = the same everywhere."},
+    {"Softer center", "This preset's softer steering around center (City and SUV start at 30%, like modern road cars). The Steering page's Softer around center applies too: the higher one wins."},
     {"Center dead zone", "Wheel movement around center that is ignored."},
     {"Wheel rotation (Pit House)", "Must match the rotation set in your wheel's software (Pit House, G HUB)."},
     {"Invert steering", "Swap left and right."},
@@ -5730,6 +5734,7 @@ void buildMenu() {
         num("Speed boost", g_carSection, L"SpeedBoost", &c.car.speedBoost, 1, 0, 200, 5, "%", 0),
         tog("Real steering lock", g_carSection, L"RealSteeringLock", &c.car.realLock),
         num("Steering lock", g_carSection, L"SteeringLock", &c.car.lockDeg, 1, 180, 1800, 10, " deg", 0),
+        num("Softer center", g_carSection, L"CenterSoftness", &c.car.centerSoft, 1, 0, 80, 5, "%", 0),
         sub("Grip and slides"),
         num("Grip limit", g_carSection, L"GripLimitG", &c.car.gripLimit, 1, 0.5, 2.0, 0.05, " g", 2),
         num("Grip drop-off", g_carSection, L"GripDropOff", &c.car.gripDrop, 1, 0, 100, 5, "%", 0),
@@ -6317,6 +6322,7 @@ CarProfile presetDefaults(int preset) {
         p.speedBoost = 60;    // calm at speed
         p.realLock = false;
         p.lockDeg = 1000;     // about 2.8 turns lock to lock
+        p.centerSoft = 30;    // calm around center, like a variable-ratio road car
         p.gripLimit = 0.8;    // narrow eco tyres
         p.gripDrop = 40;      // front-drive: the wheel goes light as it pushes wide
         p.awdPull = 0;        // front-wheel drive
@@ -6418,6 +6424,7 @@ CarProfile presetDefaults(int preset) {
         p.speedBoost = 50;    // calm on the highway
         p.realLock = false;
         p.lockDeg = 1300;     // 3.6 turns lock to lock
+        p.centerSoft = 30;    // calm around center, like a variable-ratio road car
         p.gripLimit = 0.75;   // high, heavy, all-season tyres
         p.gripDrop = 45;      // it pushes wide and the wheel goes light
         p.awdPull = 30;       // four-wheel drive
@@ -6438,7 +6445,7 @@ bool sameProfile(const CarProfile& a, const CarProfile& b) {
            a.jolts == b.jolts && a.shiftKick == b.shiftKick && a.gripLimit == b.gripLimit &&
            a.gripDrop == b.gripDrop && a.awdPull == b.awdPull && a.cylinders == b.cylinders &&
            a.shiftAt == b.shiftAt && a.realLock == b.realLock && a.lockDeg == b.lockDeg &&
-           a.selfSteer == b.selfSteer && a.frontLock == b.frontLock;
+           a.selfSteer == b.selfSteer && a.frontLock == b.frontLock && a.centerSoft == b.centerSoft;
 }
 
 // A car's section is written once it differs from what it would be without
@@ -6522,6 +6529,7 @@ void selectPreset(int preset) {
         rd(L"SpeedBoost", p.speedBoost, 0, 200);
         p.realLock = iniBool(sec, L"RealSteeringLock", p.realLock);
         rd(L"SteeringLock", p.lockDeg, 180, 1800);
+        rd(L"CenterSoftness", p.centerSoft, 0, 80);
         rd(L"GripLimitG", p.gripLimit, 0.5, 2.0);
         rd(L"GripDropOff", p.gripDrop, 0, 100);
         rd(L"AwdPull", p.awdPull, 0, 100);
