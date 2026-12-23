@@ -35,6 +35,11 @@
 #include "ShiftOverlap.h"
 #include "DamageFeel.h"
 #include "SimHubOut.h"
+#include "GameCar.h"
+#if WB_RESEARCH
+#include "VehicleParts.h"
+#include <set>
+#endif
 #include "CityClutch.h"
 #include "GearStudy.h"
 #include "VehicleCatalog.h"
@@ -273,6 +278,7 @@ struct FfbConfig {
     double cylinders = 4;        // engine layout for the vibration (6 = smooth inline-6, 8 = lumpy V8)
     double jolts = 60;           // % thump from bumps, kerbs and landings
     double shiftKick = 30;       // % kick through the rim on a gear change
+    double nitroKick = 30;       // % kick through the rim as nitro fires (the game's own state)
     bool airLight = true;        // the wheel goes light while the car is in the air
     double selfSteer = 35;       // % pull toward opposite lock in a slide (front tyres aligning with the travel)
     double frontLock = 40;       // degrees: the front wheels' full lock in the game (for the counter-steer angle)
@@ -443,14 +449,14 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true;
+        bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true, engine = false;
         double driftStyle = 0;   // drift block: 0 points, 1 analysis (signed angle, time, steering; then how it ended)
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
         // Each block's own place (pedals, G-meter, drift, tyres, graph) once
         // moved apart in the HUD editor; x < 0: it sits in the strip above.
-        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
     } tele;
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
@@ -518,6 +524,7 @@ std::mutex g_cfgLock;
 // The feel that applies in the current car: your settings, with the car's
 // profile on top when it has one.
 void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotation) {
+    s.halfTurnDeg = std::max(90.0, rotation / 2.0);
     const CarProfile& p = c.car;
     if (!(p.known && p.enabled)) return;
     auto rel = [](double v, double pctOf, double lo, double hi) { return std::clamp(v * pctOf / 100.0, lo, hi); };
@@ -538,11 +545,14 @@ void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotat
     f.frontLock = p.frontLock;
     s.gain = s.gain * p.steerSpeed / 100.0;
     s.speedBoost = s.speedBoost * p.speedBoost / 100.0;
+    if (s.realRatio) return;   // the same rack in every car: no preset gain or softness
     // Real lock: full lock where the real car has it (never past the wheel's own end).
     if (p.realLock && p.lockDeg > 0) s.gain = std::max(1.0, rotation / p.lockDeg);
     // Softer around center: the preset's or your own (Steering page), whichever is more.
     s.centerSoftness = std::clamp(std::max(s.centerSoftness, p.centerSoft / 100.0), 0.0, 0.8);
 }
+std::atomic<float> g_forwardMs{0};        // the car's speed along its own length, + = forward (script thread)
+std::atomic<uint64_t> g_forwardAt{0};
 double shiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
 Live g_live;  // wheel thread only
 std::atomic<uint64_t> g_heartbeat{0};    // GetTickCount64 of the last script tick
@@ -665,7 +675,7 @@ std::atomic<uint64_t> g_kickAt{0};
 // Crash jolt: 0..1 strength of the last crash (any direction), and when.
 std::atomic<float> g_crashJolt{0.0f};
 std::atomic<uint64_t> g_crashAt{0};
-// One-shot thumps for the wheel thread: 0 bump, 1 landing, 2 gear-shift kick.
+// One-shot thumps for the wheel thread: 0 bump, 1 landing, 2 gear-shift kick, 4 nitro.
 std::atomic<float> g_joltEvent{0.0f};
 std::atomic<int> g_joltKind{0};
 std::atomic<unsigned> g_joltSeq{0};
@@ -693,6 +703,14 @@ std::atomic<bool> g_engineWake{false};
 // Milliseconds since `t`, a GetTickCount64 stamp written by another thread:
 // it can be one tick newer than `now`, which must count as 0, not wrap.
 inline uint64_t ageMs(uint64_t now, uint64_t t) { return now > t ? now - t : 0; }
+
+// The speed (m/s) the steering gain follows: the car's, or for a real ratio
+// the one along its nose, as the game's own steering limit does in a slide.
+double steerSpeed(const wb::SteeringConfig& s) {
+    const double v = g_speedMs.load(std::memory_order_relaxed);
+    if (!s.realRatio || ageMs(GetTickCount64(), g_forwardAt.load(std::memory_order_relaxed)) > 300) return v;
+    return std::min(v, static_cast<double>(std::fabs(g_forwardMs.load(std::memory_order_relaxed))));
+}
 
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
@@ -811,8 +829,6 @@ inline void latencyGame(float gameThrottle) {
 std::atomic<float> g_padBrake{0.0f};      // brake we send, 0..1
 std::atomic<bool> g_neutral{false};       // manual gearbox in neutral
 std::atomic<float> g_rollGrade{0};        // the slope under the car (+ = nose up), for hill starts (script thread)
-std::atomic<float> g_forwardMs{0};        // the car's speed along its own length, + = forward (script thread)
-std::atomic<uint64_t> g_forwardAt{0};
 std::atomic<bool> g_brakeReverses{false};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
@@ -1143,7 +1159,7 @@ long iniLong(const wchar_t* section, const wchar_t* key, long fallback) {
     return (end && *end == L'\0') ? v : fallback;
 }
 
-const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph", L"Radar"};
+const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph", L"Radar", L"Engine"};
 double iniDouble(const wchar_t* section, const wchar_t* key, double fallback) {
     const std::wstring s = iniString(section, key, L"");
     if (s.empty()) return fallback;
@@ -1235,6 +1251,8 @@ void loadConfig(Config& c = g_cfg) {
     c.steering.invert = iniBool(L"Steering", L"Invert", false);
     c.steering.speedBoost = std::clamp(iniDouble(L"Steering", L"SpeedBoost", 150.0) / 100.0, 0.0, 3.0);
     c.steering.boostFullKmh = std::clamp(iniDouble(L"Steering", L"BoostFullSpeedKmh", 80.0), 20.0, 250.0);
+    c.steering.realRatio = iniBool(L"Steering", L"RealRatio", false);
+    c.steering.ratio = std::clamp(iniDouble(L"Steering", L"Ratio", 12.0), 5.0, 25.0);
     c.throttle = readPedal(L"Throttle");
     c.brake = readPedal(L"Brake");
     for (int i = 0; i < kPadButtonCount; ++i) {
@@ -1287,6 +1305,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.cylinders = std::clamp(std::round(iniDouble(L"ForceFeedback", L"EngineCylinders", 4.0)), 1.0, 12.0);
     c.ffb.jolts = pct(L"ForceFeedback", L"BumpsAndLandings", 60);
     c.ffb.shiftKick = pct(L"ForceFeedback", L"ShiftKick", 30);
+    c.ffb.nitroKick = pct(L"ForceFeedback", L"NitroKick", 30);
     c.ffb.airLight = iniBool(L"ForceFeedback", L"LightWhenAirborne", true);
     c.ffb.selfSteer = pct(L"ForceFeedback", L"CounterSteer", 35);
     c.ffb.frontLock = std::clamp(iniDouble(L"ForceFeedback", L"FrontWheelLock", 40.0), 20.0, 70.0);
@@ -1342,6 +1361,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
     c.tele.tyres = iniBool(L"Telemetry", L"Tyres", false);
     c.tele.radar = iniBool(L"Telemetry", L"Radar", true);
+    c.tele.engine = iniBool(L"Telemetry", L"Engine", false);
     c.tele.driftStyle = std::clamp(std::round(iniDouble(L"Telemetry", L"DriftStyle", 0.0)), 0.0, 1.0);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
@@ -1730,8 +1750,10 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     const double cs = stale?0.:g_csAmount.load(std::memory_order_relaxed);
     if (cs > 0.0) {
         const wb::SteeringConfig& sc = g_live.steering;
-        const double gain = wb::steeringGainAtSpeed(sc, g_speedMs.load(std::memory_order_relaxed) * 3.6);
-        const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), f.frontLock, gain, sc.innerDeadzone, sc.centerSoftness);
+        const double speedMs = steerSpeed(sc);
+        const double gain = wb::steeringGainAtSpeed(sc, speedMs * 3.6);
+        const double lockDeg = sc.realRatio ? wb::gameFrontLock(speedMs) : f.frontLock;
+        const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), lockDeg, gain, sc.innerDeadzone, sc.centerSoftness);
         targetRaw = frac * 32767.0 * (sc.invert ? -1.0 : 1.0) * std::clamp(cs, 0.0, 1.0);
     }
     double dir = wb::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle);
@@ -1901,7 +1923,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     // (the stick is at full lock for this speed's steering gain).
     static wb::LockGlide lockGlide;
     const double lock = lockGlide.step(wb::lockFraction(wb::steeringGainAtSpeed(g_live.steering,
-                                           g_speedMs.load(std::memory_order_relaxed) * 3.6)), limitDt);
+                                           steerSpeed(g_live.steering) * 3.6)), limitDt);
     if (f.endstop > 0.0 && g_live.wheelRotation > 1.0) {
         const double pos = std::clamp((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, -1.0, 1.0);
         double stop = wb::endstopForce(pos, lock, 6.0 / (g_live.wheelRotation / 2.0), f.endstop / 100.0) * std::clamp(fade, 0.0, 1.0);
@@ -2048,12 +2070,12 @@ void fireJolt(double event, int kind) {
     if (!g_jolt) return;
     const FfbConfig& f = g_live.ffb;
     // Capped at half force: a direct-drive wheel shakes hard enough at that.
-    // Kinds: 0 bump, 1 landing, 2 shift kick, 3 buzz (gear grind / over-rev warning).
-    const long mag = std::min(wb::ffbMagnitude(kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
+    // Kinds: 0 bump, 1 landing, 2 shift kick, 3 buzz (gear grind / over-rev warning), 4 nitro.
+    const long mag = std::min(wb::ffbMagnitude(kind == 4 ? f.nitroKick : kind >= 2 ? std::max(f.shiftKick, 25.0) : f.jolts, std::clamp(event, 0.0, 1.0)),
                               DI_FFNOMINALMAX / 2L);
     if (mag <= 0) return;
-    const double hz = kind == 3 ? 55.0 : (kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0));
-    const DWORD ms = kind == 3 ? 140 : (kind == 2 ? 110 : (kind == 1 ? 280 : 170));
+    const double hz = kind == 4 ? 20.0 : kind == 3 ? 55.0 : (kind == 2 ? 26.0 : (kind == 1 ? 10.0 : 14.0));
+    const DWORD ms = kind == 4 ? 240 : kind == 3 ? 140 : (kind == 2 ? 110 : (kind == 1 ? 280 : 170));
     DWORD axis = kAxisOffsets[g_cfg.steeringAxis];
     LONG direction = 0;
     DIPERIODIC w{};
@@ -2069,7 +2091,7 @@ void fireJolt(double event, int kind) {
     e.dwDuration = ms * 1000;
     e.lpEnvelope = &env;
     g_jolt->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_ENVELOPE | DIEP_START);
-    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 3 ? L"buzz" : (kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump")), event));
+    if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 4 ? L"nitro kick" : kind == 3 ? L"buzz" : (kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump")), event));
 }
 
 // ---------------------------------------------------------------------------
@@ -2988,10 +3010,30 @@ void stopLedThread() {
 }
 
 // ---------------------------------------------------------------------------
+std::atomic<uint64_t> g_namedAt{0};   // engine speed, redline and gear by name (any thread)
+std::atomic<float> g_namedRevs{0}, g_namedTop{0};
+std::atomic<int> g_namedGear{-1};
+// Engine speed, redline (rad/s) and gear for displays: from the gearbox hook,
+// the newest, else by name from the game (a car whose gearbox isn't found).
+struct DashRevs { bool fresh = false; double engine = 0, top = 0; int gear = -2; };
+DashRevs dashRevs(uint64_t now) {
+    DashRevs d;
+    d.gear = g_gearShown.load();
+    if (ageMs(now, g_revsAt.load()) < 500) {
+        d.fresh = true; d.engine = g_engineRadS.load(); d.top = g_topRadS.load();
+    } else if (const uint64_t at = g_namedAt.load(); at && ageMs(now, at) < 500) {
+        d.fresh = true; d.engine = g_namedRevs.load(); d.top = g_namedTop.load();
+        if (!g_manualActive.load() || g_wheelPaused.load()) d.gear = g_namedGear.load();   // the game's own gearbox drives
+    }
+    return d;
+}
+
+// ---------------------------------------------------------------------------
 // SimHub output (opt-in): the car as Forza Horizon "Data Out" packets
 // (SimHubOut.h) to 127.0.0.1 only, about 60 a second, from a thread of its
-// own. The script thread publishes what it reads of the car (SimSnap); the
-// pedals, gear and revs come from the wheel thread's values. Winsock is
+// own. The script thread publishes what it reads of the car (SimSnap); revs
+// and gear come straight from the gearbox hook. Everything is the game's own
+// value or measured from it; what can't be read is sent as 0. Winsock is
 // loaded only while the output is on. Nothing is received.
 struct SimSnap {
     uint64_t at = 0;              // GetTickCount64 of the script tick that published it
@@ -3007,7 +3049,13 @@ struct SimSnap {
     float speed = 0, raceTime = 0, distance = 0;
     bool susp = false;
     float suspM[4] = {}, suspNorm[4] = {};   // compression: m, and 0..1 of the deepest seen in this car
-    float power = 0, torque = 0;             // W and N m at the driven wheels' road speed (tyre forces), 0 off the throttle
+    // The engine as the game has it (GameCar): 0 when it can't be read.
+    float idle = 0;                          // rad/s
+    float torque = 0, power = 0;             // N m, W (negative: engine braking)
+    float boost = 0;                         // PSI, only for a car with a turbo
+    int32_t drivetrain = 0;                  // 0 front, 1 rear, 2 all
+    float throttle = 0, brake = 0, steer = 0;   // what the game takes from the driver, any input device
+    bool handbrake = false;
 };
 // The suspension as the kerb feel last read it (script thread only).
 struct SimSusp { bool ok = false; double at = 0, travel = 0; float depth[4] = {}; } g_simSusp;
@@ -3097,8 +3145,10 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
     // Race on only while driving and the script runs (not paused or loading).
     if (!sn.driving || !sn.at || now - sn.at > 500 || g_hudBlocked.load()) return f;
     f.raceOn = 1;
-    f.maxRpm = rpmOf(g_topRadS.load(std::memory_order_relaxed));
-    f.rpm = rpmOf(g_engineRadS.load(std::memory_order_relaxed));
+    const DashRevs revs = dashRevs(now);
+    f.maxRpm = rpmOf(revs.top);
+    f.idleRpm = rpmOf(sn.idle);
+    f.rpm = rpmOf(revs.engine);
     for (int i = 0; i < 3; ++i) { f.accel[i] = sn.accel[i]; f.velocity[i] = sn.velocity[i]; f.angular[i] = sn.angular[i]; }
     f.yaw = radOf(sn.heading); f.pitch = radOf(sn.pitch); f.roll = radOf(sn.roll);
     if (sn.tyres)
@@ -3114,17 +3164,24 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
         for (int w = 0; w < 4; ++w) { f.suspensionM[w] = sn.suspM[w]; f.suspensionNorm[w] = sn.suspNorm[w]; }
     f.power = sn.power;
     f.torque = sn.torque;
-    f.fuel = 1.0f;   // not tracked yet: the game's nitro amount goes here once found (no estimates)
+    f.boost = sn.boost;
+    f.drivetrain = sn.drivetrain;
+    f.fuel = 1.0f;   // full: the game has no fuel, and how much nitro is left isn't read yet (no estimates)
     f.distance = sn.distance;
     f.raceTime = f.currentLap = sn.raceTime;
-    if (!g_wheelPaused.load()) {   // the wheel and pedals (a controller in use: left at 0)
+    if (g_wheelConnected.load() && !g_wheelPaused.load()) {   // the wheel and pedals, at their own rate
         f.throttle = unitByte(g_padThrottle.load(std::memory_order_relaxed));
         f.brake = unitByte(g_padBrake.load(std::memory_order_relaxed));
         f.clutch = unitByte(g_clutchPct.load(std::memory_order_relaxed) / 100.0);
         f.handbrake = g_studyHandbrake.load() ? 255 : 0;
         f.steer = steerByte(g_steerNorm.load(std::memory_order_relaxed));
+    } else {   // a controller: what the game takes from it
+        f.throttle = unitByte(sn.throttle);
+        f.brake = unitByte(sn.brake);
+        f.handbrake = sn.handbrake ? 255 : 0;
+        f.steer = steerByte(sn.steer);
     }
-    f.gear = gearByte(g_gearShown.load(std::memory_order_relaxed));
+    f.gear = gearByte(revs.gear);
     return f;
 }
 
@@ -3755,14 +3812,16 @@ void runWheel() {
             }
             if (driving && g_pad) {
                 wb::SteeringConfig steer = g_live.steering;
-                steer.gain = wb::steeringGainAtSpeed(steer, g_speedMs.load() * 3.6);
+                const double steerMs = steerSpeed(steer);
+                steer.gain = wb::steeringGainAtSpeed(steer, steerMs * 3.6);
                 g_steerNorm.store(wheel, std::memory_order_relaxed);
                 double stickOut = wb::steeringToStick(steerRaw, steer);
                 // Counter-steer assist: in a slide, part of the way to opposite lock is added.
                 const double csAmount = g_csAmount.load(std::memory_order_relaxed);
                 const double assist=wb::drift::steeringAssist(int(g_live.gear.driftMode),g_live.gear.csAssist/100.,g_slideRisk.load());
                 if (assist > 0.0 && csAmount > 0.0) {
-                    const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), g_live.ffb.frontLock,
+                    const double lockDeg = steer.realRatio ? wb::gameFrontLock(steerMs) : g_live.ffb.frontLock;
+                    const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), lockDeg,
                                                           steer.gain, steer.innerDeadzone, steer.centerSoftness);
                     const long targetRaw = static_cast<long>(std::lround(wb::kAxisCenter + frac * 32767.0 * (steer.invert ? -1.0 : 1.0)));
                     stickOut = wb::counterSteerAssist(stickOut, wb::steeringToStick(targetRaw, steer), csAmount, assist);
@@ -4717,6 +4776,20 @@ void watchGearbox(uint8_t* gb, const uint64_t* regs, float engine) {
     g_watchLock.clear(std::memory_order_release);
 }
 
+// A controller drives: the engine speed, redline and gear from the update of
+// the player's gearbox, as gearCore reads them for the wheel (speedometer,
+// SimHub, recordings). Only reads.
+void publishRevs(const wb::hook::Regs* r, uint8_t* gb) {
+    const int engaged = gbInt(gb, kGbEngaged), count = gbInt(gb, kGbCount), first = gbInt(gb, kGbFirst), reverse = gbInt(gb, kGbReverse);
+    if (count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count) return;
+    float engine = 0.0f;
+    std::memcpy(&engine, wb::hook::stackArg(r, 4), sizeof(engine));
+    g_engineRadS.store(engine, std::memory_order_relaxed);
+    g_topRadS.store(wb::hook::savedXmm(r, 3), std::memory_order_relaxed);
+    g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
+    g_gearShown.store(wb::gamecar::shownGear(engaged, first, reverse), std::memory_order_relaxed);
+}
+
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
 void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
@@ -4742,7 +4815,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         if (uint8_t* mine = g_playerGbPub.load(std::memory_order_relaxed)) {
             const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
             if(regs && gb==mine)noteRegs(gb,regs,true);
-            followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64());
+            if (followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64())) publishRevs(r, gb);
         } else if(regs && g_roadCar.load(std::memory_order_relaxed)){
             const int count=gbInt(gb,kGbCount),first=gbInt(gb,kGbFirst),engaged=gbInt(gb,kGbEngaged);
             if(count>=2&&count<=16&&first>=0&&first<count&&engaged>=0&&engaged<count)
@@ -5856,6 +5929,170 @@ void tyreTick(bool driving, double speed) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Your car as the game has it (GameCar.h), every script tick while you drive,
+// the same with a wheel or a controller. Engine speed, gear and drivetrain come
+// by name from ViceHook (0.28.1 / 0.29.2 or newer); inputs, torque, boost and
+// nitro from the car's own object and its engine's, believed only when they
+// check out: the car holds the gearbox we follow, and the engine's idle and
+// redline are the ones the game names for this car. Read only. What can't be
+// read or checked stays unknown; nothing is estimated.
+struct GameCar {
+    uint64_t at = 0;                  // when it was last read (GetTickCount64), 0 = not driving
+    uint8_t* gearbox = nullptr;
+    uint64_t object = 0, engineAt = 0;   // checked out for this gearbox
+    bool named = false;               // engine speed, idle and redline (rad/s) by name
+    double speed = 0, idle = 0, redline = 0;
+    bool gearNamed = false;
+    int gear = -1;                    // 0 reverse, 1.. forward, -1 neutral
+    bool carOk = false, engineOk = false;
+    wb::gamecar::Car car;
+    wb::gamecar::Engine engine;
+    wb::gamecar::Turbo turbo;
+    int drivetrain = -1;              // 0 front, 1 rear, 2 all, -1 unknown
+    uint64_t drivetrainAt = 0, since = 0;
+    bool logged = false, loggedMissing = false, loggedTurbo = false, loggedRatio = false;
+    double rimWas = 0, rimSum = 0, frontSum = 0;   // Real steering ratio: what it comes out as
+    int ratioReadings = 0;
+    bool fresh(uint64_t now) const { return at && now - at < 300; }
+} g_gameCar;   // script thread
+std::atomic<int> g_gameNitro{-1};     // the game's own nitro state: 1 firing, 0 not, -1 can't be read
+std::atomic<bool> g_nitroExact{false};  // it could be read in this car: no guessing from the push
+
+void gameCarTick(const Entity& veh, bool driving, double speed) {
+    using Field = BOOL (*)(Entity, const char*, double*);
+    struct Wheel { float radius, rotation, load, driveShare; uint32_t driven; };   // ViceHook's VhWheel
+    using Wheels = int (*)(Entity, Wheel*, int);
+    static const HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+    static const auto field = proc<Field>(hook, "gameFieldGet");
+    static const auto wheels = proc<Wheels>(hook, "vehicleWheels");
+    static Entity car{};
+    static std::vector<Entity> turbos;   // cars whose turbo was seen, this session
+    GameCar& g = g_gameCar;
+    const uint64_t now = GetTickCount64();
+    driving = driving && veh.valid();
+    if (!driving || !(veh == car)) {
+        g = {};
+        if (g_nitroExact.exchange(false)) g_nitroFiring.store(false);
+        g_gameNitro.store(-1);
+        g_namedAt.store(0);
+        car = driving ? veh : Entity{};
+        if (!driving) return;
+        g.since = now;
+        if (std::find(turbos.begin(), turbos.end(), veh) != turbos.end()) { g.turbo.remember(); g.loggedTurbo = true; }
+    }
+    g.at = now;
+    // By name.
+    auto named = [&](const char* name, double& out) { return field && field(veh, name, &out) && std::isfinite(out); };
+    double revs = 0, idle = 0, redline = 0, gear = 0, first = 0, reverse = 0;
+    g.named = named("vehicle.engine.speed", revs) && named("vehicle.engine.idle_speed", idle) &&
+              named("vehicle.engine.redline_speed", redline) && redline > 1.0;
+    if (g.named) { g.speed = revs; g.idle = idle; g.redline = redline; }
+    g.gearNamed = named("vehicle.gearbox.current_gear", gear) && named("vehicle.gearbox.first_forward_gear", first) &&
+                  named("vehicle.gearbox.reverse_gear", reverse);
+    if (g.gearNamed) g.gear = wb::gamecar::shownGear(static_cast<int>(gear), static_cast<int>(first), static_cast<int>(reverse));
+    if (g.named && g.gearNamed) {
+        g_namedRevs.store(static_cast<float>(g.speed));
+        g_namedTop.store(static_cast<float>(g.redline));
+        g_namedGear.store(g.gear);
+        g_namedAt.store(now);
+    }
+    // The car's object: the last one that checked out, else the newest seen.
+    CarLink& L = g_link;
+    uint8_t* const mine = g_playerGbPub.load();
+    if (mine != g.gearbox) { g.gearbox = mine; g.object = g.engineAt = 0; }
+    g.carOk = g.engineOk = false;
+    const int reg = g_ownerReg.load();
+    if (mine && L.readsOk) {
+        uint8_t block[wb::gamecar::kCarLen];
+        auto isCar = [&](uint64_t o) {
+            return wb::link::plausiblePtr(o) && L.mem.get(o + wb::gamecar::kCarOff, block, sizeof(block)) &&
+                   wb::gamecar::decodeCar(block, sizeof(block), reinterpret_cast<uint64_t>(mine), g.car);
+        };
+        // (twice: a read can catch the game half way through writing it)
+        if (g.object && (isCar(g.object) || isCar(g.object))) g.carOk = true;
+        else if (reg >= 0 && g_thunkRegs.load() && L.snapGb == mine && L.snapRegs[reg] != g.object && isCar(L.snapRegs[reg])) {
+            g.object = L.snapRegs[reg];
+            g.carOk = true;
+        }
+        if (g.carOk) g.engineAt = g.car.engine;
+    }
+    if (g.named && g.engineAt) {
+        uint8_t block[wb::gamecar::kEngineLen];
+        wb::gamecar::Engine e;
+        if (L.mem.get(g.engineAt + wb::gamecar::kEngineOff, block, sizeof(block)) &&
+            wb::gamecar::decodeEngine(block, sizeof(block), e) && wb::gamecar::sameEngine(e, g.speed, g.idle, g.redline)) {
+            g.engine = e;
+            g.engineOk = true;
+            if (g.turbo.step(e) && !g.loggedTurbo) {
+                g.loggedTurbo = true;
+                turbos.push_back(veh);
+                log(fmt(L"Engine (the game's): a turbo (%.0f N m at %.0f rpm on boost, rated %.0f).", e.torque, e.speed * 9.5493, e.ratedTorque));
+            }
+        }
+    }
+    const int nitro = !g.engineOk ? -1 : g.engine.nitro() ? 1 : 0;
+    if (nitro >= 0) g_nitroExact.store(true);
+    if (g_gameNitro.exchange(nitro) != 1 && nitro == 1) {
+        requestJolt(0.9f, 4, true);
+        log(fmt(L"Nitro (the game's): firing, %.0f%% more power.", g.engine.nitroPower * 100.0));
+    }
+    if (g_nitroExact.load()) g_nitroFiring.store(nitro == 1);
+    // Which wheels are driven: every 5 s (each second until known).
+    if (wheels && now - g.drivetrainAt >= (g.drivetrain < 0 ? 1000u : 5000u)) {
+        g.drivetrainAt = now;
+        Wheel w[8] = {};
+        float share[8];
+        const int n = wheels(veh, w, 8);
+        for (int i = 0; i < 8; ++i) share[i] = w[i].driveShare;
+        g.drivetrain = n >= 2 && n <= 8 ? wb::gamecar::drivetrain(share, n) : -1;
+    }
+    // Real steering ratio: what the front wheels really do, said once per car.
+    if (g_cfg.steering.realRatio && !g.loggedRatio && g.carOk && g_wheelConnected.load() && !g_wheelPaused.load()) {
+        const double rim = std::fabs(g_steerNorm.load()) * g_cfg.wheelRotation / 2.0, front = std::fabs(g.car.wheelDeg);
+        if (rim > 30.0 && std::fabs(rim - g.rimWas) < 2.0 && std::fabs(g.car.steer) < 0.95 && front > 1.0) {
+            g.rimSum += rim; g.frontSum += front;
+            if (++g.ratioReadings >= 150) {
+                g.loggedRatio = true;
+                log(fmt(L"Steering ratio: the front wheels turn 1 degree for %.1f of the rim (set: %.1f).",
+                        g.rimSum / g.frontSum, g_cfg.steering.ratio));
+            }
+        }
+        g.rimWas = rim;
+    }
+    if (!g.logged && g.engineOk && (g.drivetrain >= 0 || now - g.since > 3000)) {
+        g.logged = true;
+        static const wchar_t* const kDriven[4] = {L"drive not known", L"front-wheel drive", L"rear-wheel drive", L"all-wheel drive"};
+        log(fmt(L"Engine (the game's): idle %.0f, redline %.0f rpm, rated %.0f N m, %ls; torque, boost, nitro and temperature are read.",
+                g.idle * 9.5493, g.redline * 9.5493, g.engine.ratedTorque, kDriven[g.drivetrain + 1]));
+    } else if (!g.logged && !g.loggedMissing && now - g.since > 10000 && std::fabs(speed) > 5.0 && !g.engineOk) {
+        g.loggedMissing = true;
+        log(fmt(L"Engine (the game's): torque, boost and nitro can't be read in this vehicle (%ls); they stay empty.",
+                !g.named ? L"ViceHook gives no engine values for it; 0.28.1 or newer is needed" :
+                !g.carOk ? L"its object wasn't found" : L"its engine didn't check out"));
+    }
+}
+
+// The pedals and steering for displays: the wheel's, or, while a controller
+// drives, what the game takes from it. Script thread.
+struct DashInputs { bool wheel = true; float throttle = 0, brake = 0, clutch = 0, steer = 0; };
+DashInputs dashInputs(uint64_t now) {
+    DashInputs d;
+    d.wheel = g_wheelConnected.load() && !g_wheelPaused.load();
+    if (d.wheel) {
+        d.throttle = std::clamp(g_padThrottle.load(), 0.0f, 1.0f);
+        d.brake = std::clamp(g_padBrake.load(), 0.0f, 1.0f);
+        d.clutch = std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f);
+        d.steer = std::clamp(g_steerNorm.load(), -1.0f, 1.0f);
+    } else if (g_gameCar.fresh(now) && g_gameCar.carOk) {
+        const auto& c = g_gameCar.car;
+        d.throttle = static_cast<float>(c.throttle);
+        d.brake = static_cast<float>(c.brake);
+        d.steer = static_cast<float>(c.steer);
+    }
+    return d;
+}
+
 // A preference is not factory transmission data. Unassigned cars use the
 // driver's global setting. Only load a profile after recognizing the model.
 double g_transmission=0, g_previousTransmission=0;
@@ -5910,7 +6147,7 @@ void updateGearMode(bool driving) {
     static bool hudHooked = false;
     // The RPM LEDs and the engine vibration need the revs too.
     // Tyre force feedback finds the car through the same hook (read only).
-    if (!hudHooked && driving && (gearSlot.enabled.load() || g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.ffb.engineVib > 0.0 ||
+    if (!hudHooked && driving && (gearSlot.enabled.load() || g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.simhub.enabled || g_cfg.ffb.engineVib > 0.0 ||
                                   g_cfg.carButton[kFnEngine] >= 0 || (g_cfg.ffb.enabled && g_cfg.ffb.tyreData)) && !want) {
         hudHooked = true;
         if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs, engine vibration or tyre force feedback).");
@@ -6005,7 +6242,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -6081,7 +6318,7 @@ const MenuGroup kGroups[] = {
      {"Gear buttons", "Car buttons", "Camera buttons", "Controller buttons", "Button test"}},
     {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings, report ZIP and the menu itself.",
      {"Setup guide", "Calibrate pedals", "*advanced", "Copy setup code", "Read setup code", "Apply setup code",
-      "Record drive", "Record gearbox test", "Record suspension test", "Record road test",
+      "Record drive", "Car research run", "Record gearbox test", "Record suspension test", "Record road test",
       "Create local report ZIP", "Change menu key", "Menu"}},
 };
 bool isGroup(int i) { return i >= g_groupFirst; }
@@ -6097,9 +6334,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
     {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
     {"Record drive", "Records one drive to WheelBridge-session-<n>.csv in mods (inputs, steering, force feedback, tyres, motion and slides on one clock). Press again to stop and save. Open tools\\drive-report.html to read it. Driving is the same with it on or off."},
-    {"SimHub output", "Sends your car to SimHub on this PC (dashboards, shift lights, bass shakers), 60 times a second. In SimHub pick Forza Horizon 5 and set its UDP port to SimHub port below. Nothing leaves your computer. Off by default."},
+    {"SimHub output", "Sends your car to SimHub on this PC (dashboards, shift lights, bass shakers), 60 times a second, with a wheel or a controller. In SimHub pick Forza Horizon 5 and set its UDP port to SimHub port below. Nothing leaves your computer. Off by default."},
     {"SimHub port", "The UDP port SimHub listens on for Forza Horizon (SimHub: Game config). Both must match. 5300 by default."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
+    {"Engine data", "Your car's engine as the game has it: power, torque, temperature, the boost gauge of a turbo car, and a light while nitro fires. Works with a controller too."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
     {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
@@ -6170,8 +6408,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"With the phone out", "When a call or a message brings the phone up: hide the speedometer, dim it, or leave it."},
     {"Dimmed opacity", "How see-through the speedometer gets with the phone out, when set to Dimmed."},
     {"Hide when paused", "The pause menu and loading screens stop the game, which would leave the speedometer frozen on screen. This hides it until the game runs again."},
-    {"Nitro bar follows nitro", "Off: the nitro bar is always full and lit (the game does not report nitro). On: it drains while you use nitro and refills (an estimate, 3 s of nitro and 30 s to refill)."},
-    {"Nitro bar: full burn", "Seconds a full bottle lasts. The bar reads nitro from the car's push and learns this by itself when a bottle runs out."},
+    {"Nitro bar follows nitro", "The bar lights up exactly while nitro fires (the game's own state). Off: it always looks full. On: it also drains and refills, on time; how much is really left isn't read yet."},
+    {"Nitro bar: full burn", "Only for cars whose nitro state can't be read: seconds a full bottle lasts, learned when one runs out."},
     {"Nitro bar: refill", "Nitro bar: seconds to refill from empty."},
     {"RPM LEDs", "The shift lights on your MOZA wheel follow the engine. Close MOZA Pit House while playing."},
     {"RPM LEDs on", "Lights the wheel's RPM LEDs from the game's engine revs (MOZA wheels; needs Pit House closed)."},
@@ -6278,6 +6516,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "Blocks pedal starts when parked with the engine off. Entry never switches off a running engine. The game can still start a car itself."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
+    {"Real steering ratio", "Like a real steering rack: the front wheels turn by your rim's angle divided by Steering ratio, the same at any speed and in every car. The game cuts steering as you go faster; this takes the cut out, up to what the game allows. Replaces Steering speed and the boost. Off by default."},
+    {"Steering ratio", "Real steering ratio: how far you turn the rim for one degree at the front wheels. 12 to 16 is a road car, 8 to 11 a race or drift car."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
     {"High-speed steering boost", "Quicker steering at speed, where the game cuts steering. 0 = same at every speed; 100% = twice as quick, 200% = three times, at full boost."},
     {"Boost complete at", "Speed where the high-speed boost is complete. It builds smoothly from a standstill."},
@@ -6305,6 +6545,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
     {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
     {"Record suspension test", "Research only. Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
+    {"Car research run", "One guided drive of about 3 minutes: the top line says what to do. It records what the game keeps for your car to WheelBridge\\research. Select again to stop and save."},
     {"Record gearbox test", "Up to 5 minutes in this car. Select again to save. Choose Automatic first for stock shifts."},
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
@@ -6314,6 +6555,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine cylinders", "Engine type for the hum: 6 is a smooth inline-6, 8 a lumpy V8, 4 a four-cylinder."},
     {"Bumps & landings", "A thump from kerbs, potholes and crests, and a hit when the car lands after a jump."},
     {"Gear shift kick", "A short kick through the rim on every gear change, stronger under throttle."},
+    {"Nitro kick", "A kick through the rim the moment nitro fires, from the game's own nitro state."},
     {"Light when airborne", "The wheel goes light while the car is in the air (no load on the front tyres)."},
     {"Counter-steer pull", "In a slide the wheel spins toward opposite lock by itself, like a real car's front tyres. 0% = it just goes light."},
     {"Front wheel lock", "How far the game's front wheels turn at full lock (degrees). Used for the counter-steer angle."},
@@ -6405,6 +6647,8 @@ void buildMenu() {
         num("Small-turn boost", L"Steering", L"GameDeadzoneCompensation", &c.steering.deadzoneComp, 100, 0, 40, 1, "%", 0),
         num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 300, 10, "%", 0),
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
+        tog("Real steering ratio", L"Steering", L"RealRatio", &c.steering.realRatio),
+        num("Steering ratio", L"Steering", L"Ratio", &c.steering.ratio, 1, 5, 25, 0.5, " : 1", 1),
         num("Softer around center", L"Steering", L"CenterSoftness", &c.steering.centerSoftness, 100, 0, 80, 5, "%", 0),
         num("Center dead zone", L"Steering", L"InnerDeadzone", &c.steering.innerDeadzone, 100, 0, 10, 0.5, "%", 1),
         sub("Your wheel"),
@@ -6446,6 +6690,7 @@ void buildMenu() {
         num("Engine cylinders", L"ForceFeedback", L"EngineCylinders", &c.ffb.cylinders, 1, 1, 12, 1, "", 0),
         num("Bumps & landings", L"ForceFeedback", L"BumpsAndLandings", &c.ffb.jolts, 1, 0, 100, 5, "%", 0),
         num("Gear shift kick", L"ForceFeedback", L"ShiftKick", &c.ffb.shiftKick, 1, 0, 100, 5, "%", 0),
+        num("Nitro kick", L"ForceFeedback", L"NitroKick", &c.ffb.nitroKick, 1, 0, 100, 5, "%", 0),
         tog("Light when airborne", L"ForceFeedback", L"LightWhenAirborne", &c.ffb.airLight),
         num("ABS pulse", L"ForceFeedback", L"AbsPulse", &c.ffb.absPulse, 1, 0, 100, 5, "%", 0),
         num("Standstill weight", L"ForceFeedback", L"StandstillWeight", &c.ffb.standstillWeight, 1, 0, 100, 5, "%", 0),
@@ -6634,6 +6879,7 @@ void buildMenu() {
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
         tog("Tyres", L"Telemetry", L"Tyres", &c.tele.tyres),
         tog("Car radar", L"Telemetry", L"Radar", &c.tele.radar),
+        tog("Engine data", L"Telemetry", L"Engine", &c.tele.engine),
         sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -6712,6 +6958,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
 #if WB_RESEARCH
+        Item{ItemKind::Action, "Car research run", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActCarResearch},
         Item{ItemKind::Action, "Record gearbox test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGearStudy},
         Item{ItemKind::Action, "Record suspension test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSuspension},
         Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
@@ -7888,7 +8135,8 @@ void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bo
     r.rimTarget=ffb?g_studyRimTarget.load():0;r.requestedForce=ffb?g_studyForce.load():0;
     r.frontUse=g_tyres.live?float(g_tyres.feel.frontUse):-1;r.yaw=float(yaw);
     r.sideslip=g_sideslip.load(); r.sideslipValid=g_sideslipValid.load() && !air;
-    r.rpm=g_engineRadS.load()*9.5493f; r.stalled=g_stalled.load(); r.forcePre=ffb?g_studyForcePre.load():0;
+    const DashRevs dash=dashRevs(now);
+    r.rpm=(dash.fresh ? float(dash.engine) : g_engineRadS.load())*9.5493f; r.stalled=g_stalled.load(); r.forcePre=ffb?g_studyForcePre.load():0;
     {   // the slide that ended since the last row, marked once
         static uint64_t marked=0;
         const uint64_t end=g_driftEndAt.load();
@@ -7896,7 +8144,7 @@ void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bo
         r.outcome=(end && end!=marked) ? int(g_lastSlide.outcome) : 0;
         if (end) marked=end;
     }
-    r.mode=int(g_cfg.gear.driftMode); r.gear=g_gearShown.load();
+    r.mode=int(g_cfg.gear.driftMode); r.gear=dash.gear;
     r.angle=g_driftAngle.load(); r.links=g_sessionDrift.run.links;
     r.clutch=g_clutchPct.load()/100.f; r.kg=g_carKg.load();
     r.contact=float(g_cfg.ffb.contactDetail); r.weight=float(g_cfg.gear.weightFeel);
@@ -7920,6 +8168,10 @@ void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bo
 
 #include "SetupCodes.inl"
 
+#if WB_RESEARCH
+namespace carresearch { void toggle(); }
+#endif
+
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
     switch (action) {
@@ -7940,6 +8192,7 @@ void runAction(int action) {
             toast("Changes undone, menu closed");
             break;
 #if WB_RESEARCH
+        case kActCarResearch: carresearch::toggle(); break;
         case kActGearStudy: toggleRoadCapture(false,false,true); break;
         case kActSuspension: toggleRoadCapture(true,true); break;
         case kActRoad: toggleRoadCapture(); break;
@@ -8947,6 +9200,7 @@ double hudSeconds() {
 
 struct HudState {
     double rpmFrac = 0, rpm = 0, redline = 0;
+    int gear = -2;               // the gear on display (dashRevs)
     double kmh = 0;              // smoothed speed for display
     int shownSpeed = 0;          // the number on screen (changes only by a clear step)
     double lastDraw = 0;         // seconds (high-resolution clock)
@@ -8977,12 +9231,14 @@ double hudValue(const std::string& v) {
     if (v == "rpm_frac") return h.rpmFrac;
     if (v == "redline") return h.redline;
     if (v == "gear") {
-        const int g = h.demo ? demoGear(h.time) : g_gearShown.load();
+        const int g = h.demo ? demoGear(h.time) : h.gear;
         return g == 0 ? 0 : g < 0 ? 1 : g + 1;
     }
     if (v == "shift_on") return h.rpmFrac >= shiftPoint(c) / 100.0 ? 1 : 0;
     if (v == "shift") return (h.rpmFrac >= shiftPoint(c) / 100.0 && (GetTickCount64() / 110) % 2 == 0) ? 1 : 0;
     // Nitro "on": firing, or held with some left (so an empty bottle does not glow).
+    // The game's own state where it can be read: the light needs no setting then.
+    if (g_nitroExact.load() && (v == "nitro" || v == "nitro_firing")) return g_nitroFiring.load() ? 1 : 0;
     if (!g_cfg.hud.nitroLive && (v == "nitro" || v == "nitro_firing" || v == "nitro_empty")) return 0;
     if (!g_cfg.hud.nitroLive && v == "nitro_level") return 1;
     if (v == "nitro") return (g_nitroFiring.load() || (g_nitroHeld.load() && g_nitroLevel.load() > 0.01f)) ? 1 : 0;
@@ -8999,10 +9255,10 @@ double hudValue(const std::string& v) {
     // Reaction slots for portrait pictures (e.g. portrait_blink.png).
     if (v == "blink") return h.time < h.blinkUntil ? 1 : 0;
     if (v == "hit") return GetTickCount64() - g_impactAt.load() < 900 ? 1 : 0;
-    if (v == "excited") return (g_nitroHeld.load() || h.rpmFrac >= shiftPoint(c) / 100.0) ? 1 : 0;
-    if (v == "idle") return (g_speedMs.load() < 1.0 && !g_nitroHeld.load()) ? 1 : 0;
+    if (v == "excited") return (g_nitroHeld.load() || g_nitroFiring.load() || h.rpmFrac >= shiftPoint(c) / 100.0) ? 1 : 0;
+    if (v == "idle") return (g_speedMs.load() < 1.0 && !g_nitroHeld.load() && !g_nitroFiring.load()) ? 1 : 0;
     if (v == "calm") return (h.time >= h.blinkUntil && GetTickCount64() - g_impactAt.load() >= 900 &&
-                             !g_nitroHeld.load() && h.rpmFrac < shiftPoint(c) / 100.0) ? 1 : 0;
+                             !g_nitroHeld.load() && !g_nitroFiring.load() && h.rpmFrac < shiftPoint(c) / 100.0) ? 1 : 0;
     return carLightValue(v);
 }
 
@@ -9067,9 +9323,11 @@ void drawHud() {
     loadSkinTextures(24);
     // Revs, smoothed (~60 ms); stale after 0.5 s (no gearbox data: speed only).
     const uint64_t now = GetTickCount64();
-    const bool fresh = now - g_revsAt.load() < 500;
-    const double top = g_topRadS.load(), eng = g_engineRadS.load();
+    const DashRevs revs = dashRevs(now);
+    const bool fresh = revs.fresh;
+    const double top = revs.top, eng = revs.engine;
     const double frac = demo ? wb::dash::rev(lightT) : fresh && top > 1.0 ? std::clamp(eng / top, 0.0, 1.1) : 0.0;
+    hs.gear = revs.gear;
     // Time-based smoothing, so it looks the same at any frame rate: the
     // needle follows the engine within ~70 ms; the speed number within
     // ~150 ms and only changes once it is clearly on the next value.
@@ -9090,7 +9348,7 @@ void drawHud() {
         hs.bobPhase += dt * 2.0 * 3.14159265 * (0.45 + 2.6 * hs.rpmFrac * hs.rpmFrac);
         const float bobAmp = static_cast<float>(0.35 + 0.65 * std::min(1.0, hs.rpmFrac));
         hs.dy = static_cast<float>(std::sin(hs.bobPhase)) * bobAmp;
-        const int gear = demo ? demoGear(t) : g_gearShown.load();
+        const int gear = demo ? demoGear(t) : hs.gear;
         if (hs.lastGear != -99 && gear != hs.lastGear) hs.hopAt = t;
         hs.lastGear = gear;
         const double k = (t - hs.hopAt) / 0.32;
@@ -9122,7 +9380,12 @@ void drawHud() {
     if (!demo && g_cfg.hud.logRevs && now - hs.lastLog >= 1000) {
         hs.lastLog = now;
         log(fmt(L"HUD: %.0f km/h, engine %.1f rad/s (%.0f rpm), redline %.1f rad/s (%.0f rpm), %.0f%%, gear %d",
-                g_speedMs.load() * 3.6, eng, hs.rpm, top, hs.redline, frac * 100.0, g_gearShown.load()));
+                g_speedMs.load() * 3.6, eng, hs.rpm, top, hs.redline, frac * 100.0, hs.gear));
+        if (const GameCar& game = g_gameCar; game.fresh(now) && game.engineOk)
+            log(fmt(L"HUD: the game's engine: %.0f N m, %.0f kW, boost %.2f%ls, %.0f C, nitro %ls; inputs %ls gas %.2f brake %.2f steer %.2f.",
+                    game.engine.torque, game.engine.watts() / 1000.0, game.engine.boost, game.turbo.fitted() ? L"" : L" (no turbo seen)",
+                    game.engine.temperature, game.engine.nitro() ? L"firing" : L"off", game.carOk ? L"" : L"(old)",
+                    game.car.throttle, game.car.brake, game.car.steer));
     }
     // Canvas -> screen: Size is the canvas height in % of the screen; X/Y its centre.
     const auto dial = g_edit.active ? g_edit.p[0] : wb::layout::Place{c.x,c.y,c.size};
@@ -9212,7 +9475,7 @@ struct TeleState {
 void drawTelemetry() {
     auto c = g_cfg.tele;
     if (g_cfg.gear.driftMode==3) {
-        if (!c.enabled) c.graph=c.inputs=c.gmeter=c.tyres=false;
+        if (!c.enabled) c.graph=c.inputs=c.gmeter=c.tyres=c.radar=c.engine=false;
         c.enabled=c.drift=true;
     }
     if(g_edit.active) {
@@ -9223,9 +9486,9 @@ void drawTelemetry() {
     if (!g_edit.active && g_cfg.hud.hideFirstPerson && g_firstPerson.load()) return;
     if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 0.5)) return;
     const uint64_t now = GetTickCount64();
-    const float thr = std::clamp(g_padThrottle.load(), 0.0f, 1.0f), brk = std::clamp(g_padBrake.load(), 0.0f, 1.0f);
-    const float clu = std::clamp(g_clutchPct.load() / 100.0f, 0.0f, 1.0f), steer = g_steerNorm.load();
-    const float ffb = std::clamp(g_ffbPull.load(), 0.0f, 1.0f);
+    const DashInputs in = dashInputs(now);   // the wheel's, or the controller's as the game takes them
+    const float thr = in.throttle, brk = in.brake, clu = in.clutch, steer = in.steer;
+    const float ffb = in.wheel ? std::clamp(g_ffbPull.load(), 0.0f, 1.0f) : 0.0f;
     const float kmh = g_speedMs.load() * 3.6f;
     if (now - g_tele.lastSample >= 33) {     // 30 samples a second, 5 seconds
         g_tele.lastSample = now;
@@ -9236,7 +9499,7 @@ void drawTelemetry() {
     // Units: a block is 100 units high; u / ux convert to screen fractions.
     // Each block has its own place: moved apart in the HUD editor, or in the
     // strip (side by side from X / Y).
-    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph, c.radar};
+    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph, c.radar, c.engine};
     float u = 0, ux = 0, x0 = 0, y0 = 0;
     auto place = [&](int k) {
         const wb::layout::Place pl = c.part[k].x >= 0 ? c.part[k]
@@ -9410,6 +9673,44 @@ void drawTelemetry() {
         // Parked or between readings: the tyres just stay empty (no message).
         if (live) { std::snprintf(buf, sizeof(buf), "GRIP %.2f", g_tyreMu.load()); T(buf, 50, 88, 10); }
     }
+    if (c.engine) {
+        // The engine as the game has it: power, torque, the boost gauge of a
+        // turbo car, temperature, and a light while nitro fires.
+        place(6);
+        panel(100);
+        T("ENGINE", 50, 4, 11);
+        const GameCar& game = g_gameCar;
+        const bool live = game.fresh(now) && game.engineOk;
+        const auto& e = game.engine;
+        static double hp = 0, nm = 0, bar = 0, shownAt = 0;   // eased, so the numbers can be read
+        const double tNow = hudSeconds();
+        const double k = 1.0 - std::exp(-std::clamp(tNow - shownAt, 0.0, 0.5) / 0.08);
+        shownAt = tNow;
+        hp += ((live ? e.watts() / 745.7 : 0.0) - hp) * k;
+        nm += ((live ? e.torque : 0.0) - nm) * k;
+        bar += ((live ? e.boost : 0.0) - bar) * k;
+        char buf[32];
+        auto whole = [](double v) { return std::lround(v); };   // never "-0"
+        if (live) std::snprintf(buf, sizeof(buf), "%ld", whole(hp)); else std::snprintf(buf, sizeof(buf), "-");
+        T(buf, 42, 16, 26);
+        T("HP", 82, 27, 11);
+        if (live) std::snprintf(buf, sizeof(buf), "%ld", whole(nm)); else std::snprintf(buf, sizeof(buf), "-");
+        T(buf, 42, 44, 18);
+        T("NM", 82, 50, 11);
+        if (live && game.turbo.fitted()) {   // -1 to 1 bar, from the middle
+            R(10, 67, 80, 4, track);
+            const float at = 50 + 40 * std::clamp(static_cast<float>(bar), -1.0f, 1.0f);
+            R(std::min(50.0f, at), 67, std::fabs(at - 50), 4, bar > 0 ? themeAccent() : 0x5A6070FF);
+            R(49.6f, 65, 0.8f, 8, 0x8A90A0FF);
+            const double tenth = std::round(bar * 10.0) / 10.0;
+            std::snprintf(buf, sizeof(buf), "BOOST %.1f BAR", tenth == 0.0 ? 0.0 : tenth);
+            T(buf, 50, 74, 9);
+        }
+        if (live) { std::snprintf(buf, sizeof(buf), "%ld C", whole(e.temperature)); T(buf, 25, 87, 10); }
+        const bool nitro = live && e.nitro();
+        R(52, 86, 40, 11, nitro ? 0x2F7BFFFF : track);
+        T("NITRO", 72, 87.5f, 8);
+    }
     if (c.radar) {
         // Car radar: rings at 5 and 10 m, your car in the middle, the others
         // as boxes (turned ones wider), orange on a side with a car alongside.
@@ -9572,7 +9873,11 @@ std::string categorySummary(int header) {
         return std::string(b);
     };
     char b[64];
-    if (name == "Steering") { std::snprintf(b, sizeof(b), "%.2fx, %.0f deg", c.steering.gain, c.wheelRotation); return b; }
+    if (name == "Steering") {
+        if (c.steering.realRatio) std::snprintf(b, sizeof(b), "%.1f : 1, %.0f deg", c.steering.ratio, c.wheelRotation);
+        else std::snprintf(b, sizeof(b), "%.2fx, %.0f deg", c.steering.gain, c.wheelRotation);
+        return b;
+    }
     if (name == "Force feedback") {
         if (!c.ffb.enabled) return "Off";
         std::snprintf(b, sizeof(b), "%.0f%%", c.ffb.strength); return b;
@@ -9905,7 +10210,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.2");
+        else std::snprintf(pos, sizeof(pos), "v0.9.3-dev");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -12573,6 +12878,10 @@ struct ScriptNitroScan {
     }
 } g_scriptNitro;
 
+#if WB_RESEARCH
+#include "CarResearch.inl"
+#endif
+
 Natives loadNatives() {
     Natives n;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -12763,18 +13072,19 @@ void simhubTick(Natives& n, const Entity& veh, float speed) {
             s.suspNorm[w] = float(std::clamp(g_simSusp.depth[w] / travel, 0.0, 1.0));
         }
     }
-    // Power and torque from the game's own tyre forces: the push along the car
-    // times its speed, while you accelerate (throttle on, no brake, speeding
-    // up); torque is that power over the engine's speed with the clutch up.
-    if (g_tyres.live) {
-        double push = 0.0;
-        for (int w = 0; w < 4; ++w) push += g_tyres.latest.lon[w];
-        const bool driving = g_padThrottle.load() > 0.05f && g_padBrake.load() < 0.05f && g_gLong.load() < -0.02f && speed > 1.0f;
-        if (driving && std::isfinite(push)) {
-            const double watts = std::min(std::fabs(push) * std::fabs(speed), 2.0e6);
-            s.power = float(watts);
-            const double engine = g_engineRadS.load();
-            if (engine > 50.0 && g_clutchPct.load() < 10.0f) s.torque = float(std::min(watts / engine, 5000.0));
+    // The engine, drivetrain and inputs, from the game (GameCar).
+    const GameCar& game = g_gameCar;
+    if (game.fresh(s.at)) {
+        if (game.named) s.idle = float(game.idle);
+        if (game.engineOk) {
+            s.torque = float(game.engine.torque);
+            s.power = float(game.engine.watts());
+            if (game.turbo.fitted()) s.boost = float(game.engine.boost * wb::gamecar::kPsiPerBar);
+        }
+        s.drivetrain = std::max(0, game.drivetrain);
+        if (game.carOk) {
+            s.throttle = float(game.car.throttle); s.brake = float(game.car.brake);
+            s.steer = float(game.car.steer); s.handbrake = game.car.handbrake;
         }
     }
     s.ordinal = static_cast<int32_t>((g_carModel ^ (g_carModel >> 32)) & 0x7FFFFFFF);
@@ -12887,6 +13197,97 @@ void publishSlideEnd(uint64_t now) {
                 wb::drift::outcomeName(s.outcome), s.held, s.entry, s.exit, s.lo, s.hi, s.peak, s.links, s.links==1?L"":L"s", s.points));
     }
 }
+// The nitro light and bar, script thread, each physics reading (dt seconds,
+// `accel` in m/s^2). Whether it fires is the game's own state. Only where that
+// has never been readable in this car is it judged from the car's push, as
+// before 0.9.3. How much is left isn't read from the game yet: with NitroLive
+// the bar drains and refills on time, otherwise it stays full.
+void nitroTick(double dt, double accel, double speed, uint64_t now) {
+    static wb::NitroModel nitro;
+    static uint64_t nitroCar = 0, gearAt = 0;
+    static int lastGear = -3;
+    if (g_carModel != nitroCar) { nitroCar = g_carModel; nitro.level = 1.0; nitro.firing = false; }
+    const int gearNow = g_gearShown.load();
+    if (gearNow != lastGear) { lastGear = gearNow; gearAt = now; }
+    nitro.burnS = g_cfg.hud.nitroBurn;
+    nitro.refillS = g_cfg.hud.nitroRefill;
+    if (g_nitroExact.load()) {
+        wb::nitroFollow(nitro, dt, g_gameNitro.load() == 1);
+        if (nitro.event == 2) log(fmt(L"Nitro (the game's): ended after %.1f s.", nitro.fireTime));
+        g_nitroLevel.store(static_cast<float>(nitro.level));
+        return;
+    }
+    const double before = nitro.baseline;
+    wb::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
+                    accel, speed, now - gearAt < 600);
+    if (nitro.event == 1)
+        log(fmt(L"Nitro: fired (%.1f m/s2 more push than before).", nitro.acc - before));
+    else if (nitro.event == 3)
+        log(L"Nitro: pressed at full throttle with no extra push - the bar now reads empty.");
+    else if (nitro.event == 2) {
+        if (nitro.learnedBurn > 0.0) {
+            // Moves a quarter of the way each time, so one odd use cannot wreck it.
+            const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + nitro.learnedBurn * 0.25) * 10.0) / 10.0;
+            {
+                std::lock_guard<std::mutex> lock(g_cfgLock);
+                g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
+            }
+            wchar_t buf[16];
+            swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+            iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
+            log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
+                    nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
+        } else {
+            log(fmt(L"Nitro: ran out after %.1f s.", nitro.fireTime));
+        }
+    }
+    // The engine's own sign: nitro lets it rev past the limiter
+    // (seen at 109-110% of redline, standing or moving). Held and
+    // over the limit counts as firing, even with no push to see.
+    {
+        const double top = g_topRadS.load();
+        const bool revsFresh = GetTickCount64() - g_revsAt.load() < 300;
+        const bool overRev = revsFresh && top > 1.0 && g_engineRadS.load() > top * 1.04;
+        static bool overLogged = false;
+        static double overFor = 0.0, overGone = 0.0, overStartLevel = 1.0;
+        if (g_nitroHeld.load() && overRev && !nitro.firing) {
+            if (overFor == 0.0) overStartLevel = std::max(nitro.level, 0.15);
+            overFor += dt; overGone = 0.0;
+            nitro.level = std::max(0.02, nitro.level - dt / std::max(1.0, nitro.burnS));
+            if (!overLogged) { overLogged = true; log(L"Nitro: firing (engine past its limiter while held)."); }
+            g_nitroFiring.store(true);
+        } else {
+            // Still held, but the engine fell back under its limit for
+            // 0.6 s: the bottle ran out. A long use teaches its size.
+            if (g_nitroHeld.load() && overFor > 0.0 && !nitro.firing) {
+                overGone += dt;
+                if (overGone >= 0.6) {
+                    nitro.level = 0.0;
+                    if (overFor >= 2.0 && overStartLevel >= 0.7) {
+                        const double learned = std::clamp(overFor / overStartLevel, 2.0, 30.0);
+                        const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + learned * 0.25) * 10.0) / 10.0;
+                        {
+                            std::lock_guard<std::mutex> lock(g_cfgLock);
+                            g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
+                        }
+                        wchar_t buf[16];
+                        swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
+                        iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
+                        log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
+                                overFor, learned, g_cfg.hud.nitroBurn));
+                    } else {
+                        log(fmt(L"Nitro: ran out after %.1f s past the limiter.", overFor));
+                    }
+                    overFor = 0.0; overGone = 0.0;
+                }
+            }
+            if (!g_nitroHeld.load()) { overLogged = false; overFor = 0.0; overGone = 0.0; }
+            g_nitroFiring.store(nitro.firing);
+        }
+    }
+    g_nitroLevel.store(static_cast<float>(nitro.level));
+}
+
 void clearSlide(bool resetBest) {
     g_tandemDistance=0;
     const double best=resetBest ? 0. : g_sessionDrift.best;
@@ -12952,7 +13353,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.2-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.3-dev starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -13095,6 +13496,7 @@ void scriptMain() {
                         carLinkTick(havePos ? pos : nullptr, speed);
                     }
                     tyreTick(driving, speed);
+                    gameCarTick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
                     // guessing from shift timing or number of forward gears.
                     // A late tyre reading must never change mode in motion.
@@ -13392,87 +13794,7 @@ void scriptMain() {
                                 if (accel < -25.0 && dt >= 0.02) g_impactAt.store(now);
                                 gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
                                 g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
-                                // Nitro bar: drains while nitro really pushes, empty when the
-                                // push ends (learning the bottle) or a press gives none.
-                                {
-                                    static wb::NitroModel nitro;
-                                    static uint64_t nitroCar = 0, gearAt = 0;
-                                    static int lastGear = -3;
-                                    if (g_carModel != nitroCar) { nitroCar = g_carModel; nitro.level = 1.0; nitro.firing = false; }
-                                    const int gearNow = g_gearShown.load();
-                                    if (gearNow != lastGear) { lastGear = gearNow; gearAt = now; }
-                                    nitro.burnS = g_cfg.hud.nitroBurn;
-                                    nitro.refillS = g_cfg.hud.nitroRefill;
-                                    const double before = nitro.baseline;
-                                    wb::nitroStep(nitro, dt, g_nitroHeld.load(), g_padThrottle.load(std::memory_order_relaxed),
-                                                    accel, speed, now - gearAt < 600);
-                                    if (nitro.event == 1)
-                                        log(fmt(L"Nitro: fired (%.1f m/s2 more push than before).", nitro.acc - before));
-                                    else if (nitro.event == 3)
-                                        log(L"Nitro: pressed at full throttle with no extra push - the bar now reads empty.");
-                                    else if (nitro.event == 2) {
-                                        if (nitro.learnedBurn > 0.0) {
-                                            // Moves a quarter of the way each time, so one odd use cannot wreck it.
-                                            const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + nitro.learnedBurn * 0.25) * 10.0) / 10.0;
-                                            {
-                                                std::lock_guard<std::mutex> lock(g_cfgLock);
-                                                g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
-                                            }
-                                            wchar_t buf[16];
-                                            swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                            iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
-                                            log(fmt(L"Nitro: ran out after %.1f s; a full bottle lasts about %.1f s (bar now %.1f s).",
-                                                    nitro.fireTime, nitro.learnedBurn, g_cfg.hud.nitroBurn));
-                                        } else {
-                                            log(fmt(L"Nitro: ran out after %.1f s.", nitro.fireTime));
-                                        }
-                                    }
-                                    // The engine's own sign: nitro lets it rev past the limiter
-                                    // (seen at 109-110% of redline, standing or moving). Held and
-                                    // over the limit counts as firing, even with no push to see.
-                                    {
-                                        const double top = g_topRadS.load();
-                                        const bool revsFresh = GetTickCount64() - g_revsAt.load() < 300;
-                                        const bool overRev = revsFresh && top > 1.0 && g_engineRadS.load() > top * 1.04;
-                                        static bool overLogged = false;
-                                        static double overFor = 0.0, overGone = 0.0, overStartLevel = 1.0;
-                                        if (g_nitroHeld.load() && overRev && !nitro.firing) {
-                                            if (overFor == 0.0) overStartLevel = std::max(nitro.level, 0.15);
-                                            overFor += dt; overGone = 0.0;
-                                            nitro.level = std::max(0.02, nitro.level - dt / std::max(1.0, nitro.burnS));
-                                            if (!overLogged) { overLogged = true; log(L"Nitro: firing (engine past its limiter while held)."); }
-                                            g_nitroFiring.store(true);
-                                        } else {
-                                            // Still held, but the engine fell back under its limit for
-                                            // 0.6 s: the bottle ran out. A long use teaches its size.
-                                            if (g_nitroHeld.load() && overFor > 0.0 && !nitro.firing) {
-                                                overGone += dt;
-                                                if (overGone >= 0.6) {
-                                                    nitro.level = 0.0;
-                                                    if (overFor >= 2.0 && overStartLevel >= 0.7) {
-                                                        const double learned = std::clamp(overFor / overStartLevel, 2.0, 30.0);
-                                                        const double burn = std::round((g_cfg.hud.nitroBurn * 0.75 + learned * 0.25) * 10.0) / 10.0;
-                                                        {
-                                                            std::lock_guard<std::mutex> lock(g_cfgLock);
-                                                            g_cfg.hud.nitroBurn = std::clamp(burn, 2.0, 30.0);
-                                                        }
-                                                        wchar_t buf[16];
-                                                        swprintf_s(buf, L"%.1f", g_cfg.hud.nitroBurn);
-                                                        iniWrite(L"HUD", L"NitroSeconds", buf, (iniFile()).c_str());
-                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter; a full bottle lasts about %.1f s (bar now %.1f s).",
-                                                                overFor, learned, g_cfg.hud.nitroBurn));
-                                                    } else {
-                                                        log(fmt(L"Nitro: ran out after %.1f s past the limiter.", overFor));
-                                                    }
-                                                    overFor = 0.0; overGone = 0.0;
-                                                }
-                                            }
-                                            if (!g_nitroHeld.load()) { overLogged = false; overFor = 0.0; overGone = 0.0; }
-                                            g_nitroFiring.store(nitro.firing);
-                                        }
-                                    }
-                                    g_nitroLevel.store(static_cast<float>(nitro.level));
-                                }
+                                nitroTick(dt, accel, speed, now);
                             }
                             lastSpeed = speed;
                             g_gLat.store(static_cast<float>(std::clamp(yawRate * 3.14159265358979 / 180.0 * speed / 9.81, -3.0, 3.0)));
@@ -13654,12 +13976,16 @@ void scriptMain() {
                 }
             }
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
+#if WB_RESEARCH
+            carresearch::tick(natives,camVeh,driving,speed);
+#endif
             if (!driving && g_driving.load()) {
                 finishRoadCapture();
                 g_driverSession.store(0);
                 clearSlide(false); g_carKg=0; physicsSession=0;
                 if (g_cruiseOn.exchange(false)) log(L"Cruise control off (left the driver seat).");
                 tyreTick(false, 0.0);
+                gameCarTick(Entity{}, false, 0.0);
                 g_launchState.store(0);
                 g_roadCar=false;g_excludedVehicle=false;setTransmissionModel(0);
                 g_hillGrade=0;g_lugWarning=0;
@@ -13729,6 +14055,9 @@ void scriptMain() {
         mousehud::early();
         drawHud();
         drawTelemetry();
+#if WB_RESEARCH
+        carresearch::draw();
+#endif
         // (the small gear box at the bottom right is gone: the gear shows in the speedometer)
         drawWheelStatus();
         // Changes save themselves a moment after they are made, so a reload
@@ -13756,7 +14085,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.2-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.3-dev"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

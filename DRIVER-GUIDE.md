@@ -287,6 +287,8 @@ Wheel Bridge reads DirectInput devices and creates a virtual gamepad inside VODK
 
 Match **Wheel rotation** to your wheel software. Adjust gain, inversion and inner deadzone to suit the wheel. **Deadzone compensation** helps small movements get past the game's stick deadzone. **High-speed steering boost** adds steering as speed rises, leaving parking manoeuvres alone. The game still applies its own steering filters.
 
+**Real steering ratio** replaces the gain and the boost with one number, like a real rack: at 12 : 1, turning the rim 120° turns the front wheels 10°, at any speed and in every car. The game limits how far the front wheels turn as you go faster (57° when slow, 25° at 65 km/h, 8° at 230 km/h, the same in every car measured), so at high speed the steering lock comes sooner. 12 to 16 feels like a road car, 8 to 11 like a race or drift car. It works best with 900° of rotation.
+
 </details>
 
 ### Force feedback
@@ -364,7 +366,7 @@ Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The game doesn't report nitro, so the bar stays full by default. **Nitro bar follows nitro** estimates three seconds of boost and a 30-second refill.
+A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The nitro bar lights up exactly while nitro fires; that's the game's own state. How much is left isn't read from the game yet, so the bar looks full by default. **Nitro bar follows nitro** also drains it while nitro fires (three seconds in all) and refills it over 30 seconds, on time.
 
 </details>
 
@@ -374,7 +376,7 @@ The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit H
 
 ### Telemetry
 
-Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. Choose the panels, size, position and opacity you want.
+Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, a turbo's boost and a light while nitro fires, all read from the game. Choose the panels, size, position and opacity you want.
 
 ### In-game settings menu
 
@@ -409,6 +411,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 |---|---|---|
 | Steering gain | 1.3 | How much the car steers for a given wheel angle |
 | High-speed steering boost | 150% | Extra steering at speed, where the game cuts steering |
+| Real steering ratio | Off (12 : 1) | The front wheels follow the rim by a fixed ratio at any speed, instead of the gain and boost |
 | Boost complete at | 80 km/h | Speed where the boost reaches full strength |
 | Deadzone compensation | 24% | Skips the game's stick deadzone so small turns steer |
 | Force feedback strength | 100% | Overall force level |
@@ -498,7 +501,6 @@ These are base values. Presets and saved profiles can change how the wheel feels
 
 ### Next
 
-- **Telemetry out to SimHub**, so bass shakers, motion seats and dashboards can use Wheel Bridge's data, including each wheel's suspension.
 - **Auto-tune for each car**: the force tuner (0.9.1) per car, so each keeps its own level.
 - **Sand that drags the wheel**, told apart from grass.
 - **A flicker-free moving first-person camera.** Any camera movement from a script currently makes the roadside flicker.

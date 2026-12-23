@@ -62,10 +62,11 @@ Everything here is a setting with a description, and it starts at sensible defau
   - Landings thump, and crests go light.
   - Each surface has its own feel: cobbles chatter, gravel crunches, grass wobbles.
 - **Wet roads.** The steering goes lighter in rain, and heavy rain at speed can make the front float.
-- **Crash jolt and impact kick** when you hit something.
+- **Crash jolt and impact kick** when you hit something, and a **nitro kick** the moment nitro fires.
 
 ### 🎯 Steering
 - **1:1 rotation.** The game steers exactly as far as your rim turns, with **Real steering lock** per car.
+- **Real steering ratio** (optional). The game turns the front wheels less and less as you go faster. This takes that out: the front wheels turn by your rim's angle divided by a ratio you choose, such as 12:1, the same at any speed and in every car, like a real steering rack.
 - **Steering feel.** Rack friction and weight, a softer feel around centre, small-turn boost and speed-sensitive steering.
 - **Driving feel presets** (Futo, City, SUV and more), each with its own force and steering character.
 - **Auto-tune force** and **Wheel type** settings suit gear, belt and direct-drive bases.
@@ -191,10 +192,12 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 ## HUD and telemetry
 
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
-- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph and a **car radar**.
+- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar** and **engine data**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
   - Telemetry is on by default, showing the drift meter and the radar.
 - **Car radar:** a spotter showing cars within 20 m from above. The side a car is alongside glows orange.
+- **Engine data:** power, torque and temperature, the boost gauge of a turbo car, and a light while nitro fires. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.
+- **Nitro light.** The speedometer's nitro bar lights up exactly while nitro fires. How much is left isn't read from the game yet.
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
 - **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.
 
@@ -206,7 +209,14 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 2. In SimHub, pick **Forza Horizon 5** and set its UDP port (Game config) to the same number. If SimHub offers to configure the game, dismiss it.
 3. **Phone or tablet:** in SimHub open **Dash Studio**, choose a dashboard and press **Open in phone or tablet**. Scan the QR code with the phone on the same Wi-Fi.
 
-What's sent: speed, revs and redline, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering from your wheel, g-forces, velocity, yaw/pitch/roll and their rates, position, per-wheel spin, slip and grip use (when the tyres are read), suspension compression per wheel, power and torque while you accelerate (from the game's tyre forces, so measured at the wheels), distance and time in the car. Not known here, so sent as 0: tyre temperatures, boost, laps and car class. Fuel always reads full. With a controller in use the pedals and steering read 0.
+It works with a wheel or a controller. What's sent:
+
+- **Engine, from the game itself:** revs, idle and redline, torque and power (negative while the engine brakes), boost for cars with a turbo, and which wheels are driven. Torque, power, boost and idle need ViceHook 0.28.1 or newer, the driven wheels 0.29.2. A turbo's boost shows once it has first pushed the car.
+- **Driving:** speed, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering. With a controller they're what the game takes from it; the game itself holds a stopped car on the handbrake.
+- **Motion:** g-forces, velocity, yaw, pitch and roll with their rates, position, distance and time in the car.
+- **Each wheel:** spin, slip and grip use (when the tyres are read) and suspension compression.
+
+Anything that can't be read is sent as 0: tyre temperatures, laps and car class. Fuel always reads full, since the game has none.
 
 ### Drift challenge
 

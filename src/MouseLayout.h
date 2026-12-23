@@ -11,8 +11,10 @@ struct Rect {
 struct Place {double x=0,y=0,size=0;};
 // The speedometer, then each telemetry block on its own (they can sit
 // apart), then the old radio slot (kept for the box maths).
-enum Panel {Dial,Inputs,GMeter,Drift,Tyres,Graph,Radar,Radio,kPanels};
-constexpr int kTeleParts=6;   // Inputs..Radar
+enum Panel {Dial,Inputs,GMeter,Drift,Tyres,Graph,Radar,Engine,Radio,kPanels};
+constexpr int kTeleParts=7;   // Inputs..Engine
+constexpr int kLastTele=Inputs+kTeleParts-1;
+static_assert(kLastTele==Engine);
 inline Rect box(int i,Place p,double ratio) {
     const float h=float(p.size*.01),w=float(h*ratio);
     return {float(p.x*.01)-(i==Dial?w*.5f:i==Radio?w:0),

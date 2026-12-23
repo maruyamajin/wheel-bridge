@@ -25,12 +25,25 @@ struct SteeringConfig {
     bool invert = false;
     double speedBoost = 0.0;    // extra gain at speed: 0.5 = +50% at boostFullKmh
     double boostFullKmh = 100;  // speed where the boost is complete
+    bool realRatio = false;     // the front wheels turn 1/ratio of the rim's angle at any speed (gain and boost unused)
+    double ratio = 12.0;        // rim degrees per degree at the front wheels
+    double halfTurnDeg = 450.0; // the rim's angle at the end of its rotation
 };
+
+// How far the game turns the front wheels at full steering input (degrees), by
+// the speed along the car's nose: 57.3 below 5 m/s, 25 at 65 km/h, 8 at 230.
+// Measured from the front wheels' real angle, sliding too; the same within 2%
+// in every car recorded, light to heavy (docs/research/CAR-OBJECT.md).
+inline double gameFrontLock(double forwardMs) {
+    return 57.29578 * std::min(1.0, 1.0 / (0.4814 + 0.1009 * std::fabs(forwardMs)));
+}
 
 // Steering gain at a speed: the game cuts steering at speed, so the gain
 // rises smoothly from the base at a standstill to base * (1 + boost) at
 // boostFullKmh and stays there.
 inline double steeringGainAtSpeed(const SteeringConfig& c, double speedKmh) {
+    // A real ratio: just the input that turns the front wheels by rim / ratio.
+    if (c.realRatio && c.ratio > 0.0) return c.halfTurnDeg / (c.ratio * gameFrontLock(speedKmh / 3.6));
     const double full = std::max(c.boostFullKmh, 1.0);
     const double t = std::clamp(speedKmh / full, 0.0, 1.0);
     const double s = t * t * (3.0 - 2.0 * t);
@@ -449,6 +462,28 @@ inline void nitroStep(NitroModel& n, double dt, bool held, double throttle, doub
         n.firing = false;
         n.event = 2;
     }
+}
+
+// The same bar where the game says whether nitro fires (GameCar.h): one step of
+// `dt` seconds. Firing is exact; how much is left is timed. A full one fires
+// for 3.0 s in all, in one go or in parts (recorded in two cars, 2.94 to 3.09 s
+// each time the game ran at full speed), then refills over `refillS`.
+constexpr double kNitroFires = 3.0;
+inline void nitroFollow(NitroModel& n, double dt, bool firing) {
+    n.event = 0;
+    if (!(dt > 0.0)) return;
+    if (firing) {
+        if (!n.firing) { n.firing = true; n.fireTime = 0.0; n.event = 1; }
+        n.fireTime += dt;
+        n.level = std::max(0.02, n.level - dt / kNitroFires);   // still firing: not empty yet
+        return;
+    }
+    if (n.firing) {
+        n.firing = false;
+        n.event = 2;
+        if (n.level < 0.08) n.level = 0.0;
+    }
+    n.level = std::min(1.0, n.level + dt / std::max(1.0, n.refillS));
 }
 
 // Final centering scale 0..1: the speed-based weight, of which `cornering`

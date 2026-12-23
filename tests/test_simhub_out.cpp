@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "SimHubOut.h"
 #include <cassert>
 #include <cmath>
