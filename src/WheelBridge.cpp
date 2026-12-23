@@ -33,6 +33,7 @@
 #include "MouseLayout.h"
 #include "Bindings.h"
 #include "ShiftOverlap.h"
+#include "DamageFeel.h"
 #include "CityClutch.h"
 #include "GearStudy.h"
 #include "VehicleCatalog.h"
@@ -276,6 +277,7 @@ struct FfbConfig {
     double frontLock = 40;       // degrees: the front wheels' full lock in the game (for the counter-steer angle)
     double impactKick = 50;      // % yank through the rim when a hit shoves the nose sideways
     double crashJolt = 60;       // % a hard jolt through the rim in any crash (head-on and rear hits too)
+    double damageFeel = 60;      // % a bent front corner pulls and wobbles the wheel until the car is repaired
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
     bool tyreData = true;        // the feel from the game's own tyre forces (menu: Force feedback > Tyre force feedback)
@@ -552,6 +554,7 @@ std::atomic<uint64_t> g_shockAt{0};       // wheel thread -> script: a rough clu
 std::atomic<float> g_shockMag{0};
 std::atomic<float> g_suspKick{0.0f};      // suspension: last kerb kick (+ right), script thread -> wheel thread
 std::atomic<uint64_t> g_suspKickAt{0};
+std::atomic<float> g_dmgPull{0.0f}, g_dmgWobble{0.0f}, g_dmgHz{0.0f};   // damage feel (DamageFeel.h), + = rim right
 std::atomic<float> g_surfRough{0.0f}, g_surfSoft{0.0f}, g_surfLoose{0.0f};   // front wheels on each surface kind, 0..1
 std::atomic<float> g_suspThump{0.0f};     // last central thump 0..0.5
 std::atomic<uint64_t> g_suspThumpAt{0};
@@ -1283,6 +1286,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.frontLock = std::clamp(iniDouble(L"ForceFeedback", L"FrontWheelLock", 40.0), 20.0, 70.0);
     c.ffb.impactKick = pct(L"ForceFeedback", L"ImpactKick", 50);
     c.ffb.crashJolt = pct(L"ForceFeedback", L"CrashJolt", 60);
+    c.ffb.damageFeel = pct(L"ForceFeedback", L"DamageFeel", 60);
     c.ffb.absPulse = pct(L"ForceFeedback", L"AbsPulse", 30);
     c.ffb.standstillWeight = pct(L"ForceFeedback", L"StandstillWeight", 30);
     c.ffb.tyreData = iniBool(L"ForceFeedback", L"TyreData", true);
@@ -1770,6 +1774,18 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
             const double age = static_cast<double>(nowMs - thAt) / 1000.0;
             force += g_suspThump.load(std::memory_order_relaxed) * f.frontThump / 100.0 * 0.8 *
                      std::sin(age * 22.0 * 6.283185307) * std::exp(-age / 0.08) * std::clamp(fade, 0.0, 1.0);
+        }
+        {   // Damage (DamageFeel.h): a bent front corner's pull and its wobble.
+            static double wobPhase = 0;
+            double d = g_dmgPull.load(std::memory_order_relaxed);
+            const double amp = g_dmgWobble.load(std::memory_order_relaxed);
+            if (simDt > 0 && simDt < 0.1) wobPhase = std::fmod(wobPhase + simDt * g_dmgHz.load(std::memory_order_relaxed) * 6.283185307, 6.283185307);
+            d += amp * std::sin(wobPhase);
+            if (d != 0.0) {
+                if (g_live.steering.invert) d = -d;   // steering right -> axis direction, as the kerb kick
+                if (f.invert) d = -d;
+                force += d * std::clamp(fade, 0.0, 1.0);
+            }
         }
         static double rearPhase = 0, texPhase = 0;
         if (simDt > 0 && simDt < 0.1) {
@@ -5789,6 +5805,7 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Damage feel", "A hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side (more with speed) and the wheel wobbles once per turn; a burst front tyre pulls hard. Lasts until the car is repaired or you change car. 0 = off."},
     {"Motion blur", "Motion blur on the first-person camera. The game's own blur turns the view hazy and too bright as you speed up; 0 (default) keeps it sharp."},
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
     {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
@@ -6148,6 +6165,7 @@ void buildMenu() {
         num("Front wheel lock", L"ForceFeedback", L"FrontWheelLock", &c.ffb.frontLock, 1, 20, 70, 1, " deg", 0),
         num("Impact kick", L"ForceFeedback", L"ImpactKick", &c.ffb.impactKick, 1, 0, 100, 5, "%", 0),
         num("Crash jolt", L"ForceFeedback", L"CrashJolt", &c.ffb.crashJolt, 1, 0, 100, 5, "%", 0),
+        num("Damage feel", L"ForceFeedback", L"DamageFeel", &c.ffb.damageFeel, 1, 0, 100, 5, "%", 0),
         sub("Tyres (the game's own tyre forces)"),
         tog("Tyre force feedback", L"ForceFeedback", L"TyreData", &c.ffb.tyreData),
         num("Light at the grip limit", L"ForceFeedback", L"TyreLimitLight", &c.ffb.tyreLimitLight, 1, 0, 100, 5, "%", 0),
@@ -12664,6 +12682,39 @@ void scriptMain() {
                                         driftFeedback={}; interruptSlide(now);
                                     } else driftFeedback.step(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, dt,g_roadCar.load());
                                     g_camMotion = {-yawRate * ys, vx * ss2, vy, tq};   // for the cockpit camera
+                                    {   // Damage you can feel (DamageFeel.h): a sudden change of the car's own velocity is a hit.
+                                        static wb::damage::Feel dmg;
+                                        static Entity dmgCar{};
+                                        static double pvx = 0, pvy = 0, pt = -1;
+                                        static uint64_t pollAt = 0;
+                                        static float bodyWas = -1;
+                                        constexpr uint64_t kBodyHealth = 0x81CC3E91BDEEC47Aull, kTyreBurst = 0x0522993D57192214ull;
+                                        if (!(veh == dmgCar)) { dmg.reset(); dmgCar = veh; pt = -1; bodyWas = -1; }
+                                        const double lx = vx * ss2, ly = vy;
+                                        if (pt >= 0 && tq - pt > 0 && tq - pt < 0.1 && !g_airborne.load() && dmg.impact(lx - pvx, ly - pvy))
+                                            log(fmt(L"Damage: a hit at the %hs (%.0f%%); the steering now pulls %.0f%% at speed.",
+                                                    wb::damage::cornerName(dmg.lastCorner), dmg.lastAmount * 100.0, std::fabs(dmg.pull(25.0)) * 100.0));
+                                        pvx = lx; pvy = ly; pt = tq;
+                                        if (now - pollAt > 500) {
+                                            pollAt = now;
+                                            if (natives.has(kBodyHealth)) {
+                                                float body = -1;
+                                                if (uint64_t* r = natives.run(kBodyHealth, {veh.a, veh.b})) std::memcpy(&body, r, sizeof(body));
+                                                if (std::isfinite(body) && bodyWas >= 0 && body > bodyWas + 50 && dmg.any()) { dmg.reset(); log(L"Damage: the car was repaired; steering straight again."); }
+                                                if (std::isfinite(body)) bodyWas = body;
+                                            }
+                                            if (natives.has(kTyreBurst))
+                                                for (int w = 0; w < 2; ++w) {
+                                                    uint64_t* r = natives.run(kTyreBurst, {veh.a, veh.b, static_cast<uint64_t>(w), 0});
+                                                    const bool b = r && (r[0] & 0xFF) != 0;
+                                                    if (b != dmg.burst[w]) { dmg.burst[w] = b; if (b) log(fmt(L"Damage: the %hs tyre burst.", wb::damage::cornerName(w))); }
+                                                }
+                                        }
+                                        const double k = g_cfg.ffb.damageFeel / 100.0;
+                                        g_dmgPull = float(dmg.pull(speed) * k);
+                                        g_dmgWobble = float(dmg.wobble(speed) * k);
+                                        g_dmgHz = float(wb::damage::Feel::wobbleHz(speed));
+                                    }
                                     lastVelocityT = tq;
                                 }
                                 if (!paused && !g_airborne.load() && dt<=.15) {

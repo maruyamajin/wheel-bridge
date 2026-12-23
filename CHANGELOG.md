@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (after 0.9.2-beta)
+- **Damage feel** (Force feedback, 60%): a hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side, more with speed, and the wheel wobbles once per turn; a burst front tyre pulls hard. Until the car is repaired or you change car.
+- **Kerbs and speed bumps hit harder:** a strike now also jolts the rim (Bumps & landings), the rear wheels too; the kerb pull and front thump last longer.
+- **The Multi-Shift's handbrake axis** is ignored once its buttons are used (H or sequential), so switching it out of handbrake mode can't hold the car. Detect handbrake needs a pull and a release.
+- **First person:** no motion blur by default (Camera > Motion blur).
+- The small gear box at the bottom right is gone; the gear shows in the speedometer.
+
 ## 0.9.2-beta (2026-12-23)
 
 0.9.2 is about the cockpit and the controls: a first-person camera that no
