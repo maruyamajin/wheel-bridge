@@ -10061,7 +10061,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (c.cam >= 0 && (c.rotMode != cfg.rotTest || c.boneMode != cfg.headBoneTest)) cockpitHide(n);
     c.boneMode = cfg.headBoneTest;   // a pointed camera keeps pointing: make it again
     c.rotMode = cfg.rotTest;
-    const double fovNow = c.learned ? c.learnedFov : cfg.fov;   // the game's own view when taking it over
+    // Your Field of view, always; only taking over the game's own first person
+    // keeps the view it learned from it (so the switch doesn't jump).
+    const double fovNow = (c.takeover.on && c.learned) ? c.learnedFov : cfg.fov;
     if (c.cam < 0) {
         uint64_t a, b;
         vcells(pos, a, b);
