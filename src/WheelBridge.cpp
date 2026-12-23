@@ -5838,6 +5838,12 @@ bool storeTransmission(double value) {
 }
 
 void updateGearMode(bool driving) {
+    // No wheel for 3 s (not a reload's first moments or a USB hiccup).
+    static uint64_t wheelMissingSince = 0;
+    const uint64_t tNow = GetTickCount64();
+    if (g_wheelConnected.load()) wheelMissingSince = 0;
+    else if (!wheelMissingSince) wheelMissingSince = tNow;
+    const bool noWheel = wheelMissingSince && tNow - wheelMissingSince > 3000;
     if (g_toggleReq.exchange(0) & 1) {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         if(g_excludedVehicle) toast("Gearbox controls unavailable for this vehicle");
@@ -5847,7 +5853,10 @@ void updateGearMode(bool driving) {
     bool want;
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
-        want = manualForModel(g_cfg.gear.manual);
+        // No wheel connected (a controller alone): the game's own gearbox. The
+        // manual one needs the wheel's pedals and shifter, or the car would
+        // sit in neutral with nothing to put it in gear.
+        want = manualForModel(g_cfg.gear.manual) && !noWheel;
         g_overRevLimit.store(g_cfg.gear.overRev / 100.0);
         g_brakeReverses.store(g_cfg.gear.brakeReverses);
     }
@@ -5877,7 +5886,13 @@ void updateGearMode(bool driving) {
     } else if (!want && g_manualActive.load()) {
         g_manualActive.store(false);
         g_neutral.store(false);
-        log(L"Gearbox: automatic.");
+        log(!noWheel ? L"Gearbox: automatic." : L"Gearbox: automatic (no wheel connected: the game's own gearbox).");
+    }
+    {   // Said once each time it applies.
+        static bool noWheelSaid = false;
+        const bool say = driving && noWheel && manualForModel(g_cfg.gear.manual);
+        if (say && !noWheelSaid) log(L"Gearbox: no wheel connected, so the manual gearbox is off (the game's own gearbox) until a wheel is.");
+        noWheelSaid = say || (noWheelSaid && noWheel);
     }
     static uint64_t lastDiag = 0;
     const uint64_t now = GetTickCount64();
@@ -12247,7 +12262,9 @@ struct NitroScan {
     }
     // nitro: nitro is pushing the car right now (or, if that is unknown, held).
     void tick(uint8_t* g, bool nitro, uint64_t now) {
-        if (!g) { gb = nullptr; return; }
+        // A moment without the pointer (the reading drops out) keeps what was
+        // learned; only another address (another car) starts over.
+        if (!g) return;
         if (g != gb) reset(g);
         std::vector<float> cur; snap(cur);
         if (nitro && !held) { held = true; pressedAt = now; atPress = cur; }
