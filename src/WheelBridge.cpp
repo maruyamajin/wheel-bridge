@@ -10765,6 +10765,20 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
 }
 
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
+    {   // Brightness at speed (diagnostics): the game's screen effect (timecycle
+        // modifier) and which camera renders, every 2 s while moving fast.
+        static uint64_t at = 0;
+        constexpr uint64_t kTcIndex = 0x6C1D4C2C58FAC6BDull;   // GET_TIMECYCLE_MODIFIER_INDEX
+        const uint64_t t = GetTickCount64();
+        const float kmh = g_speedMs.load() * 3.6f;
+        if (kmh > 60 && t - at > 2000 && n.has(kTcIndex)) {
+            at = t;
+            uint64_t* r = n.run(kTcIndex, {});
+            const int tc = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -2;
+            log(fmt(L"Brightness check: %.0f km/h, %ls camera, screen effect (timecycle modifier) %d.", kmh,
+                    g_cockpit.cam >= 0 ? L"Wheel Bridge's" : L"the game's", tc));
+        }
+    }
     Cockpit& c = g_cockpit;
     const Config::Camera& cfg = g_cfg.cam;
     const int mode = g_camMode.load();
