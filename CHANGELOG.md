@@ -33,7 +33,7 @@ a controller, and a drive recorder that explains what the car did.
 
 ### Cabin
 - **1:1 steering wheel:** the rest is learned once and kept, so the game's idle nudge no longer turns it; the pose is set every frame.
-- **Gear stick follows the gear** (experimental: found by name or by its place; the log lists what it found).
+- **Gear stick follows the gear:** found by its name or by its place beside the seat (the log lists what it found).
 - The tyres block no longer says "no tyre data" when parked.
 - **Driving tips** pop-ups (clutch in to start, stalled ...) are off by default.
 
