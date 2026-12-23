@@ -438,7 +438,8 @@ struct Config {
         bool nativeSwing = false;     // old test (Codex): pulsed right-stick swing; replaced by holdFirstPerson
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
         bool freezeTest = false;
-        bool headSwing = false;       // experimental: the cockpit camera moves with the head (the roadside flickers)
+        bool headSwing = false;       // experimental: the cockpit camera moves with the head
+        double swingGlide = 300;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
         bool turnOnlyTest = false;
         bool rotTest = false;
         bool swayOnlyTest = false;
@@ -1312,6 +1313,7 @@ void loadConfig(Config& c = g_cfg) {
     // Still in the car (the only flicker-free camera) unless the experimental
     // head swing is on: then the camera moves, and the roadside flickers.
     c.cam.headSwing = iniBool(L"Camera", L"HeadSwing", false);
+    c.cam.swingGlide = std::clamp(iniDouble(L"Camera", L"SwingGlide", 300), 0.0, 1000.0);
     c.cam.freezeTest = !c.cam.headSwing;
     c.cam.turnOnlyTest = c.cam.rotTest = c.cam.swayOnlyTest = false;
     c.cam.holdFirstPerson = false;
@@ -5614,6 +5616,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine braking", "Simulation: off the throttle in gear, the engine slows the car, more at high revs and in low gears. Manual gearbox. Try 40%. 0 = off."},
     {"Clutch inertia", "Simulation: dumping the clutch takes a moment to bite, longer at high revs. Manual gearbox with a clutch pedal. Try 50%. 0 = off."},
     {"Head swing (experimental)", "Experimental: the cockpit camera looks into slides and corners and sways with the g-forces. The roadside flickers while it moves."},
+    {"Head swing glide", "The view moves by gliding between two cameras, which the game does itself: meant to stop the roadside flicker. Lower follows the head sooner. 0 = the old direct way (flickers)."},
     {"Show advanced settings", "Shows every setting. Off: only the main ones on each page."},
     {"Menu theme", "How this menu looks. Racing: black, white and red. Neon: pink, purple and cyan."},
     {"Swap indicators", "Only if the left indicator button lights the right side."},
@@ -5915,6 +5918,7 @@ void buildMenu() {
         num("Look down", L"Camera", L"LookDown", &c.cam.lookDown, 1, -20, 20, 0.5, " deg", 1),
         sub("Head swing (experimental)"),
         tog("Head swing (experimental)", L"Camera", L"HeadSwing", &c.cam.headSwing),
+        num("Head swing glide", L"Camera", L"SwingGlide", &c.cam.swingGlide, 1, 0, 1000, 50, " ms", 0),
         num("Look into the slide", L"Camera", L"DriftLook", &c.cam.driftLook, 1, 0, 100, 5, "%", 0),
         num("Look into corners", L"Camera", L"LookAhead", &c.cam.lookAhead, 1, 0, 100, 5, "%", 0),
         num("G-force sway", L"Camera", L"GForce", &c.cam.gForce, 1, 0, 100, 5, "%", 0),
@@ -9325,6 +9329,7 @@ constexpr uint64_t kSetCamNearClip = 0x8D59EC9B56DBFD7Dull;       // (cam, metre
 constexpr uint64_t kSetCamActive = 0x9EC7FF3778D6A435ull;         // (cam, on)
 constexpr uint64_t kRenderScriptCams = 0x1B6BD1B0CCD7EE98ull;     // (on, ease, ms, ?, ?, ?)
 constexpr uint64_t kDestroyCam = 0x2802AEBAB1981F49ull;           // (cam, ?)
+constexpr uint64_t kSetCamActiveWithInterp = 0x783E537074EA51D6ull; // (to, from, ms, ease position, ease rotation)
 constexpr uint64_t kDoesCamExist = 0x89B028FBEAC52BA8ull;         // (cam)
 constexpr uint64_t kIsCamRendering = 0x3AC92C60BBEA0759ull;       // (cam)
 constexpr uint64_t kIsGameplayCamRendering = 0xB7CB1BED799F158Eull;
@@ -9475,6 +9480,11 @@ struct CamMotion { double yawLeft = 0, vRight = 0, vForward = 0, at = 0; } g_cam
 
 struct Cockpit {
     int cam = -1;
+    // Head swing by gliding: the second camera is set up off screen, then the
+    // game glides to it; ours on screen is never moved by the script.
+    int spare = -1;
+    uint64_t glideAt = 0;
+    bool glideLogged = false;
     bool rendering = false, yielded = false, rotMode = false, boneMode = false;
     // Riding the head bone: which of the bone's axes are the car's up, forward
     // and side, and which way a turn about each looks (learned).
@@ -9531,6 +9541,9 @@ void cockpitHide(Natives& n) {
         if (c.rendering && n.has(kRenderScriptCams)) n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
         if (n.has(kDestroyCam)) n.run(kDestroyCam, {icell(c.cam), 0});
     }
+    if (c.spare >= 0 && n.has(kDestroyCam)) n.run(kDestroyCam, {icell(c.spare), 0});
+    c.spare = -1;
+    c.glideAt = 0;
     c.cam = -1;
     c.rendering = c.yielded = false;
     c.head.reset();
@@ -10202,6 +10215,36 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             vcells({g.x + headAngles.pitch, g.y + headAngles.roll, g.z + headAngles.yaw}, a, b);
             n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
         }
+    } else if (cfg.headSwing && cfg.swingGlide >= 50 && c.rendering && n.has(kSetCamActiveWithInterp)) {
+        // Glide: set the spare camera up where the head is now (off screen, so
+        // nothing on screen moves), then let the game glide to it. One glide
+        // at a time; small changes wait for the next.
+        const uint64_t ms = static_cast<uint64_t>(std::lround(cfg.swingGlide));
+        const bool moved = wb::cam::length(eye - c.attachedEye) > 0.002 || wb::cam::length(target - c.aimedTarget) > 0.01;
+        if (moved && (!c.glideAt || now - c.glideAt >= ms)) {
+            if (c.spare < 0) {
+                vcells(pos, a, b);
+                static const uint32_t kScriptedCam = joaat("DEFAULT_SCRIPTED_CAMERA");
+                uint64_t* r = n.run(kCreateCamWithParams, {kScriptedCam, a, b, 0, 0, fcell(fovNow), 0, 2});
+                c.spare = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+                if (c.spare >= 0 && n.has(kDoesCamExist) && !flag(kDoesCamExist, {icell(c.spare)})) c.spare = -1;
+            }
+            if (c.spare >= 0) {
+                vcells(eye, a, b);
+                n.run(kAttachCamToEntity, {icell(c.spare), veh.a, veh.b, a, b, 1});
+                vcells(target, a, b);
+                n.run(kPointCamAtEntity, {icell(c.spare), veh.a, veh.b, a, b, 1});
+                n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
+                if (n.has(kSetCamNearClip))
+                    n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
+                n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 1, 1});
+                std::swap(c.cam, c.spare);
+                c.attachedEye = eye;
+                c.aimedTarget = target;
+                c.glideAt = now;
+                if (!c.glideLogged) { c.glideLogged = true; log(fmt(L"Cockpit camera: head swing glides between two cameras (%llu ms).", static_cast<unsigned long long>(ms))); }
+            }
+        }
     } else if (!c.rendering || wb::cam::length(eye - c.attachedEye) > 0.0001) {
         vcells(eye, a, b);
         n.run(kAttachCamToEntity, {icell(c.cam), veh.a, veh.b, a, b, 1});
@@ -10236,7 +10279,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         c.rendering = true;
         c.yielded = false;
         c.renderSince = now;
-    } else if (n.has(kIsCamRendering) && now - c.renderSince > 1500 && !flag(kIsCamRendering, {icell(c.cam)})) {
+    } else if (n.has(kIsCamRendering) && now - c.renderSince > 1500 && !flag(kIsCamRendering, {icell(c.cam)}) &&
+               (c.spare < 0 || !flag(kIsCamRendering, {icell(c.spare)}))) {
         c.rendering = false;
         c.yielded = true;
         cockpitShowDriver(n);
