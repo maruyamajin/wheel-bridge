@@ -2973,7 +2973,12 @@ struct SimSnap {
     float wheelSpeed[4] = {}, slip[4] = {}, use[4] = {};
     int32_t ordinal = 0;
     float speed = 0, raceTime = 0, distance = 0;
+    bool susp = false;
+    float suspM[4] = {}, suspNorm[4] = {};   // compression: m, and 0..1 of the deepest seen in this car
+    float power = 0, torque = 0;             // W and N m at the driven wheels' road speed (tyre forces), 0 off the throttle
 };
+// The suspension as the kerb feel last read it (script thread only).
+struct SimSusp { bool ok = false; double at = 0, travel = 0; float depth[4] = {}; } g_simSusp;
 std::mutex g_simLock;
 SimSnap g_simSnap;
 std::atomic<bool> g_simOn{false};
@@ -3073,6 +3078,10 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
     f.carOrdinal = sn.ordinal;
     f.position[0] = sn.position[0]; f.position[1] = sn.position[2]; f.position[2] = sn.position[1];   // Forza: Y up
     f.speed = std::fabs(sn.speed);
+    if (sn.susp)
+        for (int w = 0; w < 4; ++w) { f.suspensionM[w] = sn.suspM[w]; f.suspensionNorm[w] = sn.suspNorm[w]; }
+    f.power = sn.power;
+    f.torque = sn.torque;
     f.fuel = 1.0f;   // cars here never run dry
     f.distance = sn.distance;
     f.raceTime = f.currentLap = sn.raceTime;
@@ -12451,6 +12460,29 @@ void simhubTick(Natives& n, const Entity& veh, float speed) {
             s.use[w] = float(g_tyres.feel.use[w]);
         }
     }
+    // Suspension: the wheels' compression as the kerb feel reads it (fresh only).
+    if (g_simSusp.ok && t - g_simSusp.at >= 0 && t - g_simSusp.at < 0.3) {
+        s.susp = true;
+        const double travel = std::max(g_simSusp.travel, 0.15);
+        for (int w = 0; w < 4; ++w) {
+            s.suspM[w] = g_simSusp.depth[w];
+            s.suspNorm[w] = float(std::clamp(g_simSusp.depth[w] / travel, 0.0, 1.0));
+        }
+    }
+    // Power and torque from the game's own tyre forces: the push along the car
+    // times its speed, while you accelerate (throttle on, no brake, speeding
+    // up); torque is that power over the engine's speed with the clutch up.
+    if (g_tyres.live) {
+        double push = 0.0;
+        for (int w = 0; w < 4; ++w) push += g_tyres.latest.lon[w];
+        const bool driving = g_padThrottle.load() > 0.05f && g_padBrake.load() < 0.05f && g_gLong.load() < -0.02f && speed > 1.0f;
+        if (driving && std::isfinite(push)) {
+            const double watts = std::min(std::fabs(push) * std::fabs(speed), 2.0e6);
+            s.power = float(watts);
+            const double engine = g_engineRadS.load();
+            if (engine > 50.0 && g_clutchPct.load() < 10.0f) s.torque = float(std::min(watts / engine, 5000.0));
+        }
+    }
     s.ordinal = static_cast<int32_t>((g_carModel ^ (g_carModel >> 32)) & 0x7FFFFFFF);
     s.speed = speed;
     s.raceTime = raceTime;
@@ -13195,6 +13227,8 @@ void scriptMain() {
                                 const bool landedNow=suspAir && !air;
                                 suspAir=air;
                                 suspFeel.step(depth,mat,off,speed,tq,ok && !air,landedNow);
+                                g_simSusp.ok = ok && !air; g_simSusp.at = tq; g_simSusp.travel = suspFeel.travel;   // for SimHub
+                                for (int w=0;w<4;++w) g_simSusp.depth[w] = float(depth[w]);
                                 if (suspFeel.learned)
                                     log(fmt(L"Surface %u learned: %ls.",suspFeel.learnedMaterial,
                                         wb::suspfeel::surfaceName(suspFeel.surfaces.of(suspFeel.learnedMaterial,false))));

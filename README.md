@@ -206,7 +206,7 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 2. In SimHub, pick **Forza Horizon 5** and set its UDP port (Game config) to the same number. If SimHub offers to configure the game, dismiss it.
 3. **Phone or tablet:** in SimHub open **Dash Studio**, choose a dashboard and press **Open in phone or tablet**. Scan the QR code with the phone on the same Wi-Fi.
 
-What's sent: speed, revs and redline, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering from your wheel, g-forces, velocity, yaw/pitch/roll and their rates, position, per-wheel spin, slip and grip use (when the tyres are read), distance and time in the car. Not known here, so sent as 0: suspension travel, tyre temperatures, power, torque, boost, laps and car class. Fuel always reads full. With a controller in use the pedals and steering read 0.
+What's sent: speed, revs and redline, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering from your wheel, g-forces, velocity, yaw/pitch/roll and their rates, position, per-wheel spin, slip and grip use (when the tyres are read), suspension compression per wheel, power and torque while you accelerate (from the game's tyre forces, so measured at the wheels), distance and time in the car. Not known here, so sent as 0: tyre temperatures, boost, laps and car class. Fuel always reads full. With a controller in use the pedals and steering read 0.
 
 ### Drift challenge
 

@@ -6,7 +6,7 @@
 - **The Multi-Shift's handbrake axis** is ignored once its buttons are used (H or sequential), so switching it out of handbrake mode can't hold the car. Detect handbrake needs a pull and a release.
 - **First person:** no motion blur by default (Camera > Motion blur).
 - The small gear box at the bottom right is gone; the gear shows in the speedometer.
-- **SimHub output** (HUD > Telemetry > SimHub, off by default): your car as Forza Horizon packets to SimHub on this PC (127.0.0.1 only), about 60 a second, for SimHub dashboards, phone and tablet dashes (Dash Studio > Open in phone or tablet), shift lights and bass shakers. Pick Forza Horizon 5 in SimHub with the same UDP port (5300 by default).
+- **SimHub output** (HUD > Telemetry > SimHub, off by default): your car as Forza Horizon packets to SimHub on this PC (127.0.0.1 only), about 60 a second, for SimHub dashboards, phone and tablet dashes (Dash Studio > Open in phone or tablet), shift lights and bass shakers. Pick Forza Horizon 5 in SimHub with the same UDP port (5300 by default). Includes suspension compression per wheel, and power and torque at the wheels from the game's tyre forces.
 
 ## 0.9.2-beta (2026-12-23)
 
