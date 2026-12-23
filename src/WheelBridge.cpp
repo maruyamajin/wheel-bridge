@@ -461,6 +461,7 @@ struct Config {
         double turn = 100, move = 100, smooth = 30;   // %, %, ms
         bool invertYaw = false, invertPitch = false;
         bool hideHead = true;          // leave out the driver's own head (near clip)
+        bool insideHint = true;        // tell the game our camera is inside the car (cabin lighting, test)
         bool hideDriver = true;       // hide the whole driver while the cockpit camera shows
         bool nativeSwing = false;     // old test (Codex): pulsed right-stick swing; replaced by holdFirstPerson
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
@@ -1369,6 +1370,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
+    c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", true);
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
     c.cam.holdFirstPerson = iniBool(L"Camera", L"HoldFirstPerson", false);
@@ -5768,6 +5770,7 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
     {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
     {"Record drive", "Records one drive to WheelBridge-session-<n>.csv in mods (inputs, steering, force feedback, tyres, motion and slides on one clock). Press again to stop and save. Open tools\\drive-report.html to read it. Driving is the same with it on or off."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
@@ -6228,6 +6231,7 @@ void buildMenu() {
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
         sub("Driver"),
         tog("Hide the driver's head", L"Camera", L"HideHead", &c.cam.hideHead),
+        tog("Cabin lighting (test)", L"Camera", L"CabinLighting", &c.cam.insideHint),
         tog("Hide the driver", L"Camera", L"HideDriver", &c.cam.hideDriver),
         sub("First-person seat"),
         num("Field of view", L"Camera", L"Fov", &c.cam.fov, 1, 30, 110, 1, " deg", 0),
@@ -10099,6 +10103,15 @@ constexpr uint64_t kRenderScriptCams = 0x1B6BD1B0CCD7EE98ull;     // (on, ease, 
 constexpr uint64_t kDestroyCam = 0x2802AEBAB1981F49ull;           // (cam, ?)
 constexpr uint64_t kSetCamActiveWithInterp = 0x783E537074EA51D6ull; // (to, from, ms, ease position, ease rotation)
 constexpr uint64_t kDoesCamExist = 0x89B028FBEAC52BA8ull;         // (cam)
+// Unnamed in the GTA VI NativeDB: the CAM namespace's only (cam, bool) setter
+// left unnamed; GTA V's matching one is SET_CAM_IS_INSIDE_VEHICLE. A test.
+constexpr uint64_t kCamInsideVehicle = 0x3348F633E2487727ull;     // (cam, inside)
+void cockpitCamHints(Natives& n, int cam) {
+    if (cam < 0 || !g_cfg.cam.insideHint || !n.has(kCamInsideVehicle)) return;
+    n.run(kCamInsideVehicle, {static_cast<uint64_t>(static_cast<uint32_t>(cam)), 1});
+    static bool logged = false;
+    if (!logged) { logged = true; log(L"Cockpit camera: marked as inside the car (Cabin lighting test)."); }
+}
 constexpr uint64_t kIsCamRendering = 0x3AC92C60BBEA0759ull;       // (cam)
 constexpr uint64_t kIsGameplayCamRendering = 0xB7CB1BED799F158Eull;
 constexpr uint64_t kIsAimCamActive = 0x46F61F889670BA90ull;
@@ -10942,6 +10955,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             if (!c.loggedCreate) { c.loggedCreate = true; log(L"Cockpit camera: the game made no camera; the game's cameras only."); }
             return;
         }
+        cockpitCamHints(n, cam);
         log(fmt(L"Cockpit camera: base %.3f %.3f %.3f, FOV %.1f, native calibration %d, head clip %d",
                 eyeBase.x, eyeBase.y, eyeBase.z, fovNow, int(c.learned), int(cfg.hideHead)));
         c.cam = cam;
@@ -11193,6 +11207,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 uint64_t* r = n.run(kCreateCamWithParams, {kScriptedCam, a, b, 0, 0, fcell(fovNow), 0, 2});
                 c.spare = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
                 if (c.spare >= 0 && n.has(kDoesCamExist) && !flag(kDoesCamExist, {icell(c.spare)})) c.spare = -1;
+                cockpitCamHints(n, c.spare);
             }
             if (c.spare >= 0) {
                 vcells(aimEye, a, b);
