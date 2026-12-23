@@ -911,6 +911,7 @@ std::mutex g_sampleLock;
 SetupSample g_sample;
 std::atomic<bool> g_calibrating{false};
 std::atomic<bool> g_reloadPedals{false};
+std::atomic<bool> g_pedalsAsk{false};    // the gas or brake pedal has no usable axis yet: say so once
 unsigned g_inputSession = 0;   // wheel thread only
 std::atomic<uint64_t> g_pedalsAt{0}; // a lost pedal device is not a clutch release
 
@@ -3953,6 +3954,19 @@ void runWheel() {
                 throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis), g_setup.throttleAxis);
                 throttle = wb::fullThrottle(throttle, g_live.gear.fullGas / 100.0);
                 brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis), g_setup.brakeAxis);
+                // A wheel whose pedals are on other axes than expected: the pedal would
+                // simply do nothing. Say it, and log every axis so the wheel can be added.
+                static uint64_t unsureSince = 0; static GUID saidFor{};
+                if ((g_throttle.ready && g_brake.ready) || (pedalsWanted() && g_setup.ownDevice)) unsureSince = 0;
+                else if (!unsureSince) unsureSince = now;
+                else if (now - unsureSince > 4000 && !IsEqualGUID(saidFor, g_wheelGuid)) {
+                    saidFor = g_wheelGuid;
+                    log(fmt(L"Pedals: the %ls axis does not rest at one end, so that pedal does nothing yet. Use Setup & tools > Calibrate pedals. "
+                            L"Axes now: X %ld, Y %ld, Z %ld, RX %ld, RY %ld, RZ %ld, S0 %ld, S1 %ld.",
+                            !g_throttle.ready ? L"throttle" : L"brake", pedalState.lX, pedalState.lY, pedalState.lZ,
+                            pedalState.lRx, pedalState.lRy, pedalState.lRz, pedalState.rglSlider[0], pedalState.rglSlider[1]));
+                    g_pedalsAsk.store(true);
+                }
             }
             if (driving && g_pad) {
                 wb::SteeringConfig steer = g_live.steering;
@@ -10656,6 +10670,15 @@ void drawMenu() {
         cabinNotice(sdlToast(g_runtime));
     if (const int ip = g_inputProblem.exchange(0))
         toast(ip == 1 ? "No throttle response detected - see WheelBridge.log" : "No braking response detected - see WheelBridge.log");
+    {   // three times, as a message shows for 2.5 s; not once the pedals are being set up
+        static int left = 0; static uint64_t next = 0;
+        if (g_pedalsAsk.exchange(false)) { left = 3; next = 0; }
+        if (g_menuOpen) left = 0;
+        else if (left && g_driving.load() && GetTickCount64() >= next) {
+            toast("A pedal is not set up: menu > Setup & tools > Calibrate pedals");
+            --left; next = GetTickCount64() + 6000;
+        }
+    }
     tuneTick();
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
     if (!g_menuOpen) g_padLearnWanted.store(false);

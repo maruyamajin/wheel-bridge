@@ -5,6 +5,7 @@
 - **PXN VD4:** recognised without any setting, and starts at 20% strength like the other direct-drive bases.
 - **More wheels recognised:** Logitech G Pro (PlayStation/PC), G923 and G29 in console mode, MOMO Racing, VRS R295 and PXN V900.
 - **Wheels that aren't listed:** when no listed wheel is connected, a force feedback device that says it is a racing wheel is used, starting at 20% strength. The log asks you to report it.
+- **Pedals that need calibrating:** a message says so when the gas or brake pedal can't be found, instead of the pedal silently doing nothing.
 
 ## 0.9.3-beta (2026-12-24)
 
