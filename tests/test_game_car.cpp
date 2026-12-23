@@ -182,5 +182,12 @@ int main() {
         for (int i = 0; i < 40; ++i) r = w.step(-0.4, 0);
         assert(r == -1);
     }
+    {   // A copy of the car left behind when the game moved it to another object (24 December, 00:01:53).
+        Frozen f; uint8_t p[12] = {1, 2, 3}, q[12] = {9};
+        for (uint64_t t = 0; t < 5000; t += 30) assert(!f.step(0x1000, p, 0.0, t));       // parked: standing still is right
+        assert(!f.step(0x1000, p, 5, 5000) && !f.step(0x1000, p, 5, 5100) && f.step(0x1000, p, 5, 5180));
+        assert(!f.step(0x2000, q, 5, 5210));                                              // the live one
+        for (uint64_t t = 5240; t < 9000; t += 30) { q[1] = uint8_t(t / 30); assert(!f.step(0x2000, q, 5, t)); }
+    }
     std::puts("game_car ok");
 }

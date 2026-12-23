@@ -197,6 +197,24 @@ private:
     double err_ = 0, size_ = 0;
 };
 
+// After parking the game can carry on with the car in another object. The old one
+// keeps the gearbox and everything else as it was, so it passes every check, but
+// it stands still while the car drives. Fed the object's position (raw bytes).
+class Frozen {
+public:
+    static constexpr int kPosOff = 0x290;
+    // True once the position hasn't changed for 150 ms while the car moves.
+    bool step(uint64_t object, const uint8_t (&pos)[12], double speedMs, uint64_t nowMs) {
+        if (object != object_ || std::memcmp(pos, pos_, sizeof(pos_)) != 0 || !(std::fabs(speedMs) > 1.0)) {
+            object_ = object; std::memcpy(pos_, pos, sizeof(pos_)); since_ = nowMs;
+        }
+        return nowMs - since_ > 150;
+    }
+private:
+    uint64_t object_ = 0, since_ = 0;
+    uint8_t pos_[12] = {};
+};
+
 // The game's gear numbers -> ours: 0 reverse, 1.. forward, -1 neutral / unknown.
 inline int shownGear(int current, int first, int reverse) {
     if (first < 0 || current < 0) return -1;

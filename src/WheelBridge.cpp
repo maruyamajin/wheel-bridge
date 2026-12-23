@@ -5927,7 +5927,17 @@ void tyreTick(bool driving, double speed) {
                held == reinterpret_cast<uint64_t>(mine);
     };
     if (t.obj && !holdsMine(t.obj)) t.obj = 0;
-    if (!t.obj && L.snapGb == mine && holdsMine(L.snapRegs[oreg])) t.obj = L.snapRegs[oreg];
+    static uint64_t left = 0, leftAt = 0;     // an object the car has moved out of (not taken again for 0.4 s: by then the registers show the live one)
+    if (t.obj) {
+        static wb::gamecar::Frozen frozen;
+        uint8_t pos[12];
+        if (L.mem.get(t.obj + wb::gamecar::Frozen::kPosOff, pos, sizeof(pos)) && frozen.step(t.obj, pos, speed, now)) {
+            if (left != t.obj && g_cfg.feelLog) log(L"Tyres: this copy of the car stands still while it drives; taking the live one.");
+            left = t.obj; leftAt = now;
+            t.obj = 0;
+        }
+    }
+    if (!t.obj && L.snapGb == mine && (L.snapRegs[oreg] != left || now - leftAt > 400) && holdsMine(L.snapRegs[oreg])) t.obj = L.snapRegs[oreg];
     if (!t.obj) { off(); return; }
     if (t.obj != t.carObj || g_carModel != t.muModel) {
         // Another car (by object or by model): its model's grip, if learned before.
@@ -6049,6 +6059,8 @@ struct GameCar {
     double rimWas = 0, rimSum = 0, frontSum = 0;   // Real steering ratio: what it comes out as
     int ratioReadings = 0;
     int nitroWas = -1;                // the last state read in this car
+    wb::gamecar::Frozen frozen;
+    uint64_t left = 0, leftAt = 0;    // an object this car has moved out of
     bool fresh(uint64_t now) const { return at && now - at < 300; }
 } g_gameCar;   // script thread
 std::atomic<int> g_gameNitro{-1};     // the game's own nitro state: 1 firing, 0 not, -1 can't be read
@@ -6107,8 +6119,12 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
                    wb::gamecar::decodeCar(block, sizeof(block), reinterpret_cast<uint64_t>(mine), g.car);
         };
         // (twice: a read can catch the game half way through writing it)
+        if (g.object) {
+            uint8_t pos[12];
+            if (L.mem.get(g.object + wb::gamecar::Frozen::kPosOff, pos, sizeof(pos)) && g.frozen.step(g.object, pos, speed, now)) { g.left = g.object; g.leftAt = now; g.object = 0; }
+        }
         if (g.object && (isCar(g.object) || isCar(g.object))) g.carOk = true;
-        else if (reg >= 0 && g_thunkRegs.load() && L.snapGb == mine && L.snapRegs[reg] != g.object && isCar(L.snapRegs[reg])) {
+        else if ((L.snapRegs[std::max(0, reg)] != g.left || now - g.leftAt > 400) && reg >= 0 && g_thunkRegs.load() && L.snapGb == mine && L.snapRegs[reg] != g.object && isCar(L.snapRegs[reg])) {
             g.object = L.snapRegs[reg];
             g.carOk = true;
         }
