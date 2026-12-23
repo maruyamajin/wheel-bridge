@@ -14,6 +14,22 @@ int main() {
     assert(wb::simDevice(0x0483,0xA3DF)==wb::SimDevice::Pedals && wb::simDevice(0x3670,0x0A04)==wb::SimDevice::Handbrake);
     assert(wb::simWheel(0x0483,0xA355)->strong && !wb::simWheel(0x11FF,0x3245)->strong);
     assert(wb::simWheel(0x36E6,0x400D) && wb::simWheel(0x36E6,0x400D)->strong);   // PXN VD4
+    {   // wheels that are not listed
+        using wb::unlistedWheel; auto is=[](const wchar_t* a,const wchar_t* b){return a&&std::wstring_view(a)==b;};
+        assert(is(unlistedWheel(L"pxn vd10",0x36E6,0x4011,true,false),L"PXN"));
+        assert(is(unlistedWheel(L"vd base",0x36E6,0x4011,true,false),L"PXN"));
+        assert(is(unlistedWheel(L"some racing wheel",0x1234,1,true,false),L"Generic"));
+        assert(is(unlistedWheel(L"wheel & pedals",0x1234,1,true,false),L"Generic"));
+        assert(is(unlistedWheel(L"usb device",0x1234,1,true,true),L"Generic"));
+        assert(!unlistedWheel(L"some racing wheel",0x1234,1,false,true));          // no force feedback
+        assert(!unlistedWheel(L"usb device",0x1234,1,true,false));
+        assert(!unlistedWheel(L"vjoy device",0x1234,0xBEAD,true,true));
+        assert(!unlistedWheel(L"ffbeast joystick",0x045B,0x58F9,true,false));
+        assert(!unlistedWheel(L"wireless controller",0x054C,0x0CE6,true,true));
+        assert(!unlistedWheel(L"rumble controller",0x0079,6,true,true));
+        assert(!unlistedWheel(L"pxn a30 pedals",0x11FF,0xA301,true,false));
+        assert(!unlistedWheel(L"pxn pedals",0x36E6,2,true,false) && !unlistedWheel(L"pxn shifter",0x36E6,3,true,false));
+    }
     assert(!wb::simWheel(0x0483,0x5740) && !wb::simWheel(0x1209,1) && !wb::simWheel(0x3670,0x0A04));
     assert(wb::simWheelProfile(L"Asetek") && !wb::simWheelProfile(L"Logitech") && !wb::simWheelProfile(L"MOZA"));
     for (const auto& w : wb::kSimWheels) assert(w.pid && wb::simWheel(w.vid,w.pid)==&w && wb::simDevice(w.vid,w.pid)==wb::SimDevice::None);

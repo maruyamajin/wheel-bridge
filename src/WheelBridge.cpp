@@ -2182,12 +2182,13 @@ void fireJolt(double event, int kind) {
 
 // ---------------------------------------------------------------------------
 // DirectInput devices (wheel thread).
-struct Candidate { GUID instance; std::wstring name; uint16_t vid, pid; };
+struct Candidate { GUID instance; std::wstring name; uint16_t vid, pid; bool ffb = false, driving = false; };
 
 BOOL CALLBACK collectDevice(const DIDEVICEINSTANCEW* item, VOID* data) {
     auto* list = static_cast<std::vector<Candidate>*>(data);
     list->push_back({item->guidInstance, item->tszProductName,
-                     LOWORD(item->guidProduct.Data1), HIWORD(item->guidProduct.Data1)});
+                     LOWORD(item->guidProduct.Data1), HIWORD(item->guidProduct.Data1),
+                     !IsEqualGUID(item->guidFFDriver, GUID{}), GET_DIDEVICE_TYPE(item->dwDevType) == DI8DEVTYPE_DRIVING});
     return DIENUM_CONTINUE;
 }
 
@@ -2208,6 +2209,11 @@ const KnownWheel kKnownWheels[] = {
     {0x046D, 0xC295, L"Logitech"},  // MOMO
     {0x046D, 0xC298, L"Logitech"},  // Driving Force Pro
     {0x046D, 0xC267, L"Logitech"},  // G923 (PlayStation mode)
+    {0x046D, 0xC26D, L"Logitech"},  // G923 (Xbox mode)
+    {0x046D, 0xC260, L"Logitech"},  // G29 (PS4 mode)
+    {0x046D, 0xCA03, L"Logitech"},  // MOMO Racing
+    {0x046D, 0xC268, L"Logitech", true},   // G Pro (PlayStation/PC)
+    {0x046D, 0xC269, L"Logitech", true},   // G Pro (PlayStation mode)
     {0x046D, 0xC272, L"Logitech", true},   // G Pro
     {0x044F, 0, L"Thrustmaster"},
     {0x0EB7, 0, L"Fanatec"},
@@ -2579,8 +2585,22 @@ bool openDevices(bool verbose) {
             break;
         }
     }
-    if (!wheel) { if (verbose) log(L"No racing wheel found (or none matches [Wheel]). Will keep looking."); return false; }
-    const KnownWheel* known = knownWheel(*wheel);
+    // No listed wheel: a force feedback device that says it is one. Its power is
+    // not known, so it starts low like a direct-drive base.
+    KnownWheel guess{};
+    if (!wheel && autoPick)
+        for (const auto& c : all) {
+            if (isShifter(c) || excluded(c, g_cfg.wheel)) continue;
+            const wchar_t* profile = wb::unlistedWheel(lower(c.name), c.vid, c.pid, c.ffb, c.driving);
+            if (!profile) continue;
+            guess = {c.vid, c.pid, profile, true};
+            wheel = &c;
+            if (verbose) log(fmt(L"'%ls' is not on the wheel list, but it looks like a racing wheel, so it is used (%ls pedals). "
+                                 L"Please report it with this log so it can be added.", c.name.c_str(), profile));
+            break;
+        }
+    if (!wheel) { if (verbose) log(L"No racing wheel found (or none matches [Wheel]). Will keep looking. If yours is in the list above, set its VendorId and ProductId under [Wheel] in WheelBridge.ini."); return false; }
+    const KnownWheel* known = guess.profile ? &guess : knownWheel(*wheel);
     if (known && known->strong) beginGently(known->profile);
     g_wheel = openDevice(*wheel, window, g_live.ffb.enabled);
     if (!g_wheel) { if (verbose) log(L"Could not open '" + wheel->name + L"'."); return false; }

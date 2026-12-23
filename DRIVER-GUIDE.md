@@ -155,7 +155,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
 | **Other MOZA, Thrustmaster and Fanatec bases** | Vendor detection included. Individual models still need testing. |
 
-You can select another DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. For separate USB pedals, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
+A wheel that isn't listed is used by itself if Windows reports force feedback for it and its name or maker says it's a racing wheel. It starts at 20% strength, and needs **Calibrate pedals**. Otherwise you can select a DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. For separate USB pedals, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
 
 [Back to top](#top) · [Troubleshooting](#troubleshooting) · [Report a wheel test](#reporting-issues)
 
