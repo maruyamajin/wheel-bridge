@@ -1,5 +1,191 @@
 # Changelog
 
+## 0.9.1-beta (unreleased)
+
+0.9.1 is about hill starts, stalls and an easier setup. Codex (OpenAI)
+built the stall and creep model, per-model gearbox, HUD editor and setup
+codes; Claude built the hill physics, force tuner, wheel types and shifter
+wizard, and merged both.
+
+### Stalls & hill starts (new menu page, manual gearbox)
+- **New page:** Engine can stall, Hill load, Roll back on hills, and idle
+  creep (moved from Gearbox & clutch and Driving assists). The ini keys are
+  unchanged, so your settings carry over.
+- **Roll back on hills (on):** with the clutch in or in neutral and off the
+  brake and handbrake, the car rolls back down a slope. Gentle slopes stay
+  put, and a car stalled in gear with the clutch up holds.
+- **Hill load (100%):** uphill, the engine labours more in taller gears.
+  On a 10% slope 1st pulls away, 2nd needs revs and a slipping clutch,
+  3rd stalls.
+- **Stalling follows the car:** the slope, the car's weight and the gear
+  ratio set how much the engine has to pull. With the clutch fully up the
+  engine turns with the wheels, so revving can't save a stopped or crawling
+  car in gear.
+- **Clutch interlock:** in gear, the Engine button only starts the car with
+  the clutch down ("CLUTCH IN TO START / Or shift to neutral"). Letting the
+  clutch out before the engine catches stops the start. The short start
+  grace no longer covers a clutch release.
+- **Pedal restart:** after a stall, pressing the gas before the clutch now
+  shows why it won't start and starts once the clutch goes down, instead of
+  needing the gas lifted first.
+- **Fixed:** braking while rolling backward revved the engine. The brake is
+  now sent against the car's real direction of travel.
+
+### Force feedback setup (Force feedback)
+- **Auto-tune force (drive 45 s):** drive normally and it sets Force level
+  so the strongest forces stay below clipping, then adjusts Overall strength
+  so the wheel feels as strong as before.
+- **Wheel type:** Auto detects gear, belt or direct drive from the wheel's
+  name and maker. **Use settings for this wheel type** sets Minimum force,
+  Damper, Spring stiffness and Soft clipping to suit it. Undo changes brings
+  your own back.
+- **Force level (100%)** and **Minimum force (0%)**: the level before
+  clipping, and a lift for small forces past the dead band of gear-driven
+  bases.
+
+### Shifter, gearbox and steering
+- **Map gears with the shifter (Shifter):** a wizard asks for Reverse, then
+  1st, 2nd and so on. Esc stops.
+- **This car gearbox (Gearbox & clutch):** remembers Manual or Automatic
+  for each car model. Park first.
+- **Drift catch on road cars:** when the rim spins back fast in a slide, the
+  pull eases just before the wheels line up so the rim doesn't overshoot.
+  Rear slip on road cars builds in smoothly, with no snap as grip returns.
+- **Drift mode is now Steering assist:** Custom, Off, Street or Training.
+  The retired Light Drift setting becomes Off.
+- The car's heading is now read in the right unit (VODKA gives radians).
+
+### Other runtimes
+- **Runtime detection:** the log names the runtime (VODKA, larp and its forks
+  such as larp-more-better, Project ReVIve, Kelvaroq or a VIctory fork), and
+  the "no SDL3" message says where that runtime expects SDL3.dll. Each one
+  loads SDL3.dll and lists pads with SDL_GetGamepads, as VODKA does, so the
+  virtual controller should reach the game. Untested outside VODKA so far.
+
+### HUD and menu
+- **Research recorders left out of the release:** the Record gearbox,
+  driving session, suspension and road test actions, and the [Debug]
+  WheelResearch and NitroScan switches, are only in developer builds
+  (-DWB_RESEARCH=1). Create local report ZIP stays for bug reports.
+- **Smoother HUD editor:** the dragged panel is moved before the HUD is
+  drawn, so the speedometer and its outline move together. Auto brightness
+  no longer reads the game's picture while the menu or editor is open,
+  which could make the mouse stutter.
+- **Edit HUD:** park, open the menu and press H (or click EDIT HUD) to move
+  the speedometer and telemetry with the mouse. Enter saves, Esc cancels.
+  Needs ViceHook's mouse support.
+- **Live preview (Speedometer):** sample speed, gear and revs while parked
+  on the page.
+- **Auto brightness (Speedometer, off):** dims the HUD from the light in the
+  game window, down to Dark level.
+- **Setup codes (main menu):** Copy setup code puts your steering, feedback,
+  simulation and HUD tuning on the clipboard as a WB1 code, with no
+  bindings, strength or calibration. Read setup code and Apply setup code
+  use someone else's; Undo changes restores yours.
+
+## 0.9.0-beta (2026-12-21)
+
+0.9 brings the road into the rim. Wheel Bridge now reads each wheel's
+suspension, the surface under it and the rain, and turns what each one does
+into its own feel. 0.8.1 was never released on its own; its changes are here.
+
+### The road through the wheel (menu > Simulation, ini [Simulation])
+- **Suspension feel, per wheel.** Wheel Bridge reads how far each of the four
+  wheels' suspension is compressed and keeps the physical effects apart:
+  - **Kerb kicks (50%):** a kerb or pothole under one front wheel turns the
+    rim toward that side for a moment. Front-left goes left, front-right goes right.
+  - **Front thump (50%):** both fronts hitting at once (a dip, a speed bump)
+    is a short thump with no pull either way.
+  - **Rear vibration (40%):** bumps under the rear wheels come through as a
+    softer shake, never a pull on the rim.
+  - **Light over crests (50%):** the fronts extending fast makes the steering
+    go light for a moment.
+  - **Suspension texture (40%):** many small movements as fine road texture.
+  - **Bottoming out:** a wheel slamming into the end of its travel gives a
+    hard thump, toward that side for a front wheel.
+  - **Landings per wheel:** for 0.4 s after a jump, the first wheels down hit
+    harder and from their side.
+  - Normal body roll and pitch are filtered out. The thresholds come from
+    recorded drives, so ordinary driving sets nothing off.
+- **Surface feel (50%):** each surface the game reports is learned in about
+  2 s of driving on it and gets its own feel: chatter on cobbles and broken
+  tarmac, a soft wobble and slightly lighter steering on grass and sand,
+  crunch on gravel and dirt. The log names each one as it is learned.
+- **Wet roads (50%):** in rain the road wets over about 20 s and dries over
+  about 2 minutes. Wet steering is lighter, and at 70-130 km/h in heavy rain
+  the front can float now and then (aquaplaning).
+- **Crash jolt (60%, Force feedback > Slides and crashes):** any hard hit,
+  head-on and from behind too, shakes the rim hard for a moment, stronger the
+  more speed it took off. A side hit still adds the impact kick's pull.
+- **Steering and drivetrain, off by default:** steering rack friction and
+  weight, braking weight (weight transfer), tyre scrub at full lock, engine
+  braking and clutch inertia. Try rack friction 30% and rack weight 20%.
+- **Tyre load detail (ContactDetail) is now 50%.**
+- **Soft clipping and a steering-lock endstop (Force feedback > Limits):**
+  strong forces bend toward the limit instead of hitting a flat wall, leaving
+  room for the shakes on top; past full steering lock the rim pushes back
+  like a rack at its end.
+
+### In the car
+- **1:1 steering wheel (Cabin, on):** the steering wheel in the car turns
+  exactly as far as yours. Hold it straight a moment, then turn past a
+  quarter lock once so it learns the wheel's axis.
+- **First person (Camera):** a still cockpit camera at the driver's eyes,
+  the one view with no roadside flicker. Seat, height, side, field of view and
+  look-down sliders. **Head swing (experimental, off)** looks into slides and
+  corners and sways with the g-forces; the roadside flickers while it moves.
+  **Head tracking with opentrack** (UDP to 127.0.0.1:4242). Hide the driver's
+  head or the whole driver. Wheel Bridge no longer takes over VODKA's F7
+  first person.
+- **Cabin sounds** (volume starts muted): indicator ticks and gear grind.
+  The shift beep is now off by default.
+
+### Controls and devices
+- **Stick drift can't take the car:** by default only a
+  controller's buttons and D-pad pause the wheel. Steering > Only controller
+  buttons switches sticks back on.
+- **Smooth centre:** deadzone compensation ramps through zero, so small turns
+  no longer step past the game's stick dead zone.
+- **Pauses and the map (#6):** the wheel and virtual pad stay connected
+  through pauses and the map, so steering comes back at once.
+- **ODDOR-GEAR shifter (478A:7353) and SIMAKER handbrake (102A:1888)** are
+  found as extra devices (#8).
+- **Missing SDL3 (#7):** without VODKA's SDL3 runtime the wheel can't reach
+  the game. Wheel Bridge now says so on screen and in the log.
+- **Input check:** if throttle or brake is sent but nothing responds, it says
+  so once and names the usual causes (another controller has the triggers).
+- **Logitech rev lights (test, off):** G27, G29 and G923 for PlayStation/PC.
+
+### Assists
+- **Auto-blip and launch control are now off by default.** Both rev the
+  engine for you; turn them on under Driving assists. Auto-blip no longer
+  fires when stopped.
+
+### Menu
+- **Simpler menu:** the everyday settings show first; **Show advanced
+  settings** at the bottom brings back the rest. New Simulation and Menu
+  pages, new page icons and instant selection.
+- **Recorders:** Record driving session, Record suspension test and Record
+  road test write CSV files to mods for tuning and bug reports.
+  `tools/Session-review.html` opens a session in the browser.
+- **Create local report ZIP** collects the logs and INI for an issue. Nothing
+  is uploaded. Review it before sharing.
+
+### ViceHook
+- **ViceHook 0.27.1 or newer**, which fixes the 0.25.0/0.26.0 startup crash
+  (ViceHook #87). With a newer ViceHook the pad's D-pad, A and B stay out of
+  the game while the menu is open.
+- `WheelBridge.manifest.ini` lets ViceHook's opt-in update check tell you when
+  a newer Wheel Bridge is out. Nothing is downloaded.
+
+### For developers
+- New: `src/SuspFeel.h` (suspension and surface feel), `src/SuspensionResearch.h`
+  (per-wheel reader), `src/SimFeel.h` (rack, scrub, transfer, engine braking,
+  clutch lag, wet roads), `src/CabinWheel.h` and `src/PoseProbe.h` (1:1 cabin
+  wheel), with tests. Research notes in `docs/SUSPENSION.md`.
+- Thanks to Codex (OpenAI) for the 0.9 audit (a high-resolution clock for the
+  simulation, the wet-road onset fix) and the suspension research reader.
+
 ## 0.8.0-beta (2026-12-20)
 
 Our biggest update yet: tyre force feedback from the game's own tyre data,
