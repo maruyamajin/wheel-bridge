@@ -286,6 +286,27 @@ inline EngineBuzz engineBuzz(double rpm, double rpmFrac, int cylinders, double t
     return b;
 }
 
+// The same from what the engine really does: `load` is its torque as a part of
+// its rated torque, from the game (a turbo on full boost goes to about 1.4;
+// below 0 the car drives the engine). Light when it cruises, strong when it
+// pulls, stronger still on boost, and slow and lumpy when it has to pull hard
+// from low revs.
+inline EngineBuzz engineBuzzLoad(double rpm, double rpmFrac, int cylinders, double load, bool running) {
+    EngineBuzz b;
+    if (!running || !(rpm > 100.0) || !std::isfinite(load)) return b;
+    const double frac = std::clamp(rpmFrac, 0.0, 1.2);
+    b.hz = std::clamp(rpm / 60.0 * std::max(1, cylinders) / 2.0, 20.0, 90.0);
+    const double work = load >= 0 ? 0.30 + 0.50 * std::min(load, 1.5) : 0.30 + 0.25 * std::min(-load, 1.0);
+    double m = work * (0.6 + 0.4 * std::min(frac, 1.0));
+    if (frac < 0.25) m += 0.12;
+    const double lug = std::clamp((load - 0.5) / 0.3, 0.0, 1.0) * std::clamp((0.38 - frac) / 0.13, 0.0, 1.0);
+    m += 0.25 * lug;
+    b.hz += (std::max(12.0, b.hz * 0.45) - b.hz) * lug;
+    if (frac >= 0.985) { b.hz = 15.0; m *= 1.8; }
+    b.magnitude = std::clamp(m * engineCharacter(cylinders), 0.0, 1.0);
+    return b;
+}
+
 // Landing after air time, 0..1, from the falling speed at touchdown (m/s).
 // Short hops do nothing; a real jump always gives at least a firm thump.
 inline double landingJolt(double fallSpeedMs, double airSeconds) {

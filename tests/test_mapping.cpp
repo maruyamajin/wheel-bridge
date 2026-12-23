@@ -233,6 +233,14 @@ int main() {
         CHECK(engineBuzz(4000, 0.5, 6, 0.5, true).magnitude < engineBuzz(4000, 0.5, 8, 0.5, true).magnitude);
         CHECK(engineBuzz(4000, 0.5, 4, 1.0, true).magnitude > engineBuzz(4000, 0.5, 4, 0.0, true).magnitude);
         CHECK(engineBuzz(9000, 1.1, 2, 1.0, true).magnitude <= 1.0);
+        // From the engine's real torque: cruising is light, pulling strong, boost stronger.
+        auto m = [](double load, double frac = 0.6) { return engineBuzzLoad(7300 * frac, frac, 6, load, true).magnitude; };
+        CHECK(m(0.1) < 0.6 * m(1.0) && m(1.4) > 1.2 * m(1.0) && m(-0.4) > m(0.0) && m(-0.4) < m(0.6));
+        CHECK(m(1.4) < 1.0 && engineBuzzLoad(8000, 1.1, 2, 9.0, true).magnitude <= 1.0);
+        CHECK(engineBuzzLoad(1900, 0.26, 6, 0.9, true).hz < 0.6 * engineBuzzLoad(1900, 0.26, 6, 0.2, true).hz);   // labouring: slower
+        CHECK(engineBuzzLoad(1900, 0.26, 6, 0.9, true).magnitude > 1.5 * engineBuzzLoad(1900, 0.26, 6, 0.2, true).magnitude);
+        CHECK(engineBuzzLoad(7250, 0.99, 6, 1.0, true).hz == 15.0);
+        CHECK(engineBuzzLoad(0, 0, 6, 0, true).magnitude == 0.0 && engineBuzzLoad(3000, 0.4, 6, NAN, true).magnitude == 0.0 && engineBuzzLoad(3000, 0.4, 6, 1, false).magnitude == 0.0);
     }
     {   // Landings, bumps, surfaces.
         CHECK(landingJolt(5.0, 0.1) == 0.0);

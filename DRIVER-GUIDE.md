@@ -295,7 +295,7 @@ Match **Wheel rotation** to your wheel software. Adjust gain, inversion and inne
 
 **Realistic** steering starts light when parked. As you roll, cornering builds weight in the rim. Approach the estimated front grip limit and the weight drops away. When the rear starts to slide, counter-steer uses estimated rear slip and front axle motion to guide the wheel towards opposite lock. That pull fades at low forward speed and in a spin.
 
-Choose **Classic** for a steady pull to centre. You can also turn centring off. Adjust damping, road texture, rumble, bumps and landings, shift kicks and impact feedback separately. Optional engine vibration follows revs and throttle.
+Choose **Classic** for a steady pull to centre. You can also turn centring off. Adjust damping, road texture, rumble, bumps and landings, shift kicks and impact feedback separately. Optional **Engine vibration** follows the engine's real torque: light when you cruise, strong when it pulls, stronger as a turbo comes on boost, and slow and lumpy when it labours from low revs.
 
 <details>
 <summary><strong>Logitech G920 timing test and feedback behaviour</strong></summary>
@@ -362,11 +362,15 @@ Map indicators, hazards, headlights, high beam, flash to pass, cabin light, wind
 
 Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or Classic. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
 
+**Fuel, temperature and the shift light**
+
+The fuel gauge is the car's own tank; the pump turns red below 12%. A thermometer flashes from **Overheat light at** (115 C). With **Shift light for each car** on, the shift light and beep come from the car's own torque curve and gear ratios. To teach it a car, drive one or two gears at full throttle up to the redline; a turbo car has to be on full boost. In most cars the best point is close to the redline. Until it is learned, **Shift light at** is used. The gear ratios need ViceHook 0.29.2 or newer.
+
 **Custom portraits, skins and the nitro bar**
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
+A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. For your own skin, `fuel_on`, `fuel_level` (0 to 1), `fuel_low`, `fuel_litres`, `overheat`, `engine_temp` and `boost` (-1 to 1) are new values, and `tools/fuel_gauge.py` draws a gauge. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
 
 </details>
 
@@ -376,7 +380,7 @@ The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit H
 
 ### Telemetry
 
-Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, fuel left, a turbo's boost and the nitro left, all read from the game. Choose the panels, size, position and opacity you want.
+Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Trip computer**, **Dyno sheet** (your car's measured power and torque), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, fuel left, a turbo's boost and the nitro left, all read from the game. Choose the panels, size, position and opacity you want.
 
 ### In-game settings menu
 

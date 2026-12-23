@@ -77,7 +77,7 @@ Everything here is a setting with a description, and it starts at sensible defau
 - **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. **Head turn limit** and **Head return speed** are adjustable.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
-- **Cabin sounds** (shift, grind, indicators) are optional.
+- **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🛟 Assists (optional, none drives for you)
 - Steering assist modes: Custom, Off, Street, Training.
@@ -193,11 +193,15 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 ## HUD and telemetry
 
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
-- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar** and **engine data**.
+- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
   - Telemetry is on by default, showing the drift meter and the radar.
 - **Car radar:** a spotter showing cars within 20 m from above. The side a car is alongside glows orange.
 - **Engine data:** power, torque and temperature, fuel left in litres, the boost gauge of a turbo car and the nitro left. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.
+- **Fuel gauge.** Every speedometer skin shows the car's own tank, with the pump in red when it is nearly empty, and a light when the engine overheats.
+- **Shift light for each car.** Wheel Bridge learns a car's real torque curve while you drive, and lights up when the next gear would pull harder.
+- **Dyno sheet:** that curve as power and torque over the revs, with the peak of each, kept for every car you drive.
+- **Trip computer:** distance, driving time, average speed, fuel use and range.
 - **Nitro bar.** The speedometer's nitro bar shows the game's own nitro: how much is left, and lit exactly while it fires.
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
 - **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.

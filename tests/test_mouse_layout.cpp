@@ -50,8 +50,10 @@ int main(){
         CHECK(s0.x==2 && std::abs(s2.x-7.2)<1e-9 && std::abs(s3.x-12.4)<1e-9 && s3.y==50 && s3.size==10);
         const Place s5=stripPlace({2,50,10},5,shown,2.);   // after the wide graph
         CHECK(std::abs(s5.x-(2+3*5.2+9.2))<1e-9);
-        const Place s6=stripPlace({2,50,10},Engine-Inputs,shown,2.);   // the engine block, last
+        const Place s6=stripPlace({2,50,10},Engine-Inputs,shown,2.);
         CHECK(std::abs(s6.x-(s5.x+5.2))<1e-9);
+        const bool all[kTeleParts]={true,true,true,true,true,true,true,true,true};   // the wide dyno sheet comes last
+        CHECK(std::abs(stripPlace({0,50,10},Dyno-Inputs,all,1.).x-(7*10.4+18.4))<1e-9);
     }
     puts("Mouse layout: click, wheel, drag, boundaries, speed and INI precision passed");
 }

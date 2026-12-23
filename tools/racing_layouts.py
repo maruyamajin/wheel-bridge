@@ -14,6 +14,7 @@ import os
 
 import cairocffi as cairo
 
+from fuel_gauge import center_fuel, round_fuel
 from racing_dash import CYAN, DARK, EDGE, PANEL, PINK, RED_FROM, poly, symbol, text
 
 LIGHT_COLOURS = {
@@ -330,6 +331,7 @@ Height=450
         "; Speed\nText=%.0f\nValue=speed\nFont=..\\fonts\\fredoka-white\nX=520\nY=99\nSize=130\nColor=FFFFFFFF",
         "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=624\nY=203\nSize=34\nColor=FFFFFFFF\nAlign=right",
     ])
+    layers += center_fuel(out, CYAN, PINK)
     write_ini(out, header, layers)
     panel_top(out, dial.cx, dial.cy, dial.r)
 
@@ -400,5 +402,6 @@ Height=600
         "; Speed\nText=%.0f\nValue=speed\nFont=..\\fonts\\fredoka-white\nX=392\nY=434\nSize=120\nColor=FFFFFFFF",
         "Names=km/h,mph\nValue=mph\nFont=..\\fonts\\fredoka-white\nX=560\nY=492\nSize=30\nColor=FFFFFFFF\nAlign=right",
     ])
+    layers += round_fuel(out, CYAN, PINK)
     write_ini(out, header, layers)
     panel_top(out, dial.cx, dial.cy, dial.r)

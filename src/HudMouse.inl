@@ -24,14 +24,15 @@ void ratios(double* r) {
     r[Dial]=g_skin.width/std::max(1.f,g_skin.height)/a;
     for(int k=Inputs;k<=Tyres;k++) r[k]=1./a;
     r[Graph]=1.8/a;
-    r[Radar]=r[Engine]=1./a;
+    r[Radar]=r[Engine]=r[Trip]=1./a;
+    r[Dyno]=1.8/a;
     r[Radio]=.419/.096/std::clamp(a,1.,4.);
 }
 // The panels the editor shows: the dial, and each telemetry block that is on.
 void shownParts(bool* s) {
     const auto& c=g_cfg.tele;
     const bool coach=g_cfg.gear.driftMode==3, only=coach&&!c.enabled;
-    s[0]=c.inputs&&!only; s[1]=c.gmeter&&!only; s[2]=c.drift||coach; s[3]=c.tyres&&!only; s[4]=c.graph&&!only; s[5]=c.radar&&!only; s[6]=c.engine&&!only;
+    s[0]=c.inputs&&!only; s[1]=c.gmeter&&!only; s[2]=c.drift||coach; s[3]=c.tyres&&!only; s[4]=c.graph&&!only; s[5]=c.radar&&!only; s[6]=c.engine&&!only; s[7]=c.trip&&!only; s[8]=c.dyno&&!only;
 }
 bool shown(int i) {
     if(i==Dial) return true;
@@ -184,7 +185,7 @@ void layout(const Mouse& m) {
         return (input.pressed&1) && over;
     };
     if(input.pressed&2){finishLayout(false);return;}
-    const char* labels[]={"DIAL","PEDALS","G","DRIFT","TYRES","GRAPH","RADAR","ENGINE"};
+    const char* labels[]={"DIAL","PEDALS","G","DRIFT","TYRES","GRAPH","RADAR","ENGINE","TRIP","DYNO"};
     int count=0;
     for(int i=0;i<=kLastTele;i++) count+=shown(i);
     const float pitch=std::min(.058f,.408f/float(std::max(1,count)));   // up to JOIN at .712

@@ -29,6 +29,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <mmsystem.h>   // types only; winmm.dll is loaded when the turbo sounds are used
 #include "DashTools.h"
 #include "MouseLayout.h"
 #include "Bindings.h"
@@ -36,6 +37,9 @@
 #include "DamageFeel.h"
 #include "SimHubOut.h"
 #include "GameCar.h"
+#include "TorqueCurve.h"
+#include "TripComputer.h"
+#include "TurboSound.h"
 #if WB_RESEARCH
 #include "VehicleParts.h"
 #include <set>
@@ -408,6 +412,7 @@ struct Config {
     FfbConfig ffb;
     bool logRawAxes = false;
     double cabinVolume = 0;
+    double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool cabinStick = true;      // the cabin's gear stick moves to the gear held
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
@@ -427,6 +432,9 @@ struct Config {
         double size = 24;        // % of the screen height
         double x = 79, y = 84;   // centre, % of the screen
         double shiftAt = 92;     // shift light from this % of the redline
+        bool shiftAuto = true;   // or from each car's own best point, once its torque curve is learned
+        bool fuelGauge = true;
+        double overheatAt = 115; // deg C
         double opacity = 100;
         double portraitOpacity = 60;  // % for a skin's portrait.png (see-through)
         double skinIndex = 0;    // menu choice among the skins found
@@ -450,14 +458,14 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true, engine = false;
+        bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true, engine = false, trip = false, dyno = false;
         double driftStyle = 0;   // drift block: 0 points, 1 analysis (signed angle, time, steering; then how it ended)
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
         // Each block's own place (pedals, G-meter, drift, tyres, graph) once
         // moved apart in the HUD editor; x < 0: it sits in the strip above.
-        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
     } tele;
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
@@ -557,7 +565,17 @@ std::atomic<uint64_t> g_forwardAt{0};
 // Direct input: what the wheel thread wants the car to get, for the script thread.
 std::atomic<float> g_directSteer{0}, g_directGas{0}, g_directBrake{0};
 std::atomic<uint64_t> g_directAt{0};
-double shiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
+// From the engine's own readings (EngineDash.inl), for the other threads.
+std::atomic<float> g_autoShift{0};       // this car's shift point in this gear, % of the redline; 0 = not learned
+std::atomic<float> g_engineLoad{0};      // torque as a part of the rated torque
+std::atomic<uint64_t> g_engineLoadAt{0};
+std::atomic<float> g_turboBoost{-1}, g_turboRevs{0}, g_turboBlow{0}, g_turboVolume{0};
+std::atomic<uint64_t> g_turboAt{0};      // last heard: a turbo car, driving, nothing in the way
+void resetTrip();                        // EngineDash.inl
+void ensureTurboThread();
+void stopTurboThread();
+double fixedShiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
+double shiftPoint(const Config& c) { const float own = g_autoShift.load(); return c.hud.shiftAuto && own > 0 ? own : fixedShiftPoint(c); }
 Live g_live;  // wheel thread only
 std::atomic<uint64_t> g_heartbeat{0};    // GetTickCount64 of the last script tick
 std::atomic<bool> g_driving{false};      // the player sits in a driver seat
@@ -1163,7 +1181,7 @@ long iniLong(const wchar_t* section, const wchar_t* key, long fallback) {
     return (end && *end == L'\0') ? v : fallback;
 }
 
-const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph", L"Radar", L"Engine"};
+const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph", L"Radar", L"Engine", L"Trip", L"Dyno"};
 double iniDouble(const wchar_t* section, const wchar_t* key, double fallback) {
     const std::wstring s = iniString(section, key, L"");
     if (s.empty()) return fallback;
@@ -1330,6 +1348,7 @@ void loadConfig(Config& c = g_cfg) {
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.cabinVolume = pct(L"Cabin", L"Volume", 0);
+    c.turboVolume = pct(L"Cabin", L"TurboVolume", 0);
     c.soundShift = iniBool(L"Cabin", L"ShiftBeep", false);
     c.soundGrind = iniBool(L"Cabin", L"GearGrind", true);
     c.soundTick = iniBool(L"Cabin", L"Indicators", true);
@@ -1345,6 +1364,9 @@ void loadConfig(Config& c = g_cfg) {
     c.hud.size = std::clamp(iniDouble(L"HUD", L"Size", 24.0), 10.0, 70.0);
     c.hud.x = std::clamp(iniDouble(L"HUD", L"X", 79.0), 0.0, 100.0);
     c.hud.y = std::clamp(iniDouble(L"HUD", L"Y", 84.0), 0.0, 100.0);
+    c.hud.shiftAuto = iniBool(L"HUD", L"ShiftLightAuto", true);
+    c.hud.fuelGauge = iniBool(L"HUD", L"FuelGauge", true);
+    c.hud.overheatAt = std::clamp(iniDouble(L"HUD", L"OverheatLightAt", 115.0), 80.0, 200.0);
     c.hud.shiftAt = std::clamp(iniDouble(L"HUD", L"ShiftLightAt", 92.0), 50.0, 100.0);
     c.hud.preview = iniBool(L"HUD", L"LivePreview", true);
     c.hud.autoDim = iniBool(L"HUD", L"AutoDim", false);
@@ -1367,6 +1389,8 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.tyres = iniBool(L"Telemetry", L"Tyres", false);
     c.tele.radar = iniBool(L"Telemetry", L"Radar", true);
     c.tele.engine = iniBool(L"Telemetry", L"Engine", false);
+    c.tele.trip = iniBool(L"Telemetry", L"Trip", false);
+    c.tele.dyno = iniBool(L"Telemetry", L"Dyno", false);
     c.tele.driftStyle = std::clamp(std::round(iniDouble(L"Telemetry", L"DriftStyle", 0.0)), 0.0, 1.0);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
@@ -2043,7 +2067,10 @@ void updateForces(bool renewDamper, bool refreshWaves) {
         const double top = g_topRadS.load(), eng = g_engineRadS.load();
         wb::EngineBuzz b;
         if (t - g_revsAt.load() < 500 && top > 1.0 && f.engineVib > 0.0 && !g_stalled.load())
-            b = wb::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
+            // By the engine's real torque where the game gives it, else by the throttle.
+            b = ageMs(t, g_engineLoadAt.load()) < 300
+                ? wb::engineBuzzLoad(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders), g_engineLoad.load(), eng > top * 0.03)
+                : wb::engineBuzz(eng * 60.0 / (2.0 * 3.14159265358979), eng / top, static_cast<int>(f.cylinders),
                                  g_padThrottle.load(std::memory_order_relaxed), eng > top * 0.03);
         // Stay within the driver's existing engine vibration setting.
         const double strain=g_lugWarning.load();
@@ -4337,6 +4364,7 @@ void runWheel() {
 
         ensureLedThread();
         ensureSimThread();
+        ensureTurboThread();
         updateLeds(driving, now);
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
@@ -4348,6 +4376,7 @@ void runWheel() {
 
     stopLedThread();
     stopSimThread();
+    stopTurboThread();
     releaseDevices();
     destroyVirtualPad();
     if (g_di) { g_di->Release(); g_di = nullptr; }
@@ -6269,7 +6298,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -6365,6 +6394,13 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"SimHub port", "The UDP port SimHub listens on for Forza Horizon (SimHub: Game config). Both must match. 5300 by default."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
+    {"Trip computer", "Distance, driving time, average speed, fuel use and how far the tank still goes, since the last reset. It counts on across cars and game starts. The range follows how this car used fuel over its last few kilometres."},
+    {"Reset trip", "Sets the trip computer back to zero."},
+    {"Dyno sheet", "This car's power (coloured) and torque (white) over its revs, drawn from your own full-throttle driving, with the highest of each. Kept for each car. A turbo car is measured on full boost."},
+    {"Fuel gauge", "The car's own tank on the speedometer. The pump turns red when it is nearly empty. Not shown in a vehicle without a tank."},
+    {"Overheat light at", "A thermometer flashes on the speedometer from this engine temperature. Engines run at 70 to 105 C."},
+    {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
+    {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
     {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
@@ -6427,7 +6463,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Size", "Height of the speedometer, in % of the screen."},
     {"Position left / right", "Where its centre sits across the screen."},
     {"Position up / down", "Where its centre sits down the screen."},
-    {"Shift light at", "The shift light flashes from this % of the engine's redline."},
+    {"Shift light at", "The shift light flashes from this % of the engine's redline. With Shift light for each car on, only until the car's own point is learned."},
     {"Opacity", "How solid the speedometer is drawn."},
     {"Portrait opacity", "How see-through your portrait picture is (100% = solid, 0% = hidden)."},
     {"Animate portrait", "Your portrait bobs with the revs, hops on gear changes, shakes on crashes and pulses with nitro."},
@@ -6579,7 +6615,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
     {"Front grip drop-off", "How much lighter the wheel gets past the grip limit, the warning before the front washes wide."},
-    {"Engine vibration", "Engine hum through the rim: follows the revs and throttle, with a bounce on the rev limiter."},
+    {"Engine vibration", "The engine through the rim, from its real torque: light when you cruise, strong when it pulls, stronger as a turbo comes on boost, slow and lumpy when it labours from low revs, with a bounce on the rev limiter."},
     {"Engine cylinders", "Engine type for the hum: 6 is a smooth inline-6, 8 a lumpy V8, 4 a four-cylinder."},
     {"Bumps & landings", "A thump from kerbs, potholes and crests, and a hit when the car lands after a jump."},
     {"Gear shift kick", "A short kick through the rim on every gear change, stronger under throttle."},
@@ -6863,6 +6899,7 @@ void buildMenu() {
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
         tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
         tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
+        num("Turbo sounds", L"Cabin", L"TurboVolume", &c.turboVolume, 1, 0, 100, 5, "%", 0),
         tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
         tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
         tog("Driving tips", L"Cabin", L"DrivingTips", &c.drivingTips),
@@ -6875,6 +6912,7 @@ void buildMenu() {
         num("Skin", L"HUD", L"SkinIndex", &c.hud.skinIndex, 1, 0, std::max(0.0, static_cast<double>(g_skinNames.size()) - 1), 1, "", 0),
         tog("Show mph", L"HUD", L"Mph", &c.hud.mph),
         num("Opacity", L"HUD", L"Opacity", &c.hud.opacity, 1, 10, 100, 5, "%", 0),
+        tog("Shift light for each car", L"HUD", L"ShiftLightAuto", &c.hud.shiftAuto),
         num("Shift light at", L"HUD", L"ShiftLightAt", &c.hud.shiftAt, 1, 50, 100, 1, "%", 0),
         tog("Hide in first person", L"HUD", L"HideInFirstPerson", &c.hud.hideFirstPerson),
         num("With the phone out", L"HUD", L"PhoneMode", &c.hud.phoneMode, 1, 0, 2, 1, "", 0),
@@ -6887,6 +6925,9 @@ void buildMenu() {
         sub("Portrait"),
         num("Portrait opacity", L"HUD", L"PortraitOpacity", &c.hud.portraitOpacity, 1, 0, 100, 5, "%", 0),
         tog("Animate portrait", L"HUD", L"AnimatePortrait", &c.hud.animatePortrait),
+        sub("Fuel and temperature"),
+        tog("Fuel gauge", L"HUD", L"FuelGauge", &c.hud.fuelGauge),
+        num("Overheat light at", L"HUD", L"OverheatLightAt", &c.hud.overheatAt, 1, 80, 200, 5, " C", 0),
         sub("Nitro bar"),
         tog("Nitro bar follows nitro", L"HUD", L"NitroLive", &c.hud.nitroLive),
         num("Nitro bar: full burn", L"HUD", L"NitroSeconds", &c.hud.nitroBurn, 1, 1, 30, 0.5, " s", 1),
@@ -6909,6 +6950,9 @@ void buildMenu() {
         tog("Tyres", L"Telemetry", L"Tyres", &c.tele.tyres),
         tog("Car radar", L"Telemetry", L"Radar", &c.tele.radar),
         tog("Engine data", L"Telemetry", L"Engine", &c.tele.engine),
+        tog("Trip computer", L"Telemetry", L"Trip", &c.tele.trip),
+        Item{ItemKind::Run, "Reset trip", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActTripReset},
+        tog("Dyno sheet", L"Telemetry", L"Dyno", &c.tele.dyno),
         sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -8266,6 +8310,9 @@ void runAction(int action) {
         case kActShifterWizard:
             startShifterWizard();
             break;
+        case kActTripReset:
+            resetTrip();
+            break;
         case kActDetectHandbrake:
             g_hbDetectAt = GetTickCount64();
             handbrakeDetectBegin();
@@ -9249,9 +9296,12 @@ struct HudState {
 int demoGear(double t) { return 1+static_cast<int>(t/4.054)%5; }
 
 double carLightValue(const std::string& v);  // dashboard lights, from the car functions (below)
+double hudSeconds();
+#include "EngineDash.inl"
 double hudValue(const std::string& v) {
     const Config& c = g_cfg;
     const HudState& h = g_hudState;
+    if (double own = 0; engineDashValue(v, h.demo, own)) return own;
     const double kmh = h.demo ? h.kmh : g_speedMs.load() * 3.6;
     if (v == "speed") return h.shownSpeed;
     if (v == "speed_kmh") return kmh;
@@ -9404,6 +9454,7 @@ void drawHud() {
         const double target = std::clamp(static_cast<double>(g_nitroLevel.load()), 0.0, 1.0);
         const double step = (hs.time - hs.nitroAt) > 0 ? std::min(hs.time - hs.nitroAt, 0.1) : 0.0;
         hs.nitroAt = hs.time;
+        easeFuel(step);
         hs.nitro += (target - hs.nitro) * (step > 0 ? 1.0 - std::exp(-step / 0.12) : 1.0);
     }
     hs.rpm = demo ? 8000*hs.rpmFrac : fresh ? eng * 60.0 / (2.0 * 3.14159265358979) : 0.0;
@@ -9507,7 +9558,7 @@ struct TeleState {
 void drawTelemetry() {
     auto c = g_cfg.tele;
     if (g_cfg.gear.driftMode==3) {
-        if (!c.enabled) c.graph=c.inputs=c.gmeter=c.tyres=c.radar=c.engine=false;
+        if (!c.enabled) c.graph=c.inputs=c.gmeter=c.tyres=c.radar=c.engine=c.trip=c.dyno=false;
         c.enabled=c.drift=true;
     }
     if(g_edit.active) {
@@ -9531,7 +9582,7 @@ void drawTelemetry() {
     // Units: a block is 100 units high; u / ux convert to screen fractions.
     // Each block has its own place: moved apart in the HUD editor, or in the
     // strip (side by side from X / Y).
-    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph, c.radar, c.engine};
+    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph, c.radar, c.engine, c.trip, c.dyno};
     float u = 0, ux = 0, x0 = 0, y0 = 0;
     auto place = [&](int k) {
         const wb::layout::Place pl = c.part[k].x >= 0 ? c.part[k]
@@ -9747,6 +9798,8 @@ void drawTelemetry() {
         R(52, 86, 40.0f * (tanks ? static_cast<float>(game.tanks.nitro) : nitro ? 1.0f : 0.0f), 11, nitro ? 0x2F7BFFFF : 0x1F4A8CFF);
         T("NITRO", 72, 87.5f, 8);
     }
+    if (c.trip) { place(7); panel(100); drawTrip(T); }
+    if (c.dyno) { place(8); panel(180); drawDyno(R, T, themeAccent()); }
     if (c.radar) {
         // Car radar: rings at 5 and 10 m, your car in the middle, the others
         // as boxes (turned ones wider), orange on a side with a car alongside.
@@ -12973,6 +13026,7 @@ void bindingClaimsTick() {
 }
 
 void cabinTick() {
+    g_turboVolume.store(static_cast<float>(g_cfg.turboVolume / 100.0));
     bindingClaimsTick();
     static HMODULE hook=GetModuleHandleW(L"ViceHook.dll");
     static auto claim=proc<int(*)(HMODULE,const char*,const int*,int,const char*)>(hook,"inputClaim");
@@ -13017,6 +13071,7 @@ void cabinTick() {
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
     g_stopWorker.store(true);   // the wheel thread lets the wheel and pad go and ends
+    saveEngineDash();
     cabinWheelStop();
     finishRoadCapture();
     trackShutdown();
@@ -13574,6 +13629,7 @@ void scriptMain() {
                     }
                     tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
+                    engineDashTick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
                     // guessing from shift timing or number of forward gears.
                     // A late tyre reading must never change mode in motion.
@@ -14064,6 +14120,7 @@ void scriptMain() {
                 if (g_cruiseOn.exchange(false)) log(L"Cruise control off (left the driver seat).");
                 tyreTick(false, 0.0);
                 gameCarTick(Entity{}, false, 0.0);
+                engineDashTick(Entity{}, false, 0.0);
                 g_launchState.store(0);
                 g_roadCar=false;g_excludedVehicle=false;setTransmissionModel(0);
                 g_hillGrade=0;g_lugWarning=0;

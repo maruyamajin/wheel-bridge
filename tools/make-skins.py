@@ -230,11 +230,14 @@ def classic(out):
     nitro(os.path.join(out, "nitro.png"))
     with open(os.path.join(out, "skin.ini"), "w", newline="\r\n") as f:
         f.write(SKIN_INI)
+        for i, body in enumerate(classic_fuel(out, (1.0, 0.42, 0.10), (1.0, 0.20, 0.16)), 9):
+            f.write("\n[Layer%d]\n%s\n" % (i, body))
 
 
 from racing_dash import racing_brand, racing_dash  # noqa: E402  (racing_brand: the default skin)
 from racing_layouts import dash_center, dash_round  # noqa: E402
 from make_fonts import make_fonts  # noqa: E402
+from fuel_gauge import classic_fuel  # noqa: E402
 
 
 def main():
