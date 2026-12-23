@@ -2,6 +2,21 @@
 
 ## 0.9.2-beta (unreleased)
 
+From trevorkinzer's Linux port (github.com/trevorkinzer/wheel-bridge), the
+parts that help on Windows too:
+
+- **Softer around center (Steering, off):** less steering per degree near the
+  middle, without a dead zone; full lock stays where it is. The counter-steer
+  pull follows the same curve. Each driving preset has its own **Softer
+  center** too: City and SUV start at 30%, like modern road cars with
+  variable-ratio steering. The higher of the preset's and yours is used.
+- **More hardware recognised:** Simucube 1 and 2 bases (pedals looked for on
+  USB by themselves, a gentle 20% first start, starting settings from a
+  Simucube 2 Pro owner), Asetek, Cammus, VRS, Simagic, PXN, AccuForce,
+  FFBeast, OpenFFBoard and MMOS bases; VNM, Simagic, Heusinkveld, Fanatec,
+  Asetek, Cammus, Leo Bodnar and other USB pedals, shifters and handbrakes by
+  their USB ids; and Conspit rims on their own USB cable ([Shifter] AlsoNames).
+- **Wheel type** knows the new direct-drive bases.
 - **Multiplayer mods:** Wheel Bridge notes VI:MP in the log, and lists the
   features an older ViceHook turns off. Many multiplayer mods bring their own,
   often older ViceHook (VI:MP does), so some features are off there. The
