@@ -119,5 +119,11 @@ inline const char* gameKeyUse(unsigned vk) {
 inline bool menuOnlyKey(unsigned vk) {
     return vk == 0x1B || vk == 0x08 || vk == 0x0D || vk == 0x2E;   // Esc, Backspace, Enter, Delete
 }
+// Not keyboard keys: mouse buttons, and the VK_GAMEPAD_* codes Windows also
+// sends for a controller (Wheel Bridge's own virtual pad included: its A is
+// the handbrake, so a "key" 195 shifted up on every handbrake press).
+inline bool notAKey(unsigned vk) {
+    return vk == 0 || (vk >= 0x01 && vk <= 0x06) || (vk >= 0xC3 && vk <= 0xDA) || vk > 0xFE;
+}
 
 } // namespace wb::bind

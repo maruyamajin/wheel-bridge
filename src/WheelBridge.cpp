@@ -1337,7 +1337,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
     for (int f = 0; f < wb::bind::kCount; ++f) {
         const long k = iniLong(L"Keyboard", kBindKey[f], 0), pd = iniLong(L"Controller", kBindKey[f], -1);
-        c.binds.key[f] = (k > 0 && k < 256 && !wb::bind::menuOnlyKey(static_cast<unsigned>(k))) ? static_cast<int>(k) : 0;
+        c.binds.key[f] = (k > 0 && k < 256 && !wb::bind::menuOnlyKey(static_cast<unsigned>(k)) && !wb::bind::notAKey(static_cast<unsigned>(k))) ? static_cast<int>(k) : 0;
         c.binds.pad[f] = wb::bind::valid(static_cast<int>(pd)) ? static_cast<int>(pd) : -1;
     }
     for (int k = 0; k < wb::layout::kTeleParts; ++k) {
@@ -8050,7 +8050,8 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     if (supersededByReload()) return;   // a reloaded copy has the keys
     {   // Keys bound to functions: held state for the wheel thread (driving, menu closed).
         uint32_t bits = 0;
-        for (int f = 0; f < wb::bind::kCount; ++f) if (g_cfg.binds.key[f] == static_cast<int>(key)) bits |= 1u << f;
+        if (!wb::bind::notAKey(key))
+            for (int f = 0; f < wb::bind::kCount; ++f) if (g_cfg.binds.key[f] == static_cast<int>(key)) bits |= 1u << f;
         if (bits) {
             if (isUpNow) g_vKeyHeld.fetch_and(~bits);
             else if (!g_menuOpen && g_guideStep < 0 && !g_edit.active && !isWithAlt) {
@@ -8062,13 +8063,14 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     }
     if (isUpNow || isWithAlt) return;
     // Learning a function's key: the next key that isn't Esc / Backspace.
-    if (g_menuOpen && g_learning >= 0 && !wasDownBefore && key != VK_ESCAPE && key != VK_BACK) {
+    if (g_menuOpen && g_learning >= 0 && !wasDownBefore && key != VK_ESCAPE && key != VK_BACK && !wb::bind::notAKey(key)) {
         if (const int fn = bindIdOf(g_items[g_learning]); fn >= 0) { learnKey(fn, key); return; }
     }
     g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
+    if (g_keyLearning && wb::bind::notAKey(key)) return;   // a controller's VK_GAMEPAD code isn't a key
     if (g_keyLearning) {
         g_keyLearning = false;
         if (key == VK_ESCAPE) { toast("Menu key not changed"); return; }
@@ -8840,9 +8842,11 @@ void drawHud() {
 // Telemetry panel (rectangles only): pedal and force feedback bars with a
 // steering bar, a g-meter, and a 5-second graph of throttle, brake, steering
 // and speed. Sections can be turned off; the rest close up.
-struct RadarCar { float x, y, turn; };
+struct RadarCar { float x, y, turn; uint64_t id; float px, py; bool hadPrev; };
 std::mutex g_radarLock;
 std::vector<RadarCar> g_radarCars;
+double g_radarAt = 0, g_radarPeriod = 50;   // when the last sample came, and how often (ms, fine clock)
+double hudSeconds();
 struct TeleSample { float thr, brk, steer, speed; };
 struct TeleState {
     TeleSample hist[150] = {};
@@ -8927,7 +8931,14 @@ void drawTelemetry() {
             }
         R(8, 49.6f, 84, 0.8f, 0x3A4050FF);
         R(49.6f, 8, 0.8f, 84, 0x3A4050FF);
-        const float gx = std::clamp(g_gLat.load(), -2.2f, 2.2f), gy = std::clamp(g_gLong.load(), -2.2f, 2.2f);
+        static float sgx = 0, sgy = 0;   // eased per frame so the dot glides
+        static double gAt = 0;
+        const double tNow = hudSeconds();
+        const float gk = 1.0f - std::exp(-static_cast<float>(std::clamp(tNow - gAt, 0.0, 0.1)) / 0.06f);
+        gAt = tNow;
+        sgx += (std::clamp(g_gLat.load(), -2.2f, 2.2f) - sgx) * gk;
+        sgy += (std::clamp(g_gLong.load(), -2.2f, 2.2f) - sgy) * gk;
+        const float gx = sgx, gy = sgy;
         const float dx = 50 + gx * 20, dy = 50 - gy * 20;   // braking pushes the dot forward (up)
         R(dx - 4, dy - 4, 8, 8, themeAccent());
         char buf[16];
@@ -9041,9 +9052,8 @@ void drawTelemetry() {
             R(tx[w], ty[w] + 30 - h, 14, h, colour);
         }
         char buf[24];
-        if (live) std::snprintf(buf, sizeof(buf), "GRIP %.2f", g_tyreMu.load());
-        else std::snprintf(buf, sizeof(buf), "NO TYRE DATA");
-        T(buf, 50, 88, 10);
+        // Parked or between readings: the tyres just stay empty (no message).
+        if (live) { std::snprintf(buf, sizeof(buf), "GRIP %.2f", g_tyreMu.load()); T(buf, 50, 88, 10); }
     }
     if (c.radar) {
         // Car radar: rings at 5 and 10 m, your car in the middle, the others
@@ -9052,7 +9062,14 @@ void drawTelemetry() {
         panel(100);
         const float scale = 50.0f / 20.0f;   // 20 m to the edge
         std::vector<RadarCar> cars;
-        { std::lock_guard<std::mutex> lock(g_radarLock); cars = g_radarCars; }
+        float mix = 1.0f;
+        {
+            std::lock_guard<std::mutex> lock(g_radarLock);
+            cars = g_radarCars;
+            // Drawn every frame, between the last two samples, so cars glide.
+            mix = static_cast<float>(std::clamp((hudSeconds() * 1000.0 - g_radarAt) / std::max(1.0, g_radarPeriod), 0.0, 1.0));
+        }
+        for (auto& rc : cars) if (rc.hadPrev) { rc.x = rc.px + (rc.x - rc.px) * mix; rc.y = rc.py + (rc.y - rc.py) * mix; }
         bool left = false, right = false;
         for (const auto& rc : cars)
             if (std::fabs(rc.y) < 5.0f && std::fabs(rc.x) < 4.5f && std::fabs(rc.x) > 0.8f) (rc.x < 0 ? left : right) = true;
@@ -12058,10 +12075,12 @@ void radarTick(Natives& n, const Entity& car) {
         std::lock_guard<std::mutex> lock(g_radarLock); g_radarCars.clear(); return;
     }
     if (now<due) return;
-    due=now+100;
+    due=now+50;
     float p[3];
     if (!n.coords(car,p)) return;
     const double myHeading=n.heading(car);
+    std::vector<RadarCar> before;
+    { std::lock_guard<std::mutex> lock(g_radarLock); before=g_radarCars; }
     Entity cars[64]{};
     const int count=std::min(64,list(1,cars,64));
     std::vector<RadarCar> found;
@@ -12073,10 +12092,15 @@ void radarTick(Natives& n, const Entity& car) {
         uint64_t a,b; wb::cam::Vec l;
         vcells({q[0],q[1],q[2]},a,b);
         if (!vecOf(n.run(kGetOffsetGivenWorld,{car.a,car.b,a,b}),l)) continue;
-        found.push_back({float(l.x),float(l.y),float(wb::headingDelta(myHeading,n.heading(other)))});
+        RadarCar rc{float(l.x),float(l.y),float(wb::headingDelta(myHeading,n.heading(other))),other.a,float(l.x),float(l.y),false};
+        for (const auto& b : before) if (b.id==rc.id) { rc.px=b.x; rc.py=b.y; rc.hadPrev=true; break; }
+        found.push_back(rc);
     }
     std::lock_guard<std::mutex> lock(g_radarLock);
     g_radarCars.swap(found);
+    const double fine=hudSeconds()*1000.0;
+    g_radarPeriod=g_radarAt>0 ? std::clamp(fine-g_radarAt,20.0,200.0) : 50.0;
+    g_radarAt=fine;
 }
 
 void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {

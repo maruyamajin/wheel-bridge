@@ -24,6 +24,7 @@ a controller, and a drive recorder that explains what the car did.
 - **One shifter, H and sequential:** when a shifter reports the same buttons in both modes (VelocityOne Multi-Shift), a tap shifts sequentially and a hold is the H gear.
 - **Gate to gate without neutral:** the last H gear is kept 350 ms after its button lets go.
 - **Reverse button** for sequential shifting (R when stopped, again for N).
+- **Keys are only real keys:** a controller's Windows gamepad codes can no longer be bound as a key (one made the handbrake shift up).
 - **Analog handbrake:** the lever's pull pulses the game's handbrake. **Detect handbrake** finds its device and axis.
 
 ### Clutch and gearbox (with Engine can stall on)
@@ -33,12 +34,13 @@ a controller, and a drive recorder that explains what the car did.
 ### Cabin
 - **1:1 steering wheel:** the rest is learned once and kept, so the game's idle nudge no longer turns it; the pose is set every frame.
 - **Gear stick follows the gear** (experimental: found by name or by its place; the log lists what it found).
+- The tyres block no longer says "no tyre data" when parked.
 - **Driving tips** pop-ups (clutch in to start, stalled ...) are off by default.
 
 ### HUD and telemetry
 - **Every telemetry block moves on its own** in the HUD editor; JOIN puts them back in one strip.
 - **Car radar:** cars within 20 m from above, orange on the side where one is alongside.
-- Telemetry is on by default with the drift meter and the radar.
+- Telemetry is on by default with the drift meter and the radar. The radar and G-meter glide between readings instead of stepping.
 
 
 ### Drive analysis (first build)

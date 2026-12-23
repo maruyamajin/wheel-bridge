@@ -27,5 +27,6 @@ int main() {
     assert(comboName(combo(0, 1), false) == "A + B");
     assert(gameKeyUse('W') && gameKeyUse('H') && !gameKeyUse('K') && gameKeyUse(0x76));
     assert(menuOnlyKey(0x1B) && menuOnlyKey(0x0D) && !menuOnlyKey('K'));
+    assert(notAKey(195) && notAKey(0xDA) && notAKey(1) && !notAKey('K') && !notAKey(0x70));
     puts("Bindings: combos, pad mask, learning, names and key checks passed");
 }

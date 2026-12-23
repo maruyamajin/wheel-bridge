@@ -3,7 +3,10 @@
 
 # WHEEL BRIDGE
 
-**Racing wheels, pedals and H-shifters for GTA VI**
+**A realistic driving overhaul for GTA VI**
+
+Racing wheels, pedals and shifters, and the car behaviour that makes them matter:<br>
+a clutch you have to use, an engine that stalls, hills that roll you back, tyres you feel through the rim and a cockpit you can sit in.
 
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.2_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta"><img alt="0.9.2 release notes" src="https://img.shields.io/badge/Release_notes-0.9.2-F64187?style=for-the-badge"></a>
@@ -19,15 +22,32 @@
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
 [![GPL 3 or later](https://img.shields.io/badge/license-GPL_3.0_or_later-7954cf)](LICENSE)
 
-[Install](#install) · [What's new](#wheel-bridge-091-beta--hill-starts) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Help](#troubleshooting) · [Discord](https://discord.gg/p3cAEgYJYh) · [Support](#support)
+[What it changes](#what-changes-in-the-car) · [Install](#install) · [What's new](#wheel-bridge-092-beta--the-cockpit) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Help](#troubleshooting) · [Discord](https://discord.gg/p3cAEgYJYh) · [Support](#support)
 
 </div>
 
-## 1K downloads · Thank you!
+## Why
 
 I started Wheel Bridge because I wanted to do something ordinary in GTA VI. Wait at a red light, find first gear and ease off the clutch when the light turns green.
 
-Some of you sent logs from wheels I’ve never owned. Trevor drove six test sessions to help track down gearbox delays. Others spotted things as small as a controller stick drifting enough to steal the steering. **Thank you for helping me get the little things right.**
+A wheel alone doesn't get you there. GTA's cars shift for you, never stall, stop dead on hills and tell your hands nothing about the road. So Wheel Bridge grew from a wheel driver into an overhaul of how the car behaves, and every part of it applies everywhere: city traffic, a mountain road, a car park drift. There are no drift zones, no gates and no separate "drift physics". It's one car, driven properly, on any road.
+
+**Thank you** to everyone who sent logs from wheels I've never owned, drove test sessions, or spotted things as small as a controller stick drifting enough to steal the steering. You've helped me get the little things right.
+
+## What changes in the car
+
+| | What you get | Where |
+|---|---|---|
+| ⚙️ **Engine and clutch** | A clutch pedal with a bite point and travel. Dump it and the car lurches; slip it and it pulls away smoothly. Let the revs drop in gear and it stalls; restart with the clutch in or in neutral. Engine braking and clutch inertia. | Driving › Gearbox & clutch, Stalls & hill starts |
+| 🕹️ **Gearbox** | A real manual: H-pattern gates, a sequential lever and paddles together, downshifts that would over-rev refused, clutch needed for every shift (or it grinds), reverse only when stopped. Remembered per car model. Automatic still works. | Driving › Gearbox & clutch |
+| ⛰️ **Hills and weight** | Stop on a slope with the clutch in and the car rolls back. Pull away in a tall gear and it labours. Idle creep in 1st and reverse. Steering weight follows the car's mass and weight transfer. | Driving › Stalls & hill starts |
+| 🛞 **Tyres and road** | Force feedback built from the game's own tyre forces: the rim goes light at the grip limit, pulls into counter-steer in a slide, kicks over kerbs, thumps on landings, chatters on cobbles, floats on wet roads. | Wheel & force feedback |
+| 🎯 **Steering** | 1:1 rotation with real steering lock per car, rack friction and weight, softer-around-centre ratios, speed-sensitive steering. The in-car wheel turns exactly as far as yours. | Wheel & force feedback › Steering |
+| 🎥 **Cockpit** | A first-person camera from the driver's eyes in any car, a head that looks into corners and slides and comes back to the road, opentrack head tracking, a gear stick that follows your gear. | View › Camera, Cabin |
+| 🛟 **Assists, optional** | Auto-blip, ignition cut, launch control, counter-steer help, cruise and a speed limiter. All off unless you want them, and none of them ever drives for you. | Driving › Assists |
+| 📊 **See what happened** | Telemetry (pedals, G-meter, tyres, drift analysis, a car radar) and **Record drive**: a report of every slide, tyre recovery, steering delay and force-feedback response from one drive. | HUD, Setup & tools › Record drive |
+
+Everything is a setting. Each page has a short description of every slider, and realistic defaults you can soften.
 
 ## Wheel Bridge 0.9.2 beta · The cockpit
 
@@ -67,7 +87,7 @@ mods/
 ```
 
 > [!TIP]
-> **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, copy the manifest beside it, merge the asset folder and **keep your INI** for bindings and calibration. New settings start at their defaults, so **Roll back on hills** is on for you too. Turn it off under **Stalls & hill starts** if you prefer.
+> **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, copy the manifest beside it, merge the asset folder and **keep your INI** for bindings and calibration. New settings start at their defaults.
 
 ### Other runtimes
 
@@ -88,7 +108,7 @@ Wheel Bridge has no multiplayer of its own and sends nothing over the network. I
 
 - **Expect some features to be missing.** Many multiplayer mods bring their own ViceHook, and often an older version than Wheel Bridge is built for. VI:MP does: there, the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading are all off. Driving, force feedback and the manual gearbox don't need those. From the next version, `WheelBridge.log` lists exactly what's off.
 - **Leave Wheel Bridge in `mods`.** A mod that swaps in its own `ViceHook.dll` while you play should put yours back afterwards.
-- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `1b2738fa5209ea1e2c0438793af73db06453216d019f6829b5085fcdd02ce2c0`.
+- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `68cafddabb0ba46fa19bf6f2ce233ca8feb2ced0c9825a00266c9df364a4069f`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 
@@ -100,13 +120,15 @@ Start with low force, 900° rotation and your wheel driver’s centring spring o
 |:---:|:---:|:---:|
 | Press <kbd>&#92;</kbd> | Press R1 + D-pad right | Hold View + Menu |
 
-Open **Setup guide → Pedals**. Release all pedals, press **Right**, then press and release each pedal separately. With two pedals, press **Enter** at the clutch prompt. Check the bars and press **Enter** to save.
+Open **Setup & tools → Calibrate pedals**. Release all pedals, press **Right**, then press and release each pedal separately. With two pedals, press **Enter** at the clutch prompt. Check the bars and press **Enter** to save.
 
-Make a slow turn. If the wheel pulls away from centre, stop and check **Force feedback → Invert force direction**. Then try **Auto-tune force** on a normal drive. Save your game before trying the manual gearbox.
+Make a slow turn. If the wheel pulls away from centre, stop and check **Force feedback → Invert force direction**. Then try **Auto-tune force** on a normal drive.
+
+For the full experience, turn on **Driving › Gearbox & clutch › Manual gearbox** and **Driving › Stalls & hill starts › Engine can stall**, map your shifter under **Button mapping › Gear buttons**, and drive into town. Save your game before trying the manual gearbox.
 
 ## My R5 settings
 
-I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Here are the settings people have been asking for. Park, open the menu with <kbd>&#92;</kbd> and select **Futo** under **Driving feel preset** first. Turn on **Show advanced settings** at the bottom of the main menu to see all the sliders.
+I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Here are the settings people have been asking for. Park, open the menu with <kbd>&#92;</kbd> and select **Futo** under **Driving feel preset** first. Turn on **Show advanced settings** in **Setup & tools** to see all the sliders.
 
 | Menu | My settings |
 |---|---|
@@ -128,7 +150,7 @@ Community reports cover MOZA, Logitech, Thrustmaster and other devices. Check yo
 
 ## Drift challenge
 
-**Can you hold a slide for eight seconds?** Select **Futo**, then enable **Telemetry on** and **Drift meter** under **Telemetry**. Drive forward at 20 km/h or more, keep the slip angle between 10° and 90° and watch the multiplier climb to **×5**.
+**Can you hold a slide for eight seconds?** Select **Futo** and drive. The drift meter is on by default in **HUD › Telemetry**. Drive forward at 20 km/h or more, keep the slip angle between 10° and 90° and watch the multiplier climb to **×5**. A spin or a crash loses the run; only clean slides set your personal record, kept per car. Prefer evidence to points? Set **Drift meter style** to **Analysis**.
 
 | [Choose a driving preset](DRIVER-GUIDE.md#find-your-driving-feel) | [Set up your HUD](DRIVER-GUIDE.md#speedometer-hud) |
 |:---:|:---:|
@@ -153,7 +175,8 @@ Community reports cover MOZA, Logitech, Thrustmaster and other devices. Check yo
 | Game stopped launching with ViceHook 0.25.0 | [Update ViceHook](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) before changing wheel settings. |
 | Steering pulls away from centre | Stop and check **Force feedback → Invert force direction**. |
 | **CLUTCH IN TO START** | The car is in gear. Press the clutch or shift to neutral, then press Engine. |
-| The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off under **Stalls & hill starts**. |
+| The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off under **Driving › Stalls & hill starts**. |
+| A shift grinds and stays out | **Clutch to shift** is on: press the clutch past the bite point to shift, or turn it off under **Driving › Gearbox & clutch**. |
 | Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)** under **Force feedback**. |
 
 [Full driver guide](DRIVER-GUIDE.md) · [Settings reference](DRIVER-GUIDE.md#settings-reference) · [Troubleshooting](DRIVER-GUIDE.md#troubleshooting) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)
