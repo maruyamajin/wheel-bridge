@@ -10528,18 +10528,20 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
 }
 // The gear stick's bone: by name, else the bone where a stick sits (beside
 // and below the driver, toward the middle of the car). Its record.
-uintptr_t cabinStickRecord(Natives& n, const Entity& veh, const wb::cam::Vec& eye, uintptr_t wheelRec) {
+int cabinStickRecords(Natives& n, const Entity& veh, const wb::cam::Vec& eye, uintptr_t wheelRec, uintptr_t* out) {
     constexpr uint64_t kBoneByName = 0x3893EDB145357016ull, kBonePos = 0xCB97E35A7D305AF1ull;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
     auto gameFn = proc<void* (*)(const char*)>(hook, "gameFn");
     auto* ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
     if (!ref || ref[5] != 0xE8) return 0;
+    int found = 0;
     using RefFn = void*(__fastcall*)(const Entity*);
     const void* ent = reinterpret_cast<RefFn>(ref + 10 + *reinterpret_cast<int32_t*>(ref + 6))(&veh);
     wb::probe::Parts parts;
     uintptr_t lo, hi;
     int bones = 0;
     if (!wb::probe::recordRange(ent, lo, hi, bones, &parts)) return 0;
+    wb::cam::Vec at{};
     int index = -1;
     const wchar_t* how = L"";
     for (const char* name : {"gearstick", "gear_stick", "gearlever", "gear_lever", "gearshift", "gear_shift", "shifter", "gear", "stick"}) {
@@ -10578,11 +10580,20 @@ uintptr_t cabinStickRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
         how = L"by its place (no name found)";
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
-    wb::cam::Vec at;
     const bool placed = local(index, at);
-    log(fmt(L"Cabin gear stick: bone %d (%ls), at %.2f %.2f %.2f in the car.", index, how,
+    // Every bone at the same spot (copies of the part) moves with it.
+    std::wstring list;
+    for (int i = 0; i < bones && i < 1000 && found < wb::probe::kStickRecs; ++i) {
+        wb::cam::Vec l;
+        if (i != index && (!placed || !local(i, l) || wb::cam::length(l - at) > 0.01)) continue;
+        const uintptr_t rec = recordOf(i);
+        if (!rec || rec == wheelRec) continue;
+        out[found++] = rec;
+        list += fmt(L" %d", i);
+    }
+    log(fmt(L"Cabin gear stick: bone%ls (%ls), at %.2f %.2f %.2f in the car.", list.c_str(), how,
             placed ? at.x : 0.0, placed ? at.y : 0.0, placed ? at.z : 0.0));
-    return recordOf(index);
+    return found;
 }
 // Each tick: ease the stick toward the gear held.
 void cabinStickTick() {
@@ -10624,16 +10635,16 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         }
     }
     wb::probe::g_wheelApply.store(g_cfg.cabinWheel, std::memory_order_relaxed);
-    if (!g_cfg.cabinStick) wb::probe::g_stickRec = 0;
+    if (!g_cfg.cabinStick) wb::probe::stickClear();
     else cabinStickTick();
     if ((!g_cfg.cabinWheel && !g_cfg.cabinStick) || !veh.valid()) {
         wb::probe::g_wheelRec = 0;
-        wb::probe::g_stickRec = 0;
+        wb::probe::stickClear();
         cabin_state::veh = {};
         return;
     }
     const uint64_t now = GetTickCount64();
-    if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; wb::probe::g_stickRec = 0; return; }
+    if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; wb::probe::stickClear(); return; }
     if (wb::probe::g_wheelRec.load() || now - vehAt < 1500 || vehAt == 0) {
         if (wb::probe::g_wheelRec.load() && now >= report) {
             report = now + 10000;
@@ -10642,6 +10653,11 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
                     static_cast<unsigned long long>(wb::probe::g_wheelSeen.load()), static_cast<unsigned long long>(wb::probe::g_wheelSet.load()),
                     wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : l.haveRest ? L"turn the wheel to teach its axis" : L"hold the wheel straight to learn its rest",
                     l.maxSteer * 100.0, l.maxGameTurnDeg));
+            if (wb::probe::g_stickRecs[0].load())
+                log(fmt(L"Cabin gear stick: poses set %llu / %llu / %llu / %llu (0 = the game never poses that bone), tilt %.0f fwd %.0f right.",
+                        static_cast<unsigned long long>(wb::probe::g_stickSet[0].load()), static_cast<unsigned long long>(wb::probe::g_stickSet[1].load()),
+                        static_cast<unsigned long long>(wb::probe::g_stickSet[2].load()), static_cast<unsigned long long>(wb::probe::g_stickSet[3].load()),
+                        wb::probe::g_stickForward.load(), wb::probe::g_stickRight.load()));
         }
         return;
     }
@@ -10656,9 +10672,13 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
     wb::probe::g_wheelRec = g_cfg.cabinWheel ? rec : 0;
     if (g_cfg.cabinStick) {
-        const uintptr_t stick = cabinStickRecord(n, veh, eye, rec);
-        wb::probe::g_stickRestOk.store(false);
-        wb::probe::g_stickRec = stick;
+        uintptr_t recs[wb::probe::kStickRecs]{};
+        cabinStickRecords(n, veh, eye, rec, recs);
+        for (int k = 0; k < wb::probe::kStickRecs; ++k) {
+            wb::probe::g_stickRestOk[k].store(false);
+            wb::probe::g_stickSet[k].store(0);
+            wb::probe::g_stickRecs[k].store(recs[k]);
+        }
     }
     report = now + 3000;
 }
