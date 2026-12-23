@@ -12427,16 +12427,16 @@ struct NitroNativeWatch {
 // at the release, 30 s after (the refill), and every 3 s of plain driving (to
 // rule out what moves by itself). Read only, research builds only.
 struct ScriptNitroScan {
-    static constexpr int kBytes = 0x10000, kSlots = kBytes / 4, kMaxScripts = 256;
+    static constexpr int kSmall = 0x10000, kLarge = 0x400000, kMaxScripts = 256;   // bytes read per script: up to 2 scripts 4 MiB each, up to 8 1 MiB
     struct Win {
-        uint32_t id = 0, hash = 0; uint8_t* base = nullptr; int uses = 0;
+        uint32_t id = 0, hash = 0; uint8_t* base = nullptr; int uses = 0, slots = 0;
         std::vector<uint32_t> press, release, quietPrev;
         std::vector<uint16_t> fell, changed, refilled, quiet;
         bool haveQuiet = false;
     };
     using List = int (*)(uint32_t*, uint32_t*, int);
     using Statics = void* (*)(uint32_t, uint32_t);
-    List list = nullptr; Statics statics = nullptr; bool looked = false, announced = false;
+    List list = nullptr; Statics statics = nullptr; bool looked = false;
     std::vector<Win> wins;
     bool held = false, refillDue = false;
     uint64_t pressedAt = 0, releasedAt = 0, lastQuiet = 0, lastRefresh = 0;
@@ -12450,9 +12450,9 @@ struct ScriptNitroScan {
     }
     // Unreadable pages read as 0xFFFFFFFF in every snapshot, so they never count.
     static void snap(const Win& w, std::vector<uint32_t>& out) {
-        out.assign(kSlots, 0xFFFFFFFFu);
+        out.assign(w.slots, 0xFFFFFFFFu);
         const uintptr_t first = reinterpret_cast<uintptr_t>(w.base) & ~uintptr_t(4095);
-        const uintptr_t end = reinterpret_cast<uintptr_t>(w.base) + kBytes;
+        const uintptr_t end = reinterpret_cast<uintptr_t>(w.base) + size_t(w.slots) * 4;
         for (uintptr_t page = first; page < end; page += 4096) {
             if (!readable(reinterpret_cast<const uint8_t*>(page))) continue;
             const uintptr_t from = std::max(page, reinterpret_cast<uintptr_t>(w.base)), to = std::min(page + 4096, end);
@@ -12464,24 +12464,34 @@ struct ScriptNitroScan {
         uint32_t ids[kMaxScripts], hashes[kMaxScripts];
         const int n = list(ids, hashes, kMaxScripts);
         if (n < 0) return;
+        uint8_t* bases[kMaxScripts]{};
+        int withStatics = 0;
+        for (int i = 0; i < std::min(n, kMaxScripts); ++i) if ((bases[i] = static_cast<uint8_t*>(statics(ids[i], 0)))) ++withStatics;
+        const int bytes = withStatics <= 2 ? kLarge : withStatics <= 8 ? kLarge / 4 : kSmall;   // about 40 MB at most
+        static int lastN = -1, lastWith = -1;
+        if (n != lastN || withStatics != lastWith) {
+            lastN = n; lastWith = withStatics;
+            std::wstring names;
+            for (int i = 0; i < std::min(n, 40); ++i) names += fmt(L" %08X%ls", hashes[i], bases[i] ? L"" : L"(no statics)");
+            log(fmt(L"Script nitro scan: %d running game script(s), %d with statics, reading %d KiB of each:%ls", n, withStatics, bytes / 1024, names.c_str()));
+        }
         std::vector<Win> next;
         for (int i = 0; i < std::min(n, kMaxScripts); ++i) {
-            uint8_t* base = static_cast<uint8_t*>(statics(ids[i], 0));
+            uint8_t* base = bases[i];
             if (!base) continue;
             auto old = std::find_if(wins.begin(), wins.end(), [&](const Win& w) { return w.id == ids[i] && w.base == base; });
-            if (old != wins.end()) { next.push_back(std::move(*old)); continue; }
-            Win w; w.id = ids[i]; w.hash = hashes[i]; w.base = base;
-            w.fell.assign(kSlots, 0); w.changed.assign(kSlots, 0); w.refilled.assign(kSlots, 0); w.quiet.assign(kSlots, 0);
+            if (old != wins.end() && old->slots == bytes / 4) { next.push_back(std::move(*old)); continue; }
+            Win w; w.id = ids[i]; w.hash = hashes[i]; w.base = base; w.slots = bytes / 4;
+            w.fell.assign(w.slots, 0); w.changed.assign(w.slots, 0); w.refilled.assign(w.slots, 0); w.quiet.assign(w.slots, 0);
             next.push_back(std::move(w));
         }
         wins.swap(next);
-        if (!announced) { announced = true; log(fmt(L"Script nitro scan: watching the statics of %d running game scripts (first 64 KiB each).", static_cast<int>(wins.size()))); }
     }
     void report() {
         int amounts = 0, events = 0;
         for (const Win& w : wins) {
             if (w.uses < 2) continue;
-            for (int i = 0; i < kSlots; ++i) {
+            for (int i = 0; i < w.slots; ++i) {
                 if (w.quiet[i]) continue;
                 if (w.fell[i] == w.uses && w.refilled[i] + 1 >= w.uses) ++amounts;
                 else if (w.changed[i] == w.uses) ++events;
@@ -12492,8 +12502,8 @@ struct ScriptNitroScan {
         int shown = 0;
         for (int pass = 0; pass < 2; ++pass)
             for (const Win& w : wins) {
-                if (w.uses < 2 || w.release.size() != size_t(kSlots) || w.press.size() != size_t(kSlots)) continue;
-                for (int i = 0; i < kSlots && shown < 24; ++i) {
+                if (w.uses < 2 || w.release.size() != size_t(w.slots) || w.press.size() != size_t(w.slots)) continue;
+                for (int i = 0; i < w.slots && shown < 24; ++i) {
                     if (w.quiet[i]) continue;
                     const bool amount = w.fell[i] == w.uses && w.refilled[i] + 1 >= w.uses;
                     const bool event = !amount && w.changed[i] == w.uses;
@@ -12525,10 +12535,10 @@ struct ScriptNitroScan {
             if (now - pressedAt < 400) return;
             ++uses; releasedAt = now; refillDue = true;
             for (Win& w : wins) {
-                if (w.press.size() != size_t(kSlots)) continue;
+                if (w.press.size() != size_t(w.slots)) continue;
                 snap(w, cur);
                 ++w.uses;
-                for (int i = 0; i < kSlots; ++i) {
+                for (int i = 0; i < w.slots; ++i) {
                     const uint32_t a = w.press[i], b = cur[i];
                     if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu) continue;
                     if (a != b && w.changed[i] < 60000) ++w.changed[i];
@@ -12542,9 +12552,9 @@ struct ScriptNitroScan {
         } else if (!held && refillDue && now - releasedAt >= 30000) {
             refillDue = false;
             for (Win& w : wins) {
-                if (w.release.size() != size_t(kSlots)) continue;
+                if (w.release.size() != size_t(w.slots)) continue;
                 snap(w, cur);
-                for (int i = 0; i < kSlots; ++i) {
+                for (int i = 0; i < w.slots; ++i) {
                     const float fr = asFloat(w.release[i]), fc = asFloat(cur[i]);
                     if (std::isfinite(fr) && std::isfinite(fc) && fc > fr + std::max(1e-4f, std::fabs(fr) * 0.02f) && w.refilled[i] < 60000) ++w.refilled[i];
                 }
@@ -12555,7 +12565,7 @@ struct ScriptNitroScan {
             for (Win& w : wins) {
                 snap(w, cur);
                 if (w.haveQuiet)
-                    for (int i = 0; i < kSlots; ++i)
+                    for (int i = 0; i < w.slots; ++i)
                         if (cur[i] != w.quietPrev[i] && cur[i] != 0xFFFFFFFFu && w.quietPrev[i] != 0xFFFFFFFFu && w.quiet[i] < 60000) ++w.quiet[i];
                 w.quietPrev.swap(cur); w.haveQuiet = true;
             }
