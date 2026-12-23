@@ -1874,7 +1874,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         if (g_live.steering.invert) right = -right;   // steering right -> axis direction, as the kerb kick
         if (f.invert) right = -right;
         force = force * (1.0 - part) + right * std::clamp(fade, 0.0, 1.0);
-        if (guard.tripped && !logged) { logged = true; log(L"True tyres: the rim started to shake by itself and was calmed. Lower Centering strength if it comes back."); }
+        if (guard.tripped && !logged) { logged = true; log(L"True tyres: the rim started to shake by itself and was calmed. Lower Centering if it comes back."); }
     }
     {
         double r = rack.step((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, simDt, f.rackFriction / 100.0, f.rackInertia / 100.0);
