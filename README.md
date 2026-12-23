@@ -67,6 +67,7 @@ Everything here is a setting with a description, and it starts at sensible defau
 ### 🎯 Steering
 - **1:1 rotation.** The game steers exactly as far as your rim turns, with **Real steering lock** per car.
 - **Real steering ratio** (optional). The game turns the front wheels less and less as you go faster. This takes that out: the front wheels turn by your rim's angle divided by a ratio you choose, such as 12:1, the same at any speed and in every car, like a real steering rack.
+- **True tyres** (Force feedback > Centering style). No centring spring: the pull is the real force on your car's two front tyres. It builds in a corner, goes light just before the front slides, and turns into a slide by itself. Left and right count separately, so a wheel on grass, uneven braking and driven front wheels tug the rim, and parked tyres twist and spring back.
 - **Direct input** (test, off by default). Your steering, throttle and brake go to the game through its own control function: full precision, and no stick dead zone to skip.
 - **Steering feel.** Rack friction and weight, a softer feel around centre, small-turn boost and speed-sensitive steering.
 - **Driving feel presets** (Futo, City, SUV and more), each with its own force and steering character.

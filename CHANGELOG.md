@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased (after 0.9.2-beta)
+- **True tyres** (Force feedback > Centering style, optional): the steering pull comes from the force on the two front tyres as the game has it, instead of a centring spring. It builds in a corner, goes light just before the front slides and turns into a slide by itself. New with it: **Torque steer and brake pull** and **Parking twist** (Simulation).
 - **Damage feel** (Force feedback, 60%): a hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side, more with speed, and the wheel wobbles once per turn; a burst front tyre pulls hard. Until the car is repaired or you change car.
 - **Kerbs and speed bumps hit harder:** a strike now also jolts the rim (Bumps & landings), the rear wheels too; the kerb pull and front thump last longer.
 - **The Multi-Shift's handbrake axis** is ignored once its buttons are used (H or sequential), so switching it out of handbrake mode can't hold the car. Detect handbrake needs a pull and a release.
@@ -21,6 +22,8 @@
 - **Real steering ratio** (Steering, off by default): the front wheels turn by your rim's angle divided by a ratio you set (12 : 1 by default), the same at any speed and in every car, like a real rack. Replaces the gain and the high-speed boost.
 - **Direct input (test)** (Steering, off by default): steering, throttle and brake go to the game through its own control function instead of only the virtual controller's stick: full precision and no dead zone. It checks that the car follows and stops by itself if it doesn't.
 - **With a controller,** the speedometer's rev needle and gear, the pedal block and recordings are live. They used to freeze at the wheel's last values.
+- **SimHub:** the dash gets a "race off" when the output is turned off or its port changes, and an analog handbrake shows its travel instead of on and off.
+- **Direct input** stops and says so when the game refuses a control, and is judged afresh in every car.
 
 ## 0.9.2-beta (2026-12-23)
 

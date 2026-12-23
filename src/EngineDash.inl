@@ -8,6 +8,7 @@ struct EngineDash {
     uint64_t at = 0;
     // For the speedometer: the last good reading in this car stands.
     bool fuelKnown = false, hot = false;
+    uint64_t fuelAt = 0, engineAt = 0, gearAt = 0;   // last good readings
     double fuel = 0, tank = 0, shown = 1;        // litres; shown: 0..1, eased
     // The torque curve and the gears.
     wb::TorqueCurve curve;
@@ -90,13 +91,21 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
     const double dt = d.readAt > 0 ? t - d.readAt : 0.0;
     d.readAt = t;
 
-    if (g.tanksOk && g.tanks.tank > 0) { d.fuelKnown = true; d.fuel = g.tanks.fuel; d.tank = g.tanks.tank; }
+    if (g.tanksOk && g.tanks.tank > 0) { d.fuelKnown = true; d.fuelAt = now; d.fuel = g.tanks.fuel; d.tank = g.tanks.tank; }
+    else if (now - d.fuelAt > 2000) d.fuelKnown = false;      // a short gap is bridged, then the gauge goes
+    if (!g.engineOk && now - d.engineAt > 2000) d.hot = false;
     if (g.engineOk) {
+        d.engineAt = now;
         const double limit = g_cfg.hud.overheatAt;
         d.hot = g.engine.temperature >= limit - (d.hot ? 5.0 : 0.0);
     }
     g_trip.step(dt, speed, g.tanksOk && g.tanks.tank > 0 ? g.tanks.fuel : -1.0);
 
+    // The learned shift point is for the gear it was worked out in: kept through
+    // a gear change, gone in reverse, longer in neutral or without readings
+    // (the light then uses Shift light at).
+    if (g.engineOk && g.named && g.gearNamed && g.gear >= 1) d.gearAt = now;
+    else if ((g.gearNamed && g.gear == 0) || now - d.gearAt > 600) g_autoShift.store(0);
     if (!g.engineOk || !g.named) return;         // the wheel and the sounds notice the readings are old
     const auto& e = g.engine;
     // Which curve: the model and its engine, so a tuned one learns its own.
@@ -135,7 +144,7 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
     }
     if (dt > 0.001 && dt < 0.2) d.rate += ((revs - d.revsWas) / dt - d.rate) * (1 - std::exp(-dt / 0.1));
     d.revsWas = revs;
-    if (g.gear >= 1 && d.gears > 1) g_autoShift.store(g.gear <= d.gears ? static_cast<float>(100.0 * wb::shiftLightAt(d.best[g.gear], d.rate)) : 0.0f);
+    if (g.gearNamed && g.gear >= 1 && d.gears > 1) g_autoShift.store(g.gear <= d.gears ? static_cast<float>(100.0 * wb::shiftLightAt(d.best[g.gear], d.rate)) : 0.0f);
 
     if (now - d.savedAt > 20000) { if (d.savedAt) saveEngineDash(); d.savedAt = now; }
 
@@ -212,10 +221,15 @@ template <class Rect, class Text> void drawDyno(Rect R, Text T, uint32_t accent)
         return;
     }
     const double nm = c.at(atNm) * d.rated, hp = c.at(atHp) * d.rated * atHp * d.redline / 745.7;
-    std::snprintf(b, sizeof(b), "%.0f HP @ %.0f", hp, std::round(atHp * rpm / 100) * 100);
-    T(b, 47, 5, 10);
-    std::snprintf(b, sizeof(b), "%.0f NM @ %.0f", nm, std::round(atNm * rpm / 100) * 100);
-    T(b, 134, 5, 10);
+    // A peak counts once the curve comes down on both sides of it, or was driven to the end.
+    auto put = [&](const char* unit, double value, double where, float x) {
+        const bool sure = c.learned() >= 8 && c.at(where - 0.04) > 0 && (c.at(where + 0.04) > 0 || where > 0.94);
+        if (sure) std::snprintf(b, sizeof(b), "%.0f %s @ %.0f", value, unit, std::round(where * rpm / 100) * 100);
+        else std::snprintf(b, sizeof(b), "%.0f %s SO FAR", value, unit);
+        T(b, x, 5, 10);
+    };
+    put("HP", hp, atHp, 47);
+    put("NM", nm, atNm, 134);
     const float x0 = 8, w = 164, y0 = 86, h = 62;
     for (int k = 1; k <= 4; ++k) R(x0, y0 - h * k / 4, w, 0.4f, 0x3A4050FF);
     for (int k = 0; k <= static_cast<int>(rpm / 1000); ++k) R(x0 + static_cast<float>(k * 1000 / rpm) * w, y0, 0.6f, 3, 0x5A6070FF);

@@ -6,7 +6,7 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h
-  src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/Handbrake.h src/Latency.h src/Assists.h src/TyreFeel.h src/PadMenu.h src/FfbLimits.h src/LogiLeds.h src/Camera.h src/CameraKeys.h src/InputWatch.h src/Cabin.h src/LocalReport.h src/Drift2.h src/RoadFeel.h src/Session.h src/SimHubOut.h src/GameCar.h src/VehicleParts.h src/TorqueCurve.h src/TripComputer.h src/TurboSound.h)
+  src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/Handbrake.h src/Latency.h src/Assists.h src/TyreFeel.h src/PadMenu.h src/FfbLimits.h src/LogiLeds.h src/Camera.h src/CameraKeys.h src/InputWatch.h src/Cabin.h src/LocalReport.h src/Drift2.h src/RoadFeel.h src/Session.h src/SimHubOut.h src/GameCar.h src/VehicleParts.h src/TorqueCurve.h src/TripComputer.h src/TurboSound.h src/TrueSteer.h)
 target_compile_features(WheelBridge PRIVATE cxx_std_17)
 target_compile_definitions(WheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 # Research recorders (Record ... actions, WheelResearch, NitroScan): developer builds only.
@@ -23,7 +23,7 @@ else()
 endif()
 
 enable_testing()
-foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound)
+foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound true_steer)
   add_executable(test_${suite} tests/test_${suite}.cpp)
   target_include_directories(test_${suite} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(test_${suite} PRIVATE cxx_std_17)

@@ -40,6 +40,7 @@
 #include "TorqueCurve.h"
 #include "TripComputer.h"
 #include "TurboSound.h"
+#include "TrueSteer.h"
 #if WB_RESEARCH
 #include "VehicleParts.h"
 #include <set>
@@ -309,6 +310,8 @@ struct FfbConfig {
     double suspTexture = 40;     // % small quick suspension movements as road texture
     double rackFriction = 0;     // % steering rack friction: resists every turn of the rim
     double rackInertia = 0;      // % rack and wheel mass: resists speeding up and stopping a turn
+    double torqueSteer = 50;     // % left / right tug from drive and brake forces (Centering style: True tyres)
+    double parkingTwist = 50;    // % the tyres' twist when parked (True tyres)
     double tyreScrub = 0;        // % buzz through the rim past the front tyres' grip limit (needs tyre data)
     double weightTransfer = 0;   // % heavier under braking, lighter under power
 };
@@ -611,6 +614,7 @@ std::atomic<uint64_t> g_alignAt{0};
 std::atomic<int> g_studyPadX{-1},g_studyPadRx{-1},g_studyPadRy{-1};
 std::atomic<unsigned> g_studyFace{0};
 std::atomic<bool> g_studyHandbrake{false};
+std::atomic<float> g_hbLever{0};   // an analog handbrake's travel, 0..1
 std::atomic<uint64_t> g_studyPadAt{0};
 std::atomic<float> g_studyStick{0},g_studyRimTarget{0},g_studyForce{0},g_studyForcePre{0};
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
@@ -1291,7 +1295,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
     c.ffb.strength = pct(L"ForceFeedback", L"Strength", 80);
     c.ffb.centering = pct(L"ForceFeedback", L"Centering", 50);
-    c.ffb.style = std::clamp(iniDouble(L"ForceFeedback", L"CenteringStyle", 0.0), 0.0, 2.0);
+    c.ffb.style = std::clamp(iniDouble(L"ForceFeedback", L"CenteringStyle", 0.0), 0.0, 3.0);
     c.ffb.caster = pct(L"ForceFeedback", L"RollingReturn", 55);
     c.ffb.standstill = pct(L"ForceFeedback", L"CenteringAtStandstill", 30);
     c.ffb.fullSpeedKmh = std::clamp(iniDouble(L"ForceFeedback", L"FullCenteringSpeedKmh", 60), 1.0, 400.0);
@@ -1316,6 +1320,8 @@ void loadConfig(Config& c = g_cfg) {
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
+    c.ffb.torqueSteer = pct(L"Simulation", L"TorqueSteer", 50);
+    c.ffb.parkingTwist = pct(L"Simulation", L"ParkingTwist", 50);
     c.ffb.weightTransfer = pct(L"Simulation", L"WeightTransfer", 0);
     c.gear.engineBraking = pct(L"Simulation", L"EngineBraking", 0);
     c.gear.clutchInertia = pct(L"Simulation", L"ClutchInertia", 0);
@@ -1724,12 +1730,18 @@ bool createEffects() {
     return true;
 }
 
+// True tyre steering (TrueSteer.h): the front tyres' last reading, from the
+// script thread, for the wheel thread.
+std::mutex g_frontLock;
+wb::steer::Front g_front;
+uint64_t g_frontAt = 0;                  // both under g_frontLock
+
 double centeringScaleBase() {
     const FfbConfig& f = g_live.ffb;
     const double speedKmh = g_speedMs.load(std::memory_order_relaxed) * 3.6;
     const int style = static_cast<int>(f.style);
     if (style == 2) return 0.0;                                  // off
-    if (style == 0) {
+    if (style == 0 || style == 3) {                               // 3 without tyre readings, and backwards
         // Realistic: a real car's wheel has no pull at a standstill and stays
         // where it is left. Moving, the weight comes from cornering (the
         // tyres' aligning force) and goes light when they slide; a little
@@ -1811,7 +1823,8 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     const double speedNow = g_speedMs.load(std::memory_order_relaxed);
     const double transferScale = transfer.step(speedNow, simDt, f.weightTransfer / 100.0);
     strength *= transferScale;
-    strength *= 1.0 - 0.12 * f.surfaceFeel / 100.0 * g_surfSoft.load(std::memory_order_relaxed);   // soft ground: lighter
+    double ground = 1.0 - 0.12 * f.surfaceFeel / 100.0 * g_surfSoft.load(std::memory_order_relaxed);   // soft ground: lighter
+    strength *= ground;
     strength *= 1.0 - (1.0 - std::clamp(static_cast<double>(g_suspLight.load(std::memory_order_relaxed)), 0.6, 1.0)) * f.extensionLight / 100.0;
     g_simTransfer.store(float(transferScale), std::memory_order_relaxed);
     {
@@ -1826,6 +1839,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         }
         const double wetScale = wb::sim::wetFactor(wet, speedNow, t, f.wetRoads / 100.0);
         strength *= wetScale;
+        ground *= wetScale;
         g_simWet.store(float(wet), std::memory_order_relaxed);
         g_simWetScale.store(float(wetScale), std::memory_order_relaxed);
     }
@@ -1834,6 +1848,34 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         strength*=catchRim.scale((steeringRaw-wb::kAxisCenter)*degrees,targetRaw*degrees,simDt,cs);
     }else catchRim={};
     double force = dir * strength;
+    if (static_cast<int>(f.style) == 3) {
+        // True tyres: the front tyres' own pull instead of the spring, while
+        // the car rolls forward and they can be read.
+        static wb::steer::TyreTorque torque;
+        static wb::steer::ParkedTwist twist;
+        static wb::steer::Settle settle;
+        static wb::steer::ShakeGuard guard;
+        static wb::tyre::Blend blend;
+        static bool logged = false;
+        if (fade <= 0) { torque.reset(); twist.reset(); settle = {}; guard = {}; blend = {}; }
+        wb::steer::Front front;
+        uint64_t at = 0;
+        { std::lock_guard<std::mutex> lock(g_frontLock); front = g_front; at = g_frontAt; }
+        const bool live = at && ageMs(now, at) < 150 && !g_airborne.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_hudBlocked.load();
+        const double fwd = g_forwardMs.load(std::memory_order_relaxed);
+        const double want = g_directSteer.load() * wb::gameFrontLock(fwd);          // where the rim asks the front wheels to go
+        const double rim = (static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0 * g_live.wheelRotation / 2.0;
+        const double pull = torque.step(front, want, simDt, {f.tyreLimitLight / 100.0, f.torqueSteer / 100.0});
+        const double calm = settle.step(g_live.steering.invert ? -rim : rim, fwd, simDt) ;
+        const double keep = guard.step(rim, simDt);
+        const double parked = twist.step(want, fwd, simDt) * (1.0 - wb::tyre::smoothstep(1.0, 4.0, std::fabs(fwd)));
+        const double part = blend.step(live, simDt) * wb::tyre::smoothstep(1.0, 4.0, fwd);
+        double right = part * f.centering / 100.0 * ground * (pull * keep + calm) + 0.5 * f.parkingTwist / 100.0 * parked;
+        if (g_live.steering.invert) right = -right;   // steering right -> axis direction, as the kerb kick
+        if (f.invert) right = -right;
+        force = force * (1.0 - part) + right * std::clamp(fade, 0.0, 1.0);
+        if (guard.tripped && !logged) { logged = true; log(L"True tyres: the rim started to shake by itself and was calmed. Lower Centering strength if it comes back."); }
+    }
     {
         double r = rack.step((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, simDt, f.rackFriction / 100.0, f.rackInertia / 100.0);
         if (f.invert) r = -r;
@@ -3115,6 +3157,11 @@ struct SimSocket {
     bool loggedFail = false;
     bool open() const { return s != ~static_cast<uintptr_t>(0); }
     void closeSocket() {
+        if (open() && sendto) {   // race off first, so a dash doesn't freeze on the last values
+            uint8_t packet[wb::simhub::kPacketSize];
+            wb::simhub::pack(wb::simhub::Frame{}, packet);
+            send(packet, sizeof(packet));
+        }
         if (open() && close) close(s);
         s = ~static_cast<uintptr_t>(0);
         port = 0;
@@ -3206,7 +3253,8 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
         f.throttle = unitByte(g_padThrottle.load(std::memory_order_relaxed));
         f.brake = unitByte(g_padBrake.load(std::memory_order_relaxed));
         f.clutch = unitByte(g_clutchPct.load(std::memory_order_relaxed) / 100.0);
-        f.handbrake = g_studyHandbrake.load() ? 255 : 0;
+        const float lever = g_hbLever.load();   // an analog lever's travel; the game itself gets it pulsed
+        f.handbrake = lever > 0 ? unitByte(lever) : g_studyHandbrake.load() ? 255 : 0;
         f.steer = steerByte(g_steerNorm.load(std::memory_order_relaxed));
     } else {   // a controller: what the game takes from it
         f.throttle = unitByte(sn.throttle);
@@ -3249,11 +3297,6 @@ DWORD WINAPI simThread(void* module) {
             reported = true;
             log(fmt(L"SimHub output: %u packets in %.0f s (%u while driving, %u failed).", sent, (now - windowAt) / 1000.0, racing, failed));
         }
-    }
-    if (sock.open()) {   // race off, so a dash doesn't freeze on the last values
-        uint8_t packet[wb::simhub::kPacketSize];
-        wb::simhub::pack(wb::simhub::Frame{}, packet);
-        sock.send(packet, sizeof(packet));
     }
     sock.shutdown();
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
@@ -3743,6 +3786,7 @@ void runWheel() {
         }
         // Analog handbrake: the pull sets how much of the time the game's
         // (on/off) handbrake is held; a light pull taps it, a full pull holds it.
+        g_hbLever.store(g_live.shifterHbAnalog ? static_cast<float>(std::clamp(shHbPulled / 100.0, 0.0, 1.0)) : 0.0f);
         if (g_live.shifterHbAnalog && shHbPulled > 0.0) shHandbrake = wb::handbrakePulse(shHbPulled, now);
         // Poll even without an SDL virtual pad. Suppress held keys across
         // learning, pause, reconnect and changes of button layout.
@@ -6004,6 +6048,7 @@ struct GameCar {
     bool logged = false, loggedMissing = false, loggedTurbo = false, loggedRatio = false;
     double rimWas = 0, rimSum = 0, frontSum = 0;   // Real steering ratio: what it comes out as
     int ratioReadings = 0;
+    int nitroWas = -1;                // the last state read in this car
     bool fresh(uint64_t now) const { return at && now - at < 300; }
 } g_gameCar;   // script thread
 std::atomic<int> g_gameNitro{-1};     // the game's own nitro state: 1 firing, 0 not, -1 can't be read
@@ -6088,7 +6133,10 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
     }
     const int nitro = !g.engineOk ? -1 : g.engine.nitro() ? 1 : 0;
     if (nitro >= 0) g_nitroExact.store(true);
-    if (g_gameNitro.exchange(nitro) != 1 && nitro == 1) {
+    g_gameNitro.store(nitro);
+    const bool fired = nitro == 1 && g.nitroWas != 1;     // a missed reading in between is not a new burn
+    if (nitro >= 0) g.nitroWas = nitro;
+    if (fired) {
         requestJolt(0.9f, 4, true);
         log(fmt(L"Nitro (the game's): firing, %.0f%% more power.", g.engine.nitroPower * 100.0));
     }
@@ -6510,7 +6558,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Back / View - change camera", "The game's camera button. With Wheel Bridge cameras on it also goes through the cockpit and head-tracked cameras."},
     {"Soft clipping from", "Strong forces bend smoothly from this share of the limit instead of hitting a flat wall, and leave room for road and kerb shakes. 0 = off."},
     {"Steering lock endstop", "Past the car's full steering lock, turning further does nothing; the rim pushes back here like a rack at its end. 0 = off."},
-    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none."},
+    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none. True tyres: no spring; the pull is the force on your car's two front tyres as the game has it. It builds in a corner, goes light just before the front slides, and turns into a slide by itself. Needs Tyre force feedback."},
+    {"Torque steer and brake pull", "Centering style True tyres: a difference between the left and right front tyre tugs the rim (one wheel on grass, uneven braking), and driven front wheels pull under power. 0 = off."},
+    {"Parking twist", "Centering style True tyres: parked, the tyres twist before they slide on the ground, and spring the rim back when you let go. 0 = off."},
     {"Return when rolling", "Realistic style: how strongly the wheel unwinds to center once the car rolls (caster); none at a standstill."},
     {"Mute rumble when hurt", "The game rumbles a heartbeat when you are badly hurt. This keeps it off the wheel; crashes still rumble."},
     {"Hurt below", "Health (in % of full) below which the heartbeat rumble is kept off the wheel."},
@@ -6730,7 +6780,7 @@ void buildMenu() {
         num("Wheel type", L"ForceFeedback", L"WheelType", &c.ffb.wheelType, 1, 0, 3, 1, "", 0),
         Item{ItemKind::Run, "Use settings for this wheel type", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActWheelType},
         sub("Pull back to center"),
-        num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 2, 1, "", 0),
+        num("Centering style", L"ForceFeedback", L"CenteringStyle", &c.ffb.style, 1, 0, 3, 1, "", 0),
         num("Centering", L"ForceFeedback", L"Centering", &c.ffb.centering, 1, 0, 100, 5, "%", 0),
         num("Return when rolling", L"ForceFeedback", L"RollingReturn", &c.ffb.caster, 1, 0, 100, 5, "%", 0),
         num("Centering at standstill", L"ForceFeedback", L"CenteringAtStandstill", &c.ffb.standstill, 1, 0, 100, 5, "%", 0),
@@ -6850,6 +6900,8 @@ void buildMenu() {
         num("Steering rack friction", L"Simulation", L"RackFriction", &c.ffb.rackFriction, 1, 0, 100, 5, "%", 0),
         num("Steering rack weight", L"Simulation", L"RackInertia", &c.ffb.rackInertia, 1, 0, 100, 5, "%", 0),
         num("Braking weight", L"Simulation", L"WeightTransfer", &c.ffb.weightTransfer, 1, 0, 100, 5, "%", 0),
+        num("Torque steer and brake pull", L"Simulation", L"TorqueSteer", &c.ffb.torqueSteer, 1, 0, 100, 5, "%", 0),
+        num("Parking twist", L"Simulation", L"ParkingTwist", &c.ffb.parkingTwist, 1, 0, 100, 5, "%", 0),
         num("Tyre scrub", L"Simulation", L"TyreScrub", &c.ffb.tyreScrub, 1, 0, 100, 5, "%", 0),
         sub("Engine and clutch"),
         num("Engine braking", L"Simulation", L"EngineBraking", &c.gear.engineBraking, 1, 0, 100, 5, "%", 0),
@@ -7310,7 +7362,7 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.value == &g_cfg.ffb.style) {
         const int st = static_cast<int>(g_cfg.ffb.style);
-        return st == 1 ? "Classic spring" : st == 2 ? "Off" : "Realistic";
+        return st == 1 ? "Classic spring" : st == 2 ? "Off" : st == 3 ? "True tyres" : "Realistic";
     }
     if (it.value == &g_cfg.leds.protocol) {
         const int p = static_cast<int>(g_cfg.leds.protocol);
@@ -9786,7 +9838,7 @@ void drawTelemetry() {
             R(std::min(50.0f, at), 67, std::fabs(at - 50), 4, bar > 0 ? themeAccent() : 0x5A6070FF);
             R(49.6f, 65, 0.8f, 8, 0x8A90A0FF);
             const double tenth = std::round(bar * 10.0) / 10.0;
-            std::snprintf(buf, sizeof(buf), "BOOST %.1f BAR", tenth == 0.0 ? 0.0 : tenth);
+            std::snprintf(buf, sizeof(buf), "BOOST %.1f", tenth == 0.0 ? 0.0 : tenth);
             T(buf, 50, 74, 9);
         }
         const bool tanks = live && game.tanksOk;
@@ -13386,12 +13438,18 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
 // compared with what was asked; if it doesn't follow, this stops for the session.
 void directTick(Natives& n, bool driving) {
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
-    static bool off = false, said = false, confirmed = false, taken = true;
+    static bool off = false, said = false, confirmed = false;
     static wb::gamecar::Follows follows;
     static double was = 0;
-    if (!g_cfg.directInput) { off = said = confirmed = false; follows.reset(); return; }
+    static int refused[3] = {};
+    static uint64_t car = 0, lastAt = 0;
+    if (!g_cfg.directInput) { off = said = confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0); return; }
     const uint64_t now = GetTickCount64();
     if (off || !driving || g_wheelPaused.load() || !g_wheelConnected.load() || g_hudBlocked.load() || !g_directAt.load() || ageMs(now, g_directAt.load()) > 100) return;
+    if (car != g_driverSession.load() || now - lastAt > 500) {   // another car, or a pause: judged afresh
+        car = g_driverSession.load(); confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0);
+    }
+    lastAt = now;
     if (!n.has(kSetNext)) { off = true; log(L"Direct input: not in this game build; the virtual controller drives."); return; }
     static const uint32_t steerId = joaat("INPUT_VEH_MOVE_LR"), gasId = joaat("INPUT_VEH_ACCELERATE"), brakeId = joaat("INPUT_VEH_BRAKE");
     auto give = [&](uint32_t id, double v) {
@@ -13405,7 +13463,7 @@ void directTick(Natives& n, bool driving) {
     // What the car took of the last one (read this tick, before asking again).
     if (g_gameCar.fresh(now) && g_gameCar.carOk && std::fabs(steer - was) < 0.01) {
         const int f = follows.step(steer, g_gameCar.car.steer);
-        if (f > 0 && !confirmed) { confirmed = true; log(fmt(L"Direct input: the car follows (off by %.3f on average).", follows.error)); }
+        if (f > 0 && !confirmed) { confirmed = true; log(fmt(L"Direct input: accepted by the game, and the car's steering matches (off by %.3f on average). The virtual controller sends the same, so this alone doesn't show which one it follows.", follows.error)); }
         if (f < 0) {
             off = true;
             log(fmt(L"Direct input: the car doesn't follow (off by %.2f on average); off, the virtual controller drives.", follows.error));
@@ -13414,10 +13472,18 @@ void directTick(Natives& n, bool driving) {
         }
     }
     was = steer;
-    const bool a = give(steerId, wb::gamecar::steerControl(steer)), b = give(gasId, wb::gamecar::pedalControl(g_directGas.load())),
-               c = give(brakeId, wb::gamecar::pedalControl(g_directBrake.load()));
-    taken = a && b && c;
-    if (!said) { said = true; log(fmt(L"Direct input: steering, throttle and brake go straight to the game (%ls).", taken ? L"taken" : L"NOT taken")); }
+    const bool took[3] = {give(steerId, wb::gamecar::steerControl(steer)), give(gasId, wb::gamecar::pedalControl(g_directGas.load())),
+                          give(brakeId, wb::gamecar::pedalControl(g_directBrake.load()))};
+    static const wchar_t* const kWhat[3] = {L"steering", L"throttle", L"brake"};
+    for (int i = 0; i < 3; ++i) {
+        refused[i] = took[i] ? 0 : refused[i] + 1;
+        if (refused[i] < 20) continue;
+        off = true;
+        log(fmt(L"Direct input: the game refused the %ls 20 times in a row; off, the virtual controller drives.", kWhat[i]));
+        toast("Direct input off: the game refused it");
+        return;
+    }
+    if (!said && took[0] && took[1] && took[2]) { said = true; log(L"Direct input: the game accepts steering, throttle and brake."); }
 }
 
 void clearSlide(bool resetBest) {
@@ -14085,6 +14151,42 @@ void scriptMain() {
                         if (g_roadCar.load()) g_load.store(float(std::clamp(g_load.load()*g_motion.massGain,0.,1.)));
                         g_csTarget.store(static_cast<float>(csTarget));
                         g_csAmount.store(static_cast<float>(cs));
+                        {   // True tyre steering: the front tyres as they are now.
+                            static wb::steer::Limit limit;
+                            static uint64_t model = 0, atWas = 0;
+                            static double rest = 0;
+                            if (model != g_carModel) { model = g_carModel; limit.reset(); rest = 0; atWas = 0; }
+                            const double since = atWas ? (now - atWas) / 1000.0 : 0.0;
+                            if (g_tyres.live && g_gameCar.fresh(now) && g_gameCar.carOk && now != atWas) {
+                                atWas = now;
+                                const auto& sm = g_tyres.latest;
+                                double all = 0;
+                                for (double l : sm.load) all += std::max(l, 0.0);
+                                // At rest: this car's weight, and the share of it on the fronts.
+                                const double weight = all * g_tyres.model.restShare;
+                                if (rest <= 0) rest = weight;
+                                else rest += (weight - rest) * (1.0 - std::exp(-std::min(since, 0.3) / 4.0));
+                                wb::steer::Front fr;
+                                for (int w = 0; w < 2; ++w) { fr.lat[w] = sm.lat[w]; fr.lon[w] = sm.lon[w]; fr.load[w] = sm.load[w]; }
+                                fr.wheelDeg = g_gameCar.car.wheelDeg;
+                                fr.restLoad = rest;
+                                if (haveVel && tq - lastVelocityT <= 0.15) {
+                                    const double side = vx * (sideSign ? sideSign : kSidePrior), turn = yawRate * 3.14159265358979 / 180.0 * (yawSign ? yawSign : kYawPrior);
+                                    const double travel = std::atan2(side + 1.25 * turn, std::max(1.0, std::fabs(double(vy)))) * 180.0 / 3.14159265358979;
+                                    if (vy > 0) limit.step(fr, fr.wheelDeg - travel, vy, since);
+                                }
+                                fr.mu = limit.at(speed);
+                                std::lock_guard<std::mutex> lock(g_frontLock);
+                                g_front = fr;
+                                g_frontAt = now;
+                                if (g_cfg.feelLog && static_cast<int>(g_cfg.ffb.style) == 3) {
+                                    static uint64_t saidAt = 0;
+                                    if (now - saidAt > 2000) { saidAt = now;
+                                        log(fmt(L"True tyres: fronts push %.0f / %.0f N sideways, %.0f / %.0f N along, load %.0f / %.0f (rest %.0f), limit %.2f, wheels %.1f deg, pull %.2f.",
+                                                fr.lat[0], fr.lat[1], fr.lon[0], fr.lon[1], fr.load[0], fr.load[1], rest, fr.mu, fr.wheelDeg, g_studyForce.load())); }
+                                }
+                            }
+                        }
                         if(haveVel && tq-lastVelocityT<=.15 && !paused)g_alignAt.store(now);
                         if (g_cfg.feelLog && cs > 0.3) {
                             static uint64_t csLogAt = 0;

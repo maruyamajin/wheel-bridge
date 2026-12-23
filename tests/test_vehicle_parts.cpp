@@ -106,5 +106,15 @@ int main() {
     assert(at == r.out.size() && counts[0] == 17 && counts[1] == 0 && counts[2] == 2);
     for (int i = 0; i < 15; ++i) assert(now[i] == uint32_t(100 + i));
     assert(now[15] == 999 && now[16] == 1 && now[19] == 7 && now[24] == 0);
+    {   // The input test's verdicts, with the three it got wrong on 23 December: only the steering moved.
+        using P = Input;
+        assert(inputFor("INPUT_VEH_HANDBRAKE") == P::Handbrake && inputFor("hand_brake") == P::Handbrake && inputFor("INPUT_VEH_BRAKE") == P::Brake &&
+               inputFor("brake") == P::Brake && inputFor("INPUT_VEH_MOVE_LR") == P::Steer && inputFor("steering") == P::Steer && inputFor("horn") == P::None);
+        for (double st : {0.09, -0.23, 0.24}) assert(judgeInput(P::Handbrake, {st, 0, 0, 0, -0.01}, {0, 0, 0, 0, 0}) == -1);
+        assert(judgeInput(P::Handbrake, {0.21, 0, 1, 0, 0}, {0, 0, 0, 0, 0}) == 1);          // pulled while the driver steers
+        assert(judgeInput(P::Handbrake, {0, 0, 1, 0, 0}, {0, 0, 1, 0, 0}) == -1);            // and never let go: not ours
+        assert(judgeInput(P::Steer, {0.54, 0, 0, 0, 0}, {0, 0, 0, 0, 0}) == 1 && judgeInput(P::Steer, {-0.5, 0, 0, 0, 0}, {0, 0, 0, 0, 0}) == 0);
+        assert(judgeInput(P::Steer, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}) == 0 && judgeInput(P::None, {0.3, 0, 0, 0, 0}, {0, 0, 0, 0, 0}) == -1);
+    }
     std::puts("vehicle_parts ok");
 }

@@ -16,6 +16,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include <cmath>
+#include <string>
 #include <vector>
 #include "WheelLink.h"
 
@@ -55,6 +57,30 @@ inline bool pool(const link::Mem& m, const Tables& t, int kind, uint64_t& base, 
     if (kind < 0 || static_cast<uint32_t>(kind) >= t.kinds || !m.get(t.pools + 16ull * static_cast<uint64_t>(kind), p, sizeof p)) return false;
     base = p[0]; stride = p[1];
     return link::plausiblePtr(base) && stride >= 8 && stride <= 0x100000;
+}
+
+// The input test's verdict on one name: did the car do what that name is for,
+// and stop when it was let go? 1 works, 0 nothing, -1 can't say (something else
+// moved, or the driver did it). `want`: which reading should change.
+enum class Input { None, Steer, Brake, Handbrake, Nitro };
+struct Response { double steer = 0, brake = 0, hand = 0, nitro = 0, gas = 0; };
+inline Input inputFor(const char* name) {
+    const std::string n = name;
+    auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+    if (has("HANDBRAKE") || has("handbrake") || has("hand_brake") || has("parking_brake") || has("e_brake")) return Input::Handbrake;
+    if (has("BRAKE") || n == "brake") return Input::Brake;
+    if (has("nitro")) return Input::Nitro;
+    if (has("MOVE_LR") || has("STEER") || has("steer") || has("DRIVE_LR") || has("AXIS_X") || n == "turn" || n == "wheel" || n == "yaw") return Input::Steer;
+    return Input::None;
+}
+inline int judgeInput(Input want, const Response& most, const Response& after) {   // both against the idle moment before
+    const bool steer = std::fabs(most.steer) > 0.05, brake = most.brake > 0.05, hand = most.hand > 0.5, nitro = most.nitro > 0.01;
+    const bool other = (want != Input::Steer && steer) || (want != Input::Brake && brake) || (want != Input::Handbrake && hand) ||
+                       (want != Input::Nitro && nitro) || std::fabs(most.gas) > 0.05;
+    const bool did = want == Input::Steer ? most.steer > 0.3 : want == Input::Brake ? most.brake > 0.3 : want == Input::Handbrake ? hand : want == Input::Nitro && nitro;
+    const bool back = want == Input::Steer ? std::fabs(after.steer) < 0.1 : want == Input::Brake ? after.brake < 0.1 : want == Input::Handbrake ? after.hand < 0.5 : after.nitro < 0.01;
+    if (did) return back && !(want != Input::Handbrake && other) ? 1 : -1;
+    return other ? -1 : 0;
 }
 
 // Every row that says it has this part. The rows of vehicles that are gone keep

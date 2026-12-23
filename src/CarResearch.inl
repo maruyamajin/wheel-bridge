@@ -374,9 +374,11 @@ void inputs(Natives& n, uint64_t now, double speed) {
     }
     if (t < (rolling ? 650u : 850u)) return;
     const Seen& m = run.most;
-    const bool any = std::fabs(m.steer) > 0.02 || std::fabs(m.deg) > 0.5 || m.gas > 0.02 || m.brake > 0.02 || m.hand != 0 || m.nitro != 0;
+    const Seen& b = run.base;
+    const int verdict = !g_gameCar.carOk ? -1 : wb::parts::judgeInput(wb::parts::inputFor(kNames[run.name]), {m.steer, m.brake, double(m.hand), m.nitro, m.gas},
+        {is.steer - b.steer, is.brake - b.brake, double(is.hand - b.hand), is.nitro - b.nitro, is.gas - b.gas});
     note(fmt(L"input '%hs' (%08X): %ls steering %+.2f, front wheels %+.1f deg, throttle %+.2f, brake %+.2f, handbrake %+.0f, nitro %+.2f.",
-             kNames[run.name], id, any ? L"WORKS:" : L"nothing;", m.steer, m.deg, m.gas, m.brake, m.hand, m.nitro));
+             kNames[run.name], id, verdict > 0 ? L"WORKS:" : verdict < 0 ? L"can't say (something else moved);" : L"nothing;", m.steer, m.deg, m.gas, m.brake, m.hand, m.nitro));
     ++run.name;
     run.nameAt = run.okSince = 0;
 }
