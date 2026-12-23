@@ -273,6 +273,7 @@ struct MotionConfig {
     double horizon = 0.5;     // 0..1: the head holds the horizon against the car's roll
     double swing = 0.5;       // 0..1: 0 = settles without overshoot, 1 = loose neck
     double returnSpeed = 2.0; // how fast the head turns back to the road ahead (1 = as fast as it turns away)
+    double maxYaw = 45;       // degrees: the furthest the head turns left or right (slides and corners together)
 };
 
 struct HeadPose { double yaw = 0, pitch = 0, roll = 0, x = 0, y = 0, z = 0; };
@@ -311,10 +312,11 @@ struct HeadMotion {
         else slipPeak += (slip - slipPeak) * (1.0 - std::exp(-dt / 1.5));   // a new, smaller slide later starts fresh
         const double rel = std::fabs(slipPeak) > 1.0 ? std::clamp(std::fabs(slip) / std::fabs(slipPeak), 0.0, 1.0) : 1.0;
         const double release = std::pow(rel, std::clamp(c.returnSpeed, 0.5, 4.0) - 0.0);
-        const double look = std::clamp(slip * 0.9, -45.0, 45.0) * release * c.driftLook;
+        const double limit = std::clamp(c.maxYaw, 5.0, 90.0);
+        const double look = std::clamp(slip * 0.9, -limit, limit) * release * c.driftLook;
         // Look into the corner: about a third of a second of the car's turning.
         const double ahead = std::clamp(in.yawRate * 0.3, -25.0, 25.0) * c.lookAhead * smooth01(2.0, 6.0, in.speed);
-        target.yaw = std::clamp(look + ahead, -55.0, 55.0);
+        target.yaw = std::clamp(look + ahead, -limit, limit);
         // G-forces: cornering pushes the head to the outside, braking forward
         // and down, speeding up back and up.
         const double aSide = in.yawRate * kDeg * in.speed;   // + toward the left (the turn)

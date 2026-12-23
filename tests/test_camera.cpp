@@ -213,6 +213,15 @@ int main() {
             const double slow = backAfter(1.0), normal = backAfter(2.0), quick = backAfter(3.0);
             assert(normal < 1.0 && quick < normal && normal < slow);
         }
+        // Head turn limit: a big slide at full look stays within it.
+        {
+            MotionConfig f = cfg; f.driftLook = 1.0; f.maxYaw = 25;
+            MotionInput big; big.speed = 16; big.vRight = 14; big.vForward = 10; big.dt = 1.0 / 60;
+            big.yawRate = 60;
+            HeadMotion h; HeadPose p;
+            for (int i = 0; i < 600; ++i) p = h.step(big, f);
+            assert(std::fabs(p.yaw) <= 25.5 && std::fabs(p.yaw) > 20);
+        }
         // Turning left at 30 deg/s, 20 m/s: look left into the corner, pushed right.
         MotionInput corner; corner.speed = 20; corner.vForward = 20; corner.yawRate = 30;
         const HeadPose c = settle(corner);

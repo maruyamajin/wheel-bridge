@@ -439,6 +439,7 @@ struct Config {
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
         bool freezeTest = false;
         bool headSwing = false;       // experimental: the cockpit camera moves with the head
+        double maxYaw = 45;           // deg: the furthest the head turns left or right
         double returnSpeed = 200;     // % how fast the head turns back to the road after a turn or a slide
         double swingGlide = 200;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
         bool turnOnlyTest = false;
@@ -1292,6 +1293,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.horizon = std::clamp(iniDouble(L"Camera", L"Horizon", 50.0), 0.0, 100.0);
     c.cam.swing = std::clamp(iniDouble(L"Camera", L"Swing", 50.0), 0.0, 100.0);
     c.cam.returnSpeed = std::clamp(iniDouble(L"Camera", L"ReturnSpeed", 200.0), 50.0, 400.0);
+    c.cam.maxYaw = std::clamp(iniDouble(L"Camera", L"HeadTurnLimit", 45.0), 10.0, 80.0);
     c.cam.headTracking = iniBool(L"Camera", L"HeadTracking", false);
     c.cam.port = std::clamp(iniDouble(L"Camera", L"TrackPort", 4242.0), 1024.0, 65535.0);
     c.cam.turn = std::clamp(iniDouble(L"Camera", L"TrackTurn", 100.0), 0.0, 300.0);
@@ -5618,6 +5620,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine braking", "Simulation: off the throttle in gear, the engine slows the car, more at high revs and in low gears. Manual gearbox. Try 40%. 0 = off."},
     {"Clutch inertia", "Simulation: dumping the clutch takes a moment to bite, longer at high revs. Manual gearbox with a clutch pedal. Try 50%. 0 = off."},
     {"Head swing (experimental)", "Experimental: the cockpit camera looks into slides and corners and sways with the g-forces. The roadside flickers while it moves."},
+    {"Head turn limit", "The furthest the head turns left or right, in slides and corners together. Lower keeps more of the road ahead in view."},
     {"Head return speed", "How fast the head turns back to the road after a corner or a slide. 100% = as fast as it turns away; higher snaps back sooner. Also lets go of the slide look sooner as the slide fades."},
     {"Head swing glide", "The view moves by gliding between two cameras, which the game does itself: this stops the roadside flicker. Lower follows sooner. Head tracking uses at most 100 ms. 0 = the old direct way (flickers)."},
     {"Show advanced settings", "Shows every setting. Off: only the main ones on each page."},
@@ -5927,6 +5930,7 @@ void buildMenu() {
         num("G-force sway", L"Camera", L"GForce", &c.cam.gForce, 1, 0, 100, 5, "%", 0),
         num("Head swing", L"Camera", L"Swing", &c.cam.swing, 1, 0, 100, 5, "%", 0),
         num("Head return speed", L"Camera", L"ReturnSpeed", &c.cam.returnSpeed, 1, 50, 400, 25, "%", 0),
+        num("Head turn limit", L"Camera", L"HeadTurnLimit", &c.cam.maxYaw, 1, 10, 80, 5, " deg", 0),
         sub("Head tracking (opentrack)"),
         tog("Head tracking", L"Camera", L"HeadTracking", &c.cam.headTracking),
         num("Head turn", L"Camera", L"TrackTurn", &c.cam.turn, 1, 0, 300, 5, "%", 0),
@@ -10086,7 +10090,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     in.accelForward = std::clamp(c.accel.step(m.at, vF, t), -15.0, 15.0);
     in.carRoll = wb::cam::toEuler(car).roll;
     const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, cfg.horizon / 100.0, cfg.swing / 100.0,
-                                   cfg.returnSpeed / 100.0};
+                                   cfg.returnSpeed / 100.0, cfg.maxYaw};
     wb::cam::HeadPose hp = !cfg.headSwing ? wb::cam::HeadPose{} : c.head.step(in, mc);
     if (cfg.turnOnlyTest) hp.x = hp.y = hp.z = 0;
     c.behind += ((g_camLookBehind.load() ? 1.0 : 0.0) - c.behind) * (1.0 - std::exp(-dt / 0.06));
