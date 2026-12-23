@@ -323,6 +323,7 @@ uint64_t g_carModel = 0;
 struct GearConfig {
     bool manual = false;         // manual gearbox on (saved as the start mode)
     int upButton = -1, downButton = -1, toggleButton = -1;  // wheel button numbers
+    int reverseButton = -1;      // sequential: straight into R (stopped), again for N
     double bite = 50;            // % clutch travel where the engine disconnects
     double engagement = 30;      // pedal percentage points from contact to lock
     double clutchShock = 70;     // % jolt for letting the clutch up roughly (0 = off)
@@ -662,6 +663,7 @@ inline uint64_t ageMs(uint64_t now, uint64_t t) { return now > t ? now - t : 0; 
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
+std::atomic<int> g_reverseReq{0};         // Reverse button presses (sequential: R, again N)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
 std::atomic<float> g_padThrottle{0.0f};   // driver's pedal before clutch modulation
@@ -1343,6 +1345,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.upButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftUpButton", -1));
     c.gear.downButton = static_cast<int>(iniLong(L"Gearbox", L"ShiftDownButton", -1));
     c.gear.toggleButton = static_cast<int>(iniLong(L"Gearbox", L"ToggleButton", -1));
+    c.gear.reverseButton = static_cast<int>(iniLong(L"Gearbox", L"ReverseButton", -1));
     c.gear.bite = std::clamp(iniDouble(L"Gearbox", L"ClutchBite", 50), 5.0, 95.0);
     c.gear.engagement = std::clamp(iniDouble(L"Gearbox", L"ClutchTravel", 30), 0.0, 95.0);
     c.gear.clutchShock = std::clamp(iniDouble(L"Gearbox", L"ClutchShock", 70), 0.0, 100.0);
@@ -3630,7 +3633,7 @@ void runWheel() {
                     shifterSession = g_inputSession;
                 }
                 const bool paddle = driving && !g_menuOpenNow.load() &&
-                    (hit(g_live.gear.upButton) || hit(g_live.gear.downButton));
+                    (hit(g_live.gear.upButton) || hit(g_live.gear.downButton) || hit(g_live.gear.reverseButton));
                 const int hNow = hPattern.sample(now, g_live.shifterGear, bits, shBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
@@ -3673,6 +3676,7 @@ void runWheel() {
                 if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
                 if (hit(g_live.gear.downButton)) g_shiftReq.fetch_sub(1);
                 if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
+                if (hit(g_live.gear.reverseButton)) g_reverseReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f)
                     if (f != kFnEngine && f != kFnCruise && f != kFnLimiter && hit(g_live.carButton[f])) fns |= 1u << f;
@@ -4342,7 +4346,15 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             }
         }
         st = h;
-    } else for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
+    } else {
+    // Reverse button: straight into R when (nearly) stopped; pressed in R, back to N.
+    if (g_reverseReq.exchange(0) > 0 && reverse >= 0) {
+        if (!st.neutral && wb::inReverse(st, reverse)) st.neutral = true;
+        else if (g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed)) { st.neutral = true; g_grindAt.store(GetTickCount64()); }
+        else if (std::fabs(speed) <= 1.4) { st.held = reverse; st.neutral = false; }
+        else g_refusedAt.store(GetTickCount64());
+    }
+    for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
         const wb::SeqState next = wb::seqShift(st, req, first, hiGame, reverse);
         // Into R only when (nearly) stopped.
         if (wb::inReverse(next, reverse) && !wb::inReverse(st, reverse) && std::fabs(speed) > 1.4) {
@@ -4356,6 +4368,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             break;
         }
         st = next;
+    }
     }
     const bool rev = wb::inReverse(st, reverse);
     // Stock option: stopped, braking, no throttle: back to 1st so the game reverses.
@@ -5753,6 +5766,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Detect clutch pedal", "Enter, press the clutch fully, then release: finds and calibrates it."},
     {"Shift up", "Wheel button for the next gear up."},
     {"Shift down", "Wheel button for the next gear down (1 - N - R)."},
+    {"Reverse button", "Wheel button straight into reverse when stopped (sequential shifting); press it again for neutral."},
     {"Manual / auto gearbox", "Wheel button that switches manual and automatic."},
     {"Wheel D-pad as D-pad", "The wheel's own D-pad acts as the controller D-pad."},
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
@@ -6030,6 +6044,7 @@ void buildMenu() {
         sub("Gear buttons"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
+        btn("Reverse button", L"ReverseButton", &c.gear.reverseButton),
         btn("Manual / auto gearbox", L"ToggleButton", &c.gear.toggleButton),
         sub("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
@@ -7649,6 +7664,7 @@ std::string buttonRole(int b) {
     const Config& c = g_cfg;
     if (b == c.gear.upButton) return "Shift up";
     if (b == c.gear.downButton) return "Shift down";
+    if (b == c.gear.reverseButton) return "Reverse button";
     if (b == c.gear.toggleButton) return "Manual / auto";
     for (const Item& it : g_items)
         if (it.kind == ItemKind::Button && it.section && std::wcscmp(it.section, L"Buttons") == 0 && *it.button == b)
@@ -8603,7 +8619,7 @@ MenuArt& menuArt() {
     g_art.swOn = tex(L"switch_on.png"); g_art.swOff = tex(L"switch_off.png"); g_art.knob = tex(L"knob.png");
     g_art.changed = tex(L"changed.png"); g_art.chevron = tex(L"chevron.png"); g_art.toast = tex(L"toast.png");
     for (const char* n : {"steering", "force", "preset", "shifter", "gearbox", "speedo", "leds", "tele", "buttons", "carfn", "test", "save",
-                          "drift", "assist", "cabin", "camera", "menu", "sim"}) {
+                          "drift", "assist", "cabin", "camera", "menu", "sim", "hill"}) {
         const std::wstring w = L"icon_" + std::wstring(n, n + std::strlen(n)) + L".png";
         g_art.icons[n] = tex(w.c_str());
     }
