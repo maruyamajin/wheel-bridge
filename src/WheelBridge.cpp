@@ -12840,6 +12840,28 @@ void scriptMain() {
                                         wb::suspfeel::surfaceName(suspFeel.surfaces.of(suspFeel.learnedMaterial,false))));
                                 if (std::fabs(suspFeel.kick)>0.02) { g_suspKick=float(suspFeel.kick); g_suspKickAt=GetTickCount64(); }
                                 if (suspFeel.thump>0.02) { g_suspThump=float(suspFeel.thump); g_suspThumpAt=GetTickCount64(); }
+                                {   // Road feel diagnostics: is the suspension read, and what it gave (every 10 s while moving).
+                                    static unsigned ticks=0, reads=0, kicks=0, thumps=0, bumps=0, why[4]{};
+                                    static uint64_t reportAt=0, bumpSeen=0;
+                                    static double maxKick=0;
+                                    if (speed>1.0 && !roadBlocked) {
+                                        ++ticks; if (ok) ++reads;
+                                        else if (!g_cfg.ffb.tyreData) ++why[0];
+                                        else if (!mine || !owner) ++why[1];
+                                        else if (g_ownerOkGb.load()!=mine || g_mineOwner.load()!=owner) ++why[2];
+                                        else ++why[3];
+                                        if (std::fabs(suspFeel.kick)>0.02) { ++kicks; maxKick=std::max(maxKick,std::fabs(suspFeel.kick)); }
+                                        if (suspFeel.thump>0.02) ++thumps;
+                                        if (g_bumpAt.load()!=bumpSeen) { bumpSeen=g_bumpAt.load(); ++bumps; }
+                                    }
+                                    if (!reportAt) reportAt=now+10000;
+                                    if (now>=reportAt) {
+                                        reportAt=now+10000;
+                                        if (ticks) log(fmt(L"Road feel: suspension read %u of %u ticks (missed: tyre data off %u, no car %u, car object changing %u, sample failed %u); kerb kicks %u (largest %.2f), front thumps %u, bumps %u.",
+                                                           reads,ticks,why[0],why[1],why[2],why[3],kicks,maxKick,thumps,bumps));
+                                        ticks=reads=kicks=thumps=bumps=0; maxKick=0; for (auto& w:why) w=0;
+                                    }
+                                }
                                 g_suspRear=float(suspFeel.rear);
                                 g_suspLight=float(suspFeel.light);
                                 g_suspTexture=float(suspFeel.texture);
