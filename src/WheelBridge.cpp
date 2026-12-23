@@ -8472,7 +8472,8 @@ const char* pageIcon(const char* label) {
     if (l == "Force feedback") return "force";
     if (label == g_carHeader) return "preset";
     if (l == "Shifter") return "shifter";
-    if (l == "Gearbox & clutch" || l == "Stalls & hill starts") return "gearbox";
+    if (l == "Gearbox & clutch") return "gearbox";
+    if (l == "Stalls & hill starts") return "hill";
     if (l == "Speedometer") return "speedo";
     if (l == "RPM LEDs") return "leds";
     if (l == "Telemetry") return "tele";
