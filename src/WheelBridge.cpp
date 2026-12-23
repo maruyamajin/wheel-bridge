@@ -9812,9 +9812,10 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         if (wb::probe::g_wheelRec.load() && now >= report) {
             report = now + 10000;
             const auto& l = wb::probe::g_wheelLearn;
-            log(fmt(L"Cabin wheel: %llu poses seen, %llu set to the real wheel (%.0f deg now); %ls.",
+            log(fmt(L"Cabin wheel: %llu poses seen, %llu set to the real wheel (%.0f deg now); %ls. Most turned: real wheel %.0f%% of its lock, the game's own wheel %.1f deg from rest.",
                     static_cast<unsigned long long>(wb::probe::g_wheelSeen.load()), static_cast<unsigned long long>(wb::probe::g_wheelSet.load()),
-                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : l.haveRest ? L"turn the wheel to teach its axis" : L"hold the wheel straight to learn its rest"));
+                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : l.haveRest ? L"turn the wheel to teach its axis" : L"hold the wheel straight to learn its rest",
+                    l.maxSteer * 100.0, l.maxGameTurnDeg));
         }
         return;
     }

@@ -34,6 +34,9 @@ struct Learner {
     double ax = 0, ay = 0, az = 0;   // the turn axis in the bone's frame, + = the real wheel turned +
     bool haveRest = false, haveAxis = false;
     int restSeen = 0;
+    // For the log: the most the real wheel was turned (fraction of its lock),
+    // and the most the game's own pose turned from rest while it was.
+    double maxSteer = 0, maxGameTurnDeg = 0;
 
     // One game pose of the bone. `steer`: the real wheel, -1..1 of its lock;
     // `centred`: it has been held near the middle for a moment.
@@ -45,10 +48,13 @@ struct Learner {
             if (++restSeen >= 20) haveRest = true;
             return;
         }
-        if (!haveRest || haveAxis || std::fabs(steer) < 0.25) return;
+        maxSteer = std::max(maxSteer, std::fabs(steer));
+        if (!haveRest || haveAxis) return;
         Quat rel = mul(conj(rest), q);
         if (rel.w < 0) rel = {-rel.x, -rel.y, -rel.z, -rel.w};
         const double s = std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
+        maxGameTurnDeg = std::max(maxGameTurnDeg, 2.0 * std::asin(std::min(1.0, s)) * 180.0 / 3.14159265358979);
+        if (std::fabs(steer) < 0.25) return;
         if (s < std::sin(4.0 * 3.14159265358979 / 360.0)) return;   // under 4 degrees: not turned yet
         const double k = (steer > 0 ? 1.0 : -1.0) / s;
         ax = rel.x * k; ay = rel.y * k; az = rel.z * k;
