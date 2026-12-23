@@ -8,8 +8,8 @@
 Racing wheels, pedals and shifters, plus the car behaviour that makes them matter:<br>
 a clutch you have to use, an engine that stalls, hills that roll you back, tyres you can feel through the rim and a cockpit you can sit in.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.2_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta"><img alt="0.9.2 release notes" src="https://img.shields.io/badge/Release_notes-0.9.2-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.3_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.3-beta"><img alt="0.9.3 release notes" src="https://img.shields.io/badge/Release_notes-0.9.3-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -98,8 +98,8 @@ Everything here is a setting with a description, and it starts at sensible defau
 
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
-1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.2-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip).
+1. Close the game. Install [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
+2. Download [WheelBridge-0.9.3-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip).
 3. Choose **Mods → Open folder**. Extract the package and place the files below beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -133,7 +133,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `8a54f746d3c615505952e53630225ec4bc6c2ced70c92b7263b1b3b42c337991`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.3 beta's `WheelBridge.asi` that's `9980463f9520de20c65fcb188a020fc2527f8549b65ba6b459c708d9c512468d`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and your other mods in place.
 
@@ -299,12 +299,12 @@ Community reports cover MOZA, Logitech, Thrustmaster, Fanatec, Simucube, Simagic
 
 ## Building
 
-Build **0.9.2 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.3 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.2-beta
+git switch --detach 0.9.3-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

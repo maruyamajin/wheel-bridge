@@ -1,4 +1,4 @@
-Wheel Bridge 0.9.2-beta for Windows x64
+Wheel Bridge 0.9.3-beta for Windows x64
 =======================================
 
 Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
@@ -7,7 +7,7 @@ Help, clips and setups: Discord https://discord.gg/p3cAEgYJYh
 Save your game before trying the manual gearbox.
 
 BEFORE YOU START (everyone)
-- Update ViceHook to the latest (0.27.1 or newer), only from
+- Update ViceHook to the latest (0.29.2 or newer), only from
   github.com/0x000NULL/vicehook/releases. Check the zip against the .sha256
   file next to it, close the game, run its install.bat (it asks for a menu;
   "none" is fine for Wheel Bridge).
@@ -22,6 +22,22 @@ folder outside mods. Replace the ASI, copy WheelBridge.manifest.ini beside it
 and merge the supplied WheelBridge folder. Keep your own INI (new settings use their defaults until you change
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
+
+NEW IN 0.9.3 (needs ViceHook 0.29.2 or newer for all of it)
+- The car's real engine, read from the game: a fuel gauge on every
+  speedometer, the exact nitro left, engine vibration from real torque, and a
+  shift light that learns each car.
+- Full throttle at (Gearbox & clutch, 90%): the game's turbo only builds
+  boost at exactly full throttle. Turbo cars pull harder on the wheel now.
+  Raise it to 100 if your pedal reaches its very end.
+- Optional, off by default: True tyres (Force feedback > Centering style),
+  turbo sounds (View > Cabin), engine data, dyno sheet and trip computer
+  (HUD > Telemetry), SimHub output (HUD > Telemetry > SimHub, only to this
+  PC), Real steering ratio and Direct input (test) under Steering.
+- Recording views (View > Camera): eight cameras inside the car for filming.
+- A controller alone works fully: it drives, opens the menu, and can switch
+  lights and indicators with key or button combos (Button mapping).
+- Damage feel: a hard hit bends a corner until the car is repaired.
 
 NEW IN 0.9.2 (menu: backslash key; DualSense: R1 + D-pad right)
 - First person no longer flickers at the roadside and works in any car
@@ -109,7 +125,7 @@ a second to stop within two seconds of entry or on controller takeover.
 
 NEEDS
 - GTA VI build 1.0.2.1 under VODKA 0.7.0
-- ViceHook 0.27.1 or newer in VODKA's mods folder
+- ViceHook 0.29.2 or newer in VODKA's mods folder
 - A racing wheel (MOZA, Logitech G29/G920/G923, Thrustmaster, Fanatec)
 
 INSTALL

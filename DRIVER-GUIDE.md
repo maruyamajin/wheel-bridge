@@ -4,7 +4,7 @@
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
-Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.27.1 or newer
+Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.29.2 or newer
 
 ## What's new in 0.9.1 beta
 
@@ -82,10 +82,10 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!IMPORTANT]
 > **Install SDL3 before testing your pedals.** Open **System → Runtimes** in the VODKA launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
 
-**ViceHook** — Use version 0.27.1 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
+**ViceHook** — Use version 0.29.2 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
 
 > [!WARNING]
-> **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [ViceHook 0.27.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) or newer. Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
+> **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [the latest ViceHook](https://github.com/0x000NULL/vicehook/releases). Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
 1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
 2. Extract the ZIP and open the **WheelBridge-0.9.1-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
@@ -349,7 +349,7 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 
 ### Car functions on wheel buttons
 
-Map indicators, hazards, headlights, high beam, flash to pass, cabin light, windows, doors, hood and trunk. Horn, camera, look behind and exit are under **Button mapping**.
+With a controller, bind a key or a button combo. It works with no wheel connected too. Map indicators, hazards, headlights, high beam, flash to pass, cabin light, windows, doors, hood and trunk. Horn, camera, look behind and exit are under **Button mapping**.
 
 **Engine on / off** · If you held the button while getting in, release it first. Tap to start a stopped engine. During the first two seconds after entry, on controller takeover or when RPM data is stale, hold for **half a second** to stop a running engine.
 
@@ -440,6 +440,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
 | Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
+| Full throttle at | 90% | Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly full throttle |
 | Clutch bite point | 50% | First contact as you release the clutch |
 | Clutch travel | 30% | Travel from first contact to full drive |
 | G920SmoothFFB | 1 | Experimental Logitech G920 timing in `[ForceFeedback]` |

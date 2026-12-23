@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased (after 0.9.2-beta)
+## 0.9.3-beta (2026-12-24)
+
+0.9.3 reads your car's real engine from the game: torque, boost, fuel and nitro,
+on the dash, in the sound and through the rim, with a wheel or a controller.
+Needs ViceHook 0.29.2 or newer for all of it.
+
 - **True tyres** (Force feedback > Centering style, optional): the steering pull comes from the force on the two front tyres as the game has it, instead of a centring spring. It builds in a corner, goes light just before the front slides and turns into a slide by itself. New with it: **Torque steer and brake pull** and **Parking twist** (Simulation).
 - **Recording views** (View > Camera): eight fixed cameras inside the car for filming, over any view you drive in. **Next recording view** (Camera buttons) switches while you drive; each view can be moved, turned and zoomed and keeps its place; **Cut to the next view every** changes them by itself, and the HUD can be hidden in them.
 - **Damage feel** (Force feedback, 60%): a hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side, more with speed, and the wheel wobbles once per turn; a burst front tyre pulls hard. Until the car is repaired or you change car.
@@ -22,6 +27,7 @@
 - **Cabin sounds** keep playing when you pick up a controller.
 - **Full throttle at** (Gearbox & clutch, 90%): the pedal travel that counts as full throttle. The game's turbo builds boost only at exactly 100% throttle, so a pedal held at 99% lost it, and about half the torque with it.
 - **Turbo whistle at the rev limit:** it stays while your foot is down, instead of fading as the limiter cuts the engine.
+- **Lights with a controller:** headlights, indicators, hazards, doors and windows work by key or controller combo while a controller drives, with or without a wheel connected.
 - **Gear display:** with a controller or the automatic, the new gear shows when the shift starts, not when it is over. Taking the wheel again after a controller carries on in the car's gear.
 - **Nitro, exactly:** the speedometer's nitro bar shows the game's own nitro, how much is left and when it fires, instead of a guess from the car's push, with any input device. A **Nitro kick** (Force feedback, 30%) goes through the rim as it fires.
 - **Real steering ratio** (Steering, off by default): the front wheels turn by your rim's angle divided by a ratio you set (12 : 1 by default), the same at any speed and in every car, like a real rack. Replaces the gain and the high-speed boost.

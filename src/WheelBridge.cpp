@@ -3875,6 +3875,16 @@ void runWheel() {
                 cameraOut.mode==wb::cam::kTracked ? L"Camera: head-tracked cockpit." : L"Camera: game view.");
         if (cameraOut.pressed) g_camPresses.fetch_add(1);
         if (cameraOut.record) g_recordPresses.fetch_add(1);
+        // Lights, indicators, doors and windows by key or controller combo while a
+        // controller drives, with or without a wheel connected (wheel buttons take
+        // the car back anyway). The engine, cruise control and the limiter need the
+        // wheel's pedals.
+        if (live && !calibrating && g_driving.load() && !g_menuOpenNow.load() && (!g_wheel || g_wheelPaused.load())) {
+            uint32_t fns = 0;
+            for (int f = 0; f < kCarFnCount; ++f)
+                if (f != kFnEngine && f != kFnCruise && f != kFnLimiter && ((vPressed >> (wb::bind::kCarFirst + f)) & 1)) fns |= 1u << f;
+            if (fns) g_carFnPressed.fetch_or(fns);
+        }
         if (!g_wheel && g_pad) {
             if (mirrorControllerToPad(now)) {
                 static bool said = false;
@@ -10439,7 +10449,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.3-dev");
+        else std::snprintf(pos, sizeof(pos), "v0.9.3-beta");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -12478,9 +12488,14 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
     // speedometer, which used to stay lit.
     if (signals) c.signalPeak = 0;
     if ((c.left || c.right) && !c.hazards) {
-        const float toward = (c.left ? -1.0f : 1.0f) * g_steerNorm.load();
+        // With a controller: the car's own steering, and a real turn of it, since
+        // a stick springs back after every small correction.
+        const bool pad = g_wheelPaused.load() || !g_wheelConnected.load();
+        const bool read = pad && g_gameCar.fresh(tNow) && g_gameCar.carOk;
+        const float steer = !pad ? g_steerNorm.load() : read ? static_cast<float>(g_gameCar.car.steer) : c.signalPeak;
+        const float toward = pad && !read ? 0.0f : (c.left ? -1.0f : 1.0f) * steer;
         c.signalPeak = std::max(c.signalPeak, toward);
-        if (c.signalPeak >= 0.15f && std::fabs(g_steerNorm.load()) < 0.04f) {
+        if (c.signalPeak >= (pad ? 0.6f : 0.15f) && std::fabs(steer) < 0.04f) {
             c.left = c.right = false;
             c.signalPeak = 0;
             signals = true;
@@ -13653,7 +13668,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.3-dev starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.3-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -14424,7 +14439,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.3-dev"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.3-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to
