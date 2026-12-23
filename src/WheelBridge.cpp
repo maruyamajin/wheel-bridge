@@ -3082,7 +3082,7 @@ wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
         for (int w = 0; w < 4; ++w) { f.suspensionM[w] = sn.suspM[w]; f.suspensionNorm[w] = sn.suspNorm[w]; }
     f.power = sn.power;
     f.torque = sn.torque;
-    f.fuel = 1.0f;   // cars here never run dry
+    f.fuel = 1.0f;   // not tracked yet: the game's nitro amount goes here once found (no estimates)
     f.distance = sn.distance;
     f.raceTime = f.currentLap = sn.raceTime;
     if (!g_wheelPaused.load()) {   // the wheel and pedals (a controller in use: left at 0)
@@ -12184,6 +12184,8 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
 // by offset from the gearbox; the same offset across uses, cars and restarts
 // is the nitro amount. Read-only: it never writes game memory.
 struct NitroScan {
+    const wchar_t* name = L"gearbox";                    // what the window is centred on
+    explicit NitroScan(const wchar_t* n = L"gearbox") : name(n) {}
     static constexpr int kSpan = 0x10000;                // bytes each side of the gearbox (128 KiB)
     static constexpr int kCount = 2 * kSpan / 4;         // floats in the window
     uint8_t* gb = nullptr;
@@ -12209,7 +12211,7 @@ struct NitroScan {
         gb = g; havePrev = held = false; uses = 0;
         hits.assign(kCount, 0); refills.assign(kCount, 0); idleMoves.assign(kCount, 0); roseThisRefill.assign(kCount, 0);
         readable.assign(2 * kSpan / 4096 + 2, 0);
-        log(fmt(L"Nitro scan: watching %d KiB around the gearbox at %p.", 2 * kSpan / 1024, static_cast<void*>(g)));
+        log(fmt(L"Nitro scan: watching %d KiB around the %ls at %p.", 2 * kSpan / 1024, name, static_cast<void*>(g)));
     }
     void snap(std::vector<float>& out) {
         out.assign(kCount, NAN);
@@ -12228,13 +12230,13 @@ struct NitroScan {
         std::vector<int> c;
         for (int i = 0; i < kCount; ++i) if (hits[i] && score(i) > 0) c.push_back(i);
         std::sort(c.begin(), c.end(), [this](int a, int b) { return score(a) > score(b); });
-        log(fmt(L"Nitro scan: use %d (%.1f s of nitro), %d candidate(s) (score = fell while firing x4 + refilled x3 - moved with no nitro x2):",
-                uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
+        log(fmt(L"Nitro scan (%ls): use %d (%.1f s of nitro), %d candidate(s) (score = fell while firing x4 + refilled x3 - moved with no nitro x2):",
+                name, uses, (releasedAt - pressedAt) / 1000.0, static_cast<int>(c.size())));
         for (size_t k = 0; k < c.size() && k < 12; ++k) {
             const int i = c[k];
             const long off = static_cast<long>(i * 4) - kSpan;
-            log(fmt(L"  gearbox%+#07lx: %.3f -> %.3f (now %.3f), fell %d/%d, refilled %d, moved without nitro %d, score %d",
-                    off, atPress[i], atRelease[i], cur[i], hits[i], uses, refills[i], idleMoves[i], score(i)));
+            log(fmt(L"  %ls%+#07lx: %.3f -> %.3f (now %.3f), fell %d/%d, refilled %d, moved without nitro %d, score %d",
+                    name, off, atPress[i], atRelease[i], cur[i], hits[i], uses, refills[i], idleMoves[i], score(i)));
         }
     }
     // nitro: nitro is pushing the car right now (or, if that is unknown, held).
@@ -12277,7 +12279,7 @@ struct NitroScan {
         prev.swap(cur); havePrev = true;
     }
 };
-NitroScan g_nitroScan;
+NitroScan g_nitroScan, g_nitroScanCar(L"car object");
 
 Natives loadNatives() {
     Natives n;
@@ -12852,6 +12854,9 @@ void scriptMain() {
                             lastScan = t;
                             // Judged by nitro really pushing the car, not just the button.
                             g_nitroScan.tick(g_playerGbPub.load(), g_nitroFiring.load(), t);
+                            // And around the car's own object (tyres, suspension), once it is confirmed.
+                            uint8_t* const car = g_tyres.live ? reinterpret_cast<uint8_t*>(g_tyres.obj) : nullptr;
+                            g_nitroScanCar.tick(car, g_nitroFiring.load(), t);
                         }
                     }
                     if (driving && natives.dynamics) {
