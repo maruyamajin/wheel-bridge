@@ -1757,19 +1757,19 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         // road rumble coarsely.
         const uint64_t at = g_suspKickAt.load(std::memory_order_relaxed);
         const uint64_t nowMs = GetTickCount64();
-        if (at && nowMs - at < 300 && f.kerbKicks > 0) {
+        if (at && nowMs - at < 450 && f.kerbKicks > 0) {
             double k = g_suspKick.load(std::memory_order_relaxed) * f.kerbKicks / 100.0 *
-                       std::exp(-static_cast<double>(nowMs - at) / 60.0);
+                       std::exp(-static_cast<double>(nowMs - at) / 110.0);
             if (g_live.steering.invert) k = -k;   // steering right -> axis direction, as the impact kick
             if (f.invert) k = -k;
             force += k * std::clamp(fade, 0.0, 1.0);
         }
         const uint64_t thAt = g_suspThumpAt.load(std::memory_order_relaxed);
-        if (thAt && nowMs - thAt < 150 && f.frontThump > 0) {
-            // No direction: two quick cycles at about 22 Hz, fading.
+        if (thAt && nowMs - thAt < 250 && f.frontThump > 0) {
+            // No direction: a few cycles at about 22 Hz, fading.
             const double age = static_cast<double>(nowMs - thAt) / 1000.0;
             force += g_suspThump.load(std::memory_order_relaxed) * f.frontThump / 100.0 * 0.8 *
-                     std::sin(age * 22.0 * 6.283185307) * std::exp(-age / 0.045) * std::clamp(fade, 0.0, 1.0);
+                     std::sin(age * 22.0 * 6.283185307) * std::exp(-age / 0.08) * std::clamp(fade, 0.0, 1.0);
         }
         static double rearPhase = 0, texPhase = 0;
         if (simDt > 0 && simDt < 0.1) {
@@ -12840,6 +12840,17 @@ void scriptMain() {
                                         wb::suspfeel::surfaceName(suspFeel.surfaces.of(suspFeel.learnedMaterial,false))));
                                 if (std::fabs(suspFeel.kick)>0.02) { g_suspKick=float(suspFeel.kick); g_suspKickAt=GetTickCount64(); }
                                 if (suspFeel.thump>0.02) { g_suspThump=float(suspFeel.thump); g_suspThumpAt=GetTickCount64(); }
+                                // A kerb strike or a speed bump also jolts the rim (Bumps & landings),
+                                // so it's felt as a hit, not only as the pull toward that side.
+                                {
+                                    static uint64_t joltAt=0;
+                                    const double hit=std::max(std::fabs(suspFeel.kick)*0.9, suspFeel.thump);
+                                    if (hit>0.12 && now-joltAt>180) {
+                                        const auto seq=g_joltSeq.load();
+                                        requestJolt(float(std::min(1.0,0.35+hit)),0);
+                                        if (seq!=g_joltSeq.load()) { g_bumpAt=now; joltAt=now; }
+                                    }
+                                }
                                 {   // Road feel diagnostics: is the suspension read, and what it gave (every 10 s while moving).
                                     static unsigned ticks=0, reads=0, kicks=0, thumps=0, bumps=0, why[4]{};
                                     static uint64_t reportAt=0, bumpSeen=0;
