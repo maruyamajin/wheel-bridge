@@ -1758,7 +1758,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         const uint64_t at = g_suspKickAt.load(std::memory_order_relaxed);
         const uint64_t nowMs = GetTickCount64();
         if (at && nowMs - at < 450 && f.kerbKicks > 0) {
-            double k = g_suspKick.load(std::memory_order_relaxed) * f.kerbKicks / 100.0 *
+            double k = 1.2 * g_suspKick.load(std::memory_order_relaxed) * f.kerbKicks / 100.0 *
                        std::exp(-static_cast<double>(nowMs - at) / 110.0);
             if (g_live.steering.invert) k = -k;   // steering right -> axis direction, as the impact kick
             if (f.invert) k = -k;
@@ -12844,15 +12844,15 @@ void scriptMain() {
                                 // so it's felt as a hit, not only as the pull toward that side.
                                 {
                                     static uint64_t joltAt=0;
-                                    const double hit=std::max(std::fabs(suspFeel.kick)*0.9, suspFeel.thump);
-                                    if (hit>0.12 && now-joltAt>180) {
+                                    const double hit=std::max({std::fabs(suspFeel.kick), suspFeel.thump, suspFeel.rearHit*0.8});
+                                    if (hit>0.10 && now-joltAt>180) {
                                         const auto seq=g_joltSeq.load();
-                                        requestJolt(float(std::min(1.0,0.35+hit)),0);
+                                        requestJolt(float(std::min(1.0,0.45+hit*1.2)),0);
                                         if (seq!=g_joltSeq.load()) { g_bumpAt=now; joltAt=now; }
                                     }
                                 }
                                 {   // Road feel diagnostics: is the suspension read, and what it gave (every 10 s while moving).
-                                    static unsigned ticks=0, reads=0, kicks=0, thumps=0, bumps=0, why[4]{};
+                                    static unsigned ticks=0, reads=0, kicks=0, thumps=0, rearHits=0, bumps=0, why[4]{};
                                     static uint64_t reportAt=0, bumpSeen=0;
                                     static double maxKick=0;
                                     if (speed>1.0 && !roadBlocked) {
@@ -12863,14 +12863,15 @@ void scriptMain() {
                                         else ++why[3];
                                         if (std::fabs(suspFeel.kick)>0.02) { ++kicks; maxKick=std::max(maxKick,std::fabs(suspFeel.kick)); }
                                         if (suspFeel.thump>0.02) ++thumps;
+                                        if (suspFeel.rearHit>0.02) ++rearHits;
                                         if (g_bumpAt.load()!=bumpSeen) { bumpSeen=g_bumpAt.load(); ++bumps; }
                                     }
                                     if (!reportAt) reportAt=now+10000;
                                     if (now>=reportAt) {
                                         reportAt=now+10000;
-                                        if (ticks) log(fmt(L"Road feel: suspension read %u of %u ticks (missed: tyre data off %u, no car %u, car object changing %u, sample failed %u); kerb kicks %u (largest %.2f), front thumps %u, bumps %u.",
-                                                           reads,ticks,why[0],why[1],why[2],why[3],kicks,maxKick,thumps,bumps));
-                                        ticks=reads=kicks=thumps=bumps=0; maxKick=0; for (auto& w:why) w=0;
+                                        if (ticks) log(fmt(L"Road feel: suspension read %u of %u ticks (missed: tyre data off %u, no car %u, car object changing %u, sample failed %u); kerb kicks %u (largest %.2f), front thumps %u, rear hits %u, jolts %u.",
+                                                           reads,ticks,why[0],why[1],why[2],why[3],kicks,maxKick,thumps,rearHits,bumps));
+                                        ticks=reads=kicks=thumps=rearHits=bumps=0; maxKick=0; for (auto& w:why) w=0;
                                     }
                                 }
                                 g_suspRear=float(suspFeel.rear);

@@ -39,6 +39,14 @@ int main() {
             assert(f.kick == 0 && f.thump == 0); }
         assert(f.rear > .3);
     }
+    {   // A rear wheel striking a kerb: a rear hit (a jolt), never a kick on the rim.
+        Feel f; double d[4] = {.15, .15, .15, .15};
+        settle(f, d, t, 3);
+        d[3] = .19; t += .033; f.step(d, mat, off, 10, t, true);
+        assert(f.rearHit > .1 && f.kick == 0 && f.thump == 0);
+        settle(f, d, t, 3);
+        assert(f.rearHit == 0);
+    }
     {   // Crest: lighter, then back.
         Feel f; double d[4] = {.15, .15, .15, .15};
         settle(f, d, t, 3);
