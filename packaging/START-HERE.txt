@@ -42,7 +42,7 @@ NEW IN 0.9.2 (menu: backslash key; DualSense: R1 + D-pad right)
 - Button test shows each device's axes (with the travel reached) and a
   button grid. Telemetry blocks move on their own in the HUD editor; new
   Car radar. Driving tip pop-ups are off by default (Cabin > Driving tips).
-- Setup & tools > Record drive, then open WheelBridge\tools\drive-report.html
+- Setup & tools > Record drive (turn on Show advanced settings first), then open WheelBridge\tools\drive-report.html
   in a browser to see slides, tyre recovery, steering response and force
   feedback explained (docs/drive-analysis.md on GitHub).
 

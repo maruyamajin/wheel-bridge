@@ -38,14 +38,13 @@ a controller, and a drive recorder that explains what the car did.
 - **Driving tips** pop-ups (clutch in to start, stalled ...) are off by default.
 
 ### HUD and telemetry
-- **Research recorders** (gearbox, suspension, road test) are back in every build, listed under Setup & tools when Show advanced settings is on.
 - **Every telemetry block moves on its own** in the HUD editor; JOIN puts them back in one strip.
 - **Car radar:** cars within 20 m from above, orange on the side where one is alongside.
 - Telemetry is on by default with the drift meter and the radar. The radar and G-meter glide between readings instead of stepping.
 
 
 ### Drive analysis (first build)
-- **Record drive** is in every build now (menu > Setup & tools). One drive, one clock, versioned CSV (schema 2 adds sideslip, rpm, stall, slide outcome, force before limits, dropped-row count). Written off the force loop; recording changes nothing about driving.
+- **Record drive** is in every build now (menu > Setup & tools, shown with Show advanced settings on). One drive, one clock, versioned CSV (schema 2 adds sideslip, rpm, stall, slide outcome, force before limits, dropped-row count). Written off the force loop; recording changes nothing about driving.
 - **tools/drive-report.html**: four analyses from one recording (differential behaviour, tyre recovery, steering response, self-alignment) plus every slide with its lead-up, labelled observed / estimated / modeled. See docs/drive-analysis.md.
 - **Slide meter (scoring 2)**: outcomes (controlled, recovered, stopped, spin, impact, interrupted); a bad sample or pause no longer erases the best; spins and low-speed spins never bank; a short airborne moment no longer kills the run; impacts need 20 ms or more of data; entry/exit speed, held angle range. Personal records per car, input, assist and scoring version.
 - **Drift meter style: Analysis** shows signed angle, speed, time held and steering during a slide, and how it ended afterwards.

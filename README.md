@@ -129,7 +129,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `e01aa41bab5abaae069c4c1a31d3546b8febf30ad31ab5ab424d2da2a535a524`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `8a54f746d3c615505952e53630225ec4bc6c2ced70c92b7263b1b3b42c337991`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and your other mods in place.
 
@@ -163,7 +163,7 @@ The first page has six folders, plus Save, Undo, Save & close and Close without 
 | **View** | Camera · Cabin |
 | **HUD** | Speedometer · RPM LEDs · Telemetry |
 | **Button mapping** | Gear buttons · Car buttons · Camera buttons · Controller buttons · Button test |
-| **Setup & tools** | Setup guide · Calibrate pedals · Show advanced settings · Copy / Read / Apply setup code · Record drive · Create local report ZIP · Change menu key · Menu theme |
+| **Setup & tools** | Setup guide · Calibrate pedals · Show advanced settings · Copy / Read / Apply setup code · Record drive (advanced) · Create local report ZIP · Change menu key · Menu theme |
 
 With **Show advanced settings** off, each page shows only its main settings.
 
@@ -208,7 +208,7 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 ## Record a drive
 
-**Setup & tools → Record drive** records one drive into `WheelBridge-session-<n>.csv` in `mods`. Press it again to stop and save.
+Turn on **Setup & tools → Show advanced settings**, then **Setup & tools → Record drive** records one drive into `WheelBridge-session-<n>.csv` in `mods`. Press it again to stop and save.
 
 - All channels share one clock: inputs, steering, force feedback, tyres, motion and slides.
 - It's written after you stop, never in the force loop, so driving is exactly the same with it on or off.
@@ -220,8 +220,6 @@ To read a recording, open **`mods\WheelBridge\tools\drive-report.html`** in a br
 - **steering response**, measured from your input to the game and then to the front wheels;
 - **self-alignment**, showing how the wheel returns to centre and how often the force clips;
 - **differential behaviour**, the left/right drive per axle.
-
-With **Show advanced settings** on, **Setup & tools** also lists the research recorders (gearbox test, suspension test, road test) for anyone helping me dig into the game.
 
 Every figure is labelled **observed** (read from the game), **estimated** (derived by Wheel Bridge) or **modeled** (Wheel Bridge's own output). The report states facts and doesn't guess causes. Details are in [docs/drive-analysis.md](docs/drive-analysis.md).
 

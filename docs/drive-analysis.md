@@ -1,6 +1,6 @@
 # Drive recording and analysis
 
-**Record drive** (menu > Setup & tools) records one drive to
+**Record drive** (menu > Setup & tools, with Show advanced settings on) records one drive to
 `WheelBridge-session-<n>.csv` in the mods folder, roughly 30 rows a second
 on the script clock. Press it again to stop and save. Recording only reads
 values, so driving, steering and force feedback are the same with it on or
