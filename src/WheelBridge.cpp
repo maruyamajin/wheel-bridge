@@ -3338,6 +3338,23 @@ void runWheel() {
                 }
                 const int dev = g_live.shifterHbDevice;
                 const bool chosen = dev > 0 ? dev - 1 == k : (!anyNamed || g_extraHandbrake[k].load());
+                // A shifter with a handbrake mode (VelocityOne Multi-Shift): once its
+                // buttons are used (H or sequential mode), its handbrake axis may sit
+                // anywhere and must not hold the car. It counts again once it moves.
+                static bool hbAsleep[kExtraMax]{};
+                static long hbRef[kExtraMax][kAxisIdCount]{};
+                {
+                    bool button = false;
+                    for (int b = 0; b < 32 && !button; ++b) button = (ss[k].rgbButtons[b] & 0x80) != 0;
+                    if (button) {
+                        if (!hbAsleep[k]) log(fmt(L"Handbrake: device %d's buttons are in use (shifter mode); its handbrake axis is ignored until it moves.", k + 1));
+                        hbAsleep[k] = true;
+                        for (int a2 = 0; a2 < kAxisIdCount; ++a2) hbRef[k][a2] = axisValue(ss[k], static_cast<AxisId>(a2));
+                    } else if (hbAsleep[k]) {
+                        for (int a2 = 0; a2 < kAxisIdCount; ++a2)
+                            if (std::labs(axisValue(ss[k], static_cast<AxisId>(a2)) - hbRef[k][a2]) > 0.2 * span) { hbAsleep[k] = false; break; }
+                    }
+                }
                 for (int a = 0; a < kAxisIdCount; ++a) {
                     const auto reading = brakes[k].sample(a, axisValue(ss[k], static_cast<AxisId>(a)),
                                                           span, g_live.shifterHbAt, now);
@@ -3345,7 +3362,7 @@ void runWheel() {
                     if (moved > 15.0) {
                         g_shAxisDev.store(k); g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now);
                     }
-                    if (!chosen) continue;
+                    if (!chosen || hbAsleep[k]) continue;
                     const bool isHandbrake = g_live.shifterHbAxis > 0 ? a + 1 == g_live.shifterHbAxis : g_extraHandbrake[k].load();
                     if (isHandbrake) shHbPulled = std::max(shHbPulled, moved);
                     if (!reading.active) continue;
@@ -5787,7 +5804,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Creep in 1st, 2nd and R", "With the clutch out and no throttle, the car creeps forward (or back) at idle like a real manual."},
     {"Creep strength", "How hard idle creep pushes the car."},
     {"Handbrake", "An analog or button handbrake on a shifter or separate device: detect it, choose its axis and how hard to pull."},
-    {"Detect handbrake", "Enter, then pull the handbrake all the way: its device and axis are set for you (analog on). Save to keep."},
+    {"Detect handbrake", "Enter, pull the handbrake all the way, then let it go: its device and axis are set for you (analog on). Save to keep. An axis that doesn't come back is refused."},
     {"Assists", "Steering assist mode, counter-steer help, auto-blip, ignition cut, launch control and the speed limiter."},
     {"Counter-steer assist", "Helps catch slides by adding counter-steer. 0 = none."},
     {"Auto-blip on downshifts", "Blips the throttle on a downshift so the revs match and the car doesn't lurch."},
@@ -6544,12 +6561,33 @@ void wizardLearn() {
 }
 // Detect handbrake: the next shifter / handbrake axis pulled past half sets
 // the handbrake device and axis (the wheel thread reports axis moves).
-uint64_t g_hbDetectAt = 0, g_hbDetectSeen = 0;
+uint64_t g_hbDetectAt = 0;
+// Detect handbrake, with the raw axes of every extra device (Button test
+// panel data): the axis that moves most from where it rested, more than half
+// its travel, and then comes back near its rest when let go. A shifter axis
+// that just sits somewhere else (it held the car still in a test) is refused.
+int g_hbBase[kExtraMax][8];
+int g_hbCandDev = -1, g_hbCandAxis = -1;
+void handbrakeDetectBegin() {
+    for (int k = 0; k < kExtraMax; ++k) for (int a = 0; a < 8; ++a) g_hbBase[k][a] = g_devAxis[2 + k][a].load();
+    g_hbCandDev = g_hbCandAxis = -1;
+}
 void handbrakeDetectTick() {
     if (!g_hbDetectAt) return;
-    const uint64_t now = GetTickCount64(), at = g_shAxisAt.load();
-    if (at != g_hbDetectSeen && g_shAxisPct.load() >= 50) {
-        const int dev = std::clamp(g_shAxisDev.load(), 0, kExtraMax - 1), axis = std::clamp(g_shAxisMoved.load(), 0, 7);
+    const uint64_t now = GetTickCount64();
+    const uint32_t present = g_devPresent.load();
+    if (g_hbCandDev < 0) {
+        int best = 0;
+        for (int k = 0; k < kExtraMax; ++k) {
+            if (!(present & (4u << k))) continue;
+            for (int a = 0; a < 8; ++a) {
+                const int d = std::abs(g_devAxis[2 + k][a].load() - g_hbBase[k][a]);
+                if (d > 32768 && d > best) { best = d; g_hbCandDev = k; g_hbCandAxis = a; }
+            }
+        }
+        if (g_hbCandDev >= 0) toast("Now let it go");
+    } else if (std::abs(g_devAxis[2 + g_hbCandDev][g_hbCandAxis].load() - g_hbBase[g_hbCandDev][g_hbCandAxis]) < 6554) {
+        const int dev = g_hbCandDev, axis = g_hbCandAxis;
         {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             g_cfg.shifterHbDevice = dev + 1;
@@ -6559,13 +6597,16 @@ void handbrakeDetectTick() {
         g_menuDirty = true;
         g_hbDetectAt = 0;
         const std::string n = inputName(g_extraName[dev]);
-        log(fmt(L"Handbrake detected: device %d (%hs), axis %ls.", dev + 1, n.c_str(), kAxisNames[axis]));
+        log(fmt(L"Handbrake detected: device %d (%hs), axis %ls (pulled and released).", dev + 1, n.c_str(), kAxisNames[axis]));
         char msg[96];
         std::snprintf(msg, sizeof(msg), "Handbrake: %s axis %ls - Save to keep", n.empty() ? "device" : n.c_str(), kAxisNames[axis]);
         toast(msg);
-    } else if (now - g_hbDetectAt > 10000) {
+        return;
+    }
+    if (now - g_hbDetectAt > 12000) {
         g_hbDetectAt = 0;
-        toast("No handbrake axis moved - is it plugged in?");
+        toast(g_hbCandDev >= 0 ? "That axis didn't come back - not a handbrake lever" : "No handbrake axis moved - is it plugged in?");
+        log(L"Handbrake detect: nothing pulled and released.");
     }
 }
 void startShifterWizard() {
@@ -7635,8 +7676,8 @@ void runAction(int action) {
             break;
         case kActDetectHandbrake:
             g_hbDetectAt = GetTickCount64();
-            g_hbDetectSeen = g_shAxisAt.load();
-            toast("Pull the handbrake all the way");
+            handbrakeDetectBegin();
+            toast("Pull the handbrake all the way, then let go");
             break;
         case kActGuide:
             startGuide();
