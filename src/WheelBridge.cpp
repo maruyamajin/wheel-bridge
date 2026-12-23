@@ -899,6 +899,12 @@ IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watc
 std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
 std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
 wchar_t g_extraName[kExtraMax][128]{};
+// Button test device panel: every device's raw axes and buttons (wheel thread).
+constexpr int kDevPanels = 2 + kExtraMax;          // wheel, separate pedals, extras
+std::atomic<int> g_devAxis[kDevPanels][8]{};
+std::atomic<uint64_t> g_pedalButtons{0};
+std::atomic<uint32_t> g_devPresent{0};
+wchar_t g_pedalsName[128] = L"Pedals";
 std::atomic<uint16_t> g_wheelVid{0};      // the wheel in use (RPM LEDs: MOZA only)
 
 // Copy names under the lock; hot-plug must not change a string mid-draw.
@@ -2280,6 +2286,7 @@ bool openPedals(const std::vector<Candidate>& all, const GUID& wheel, HWND windo
     const Candidate* pedals = findPedals(all, wheel);
     if (!pedals || !(g_pedals = openDevice(*pedals, window, false))) return false;
     g_pedalGuid = pedals->instance;
+    wcsncpy_s(g_pedalsName, pedals->name.c_str(), _TRUNCATE);
     log(fmt(L"Pedals: '%ls' VID=0x%04X PID=0x%04X.", pedals->name.c_str(), pedals->vid, pedals->pid));
     return true;
 }
@@ -3608,6 +3615,22 @@ void runWheel() {
             const uint64_t pressed = bits & ~lastButtons & ~ignore;
             lastButtons = bits;
             g_buttonsDown.store(bits, std::memory_order_relaxed);
+            {   // Raw axes and buttons of every device, for the Button test page.
+                uint32_t present = 1;
+                for (int a = 0; a < 8; ++a) g_devAxis[0][a].store(axisValue(ws, static_cast<AxisId>(a)), std::memory_order_relaxed);
+                if (g_pedals) {
+                    present |= 2;
+                    uint64_t pb = 0;
+                    for (int b = 0; b < 64; ++b) if (ps.rgbButtons[b] & 0x80) pb |= 1ull << b;
+                    g_pedalButtons.store(pb, std::memory_order_relaxed);
+                    for (int a = 0; a < 8; ++a) g_devAxis[1][a].store(axisValue(ps, static_cast<AxisId>(a)), std::memory_order_relaxed);
+                }
+                for (int k = 0; k < kExtraMax; ++k) if (haveExtra[k]) {
+                    present |= 4u << k;
+                    for (int a = 0; a < 8; ++a) g_devAxis[2 + k][a].store(axisValue(ss[k], static_cast<AxisId>(a)), std::memory_order_relaxed);
+                }
+                g_devPresent.store(present, std::memory_order_relaxed);
+            }
             if (pressed) {
                 int b = 0;
                 while (!((pressed >> b) & 1)) ++b;
@@ -4365,8 +4388,17 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         else if (std::fabs(speed) <= 1.4) { st.held = reverse; st.neutral = false; }
         else g_refusedAt.store(GetTickCount64());
     }
+    // Clutch to shift: sequential shifts need the clutch in too, or the gear
+    // grinds and stays where it is.
+    const bool seqNeedsClutch = g_clutchToShift.load(std::memory_order_relaxed) && !g_clutchIn.load(std::memory_order_relaxed);
     for (int req = g_shiftReq.exchange(0); req != 0; req += (req > 0 ? -1 : 1)) {
         const wb::SeqState next = wb::seqShift(st, req, first, hiGame, reverse);
+        if (seqNeedsClutch && (next.neutral != st.neutral || next.held != st.held)) {
+            g_grindAt.store(GetTickCount64());
+            static uint64_t grindLogAt = 0;
+            if (GetTickCount64() - grindLogAt > 3000) { grindLogAt = GetTickCount64(); log(L"Shifter: shift without the clutch - it grinds and stays in gear (Clutch to shift)."); }
+            break;
+        }
         // Into R only when (nearly) stopped.
         if (wb::inReverse(next, reverse) && !wb::inReverse(st, reverse) && std::fabs(speed) > 1.4) {
             g_refusedAt.store(GetTickCount64());
@@ -5507,7 +5539,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -5556,16 +5588,15 @@ int g_groupFirst = 1 << 30;      // the folders' items sit at the end of g_items
 // holds pages and tools. "*preset" is the Driving feel preset page.
 struct MenuGroup { const char* name; const char* icon; const char* help; std::vector<const char*> members; };
 const MenuGroup kGroups[] = {
-    {"Wheel & feel", "steering", "Steering, force feedback, the driving feel preset and steering assists.",
-     {"Steering", "Force feedback", "*preset", "Steering and assists"}},
-    {"Gears & clutch", "gearbox", "Shifter, gearbox, clutch, stalls and hill starts.",
-     {"Shifter", "Gearbox & clutch", "Stalls & hill starts"}},
-    {"Driving", "assist", "Driving assists and simulation detail.", {"Driving assists", "Simulation"}},
-    {"View", "camera", "Cabin and first-person camera.", {"Camera", "Cabin"}},
-    {"HUD", "speedo", "Speedometer, RPM LEDs and telemetry.", {"Speedometer", "RPM LEDs", "Telemetry"}},
-    {"Buttons", "buttons", "Wheel button mapping, car functions and the button test.",
-     {"Button mapping", "Car functions", "Button test"}},
-    {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings and the menu itself.",
+    {"Wheel & force feedback", "steering", "How the wheel steers and what it makes you feel: steering, force feedback, the per-car feel preset and simulation detail.",
+     {"Steering", "Force feedback", "*preset", "Simulation"}},
+    {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists and the handbrake.",
+     {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake"}},
+    {"View", "camera", "First-person camera, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Camera", "Cabin"}},
+    {"HUD", "speedo", "Speedometer, RPM LEDs and telemetry. EDIT HUD (or H) moves them with the mouse.", {"Speedometer", "RPM LEDs", "Telemetry"}},
+    {"Button mapping", "buttons", "Every wheel and shifter button: gears, car functions, cameras, controller buttons, and the button test.",
+     {"Gear buttons", "Car buttons", "Camera buttons", "Controller buttons", "Button test"}},
+    {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings, report ZIP and the menu itself.",
      {"Setup guide", "Calibrate pedals", "*advanced", "Copy setup code", "Read setup code", "Apply setup code",
       "Record gearbox test", "Record driving session", "Record suspension test", "Record road test",
       "Create local report ZIP", "Change menu key", "Menu"}},
@@ -5578,6 +5609,49 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
+    {"Standstill weight", "How heavy the wheel feels when the car is stopped (tyres scrubbing on the ground)."},
+    {"Tyre force feedback", "Builds the force from the game's own tyre forces: you feel grip build and fade. Off: the simpler speed-and-angle model."},
+    {"Light at the grip limit", "How much the wheel goes light when the front tyres reach their grip limit (understeer warning)."},
+    {"Wheelspin rumble", "A rumble while the driven wheels spin."},
+    {"Creep in 1st, 2nd and R", "With the clutch out and no throttle, the car creeps forward (or back) at idle like a real manual."},
+    {"Creep strength", "How hard idle creep pushes the car."},
+    {"Handbrake", "An analog or button handbrake on a shifter or separate device: detect it, choose its axis and how hard to pull."},
+    {"Detect handbrake", "Enter, then pull the handbrake all the way: its device and axis are set for you (analog on). Save to keep."},
+    {"Assists", "Steering assist mode, counter-steer help, auto-blip, ignition cut, launch control and the speed limiter."},
+    {"Counter-steer assist", "Helps catch slides by adding counter-steer. 0 = none."},
+    {"Auto-blip on downshifts", "Blips the throttle on a downshift so the revs match and the car doesn't lurch."},
+    {"Ignition cut on upshifts", "Cuts the engine for a moment on an upshift so you can keep the throttle down. With Clutch to shift on you still need the clutch."},
+    {"Launch control", "Holds the revs at Launch revs while you wait at the line; let the clutch (or brake) go to launch."},
+    {"Launch revs", "The revs launch control holds, in % of the top revs."},
+    {"Speed limit", "The top speed the speed limiter holds (Speed limiter button turns it on)."},
+    {"Simulation", "Extra detail on top of the game: steering rack weight and friction, engine braking, clutch inertia, wet roads and road feel."},
+    {"Invert head turn", "Turn the other way if opentrack's yaw is reversed."},
+    {"Invert head up / down", "Look the other way if opentrack's pitch is reversed."},
+    {"Cabin", "The 1:1 in-car steering wheel and Wheel Bridge's own cabin sounds."},
+    {"Gear grind", "A grinding sound when a gear is forced in without the clutch."},
+    {"Indicator ticks", "A ticking sound while an indicator or the hazards are on."},
+    {"Tyres", "Shows each tyre's grip use (green, yellow, red), blue when locking and orange when spinning."},
+    {"Gear buttons", "Shift up / down, Reverse, manual / auto, and the H-pattern shifter's gears."},
+    {"Car buttons", "Lights, indicators, doors, windows, engine, cruise control and the speed limiter on wheel buttons."},
+    {"Cruise control button", "Wheel button that holds your current speed. Brake or press it again to stop."},
+    {"Speed limiter button", "Wheel button that turns the speed limiter on and off (Assists > Speed limit)."},
+    {"Camera buttons", "Wheel buttons for Wheel Bridge's cameras: first person, cockpit, tracked cockpit and back to the game view."},
+    {"Controller buttons", "Which wheel button acts as each controller button in the game."},
+    {"A - handbrake", "Wheel button for the game's A / Cross: handbrake."},
+    {"B - smash window / melee", "Wheel button for the game's B / Circle."},
+    {"X - duck / auto drive", "Wheel button for the game's X / Square."},
+    {"Y - exit vehicle", "Wheel button for the game's Y / Triangle: get out."},
+    {"LB - holster / trunk menu", "Wheel button for the game's left bumper."},
+    {"RB - handbrake alt / drive-by", "Wheel button for the game's right bumper."},
+    {"Left stick - horn / nitro", "Wheel button for pressing the left stick: horn, or nitro where the car has it."},
+    {"Right stick - look behind", "Wheel button for pressing the right stick: look behind."},
+    {"Start / Menu - pause", "Wheel button for Start / Menu: pause."},
+    {"D-pad up - phone", "Wheel button for D-pad up: phone."},
+    {"D-pad down - radar", "Wheel button for D-pad down: radar zoom."},
+    {"D-pad left - vehicle menu", "Wheel button for D-pad left: vehicle menu."},
+    {"D-pad right - switch character", "Wheel button for D-pad right: switch character."},
+    {"Menu", "The menu's look (theme)."},
     {"Steering", "How the wheel turns into steering."},
     {"Force feedback", "What the wheel pushes back with."},
     {"Gearbox & clutch", "Manual gearbox, clutch, neutral and reverse."},
@@ -5613,7 +5687,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Flash at the shift point", "All LEDs flash once the revs pass 'LEDs full at'."},
     {"LED message type", "0 = both, 1 = older wheel firmware, 2 = newer firmware. Change only if the LEDs do nothing."},
     {"Logitech rev lights (test)", "Lights the rev LEDs on a Logitech G27, G29 or G923 for PlayStation/PC. New, please tell us if they work. G920 and G923 for Xbox: not yet."},
-    {"Camera", "Set dedicated camera buttons here. Back and Start are separate under Button mapping."},
+    {"Camera", "First-person camera: seat, field of view, head swing and opentrack head tracking. Camera buttons are under Button mapping."},
     {"First person on / off", "Switches between the game's camera and Wheel Bridge's first person (and the tracked cockpit, if head tracking is on). Never sends Back or Start."},
     {"Go to cockpit", "Select the Wheel Bridge cockpit directly. Requires Wheel Bridge cameras."},
     {"Go to tracked cockpit", "Select the tracked cockpit directly. Enable head tracking and Wheel Bridge cameras first."},
@@ -5931,26 +6005,10 @@ void buildMenu() {
         num("Bumps", g_carSection, L"BumpsAndLandings", &c.car.jolts, 1, 0, 200, 5, "%", 0),
         num("Shift kick", g_carSection, L"ShiftKick", &c.car.shiftKick, 1, 0, 200, 5, "%", 0),
         num("Shift light", g_carSection, L"ShiftLightAt", &c.car.shiftAt, 1, 50, 100, 1, "%", 0),
-        head("Shifter"),
-        sub("H-pattern gears"),
-        Item{ItemKind::Run, "Map gears with the shifter", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActShifterWizard},
-        btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
-        btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
-        btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
-        btn("Gear 4", L"Shifter4", &c.shifterGear[4], L"Buttons"),
-        btn("Gear 5", L"Shifter5", &c.shifterGear[5], L"Buttons"),
-        btn("Gear 6", L"Shifter6", &c.shifterGear[6], L"Buttons"),
-        btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
-        btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
-        sub("Handbrake and clutch"),
-        num("Handbrake device", L"Shifter", L"HandbrakeDevice", &c.shifterHbDevice, 1, 0, 3, 1, "", 0),
-        num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
-        num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
-        tog("Analog handbrake", L"Shifter", L"AnalogHandbrake", &c.shifterHbAnalog),
-        tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
         sub("Gearbox"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
+        tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         sub("Clutch and engine"),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
         num("Clutch travel", L"Gearbox", L"ClutchTravel", &c.gear.engagement, 1, 0, 95, 5, "%", 0),
@@ -5969,36 +6027,47 @@ void buildMenu() {
         sub("Idle creep"),
         tog("Creep in 1st, 2nd and R", L"Assists", L"Creep", &c.gear.creep),
         num("Creep strength", L"Assists", L"CreepStrength", &c.gear.creepStrength, 1, 0, 40, 1, "%", 0),
-        head("Steering and assists"),
+        sub("Engine"),
+        tog("Engine only with its button", L"CarFunctions", L"EngineButtonOnly", &c.engineKeyOnly),
+        head("Handbrake"),
+        Item{ItemKind::Run, "Detect handbrake", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDetectHandbrake},
+        num("Handbrake device", L"Shifter", L"HandbrakeDevice", &c.shifterHbDevice, 1, 0, 3, 1, "", 0),
+        num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
+        num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
+        tog("Analog handbrake", L"Shifter", L"AnalogHandbrake", &c.shifterHbAnalog),
+        head("Assists"),
+        sub("Steering"),
         num("Steering assist", L"Drift2", L"Mode", &c.gear.driftMode, 1, 0, 3, 1, "", 0),
+        num("Counter-steer assist", L"Assists", L"CounterSteerAssist", &c.gear.csAssist, 1, 0, 100, 5, "%", 0),
         num("Weight transfer", L"Drift2", L"WeightFeel", &c.gear.weightFeel, 1, 0, 100, 5, "%", 0),
         num("Clutch load", L"Drift2", L"ClutchLoad", &c.gear.clutchLoad, 1, 0, 100, 5, "%", 0),
-        tog("Tandem distance", L"Drift2", L"Tandem", &c.gear.tandem),
-        head("Driving assists"),
-        sub("Manual gearbox"),
+        sub("Gearbox"),
         tog("Auto-blip on downshifts", L"Assists", L"AutoBlip", &c.gear.autoBlip),
         tog("Ignition cut on upshifts", L"Assists", L"IgnitionCut", &c.gear.ignitionCut),
         tog("Launch control", L"Assists", L"LaunchControl", &c.gear.launch),
         num("Launch revs", L"Assists", L"LaunchRevs", &c.gear.launchRevs, 1, 30, 95, 5, "%", 0),
-        sub("Steering"),
-        num("Counter-steer assist", L"Assists", L"CounterSteerAssist", &c.gear.csAssist, 1, 0, 100, 5, "%", 0),
         sub("Speed"),
-        btn("Cruise control button", L"CarCruise", &c.carButton[kFnCruise], L"Buttons"),
-        btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
         num("Speed limit", L"Assists", L"LimiterKmh", &c.gear.limiterKmh, 1, 20, 250, 5, " km/h", 0),
-        head("Cabin"),
-        tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
-        num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
-        tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
-        tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
-        tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
-        tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
+        sub("Drift"),
+        tog("Tandem distance", L"Drift2", L"Tandem", &c.gear.tandem),
+        head("Simulation"),
+        sub("Steering"),
+        num("Steering rack friction", L"Simulation", L"RackFriction", &c.ffb.rackFriction, 1, 0, 100, 5, "%", 0),
+        num("Steering rack weight", L"Simulation", L"RackInertia", &c.ffb.rackInertia, 1, 0, 100, 5, "%", 0),
+        num("Braking weight", L"Simulation", L"WeightTransfer", &c.ffb.weightTransfer, 1, 0, 100, 5, "%", 0),
+        num("Tyre scrub", L"Simulation", L"TyreScrub", &c.ffb.tyreScrub, 1, 0, 100, 5, "%", 0),
+        sub("Engine and clutch"),
+        num("Engine braking", L"Simulation", L"EngineBraking", &c.gear.engineBraking, 1, 0, 100, 5, "%", 0),
+        num("Clutch inertia", L"Simulation", L"ClutchInertia", &c.gear.clutchInertia, 1, 0, 100, 5, "%", 0),
+        sub("Road"),
+        num("Wet roads", L"Simulation", L"WetRoads", &c.ffb.wetRoads, 1, 0, 100, 5, "%", 0),
+        num("Kerb kicks", L"Simulation", L"KerbKicks", &c.ffb.kerbKicks, 1, 0, 100, 5, "%", 0),
+        num("Front thump", L"Simulation", L"FrontThump", &c.ffb.frontThump, 1, 0, 100, 5, "%", 0),
+        num("Rear vibration", L"Simulation", L"RearVibration", &c.ffb.rearVibration, 1, 0, 100, 5, "%", 0),
+        num("Light over crests", L"Simulation", L"ExtensionLight", &c.ffb.extensionLight, 1, 0, 100, 5, "%", 0),
+        num("Suspension texture", L"Simulation", L"SuspensionTexture", &c.ffb.suspTexture, 1, 0, 100, 5, "%", 0),
+        num("Surface feel", L"Simulation", L"SurfaceFeel", &c.ffb.surfaceFeel, 1, 0, 100, 5, "%", 0),
         head("Camera"),
-        sub("Independent wheel buttons"),
-        btn("First person on / off", L"CameraCycle", &c.cameraKeys.next, L"Buttons"),
-        btn("Go to cockpit", L"CameraCockpit", &c.cameraKeys.cockpit, L"Buttons"),
-        btn("Go to tracked cockpit", L"CameraTracked", &c.cameraKeys.tracked, L"Buttons"),
-        btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
         sub("Camera settings"),
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
         sub("Driver"),
@@ -6027,6 +6096,13 @@ void buildMenu() {
         tog("Invert head turn", L"Camera", L"TrackInvertTurn", &c.cam.invertYaw),
         tog("Invert head up / down", L"Camera", L"TrackInvertUpDown", &c.cam.invertPitch),
         num("opentrack UDP port", L"Camera", L"TrackPort", &c.cam.port, 1, 1024, 65535, 1, "", 0),
+        head("Cabin"),
+        tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
+        num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
+        tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
+        tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
+        tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
+        tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
         head("Speedometer"),
         sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
@@ -6072,13 +6148,48 @@ void buildMenu() {
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
-        head("Button mapping"),
-        sub("Gear buttons"),
+        head("Gear buttons"),
+        sub("Sequential"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
         btn("Shift down", L"ShiftDownButton", &c.gear.downButton),
         btn("Reverse button", L"ReverseButton", &c.gear.reverseButton),
         btn("Manual / auto gearbox", L"ToggleButton", &c.gear.toggleButton),
-        sub("Controller buttons"),
+        sub("H-pattern shifter"),
+        Item{ItemKind::Run, "Map gears with the shifter", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActShifterWizard},
+        btn("Gear 1", L"Shifter1", &c.shifterGear[1], L"Buttons"),
+        btn("Gear 2", L"Shifter2", &c.shifterGear[2], L"Buttons"),
+        btn("Gear 3", L"Shifter3", &c.shifterGear[3], L"Buttons"),
+        btn("Gear 4", L"Shifter4", &c.shifterGear[4], L"Buttons"),
+        btn("Gear 5", L"Shifter5", &c.shifterGear[5], L"Buttons"),
+        btn("Gear 6", L"Shifter6", &c.shifterGear[6], L"Buttons"),
+        btn("Gear 7", L"Shifter7", &c.shifterGear[7], L"Buttons"),
+        btn("Reverse", L"ShifterR", &c.shifterGear[0], L"Buttons"),
+        head("Car buttons"),
+        sub("Lights"),
+        btn("Headlights", L"CarHeadlights", &c.carButton[kFnHeadlights], L"Buttons"),
+        btn("High beam", L"CarHighBeam", &c.carButton[kFnHighBeam], L"Buttons"),
+        btn("Flash headlights", L"CarFlash", &c.carButton[kFnFlash], L"Buttons"),
+        btn("Left indicator", L"CarIndicatorLeft", &c.carButton[kFnIndicatorLeft], L"Buttons"),
+        btn("Right indicator", L"CarIndicatorRight", &c.carButton[kFnIndicatorRight], L"Buttons"),
+        btn("Hazard lights", L"CarHazards", &c.carButton[kFnHazards], L"Buttons"),
+        btn("Interior light", L"CarInteriorLight", &c.carButton[kFnInteriorLight], L"Buttons"),
+        sub("Doors and more"),
+        btn("Driver door", L"CarDriverDoor", &c.carButton[kFnDriverDoor], L"Buttons"),
+        btn("Passenger door", L"CarPassengerDoor", &c.carButton[kFnPassengerDoor], L"Buttons"),
+        btn("Hood", L"CarHood", &c.carButton[kFnHood], L"Buttons"),
+        btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
+        btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
+        btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
+        sub("Driving"),
+        btn("Cruise control button", L"CarCruise", &c.carButton[kFnCruise], L"Buttons"),
+        btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
+        tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
+        head("Camera buttons"),
+        btn("First person on / off", L"CameraCycle", &c.cameraKeys.next, L"Buttons"),
+        btn("Go to cockpit", L"CameraCockpit", &c.cameraKeys.cockpit, L"Buttons"),
+        btn("Go to tracked cockpit", L"CameraTracked", &c.cameraKeys.tracked, L"Buttons"),
+        btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
+        head("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
         btn("X - duck / auto drive", L"x", &c.buttonSource[2], L"Buttons"),
@@ -6096,45 +6207,10 @@ void buildMenu() {
         sub("Layout"),
         tog("Wheel D-pad as D-pad", L"Buttons", L"WheelDpad", &c.povDpad),
         num("Button profile (per wheel)", L"Buttons", L"ActiveProfile", &g_buttonSlot, 1, 1, 3, 1, "", 0),
-        head("Car functions"),
-        sub("Lights"),
-        btn("Headlights", L"CarHeadlights", &c.carButton[kFnHeadlights], L"Buttons"),
-        btn("High beam", L"CarHighBeam", &c.carButton[kFnHighBeam], L"Buttons"),
-        btn("Flash headlights", L"CarFlash", &c.carButton[kFnFlash], L"Buttons"),
-        btn("Left indicator", L"CarIndicatorLeft", &c.carButton[kFnIndicatorLeft], L"Buttons"),
-        btn("Right indicator", L"CarIndicatorRight", &c.carButton[kFnIndicatorRight], L"Buttons"),
-        btn("Hazard lights", L"CarHazards", &c.carButton[kFnHazards], L"Buttons"),
-        btn("Interior light", L"CarInteriorLight", &c.carButton[kFnInteriorLight], L"Buttons"),
-        sub("Doors and more"),
-        btn("Driver door", L"CarDriverDoor", &c.carButton[kFnDriverDoor], L"Buttons"),
-        btn("Passenger door", L"CarPassengerDoor", &c.carButton[kFnPassengerDoor], L"Buttons"),
-        btn("Hood", L"CarHood", &c.carButton[kFnHood], L"Buttons"),
-        btn("Trunk", L"CarTrunk", &c.carButton[kFnTrunk], L"Buttons"),
-        btn("Windows", L"CarWindows", &c.carButton[kFnWindows], L"Buttons"),
-        btn("Engine on / off", L"CarEngine", &c.carButton[kFnEngine], L"Buttons"),
-        tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
-        tog("Engine only with its button", L"CarFunctions", L"EngineButtonOnly", &c.engineKeyOnly),
-        head("Simulation"),
-        sub("Steering"),
-        num("Steering rack friction", L"Simulation", L"RackFriction", &c.ffb.rackFriction, 1, 0, 100, 5, "%", 0),
-        num("Steering rack weight", L"Simulation", L"RackInertia", &c.ffb.rackInertia, 1, 0, 100, 5, "%", 0),
-        num("Braking weight", L"Simulation", L"WeightTransfer", &c.ffb.weightTransfer, 1, 0, 100, 5, "%", 0),
-        num("Tyre scrub", L"Simulation", L"TyreScrub", &c.ffb.tyreScrub, 1, 0, 100, 5, "%", 0),
-        sub("Engine and clutch"),
-        num("Engine braking", L"Simulation", L"EngineBraking", &c.gear.engineBraking, 1, 0, 100, 5, "%", 0),
-        num("Clutch inertia", L"Simulation", L"ClutchInertia", &c.gear.clutchInertia, 1, 0, 100, 5, "%", 0),
-        sub("Road"),
-        num("Wet roads", L"Simulation", L"WetRoads", &c.ffb.wetRoads, 1, 0, 100, 5, "%", 0),
-        num("Kerb kicks", L"Simulation", L"KerbKicks", &c.ffb.kerbKicks, 1, 0, 100, 5, "%", 0),
-        num("Front thump", L"Simulation", L"FrontThump", &c.ffb.frontThump, 1, 0, 100, 5, "%", 0),
-        num("Rear vibration", L"Simulation", L"RearVibration", &c.ffb.rearVibration, 1, 0, 100, 5, "%", 0),
-        num("Light over crests", L"Simulation", L"ExtensionLight", &c.ffb.extensionLight, 1, 0, 100, 5, "%", 0),
-        num("Suspension texture", L"Simulation", L"SuspensionTexture", &c.ffb.suspTexture, 1, 0, 100, 5, "%", 0),
-        num("Surface feel", L"Simulation", L"SurfaceFeel", &c.ffb.surfaceFeel, 1, 0, 100, 5, "%", 0),
-        head("Menu"),
-        num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
+        head("Menu"),
+        num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
         Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
@@ -6299,6 +6375,32 @@ void wizardLearn() {
         }
     g_wizardStep = -1;
 }
+// Detect handbrake: the next shifter / handbrake axis pulled past half sets
+// the handbrake device and axis (the wheel thread reports axis moves).
+uint64_t g_hbDetectAt = 0, g_hbDetectSeen = 0;
+void handbrakeDetectTick() {
+    if (!g_hbDetectAt) return;
+    const uint64_t now = GetTickCount64(), at = g_shAxisAt.load();
+    if (at != g_hbDetectSeen && g_shAxisPct.load() >= 50) {
+        const int dev = std::clamp(g_shAxisDev.load(), 0, kExtraMax - 1), axis = std::clamp(g_shAxisMoved.load(), 0, 7);
+        {
+            std::lock_guard<std::mutex> lock(g_cfgLock);
+            g_cfg.shifterHbDevice = dev + 1;
+            g_cfg.shifterHbAxis = axis + 1;
+            g_cfg.shifterHbAnalog = true;
+        }
+        g_menuDirty = true;
+        g_hbDetectAt = 0;
+        const std::string n = inputName(g_extraName[dev]);
+        log(fmt(L"Handbrake detected: device %d (%hs), axis %ls.", dev + 1, n.c_str(), kAxisNames[axis]));
+        char msg[96];
+        std::snprintf(msg, sizeof(msg), "Handbrake: %s axis %ls - Save to keep", n.empty() ? "device" : n.c_str(), kAxisNames[axis]);
+        toast(msg);
+    } else if (now - g_hbDetectAt > 10000) {
+        g_hbDetectAt = 0;
+        toast("No handbrake axis moved - is it plugged in?");
+    }
+}
 void startShifterWizard() {
     g_wizardStep = 0;
     log(L"Shifter wizard: started.");
@@ -6314,6 +6416,7 @@ std::string itemValue(const Item& it, bool learning) {
             return buf;
         }
         if (it.action == kActShifterWizard && g_wizardStep >= 0) return "Shift as asked...";
+        if (it.action == kActDetectHandbrake && g_hbDetectAt) return "Pull it all the way...";
         return "Enter to start";
     }
     if (it.value == &g_cfg.ffb.wheelType) {
@@ -6792,7 +6895,7 @@ const GuideStep kGuide[] = {
         "To remap, release all pedals and press Right.",
         "Enter keeps the current settings."}, nullptr, 2},
     {"Gears", {"Manual: you shift (paddles, or a shifter mapped in menu > Shifter).",
-        "Paddles: menu > Gearbox & clutch > Shift up / Shift down.",
+        "Paddles: menu > Button mapping > Gear buttons > Shift up / Shift down.",
         "Automatic: leave this off."}, "Manual gearbox", 3},
     {"Speedometer", {"A racing speedometer with skins, shift light and warning lights.",
         "Skins, size and position: menu > Speedometer.",
@@ -7323,6 +7426,11 @@ void runAction(int action) {
         case kActShifterWizard:
             startShifterWizard();
             break;
+        case kActDetectHandbrake:
+            g_hbDetectAt = GetTickCount64();
+            g_hbDetectSeen = g_shAxisAt.load();
+            toast("Pull the handbrake all the way");
+            break;
         case kActGuide:
             startGuide();
             break;
@@ -7547,7 +7655,8 @@ void learnButton() {
 // Advanced settings: off, each page shows only its main settings (these
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
-    static const char* const kPages[] = {"Shifter", "Stalls & hill starts", "Driving assists", "Simulation", "Button mapping", "Car functions", "Button test", "Menu", "Cabin"};
+    static const char* const kPages[] = {"Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
+                                         "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
     static const char* const kBasic[] = {
@@ -7759,9 +7868,84 @@ bool drawStatusStyled(const std::string& line, bool bad);
 bool drawGearStyled(const char* text, bool alert, bool clutch);
 bool drawGuideStyled();
 
+// Button test: a panel per device (like a sim's controller page): its eight
+// axes with the travel reached so far, what each one drives, and a grid of
+// its buttons - lit while pressed, tinted when they have a job.
+bool g_devicePanelOpen = false;   // reset the travel seen when the page opens
+void drawDevicePanels() {
+    static int lo[kDevPanels][8], hi[kDevPanels][8], topButton[kDevPanels];
+    if (!g_devicePanelOpen) {
+        for (int d = 0; d < kDevPanels; ++d) { topButton[d] = 0; for (int a = 0; a < 8; ++a) { lo[d][a] = 1 << 30; hi[d][a] = -1; } }
+        g_devicePanelOpen = true;
+    }
+    const uint32_t present = g_devPresent.load();
+    const Config& c = g_cfg;
+    const bool sepPedals = (present & 2) != 0;
+    auto role = [&](int d, int a) -> const char* {
+        if (d == 0 && a == c.steeringAxis) return "Steering";
+        const int pd = sepPedals ? 1 : 0;
+        if (d == pd && a == g_setup.throttleAxis) return "Throttle";
+        if (d == pd && a == g_setup.brakeAxis) return "Brake";
+        if (d == pd && g_setup.clutchEnabled && a == g_setup.clutchAxis) return "Clutch";
+        if (d >= 2 && c.shifterHbAxis > 0 && a + 1 == static_cast<int>(c.shifterHbAxis) &&
+            (c.shifterHbDevice <= 0 || static_cast<int>(c.shifterHbDevice) == d - 1)) return "Handbrake";
+        return nullptr;
+    };
+    const float colW = 0.27f, x0 = 0.015f, top = 0.07f, bar = 0.0135f, cell = 0.031f;
+    float colY[2] = {top, top};
+    int shown = 0;
+    for (int d = 0; d < kDevPanels; ++d) {
+        if (!(present & (1u << d))) continue;
+        const uint64_t bits = d == 0 ? g_buttonsDown.load() : d == 1 ? g_pedalButtons.load() : g_extraDown[d - 2].load();
+        for (int b = 63; b >= 0; --b) if (bits >> b & 1) { topButton[d] = std::max(topButton[d], b + 1); break; }
+        const int buttons = topButton[d] > 32 ? 64 : 32;
+        const int col = colY[0] <= colY[1] ? 0 : 1;
+        const float x = x0 + col * (colW + 0.012f), y0 = colY[col];
+        const float h = 0.034f + 8 * bar + 0.012f + (buttons / 8) * cell + 0.01f;
+        g_ui.rect(x, y0, colW, h, 0x0E1116E6);
+        const std::string name = d == 0 ? inputName(g_wheelName) : d == 1 ? inputName(g_pedalsName) : inputName(g_extraName[d - 2]);
+        g_ui.text((name.empty() ? std::string("Device") : name).c_str(), x + 0.008f, y0 + 0.007f, 0.018f, 0xFFFFFFFF, 0);
+        float y = y0 + 0.034f;
+        for (int a = 0; a < 8; ++a) {
+            const int v = std::clamp(g_devAxis[d][a].load(), 0, 65535);
+            lo[d][a] = std::min(lo[d][a], v); hi[d][a] = std::max(hi[d][a], v);
+            const char* r = role(d, a);
+            char lab[32];
+            std::snprintf(lab, sizeof(lab), "%ls", kAxisNames[a]);
+            g_ui.text(lab, x + 0.008f, y - 0.001f, 0.012f, 0xB8C0D0FF, 0);
+            const float bx = x + 0.035f, bw = colW - 0.035f - (r ? 0.075f : 0.012f);
+            g_ui.rect(bx, y + 0.002f, bw, bar - 0.004f, 0x2A2E36FF);
+            if (hi[d][a] > lo[d][a] + 600)   // the travel reached since the page opened
+                g_ui.rect(bx + bw * lo[d][a] / 65535.0f, y + 0.002f, bw * (hi[d][a] - lo[d][a]) / 65535.0f, bar - 0.004f, 0x3A4A5CFF);
+            const uint32_t fill = r ? 0x1AEBE6FF : 0xD9304AFF;
+            g_ui.rect(bx + bw * v / 65535.0f - 0.002f, y + 0.001f, 0.004f, bar - 0.002f, fill);
+            if (r) {
+                char rl[40];
+                std::snprintf(rl, sizeof(rl), "%s %d%%", r, static_cast<int>(std::lround(v / 655.35)));
+                g_ui.text(rl, x + colW - 0.006f, y - 0.001f, 0.012f, 0x1AEBE6FF, 2);
+            }
+            y += bar;
+        }
+        y += 0.012f;
+        const float cw = (colW - 0.016f) / 8;
+        for (int b = 0; b < buttons; ++b) {
+            const int global = d == 0 ? b : d >= 2 ? 64 + 64 * (d - 2) + b : -1;
+            const bool down = bits >> b & 1;
+            const bool assigned = global >= 0 && buttonRole(global).rfind("not assigned", 0) != 0;
+            const float bx = x + 0.008f + (b % 8) * cw, by = y + (b / 8) * cell;
+            g_ui.rect(bx + 0.002f, by + 0.002f, cw - 0.004f, cell - 0.004f, down ? 0xD9304AFF : assigned ? 0x1C5C5CFF : 0x2A2E36FF);
+            char num[8]; std::snprintf(num, sizeof(num), "%d", b);
+            g_ui.text(num, bx + cw / 2, by + 0.008f, 0.0135f, down ? 0xFFFFFFFF : 0xC8D0DCFF, 1);
+        }
+        colY[col] = y0 + h + 0.012f;
+        ++shown;
+    }
+    if (!shown) g_ui.text("No wheel or device found", x0 + 0.01f, top, 0.018f, 0xFFFFFFFF, 0);
+}
 void drawWheelStatus() {
     // Only while the menu's Button test page is open.
-    if (!g_ui.ok || !g_menuOpen || g_category < 0 || std::strcmp(g_items[g_category].label, "Button test") != 0) return;
+    if (!g_ui.ok || !g_menuOpen || g_category < 0 || std::strcmp(g_items[g_category].label, "Button test") != 0) { g_devicePanelOpen = false; return; }
+    drawDevicePanels();
     const uint64_t now = GetTickCount64();
     std::string line;
     uint32_t accent = 0x2AA050FF;  // green
@@ -8586,8 +8770,13 @@ void drawGuide() {
 }
 
 // What the selected item does, and its default.
+std::string categorySummary(int header);
 std::string menuHelpText() {
     std::string aboutText = g_items[g_menuSel].help ? g_items[g_menuSel].help : "";
+    if (g_category < 0 && g_items[g_menuSel].kind == ItemKind::Header) {   // a page or folder: its state goes here
+        const std::string sum = categorySummary(g_menuSel);
+        if (!sum.empty()) aboutText += (aboutText.empty() ? "Now: " : "  Now: ") + sum + ".";
+    }
     if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
         aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
     if (g_category >= 0) {
@@ -8608,15 +8797,7 @@ std::string menuHelpText() {
 
 // A page's current state, shown beside it on the first menu page.
 std::string categorySummary(int header) {
-    if (isGroup(header)) {
-        std::string list;
-        for (const char* m : kGroups[header - g_groupFirst].members) {
-            if (*m == '*' || std::strncmp(m, "Record ", 7) == 0) continue;
-            if (list.size() > 26) { list += "..."; break; }
-            list += (list.empty() ? "" : ", ") + std::string(m);
-        }
-        return list;
-    }
+    if (isGroup(header)) return "";
     const Config& c = g_cfg;
     const std::string name = g_items[header].label;
     auto countSet = [&](int from) {
@@ -8634,7 +8815,7 @@ std::string categorySummary(int header) {
         std::snprintf(b, sizeof(b), "%.0f%%", c.ffb.strength); return b;
     }
     if (header == itemIndex(g_carHeader)) return "";
-    if (name == "Shifter") return countSet(header);
+
     if (name == "Gearbox & clutch") return manualForModel(c.gear.manual) ? "Manual" : "Automatic";
     if (name == "Stalls & hill starts") {
         if (!manualForModel(c.gear.manual)) return "Manual only";
@@ -8647,13 +8828,14 @@ std::string categorySummary(int header) {
                                                     static_cast<int>(g_skinNames.size()) - 1)].c_str());
     }
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
-    if (name == "Steering and assists") {
+    if (name == "Assists") {
         static const char* modes[]={"Custom","Off","Street","Training"};
-        return modes[std::clamp(int(c.gear.driftMode),0,3)];
+        return std::string("Steering assist: ") + modes[std::clamp(int(c.gear.driftMode),0,3)];
     }
     if (name == "Telemetry") return c.tele.enabled ? "On" : (c.gear.driftMode==3 ? "Coach" : "Off");
     if (name == "Camera") return !c.cam.enabled ? "Game only" : (c.cam.headTracking ? "+ cockpit, head tracking" : "+ cockpit");
-    if (name == "Button mapping" || name == "Car functions") return countSet(header);
+    if (name == "Gear buttons" || name == "Car buttons" || name == "Camera buttons" || name == "Controller buttons") return countSet(header);
+    if (name == "Handbrake") return c.shifterHbAnalog ? "Analog" : "On / off";
     return "";
 }
 
@@ -8732,7 +8914,11 @@ const char* pageIcon(const char* label) {
     if (l == "Steering") return "steering";
     if (l == "Force feedback") return "force";
     if (label == g_carHeader) return "preset";
-    if (l == "Shifter") return "shifter";
+    if (l == "Handbrake" || l == "Gear buttons") return "shifter";
+    if (l == "Car buttons") return "carfn";
+    if (l == "Camera buttons") return "camera";
+    if (l == "Controller buttons") return "buttons";
+    if (l == "Assists") return "assist";
     if (l == "Gearbox & clutch") return "gearbox";
     if (l == "Stalls & hill starts") return "hill";
     if (l == "Speedometer") return "speedo";
@@ -8980,7 +9166,7 @@ void drawMenuStyled(MenuArt& art) {
             const float is = row * 0.62f;
             if (ic && art.icons[ic] >= 0) g_hudApi.image(art.icons[ic], x + 0.024f, y + (row - is) / 2, is / a, is, (sel ? 1.0f : 0.8f) * alpha);
             text(art.text, it.label, x + 0.024f + is / a + 0.012f, ty, label, 0);
-            const std::string sum = categorySummary(i);
+            const std::string sum = std::string();
             if (!sum.empty()) text(art.dim, sum, right - 0.018f, y + (row - small) / 2 + 0.001f, small, 2, sel ? 1.0f : 0.75f);
             if (art.chevron >= 0) { const float cs = row * 0.5f; g_hudApi.image(art.chevron, right - cs / a + 0.004f, y + (row - cs) / 2, cs / a, cs, alpha); }
             y += row;
@@ -9105,6 +9291,7 @@ void processPadKeys() {
 
 void drawMenu() {
     processPadKeys();
+    handbrakeDetectTick();
     g_menuOpenNow.store(g_menuOpen);
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
@@ -9234,7 +9421,7 @@ void drawMenu() {
             const uint32_t color = it.kind == ItemKind::Action ? 0xB8D0E8FF : 0xFFFFFFFF;
             g_ui.text(it.label, x + 0.014f, y + 0.005f, size, color, 0);
             if (it.kind == ItemKind::Header) {
-                const std::string sum = categorySummary(i);
+                const std::string sum = std::string();
                 if (!sum.empty()) g_ui.text(sum.c_str(), x + w - 0.026f, y + 0.007f, 0.0155f, 0x9AA4B4FF, 2);
                 g_ui.text(">", x + w - 0.012f, y + 0.005f, size, 0xD9A070FF, 2);
             }
@@ -10949,7 +11136,7 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
     static bool tipShown = false;
     if (!tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && tNow - ignition.entered > 1500) {
         tipShown = true;
-        toast("Tip: set an Engine on / off button (Car functions) to start cars with it");
+        toast("Tip: set an Engine on / off button (Button mapping > Car buttons) to start cars with it");
     }
 }
 

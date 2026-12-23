@@ -43,7 +43,7 @@ struct Detector {
 // the car ends up where it would have been.
 inline double lurch(double shock, double seconds) {
     if (!(seconds >= 0.0) || seconds > 0.6) return 0.0;
-    return 1.4 * shock * std::exp(-seconds / 0.12) * std::sin(2.0 * 3.14159265358979 * 6.0 * seconds);
+    return 3.2 * shock * std::exp(-seconds / 0.14) * std::sin(2.0 * 3.14159265358979 * 6.0 * seconds);
 }
 
 // Engine judder: the throttle the game gets, cut in pulses for 0.3 s.
