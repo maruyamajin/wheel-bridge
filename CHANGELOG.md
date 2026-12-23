@@ -2,6 +2,12 @@
 
 ## 0.9.2-beta (unreleased)
 
+### Drive analysis (first build)
+- **Record drive** is in every build now (menu > Setup & tools). One drive, one clock, versioned CSV (schema 2 adds sideslip, rpm, stall, slide outcome, force before limits, dropped-row count). Written off the force loop; recording changes nothing about driving.
+- **tools/drive-report.html**: four analyses from one recording (differential behaviour, tyre recovery, steering response, self-alignment) plus every slide with its lead-up, labelled observed / estimated / modeled. See docs/drive-analysis.md.
+- **Slide meter (scoring 2)**: outcomes (controlled, recovered, stopped, spin, impact, interrupted); a bad sample or pause no longer erases the best; spins and low-speed spins never bank; a short airborne moment no longer kills the run; impacts need 20 ms or more of data; entry/exit speed, held angle range. Personal records per car, input, assist and scoring version.
+- **Drift meter style: Analysis** shows signed angle, speed, time held and steering during a slide, and how it ended afterwards.
+
 From trevorkinzer's Linux port (github.com/trevorkinzer/wheel-bridge), the
 parts that help on Windows too:
 

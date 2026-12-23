@@ -32,6 +32,7 @@
 #include "DashTools.h"
 #include "MouseLayout.h"
 #include "Bindings.h"
+#include "ShiftOverlap.h"
 #include "CityClutch.h"
 #include "GearStudy.h"
 #include "VehicleCatalog.h"
@@ -440,6 +441,7 @@ struct Config {
     struct Telemetry {
         bool enabled = false;
         bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true;
+        double driftStyle = 0;   // drift block: 0 points, 1 analysis (signed angle, time, steering; then how it ended)
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
@@ -568,7 +570,7 @@ std::atomic<int> g_studyPadX{-1},g_studyPadRx{-1},g_studyPadRy{-1};
 std::atomic<unsigned> g_studyFace{0};
 std::atomic<bool> g_studyHandbrake{false};
 std::atomic<uint64_t> g_studyPadAt{0};
-std::atomic<float> g_studyStick{0},g_studyRimTarget{0},g_studyForce{0};
+std::atomic<float> g_studyStick{0},g_studyRimTarget{0},g_studyForce{0},g_studyForcePre{0};
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
@@ -887,7 +889,12 @@ double clutchTransfer(double raw,const GearConfig& gear) {
 }
 // Drift meter: slide angle, current combo (points, multiplier), best, and how the last one ended.
 std::atomic<float> g_driftAngle{0.0f}, g_driftCombo{0.0f}, g_driftBest{0.0f}, g_driftLast{0.0f};
-std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed
+std::atomic<int> g_driftMult{1}, g_driftEnd{0};   // end: 1 banked, 2 crashed, 3 interrupted
+std::atomic<float> g_sideslip{0.0f};               // signed body sideslip (deg, + right), while moving
+std::atomic<bool> g_sideslipValid{false};
+// The last slide, for the analysis view (script thread only).
+struct SlideSummary { double entry=0, exit=0, peak=0, lo=0, hi=0, held=0, points=0; int links=0; wb::drift::Outcome outcome{}; uint64_t at=0; bool record=false; };
+SlideSummary g_lastSlide;
 std::atomic<uint64_t> g_driftEndAt{0};
 std::atomic<bool> g_hudBlocked{false};    // a loading screen, a fade to black or a character switch
 std::atomic<bool> g_phoneUp{false};       // the player has the phone out (a call, a message)
@@ -1323,6 +1330,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
     c.tele.tyres = iniBool(L"Telemetry", L"Tyres", false);
     c.tele.radar = iniBool(L"Telemetry", L"Radar", true);
+    c.tele.driftStyle = std::clamp(std::round(iniDouble(L"Telemetry", L"DriftStyle", 0.0)), 0.0, 1.0);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
@@ -1814,6 +1822,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     const double limitDt = limitAt ? static_cast<double>(now - limitAt) / 1000.0 : 1.0;
     limitAt = now;
     force *= f.forceLevel / 100.0;
+    g_studyForcePre.store(float(force));   // requested, before soft clipping and the endstop
     const double requested = std::fabs(force);
     double ceiling = 1.0;
     if (f.softClip > 0.0) {
@@ -3356,7 +3365,24 @@ void runWheel() {
             return slot>=0 && haveExtra[slot] && (ss[slot].rgbButtons[(src-64)%64]&0x80)!=0;
         };
         uint32_t vHeld=g_vKeyHeld.load()|g_vKeyLatch.exchange(0)|g_vPadHeld.load();
-        for (int f=0;f<wb::bind::kCount;++f) if (rawDown(g_live.binds.alt[f])) vHeld|=1u<<f;
+        // Buttons that are both an H gear and a shift button (a shifter with
+        // H and sequential modes on the same buttons): ShiftOverlap.h decides.
+        int sharedFn[kButtonLimit];
+        for (int& v:sharedFn) v=-1;
+        {
+            const int shiftFns[3]={wb::bind::kShiftUp,wb::bind::kShiftDown,wb::bind::kReverse};
+            const int mains[3]={g_live.gear.upButton,g_live.gear.downButton,g_live.gear.reverseButton};
+            for (int g=0;g<8;++g) {
+                const int b=g_live.shifterGear[g];
+                if (b<0 || b>=kButtonLimit) continue;
+                for (int k=0;k<3;++k) if (b==mains[k] || b==g_live.binds.alt[shiftFns[k]]) sharedFn[b]=shiftFns[k];
+            }
+        }
+        for (int f=0;f<wb::bind::kCount;++f) {
+            const int b=g_live.binds.alt[f];
+            if (b>=0 && b<kButtonLimit && sharedFn[b]>=0) continue;   // decided below
+            if (rawDown(b)) vHeld|=1u<<f;
+        }
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
         vLast=vHeld;
@@ -3735,8 +3761,9 @@ void runWheel() {
                     g_lastButtonAt.store(now);
                 }
             }
-            auto hit = [pressed, &shPressed](int button) {
+            auto hit = [pressed, &shPressed, &sharedFn](int button) {
                 if (button < 0) return false;
+                if (button < kButtonLimit && sharedFn[button] >= 0) return false;   // a shared H / sequential button: decided below
                 if (button < 64) return ((pressed >> button) & 1) != 0;
                 const int xs = extraSlot(button);
                 return xs >= 0 && ((shPressed[xs] >> ((button - 64) % 64)) & 1) != 0;
@@ -3750,10 +3777,33 @@ void runWheel() {
                     hPattern = {};
                     shifterSession = g_inputSession;
                 }
-                const bool paddle = driving && !g_menuOpenNow.load() &&
+                bool paddle = driving && !g_menuOpenNow.load() &&
                     (hitFn(g_live.gear.upButton, wb::bind::kShiftUp) || hitFn(g_live.gear.downButton, wb::bind::kShiftDown) ||
                      hitFn(g_live.gear.reverseButton, wb::bind::kReverse));
-                const int hNow = hPattern.sample(now, g_live.shifterGear, bits, shBits, haveExtra, paddle);
+                // Shared buttons: a tap shifts sequentially, a hold is the H gear.
+                static wb::overlap::Shared shared;
+                uint64_t hBits = bits, hShBits[kExtraMax];
+                for (int k = 0; k < kExtraMax; ++k) hShBits[k] = shBits[k];
+                static uint64_t gearSince = 0;
+                bool otherGear = false;
+                for (int g = 0; g < 8; ++g) {
+                    const int b = g_live.shifterGear[g];
+                    if (b < 0 || b >= kButtonLimit) continue;
+                    const int xs = extraSlot(b);
+                    const bool down = b < 64 ? ((bits >> b) & 1) : (xs >= 0 && ((shBits[xs] >> ((b - 64) % 64)) & 1));
+                    bool tap = false;
+                    const bool toH = shared.step(b, sharedFn[b] >= 0, down, now, tap);
+                    if (sharedFn[b] < 0 && down) otherGear = true;
+                    if (!toH) { if (b < 64) hBits &= ~(1ull << b); else if (xs >= 0) hShBits[xs] &= ~(1ull << ((b - 64) % 64)); }
+                    if (tap && driving && !g_menuOpenNow.load()) {
+                        paddle = true;
+                        if (sharedFn[b] == wb::bind::kShiftUp) g_shiftReq.fetch_add(1);
+                        else if (sharedFn[b] == wb::bind::kShiftDown) g_shiftReq.fetch_sub(1);
+                        else g_reverseReq.fetch_add(1);
+                    }
+                }
+                if (otherGear) { if (!gearSince) gearSince = now; shared.gearHeld(now - gearSince); } else gearSince = 0;
+                const int hNow = hPattern.sample(now, g_live.shifterGear, hBits, hShBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
                 static int hLogged = -3;
@@ -5705,7 +5755,7 @@ const MenuGroup kGroups[] = {
      {"Gear buttons", "Car buttons", "Camera buttons", "Controller buttons", "Button test"}},
     {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings, report ZIP and the menu itself.",
      {"Setup guide", "Calibrate pedals", "*advanced", "Copy setup code", "Read setup code", "Apply setup code",
-      "Record gearbox test", "Record driving session", "Record suspension test", "Record road test",
+      "Record drive", "Record gearbox test", "Record suspension test", "Record road test",
       "Create local report ZIP", "Change menu key", "Menu"}},
 };
 bool isGroup(int i) { return i >= g_groupFirst; }
@@ -5716,6 +5766,8 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
+    {"Record drive", "Records one drive to WheelBridge-session-<n>.csv in mods (inputs, steering, force feedback, tyres, motion and slides on one clock). Press again to stop and save. Open tools\\drive-report.html to read it. Driving is the same with it on or off."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
@@ -6253,6 +6305,7 @@ void buildMenu() {
         tog("Pedals and steering", L"Telemetry", L"Inputs", &c.tele.inputs),
         tog("G-meter", L"Telemetry", L"GMeter", &c.tele.gmeter),
         tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
+        num("Drift meter style", L"Telemetry", L"DriftStyle", &c.tele.driftStyle, 1, 0, 1, 1, "", 0),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
         tog("Tyres", L"Telemetry", L"Tyres", &c.tele.tyres),
         tog("Car radar", L"Telemetry", L"Radar", &c.tele.radar),
@@ -6332,7 +6385,6 @@ void buildMenu() {
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
 #if WB_RESEARCH
         Item{ItemKind::Action, "Record gearbox test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGearStudy},
-        Item{ItemKind::Action, "Record driving session", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSession},
         Item{ItemKind::Action, "Record suspension test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSuspension},
         Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
 #endif
@@ -6340,6 +6392,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Copy setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActCopySetup},
         Item{ItemKind::Action, "Read setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReadSetup},
         Item{ItemKind::Action, "Apply setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActApplySetup},
+        Item{ItemKind::Action, "Record drive", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSession},
         Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
@@ -6559,6 +6612,7 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "%d: %s", i, n.empty() ? "not connected" : n.c_str());
         return buf;
     }
+    if (it.value == &g_cfg.tele.driftStyle) return g_cfg.tele.driftStyle > 0.5 ? "Analysis" : "Points";
     if (it.value == &g_cfg.shifterHbAxis) {
         const int i = std::clamp(static_cast<int>(g_cfg.shifterHbAxis), 0, 8);
         if (i == 0) return "Auto (handbrake devices)";
@@ -7245,6 +7299,7 @@ struct RoadRow {
     float rackFriction,rackInertia,transferPct,scrubPct,engineBrakePct,inertiaPct,wetPct;
     float rain,wet,wetScale,rackForce,scrubForce,transferScale,rt,lt,coupling;
     float rimDeg,stick,rimTarget,requestedForce,frontUse,yaw;
+    float sideslip,rpm,forcePre; bool sideslipValid,stalled; int outcome;
     wb::susp::Frame suspension;
 };
 bool longRun=false, suspensionRun=false;
@@ -7253,7 +7308,7 @@ wb::susp::Frame lastSusp{};
 wb::Session driveSession;
 constexpr unsigned kRoadRows=72000;
 RoadRow g_roadRows[kRoadRows];
-unsigned roadCount=0;
+unsigned roadCount=0, roadDropped=0;   // rows kept / rows past the buffer (counted, never silent)
 double roadStart=0;
 std::atomic<int> roadState{0}; // 0 idle, 1 armed, 2 writing, 3 saved, -1 failed
 bool gearRun=false;
@@ -7288,7 +7343,11 @@ bool writeRoadRows() {
     if(gearRun)return writeStudy();
     const auto dest=g_dir+fmt(suspensionRun ? L"WheelBridge-suspension-%llu.csv" : longRun ? L"WheelBridge-session-%llu.csv" : L"WheelBridge-road-%llu.csv",GetTickCount64());
     std::string csv="seconds,speed_ms,vz_ms,steer,gas,brake,load0_N,load1_N,load2_N,load3_N,body,detail,texture,bump_request,vibration,rumble_low,rumble_high,flags,jolt_seq,segment,mode,gear,limit,pull,drift_deg,links,clutch,mass_kg,contact_pct,weight_pct,clutch_pct,combo,sprint_s,stop_m,stop_s,rack_friction_pct,rack_inertia_pct,braking_weight_pct,scrub_pct,engine_braking_pct,clutch_inertia_pct,wet_roads_pct,rain,wet_estimate,wet_scale,rack_request,scrub_request,transfer_scale,rt_sent,lt_sent,coupling\r\n";
-    if(longRun&&!suspensionRun){csv.resize(csv.size()-2);csv+=",rim_deg,stick_request,rim_target_deg,force_request,front_use,yaw_dps,wheel_paused,pad_valid,pad_x,steer_valid,game_input,front_est_deg";wb::stability::header(csv);csv+="\r\n";}
+    if(longRun&&!suspensionRun){csv.resize(csv.size()-2);csv+=",rim_deg,stick_request,rim_target_deg,force_request,front_use,yaw_dps,wheel_paused,pad_valid,pad_x,steer_valid,game_input,front_est_deg";wb::stability::header(csv);
+        // Schema 2 (appended, older readers ignore them): sideslip, rpm, stall,
+        // the slide that ended on this row, force before limits, rows dropped.
+        csv+=",schema,sideslip_deg,sideslip_valid,engine_rpm,stalled,slide_outcome,force_pre_limit,dropped_rows";
+        csv+="\r\n";}
     if (suspensionRun) { csv.resize(csv.size()-2); wb::susp::header(csv); csv+="\r\n"; }
     csv.reserve(roadCount*(suspensionRun?500:longRun?800:300)+512);
     for (unsigned i=0;i<roadCount;++i) {
@@ -7315,6 +7374,9 @@ bool writeRoadRows() {
             if(n<0||size_t(n)>=sizeof line)return false;
             csv.append(line,n-2);
             if(!wb::stability::append(csv,r.study))return false;
+            n=std::snprintf(line,sizeof line,",2,%.3f,%d,%.0f,%d,%d,%.5f,%u",r.sideslip,int(r.sideslipValid),r.rpm,int(r.stalled),r.outcome,r.forcePre,i+1==roadCount?roadDropped:0u);
+            if(n<0||size_t(n)>=sizeof line)return false;
+            csv.append(line,n);
             csv+="\r\n";
         } else csv.append(line,len);
     }
@@ -7350,7 +7412,7 @@ void finishRoadCapture() {
     }
     roadState=-1;
 }
-[[maybe_unused]] void toggleRoadCapture(bool session=false,bool suspension=false,bool gearbox=false) {
+void toggleRoadCapture(bool session=false,bool suspension=false,bool gearbox=false) {
     if (roadState.load()==1) {
         if(gearRun!=gearbox){toast("Stop the current recording first");return;}
         if(gearRun){finishRoadCapture();return;}
@@ -7361,7 +7423,7 @@ void finishRoadCapture() {
             toast("Enter a supported car and stop first");return;
         }
         gearRun=gearbox;
-        roadCount=0; suspensionRun=suspension; suspCount=0; lastSusp={}; longRun=session; driveSession={}; roadState=1;
+        roadCount=0; roadDropped=0; suspensionRun=suspension; suspCount=0; lastSusp={}; longRun=session; driveSession={}; roadState=1;
         if(gearRun){
             if(!studyRows) studyRows=new(std::nothrow) wb::study::Row[kStudyRows];
             if(!studyRows){roadState=0;gearRun=false;toast("Not enough memory for the gearbox test");return;}
@@ -7409,7 +7471,8 @@ void roadCaptureStatus() {
     }
 }
 void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bool air,const wb::road::Model& road,bool blocked,double side=NAN,double forward=NAN,int yawSign=-1) {
-    if (roadState.load()!=1 || gearRun || !std::isfinite(t) || roadCount>=kRoadRows) return;
+    if (roadState.load()!=1 || gearRun || !std::isfinite(t)) return;
+    if (roadCount>=kRoadRows) { ++roadDropped; return; }
     if (!roadCount) { if (blocked && !(longRun&&!suspensionRun&&g_wheelPaused.load()&&!g_menuOpen&&!g_hudBlocked.load())) return; roadStart=t; }
     auto& r=g_roadRows[roadCount++];
     r.sec=t-roadStart; r.speed=speed; r.vz=vz;
@@ -7471,6 +7534,15 @@ void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bo
     r.rimDeg=float(r.steer*g_cfg.wheelRotation*.5);r.stick=r.controller?0:g_studyStick.load();
     r.rimTarget=ffb?g_studyRimTarget.load():0;r.requestedForce=ffb?g_studyForce.load():0;
     r.frontUse=g_tyres.live?float(g_tyres.feel.frontUse):-1;r.yaw=float(yaw);
+    r.sideslip=g_sideslip.load(); r.sideslipValid=g_sideslipValid.load() && !air;
+    r.rpm=g_engineRadS.load()*9.5493f; r.stalled=g_stalled.load(); r.forcePre=ffb?g_studyForcePre.load():0;
+    {   // the slide that ended since the last row, marked once
+        static uint64_t marked=0;
+        const uint64_t end=g_driftEndAt.load();
+        if (roadCount==1) marked=end;   // not a slide from before the recording
+        r.outcome=(end && end!=marked) ? int(g_lastSlide.outcome) : 0;
+        if (end) marked=end;
+    }
     r.mode=int(g_cfg.gear.driftMode); r.gear=g_gearShown.load();
     r.angle=g_driftAngle.load(); r.links=g_sessionDrift.run.links;
     r.clutch=g_clutchPct.load()/100.f; r.kg=g_carKg.load();
@@ -7516,10 +7588,10 @@ void runAction(int action) {
             break;
 #if WB_RESEARCH
         case kActGearStudy: toggleRoadCapture(false,false,true); break;
-        case kActSession: toggleRoadCapture(true); break;
         case kActSuspension: toggleRoadCapture(true,true); break;
         case kActRoad: toggleRoadCapture(); break;
 #endif
+        case kActSession: toggleRoadCapture(true); break;   // Record drive (every build)
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActAdvanced:
@@ -7824,10 +7896,17 @@ void learnButton() {
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         // One job per button: clear it wherever else it was assigned.
+        // Except an H gear and a shift button may share one: a shifter with H
+        // and sequential modes on the same buttons (ShiftOverlap.h).
+        auto isGear = [](const int* p) { return p >= &g_cfg.shifterGear[0] && p <= &g_cfg.shifterGear[7]; };
+        auto isShift = [](int f) { return f == wb::bind::kShiftUp || f == wb::bind::kShiftDown || f == wb::bind::kReverse; };
+        const bool learningGear = isGear(g_items[g_learning].button), learningShift = isShift(fn);
         for (Item& other : g_items)
-            if (other.kind == ItemKind::Button && other.button != g_items[g_learning].button && *other.button == b)
+            if (other.kind == ItemKind::Button && other.button != g_items[g_learning].button && *other.button == b &&
+                !((learningShift && isGear(other.button)) || (learningGear && isShift(bindIdOf(other)))))
                 *other.button = -1;
-        for (int f = 0; f < wb::bind::kCount; ++f) if (f != fn && g_cfg.binds.alt[f] == b) g_cfg.binds.alt[f] = -1;
+        for (int f = 0; f < wb::bind::kCount; ++f)
+            if (f != fn && g_cfg.binds.alt[f] == b && !(learningGear && isShift(f))) g_cfg.binds.alt[f] = -1;
         // A function with a button already gets this one as its second
         // (a wheel paddle and the shifter's sequential lever, say).
         int& main = *g_items[g_learning].button;
@@ -8852,7 +8931,40 @@ void drawTelemetry() {
         std::snprintf(buf, sizeof(buf), "%.1fg", std::sqrt(gx * gx + gy * gy));
         T(buf, 50, 82, 14);
     }
-    if (c.drift) {
+    if (c.drift && c.driftStyle > 0.5) {
+        // Drift analysis: readable at a glance. During a slide: the signed
+        // angle, speed, time held and a short steering trace; after it, how
+        // it went. Same slides as the points view.
+        place(2);
+        panel(100);
+        char buf[64];
+        const auto& run = g_sessionDrift.run;
+        const auto& last = g_lastSlide;
+        if (run.sliding || run.points > 0) {
+            const float slip = g_sideslip.load();
+            std::snprintf(buf, sizeof(buf), "%s %.0f", slip < 0 ? "L" : "R", std::fabs(slip));
+            T(buf, 50, 6, 30);
+            std::snprintf(buf, sizeof(buf), "%.0f KM/H   %.1f S", kmh, run.held);
+            T(buf, 50, 40, 11);
+            if (run.links) { std::snprintf(buf, sizeof(buf), "%d TRANSITION%s", run.links, run.links == 1 ? "" : "S"); T(buf, 50, 52, 9); }
+            // Steering, the last 2 seconds (centre line, left to right = older to now).
+            R(8, 80, 84, 0.6f, 0x3A4050FF);
+            const int n = std::min(g_tele.count, 60);
+            for (int i = 0; i < n; ++i) {
+                const TeleSample& sm = g_tele.hist[(g_tele.head - n + i + 300) % 150];
+                R(8 + 84.0f * i / 60.0f, 80 - 14 * std::clamp(sm.steer, -1.0f, 1.0f) - 0.9f, 84.0f / 60.0f + 0.3f, 1.8f, 0xE8ECF2FF);
+            }
+        } else if (last.at && now - last.at < 8000) {
+            T(wb::drift::outcomeName(last.outcome), 50, 6, 12);
+            std::snprintf(buf, sizeof(buf), "%.0f > %.0f KM/H", last.entry, last.exit); T(buf, 50, 24, 12);
+            std::snprintf(buf, sizeof(buf), "HELD %.0f-%.0f  PEAK %.0f", last.lo, last.hi, last.peak); T(buf, 50, 42, 10);
+            std::snprintf(buf, sizeof(buf), "%.1f S  %d TRANS", last.held, last.links); T(buf, 50, 58, 10);
+            if (last.record) T("NEW RECORD", 50, 76, 11);
+        } else {
+            T("SLIDE", 50, 30, 14);
+            T("-", 50, 52, 20);
+        }
+    } else if (c.drift) {
         // Drift meter: angle, the combo being built (or how the last one ended), best.
         place(2);
         panel(100);
@@ -9060,7 +9172,7 @@ std::string menuHelpText() {
         double def;
         const bool named = it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
-                           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme;
+                           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
             char d[64];
             if (it.kind == ItemKind::Toggle) std::snprintf(d, sizeof(d), "Default: %s.", def > 0.5 ? "On" : "Off");
@@ -9239,10 +9351,10 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
-           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme;
+           it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
 }
 
 void drawToastStyled(MenuArt& art, float a) {
@@ -11966,6 +12078,45 @@ void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {
     }
 }
 
+// A gap, pause or bad sample: a run in progress ends as Interrupted (shown,
+// never a best) instead of vanishing.
+void publishSlideEnd(uint64_t now);
+void interruptSlide(uint64_t now) {
+    const bool had=g_sessionDrift.run.points>0;
+    g_sessionDrift.interrupt();
+    if (had) publishSlideEnd(now);
+    g_tandemDistance=0; g_motion={};
+    g_driftAngle=0; g_driftCombo=0; g_driftMult=1; g_sideslipValid=false;
+}
+void publishSlideEnd(uint64_t now) {
+    const auto& m=g_sessionDrift;
+    g_driftLast=float(m.last.points);
+    g_driftEnd=m.last.outcome==wb::drift::Outcome::Interrupted ? 3 : m.crashed ? 2 : 1;
+    g_driftEndAt=now;
+    SlideSummary s;
+    s.entry=m.last.entryKmh; s.exit=m.last.exitKmh; s.peak=m.last.peak; s.held=m.last.held;
+    s.points=m.last.points; s.links=m.last.links; s.outcome=m.last.outcome; s.at=now;
+    m.last.sustained(s.lo,s.hi);
+    // Personal records: per car model, input, assist and scoring version, so a
+    // change in physics or scoring never silently replaces an older record.
+    s.record=false;
+    if ((s.outcome==wb::drift::Outcome::Controlled || s.outcome==wb::drift::Outcome::Recovered || s.outcome==wb::drift::Outcome::Stopped) &&
+        g_carModel && s.points>0) {
+        wchar_t key[96];
+        swprintf_s(key, L"v%d.%016llX.%ls.assist%d", wb::drift::kScoringVersion, static_cast<unsigned long long>(g_carModel),
+                   g_wheelPaused.load() ? L"pad" : L"wheel", static_cast<int>(g_cfg.gear.driftMode));
+        const double was=iniDouble(L"DriftRecords", key, 0.0);
+        if (s.points>was) {
+            s.record=was>0;
+            iniWrite(L"DriftRecords", key, std::to_wstring(std::llround(s.points)).c_str(), iniFile().c_str());
+        }
+    }
+    g_lastSlide=s;
+    {
+        log(fmt(L"Slide: %hs, %.1f s, entry %.0f km/h, exit %.0f km/h, held %.0f-%.0f deg, peak %.0f deg, %d link%ls, %.0f points.",
+                wb::drift::outcomeName(s.outcome), s.held, s.entry, s.exit, s.lo, s.hi, s.peak, s.links, s.links==1?L"":L"s", s.points));
+    }
+}
 void clearSlide(bool resetBest) {
     g_tandemDistance=0;
     const double best=resetBest ? 0. : g_sessionDrift.best;
@@ -12379,7 +12530,7 @@ void scriptMain() {
                                     }
                                     const int ys = yawSign ? yawSign : kYawPrior, ss2 = sideSign ? sideSign : kSidePrior;
                                     if (dt>.15 || (lastVelocityT>0 && tq-lastVelocityT>.15)) {
-                                        driftFeedback={}; clearSlide(false);
+                                        driftFeedback={}; interruptSlide(now);
                                     } else driftFeedback.step(vx * ss2, vy, yawRate * ys * 3.14159265358979 / 180.0, dt,g_roadCar.load());
                                     g_camMotion = {-yawRate * ys, vx * ss2, vy, tq};   // for the cockpit camera
                                     lastVelocityT = tq;
@@ -12395,19 +12546,20 @@ void scriptMain() {
                                     auto& meter=g_sessionDrift;
                                     const uint64_t hb=g_handbrakeAt.load(), hit=g_impactAt.load();
                                     const bool hadPoints=meter.run.points>0;
-                                    meter.step(dt,angle,vy,speed*3.6,hit && ageMs(now,hit)<300,
+                                    // The meter sees the full sideslip (backwards is past 90), so spins show.
+                                    const double moving=std::hypot(double(vx),double(vy));
+                                    const double slip=moving>1. ? std::atan2(double(vx)*(sideSign?sideSign:kSidePrior),double(vy))*57.295779513 : angle;
+                                    g_sideslip=float(slip); g_sideslipValid=moving>2.;
+                                    meter.step(dt,slip,vy,speed*3.6,hit && ageMs(now,hit)<300,
                                         hb && ageMs(now,hb)<100,g_clutchPct.load()/100.,g_padThrottle.load(),g_roadCar.load());
-                                    if (meter.endAge==0 && hadPoints) {
-                                        g_driftLast=float(meter.last.points);
-                                        g_driftEnd=meter.crashed ? 2 : 1;
-                                        g_driftEndAt=now;
-                                    }
+                                    if (meter.endAge==0 && hadPoints) publishSlideEnd(now);
                                     g_driftAngle=meter.run.sliding ? float(std::abs(angle)) : 0.f;
                                     g_driftCombo=float(meter.run.points);
                                     g_driftMult=meter.run.mult;
                                     g_driftBest=float(meter.best);
                                     if (g_roadCar.load()) updateTandem(natives,veh,h,now);
-                                } else clearSlide(false);
+                                } else if (paused || dt>.15 || !g_airborne.load()) interruptSlide(now);
+                                // (airborne briefly: the run waits for the landing)
 
                             }
                         }
@@ -12419,7 +12571,8 @@ void scriptMain() {
                             if (dt > 0 && dt < 0.5) {
                                 const double accel = (speed - lastSpeed) / dt;
                                 // A hit: speed lost faster than any brakes manage (about 2.5 g).
-                                if (accel < -25.0) g_impactAt.store(now);
+                                // (over 20 ms or more, so a hitch's stale speed isn't a crash)
+                                if (accel < -25.0 && dt >= 0.02) g_impactAt.store(now);
                                 gLong += (-accel / 9.81 - gLong) * (1.0 - std::exp(-dt / 0.2));
                                 g_gLong.store(static_cast<float>(std::clamp(gLong, -3.0, 3.0)));
                                 // Nitro bar: drains while nitro really pushes, empty when the
