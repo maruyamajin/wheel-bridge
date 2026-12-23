@@ -819,6 +819,7 @@ std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward,
 std::atomic<int> g_forwardGears{6};        // the car's forward gears (manual gearbox)
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
+std::atomic<bool> g_padNitroHeld{false};   // the controller's left stick click (nitro in the game), wheel thread
 std::atomic<float> g_nitroLevel{1.0f};
 std::atomic<bool> g_nitroFiring{false};   // nitro is pushing the car right now (seen in its acceleration)    // nitro bar 0..1, from the car's physics (see wb::NitroModel)
 std::atomic<bool> g_firstPerson{false};
@@ -3169,6 +3170,11 @@ void stopSimThread() {
 // Wheel thread: the gamepad's D-pad and buttons, as menu keys for the script
 // thread (PadMenu.h). gs null: no pad this pass.
 void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
+    {   // Nitro on the controller: L3 (Sony) / LS (Xbox), DirectInput order.
+        const uint16_t vid = g_padVid.load();
+        const int stick = (vid == 0x054C || vid == 0) ? 10 : 8;
+        g_padNitroHeld.store(gs && (gs->rgbButtons[stick] & 0x80) != 0);
+    }
     static wb::padmenu::Nav nav;
     static wb::bind::ComboLearner learner;
     static bool learning = false;
@@ -12852,11 +12858,20 @@ void scriptMain() {
                         const uint64_t t = GetTickCount64();
                         if (t - lastScan >= 100) {
                             lastScan = t;
-                            // Judged by nitro really pushing the car, not just the button.
-                            g_nitroScan.tick(g_playerGbPub.load(), g_nitroFiring.load(), t);
+                            // On the wheel: judged by nitro really pushing the car, not
+                            // just the button. On a controller (the wheel paused): L3 held.
+                            const bool pad = g_wheelPaused.load();
+                            const bool nitroNow = pad ? g_padNitroHeld.load() : g_nitroFiring.load();
+                            static int scanInput = -1;
+                            if (scanInput != int(pad)) {
+                                scanInput = int(pad);
+                                log(pad ? L"Nitro scan: controller in use, a nitro use is L3 held."
+                                        : L"Nitro scan: wheel in use, a nitro use is the car pushing with nitro.");
+                            }
+                            g_nitroScan.tick(g_playerGbPub.load(), nitroNow, t);
                             // And around the car's own object (tyres, suspension), once it is confirmed.
                             uint8_t* const car = g_tyres.live ? reinterpret_cast<uint8_t*>(g_tyres.obj) : nullptr;
-                            g_nitroScanCar.tick(car, g_nitroFiring.load(), t);
+                            g_nitroScanCar.tick(car, nitroNow, t);
                         }
                     }
                     if (driving && natives.dynamics) {
