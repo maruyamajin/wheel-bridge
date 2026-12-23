@@ -273,7 +273,7 @@ struct MotionConfig {
     double horizon = 0.5;     // 0..1: the head holds the horizon against the car's roll
     double swing = 0.5;       // 0..1: 0 = settles without overshoot, 1 = loose neck
     double returnSpeed = 2.0; // how fast the head turns back to the road ahead (1 = as fast as it turns away)
-    double maxYaw = 45;       // degrees: the furthest the head turns left or right (slides and corners together)
+    double maxYaw = 20;       // degrees: the furthest the head turns left or right (slides and corners together)
 };
 
 struct HeadPose { double yaw = 0, pitch = 0, roll = 0, x = 0, y = 0, z = 0; };

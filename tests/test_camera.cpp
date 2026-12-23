@@ -183,7 +183,7 @@ int main() {
         assert(s.yaw > 8.5 && s.yaw < 11.5);
         // A big slide at full Look into the slide: never past 45 deg, so the road ahead stays in view.
         {
-            MotionConfig full = cfg; full.driftLook = 1.0;
+            MotionConfig full = cfg; full.driftLook = 1.0; full.maxYaw = 45;
             MotionInput big; big.speed = 16; big.vRight = 14; big.vForward = 10;
             HeadMotion h; HeadPose p;
             big.dt = 1.0 / 60;
@@ -199,7 +199,7 @@ int main() {
         // and sooner with a higher Head return speed.
         {
             auto backAfter = [&](double returnSpeed) {
-                MotionConfig f = cfg; f.driftLook = 1.0; f.returnSpeed = returnSpeed;
+                MotionConfig f = cfg; f.driftLook = 1.0; f.returnSpeed = returnSpeed; f.maxYaw = 45;
                 HeadMotion h; HeadPose p; double t = 0; const double dt = 1.0 / 35;
                 for (int i = 0; i < 35 * 8; ++i, t += dt) {
                     const double slip = t < 2 ? 40 * t / 2 : t < 3 ? 40 : t < 4.2 ? 40 * (1 - (t - 3) / 1.2) : 0;
@@ -212,6 +212,14 @@ int main() {
             };
             const double slow = backAfter(1.0), normal = backAfter(2.0), quick = backAfter(3.0);
             assert(normal < 1.0 && quick < normal && normal < slow);
+        }
+        // The default limit is small: a big slide turns the head at most 20 deg.
+        {
+            MotionConfig f = cfg; f.driftLook = 1.0;
+            MotionInput big; big.speed = 16; big.vRight = 14; big.vForward = 10; big.dt = 1.0 / 60;
+            HeadMotion h; HeadPose p;
+            for (int i = 0; i < 600; ++i) p = h.step(big, f);
+            assert(std::fabs(p.yaw) <= 20.5);
         }
         // Head turn limit: a big slide at full look stays within it.
         {

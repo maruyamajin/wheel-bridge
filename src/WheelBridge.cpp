@@ -439,7 +439,7 @@ struct Config {
         bool holdFirstPerson = false; // keep VODKA's first person (F7) pointed ahead, with the head swing
         bool freezeTest = false;
         bool headSwing = false;       // experimental: the cockpit camera moves with the head
-        double maxYaw = 45;           // deg: the furthest the head turns left or right
+        double maxYaw = 20;           // deg: the furthest the head turns left or right (a little, by default)
         double returnSpeed = 200;     // % how fast the head turns back to the road after a turn or a slide
         double swingGlide = 200;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
         bool turnOnlyTest = false;
@@ -1293,7 +1293,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.horizon = std::clamp(iniDouble(L"Camera", L"Horizon", 50.0), 0.0, 100.0);
     c.cam.swing = std::clamp(iniDouble(L"Camera", L"Swing", 50.0), 0.0, 100.0);
     c.cam.returnSpeed = std::clamp(iniDouble(L"Camera", L"ReturnSpeed", 200.0), 50.0, 400.0);
-    c.cam.maxYaw = std::clamp(iniDouble(L"Camera", L"HeadTurnLimit", 45.0), 10.0, 80.0);
+    c.cam.maxYaw = std::clamp(iniDouble(L"Camera", L"HeadTurnLimit", 20.0), 10.0, 80.0);
     c.cam.headTracking = iniBool(L"Camera", L"HeadTracking", false);
     c.cam.port = std::clamp(iniDouble(L"Camera", L"TrackPort", 4242.0), 1024.0, 65535.0);
     c.cam.turn = std::clamp(iniDouble(L"Camera", L"TrackTurn", 100.0), 0.0, 300.0);
