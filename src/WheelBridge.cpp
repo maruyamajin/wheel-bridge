@@ -5833,7 +5833,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Read setup code", "Park and copy a WB1 code to the clipboard. Check the summary before applying."},
     {"Apply setup code", "Use the same preset. Applies the code you just read. Undo restores your menu-open settings."},
     {"Speedometer", "Speed, revs, gear and shift light on screen while driving, with skins."},
-    {"Speedometer on", "Shows the speedometer while driving. It replaces the small gear display."},
+    {"Speedometer on", "Shows the speedometer while driving, with your gear (M/A, R, N, 1, 2 ...)."},
     {"Skin", "The look of the speedometer. Skins are folders in mods\\WheelBridge\\skins."},
     {"Show mph", "Speed in miles per hour instead of km/h."},
     {"Size", "Height of the speedometer, in % of the screen."},
@@ -6177,7 +6177,6 @@ void buildMenu() {
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
         num("This car gearbox",L"",L"",&g_transmission,1,0,2,1,"",0),
-        tog("Gear display", L"Gearbox", L"GearDisplay", &c.gear.display),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Stalls & hill starts"),
         sub("Stalling"),
@@ -8301,7 +8300,7 @@ void drawWheelStatus() {
 }
 
 bool hudVisible();
-void drawGear() {
+[[maybe_unused]] void drawGear() {
     const int gear = g_gearShown.load();
     if (!g_ui.ok || gear == -2 || !g_driving.load() || !g_cfg.gear.display) return;
     if (hudVisible()) return;  // the speedometer shows the gear
@@ -12952,7 +12951,7 @@ void scriptMain() {
         mousehud::early();
         drawHud();
         drawTelemetry();
-        drawGear();
+        // (the small gear box at the bottom right is gone: the gear shows in the speedometer)
         drawWheelStatus();
         // Changes save themselves a moment after they are made, so a reload
         // (Insert, or an update) never loses them.
