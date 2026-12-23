@@ -12420,6 +12420,149 @@ struct NitroNativeWatch {
     }
 } g_nitroNatives;
 
+// Nitro research, part 4: the game's scripts. A nitro bar with a timed refill
+// may be run by a game script, its amount in that script's statics. ViceHook
+// lists the running scripts (scriptList) and gives each one's statics
+// (scriptStatics). The first 64 KiB of each are read only at a nitro press,
+// at the release, 30 s after (the refill), and every 3 s of plain driving (to
+// rule out what moves by itself). Read only, research builds only.
+struct ScriptNitroScan {
+    static constexpr int kBytes = 0x10000, kSlots = kBytes / 4, kMaxScripts = 256;
+    struct Win {
+        uint32_t id = 0, hash = 0; uint8_t* base = nullptr; int uses = 0;
+        std::vector<uint32_t> press, release, quietPrev;
+        std::vector<uint16_t> fell, changed, refilled, quiet;
+        bool haveQuiet = false;
+    };
+    using List = int (*)(uint32_t*, uint32_t*, int);
+    using Statics = void* (*)(uint32_t, uint32_t);
+    List list = nullptr; Statics statics = nullptr; bool looked = false, announced = false;
+    std::vector<Win> wins;
+    bool held = false, refillDue = false;
+    uint64_t pressedAt = 0, releasedAt = 0, lastQuiet = 0, lastRefresh = 0;
+    int uses = 0;
+
+    static bool readable(const uint8_t* page) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
+        const DWORD p = mbi.Protect & 0xFF;
+        return p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE;
+    }
+    // Unreadable pages read as 0xFFFFFFFF in every snapshot, so they never count.
+    static void snap(const Win& w, std::vector<uint32_t>& out) {
+        out.assign(kSlots, 0xFFFFFFFFu);
+        const uintptr_t first = reinterpret_cast<uintptr_t>(w.base) & ~uintptr_t(4095);
+        const uintptr_t end = reinterpret_cast<uintptr_t>(w.base) + kBytes;
+        for (uintptr_t page = first; page < end; page += 4096) {
+            if (!readable(reinterpret_cast<const uint8_t*>(page))) continue;
+            const uintptr_t from = std::max(page, reinterpret_cast<uintptr_t>(w.base)), to = std::min(page + 4096, end);
+            std::memcpy(out.data() + (from - reinterpret_cast<uintptr_t>(w.base)) / 4, reinterpret_cast<const void*>(from), to - from);
+        }
+    }
+    static float asFloat(uint32_t v) { float f; std::memcpy(&f, &v, 4); return f; }
+    void refresh() {
+        uint32_t ids[kMaxScripts], hashes[kMaxScripts];
+        const int n = list(ids, hashes, kMaxScripts);
+        if (n < 0) return;
+        std::vector<Win> next;
+        for (int i = 0; i < std::min(n, kMaxScripts); ++i) {
+            uint8_t* base = static_cast<uint8_t*>(statics(ids[i], 0));
+            if (!base) continue;
+            auto old = std::find_if(wins.begin(), wins.end(), [&](const Win& w) { return w.id == ids[i] && w.base == base; });
+            if (old != wins.end()) { next.push_back(std::move(*old)); continue; }
+            Win w; w.id = ids[i]; w.hash = hashes[i]; w.base = base;
+            w.fell.assign(kSlots, 0); w.changed.assign(kSlots, 0); w.refilled.assign(kSlots, 0); w.quiet.assign(kSlots, 0);
+            next.push_back(std::move(w));
+        }
+        wins.swap(next);
+        if (!announced) { announced = true; log(fmt(L"Script nitro scan: watching the statics of %d running game scripts (first 64 KiB each).", static_cast<int>(wins.size()))); }
+    }
+    void report() {
+        int amounts = 0, events = 0;
+        for (const Win& w : wins) {
+            if (w.uses < 2) continue;
+            for (int i = 0; i < kSlots; ++i) {
+                if (w.quiet[i]) continue;
+                if (w.fell[i] == w.uses && w.refilled[i] + 1 >= w.uses) ++amounts;
+                else if (w.changed[i] == w.uses) ++events;
+            }
+        }
+        log(fmt(L"Script nitro scan: use %d, %d amount(s) (fell in every use, refilled, still in plain driving), %d event value(s) (changed in every use, still otherwise):",
+                uses, amounts, events));
+        int shown = 0;
+        for (int pass = 0; pass < 2; ++pass)
+            for (const Win& w : wins) {
+                if (w.uses < 2 || w.release.size() != size_t(kSlots) || w.press.size() != size_t(kSlots)) continue;
+                for (int i = 0; i < kSlots && shown < 24; ++i) {
+                    if (w.quiet[i]) continue;
+                    const bool amount = w.fell[i] == w.uses && w.refilled[i] + 1 >= w.uses;
+                    const bool event = !amount && w.changed[i] == w.uses;
+                    if ((pass == 0 && !amount) || (pass == 1 && !event)) continue;
+                    ++shown;
+                    log(fmt(L"  %ls script %08X (thread %u) statics+0x%05X: press %u / %.4g, release %u / %.4g, fell %d, refilled %d, changed %d of %d",
+                            amount ? L"AMOUNT" : L"event", w.hash, w.id, i * 4, w.press[i], double(asFloat(w.press[i])),
+                            w.release[i], double(asFloat(w.release[i])), w.fell[i], w.refilled[i], w.changed[i], w.uses));
+                }
+            }
+    }
+    void tick(bool nitro, uint64_t now) {
+        if (!looked) {
+            looked = true;
+            HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+            list = proc<List>(hook, "scriptList");
+            statics = proc<Statics>(hook, "scriptStatics");
+            log(list && statics ? L"Script nitro scan: ViceHook gives the game's scripts and their statics."
+                                : L"Script nitro scan: this ViceHook has no scriptList / scriptStatics (0.19.0 or newer needed).");
+        }
+        if (!list || !statics) return;
+        if (!held && (!lastRefresh || now - lastRefresh >= 2000)) { lastRefresh = now; refresh(); }
+        std::vector<uint32_t> cur;
+        if (nitro && !held) {
+            held = true; pressedAt = now;
+            for (Win& w : wins) snap(w, w.press);
+        } else if (!nitro && held) {
+            held = false;
+            if (now - pressedAt < 400) return;
+            ++uses; releasedAt = now; refillDue = true;
+            for (Win& w : wins) {
+                if (w.press.size() != size_t(kSlots)) continue;
+                snap(w, cur);
+                ++w.uses;
+                for (int i = 0; i < kSlots; ++i) {
+                    const uint32_t a = w.press[i], b = cur[i];
+                    if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu) continue;
+                    if (a != b && w.changed[i] < 60000) ++w.changed[i];
+                    const float fa = asFloat(a), fb = asFloat(b);
+                    if (std::isfinite(fa) && std::isfinite(fb) && std::fabs(fa) > 1e-3f && std::fabs(fa) < 1e7f &&
+                        fb < fa - std::fabs(fa) * 0.03f && w.fell[i] < 60000) ++w.fell[i];
+                }
+                w.release.swap(cur);
+            }
+            report();
+        } else if (!held && refillDue && now - releasedAt >= 30000) {
+            refillDue = false;
+            for (Win& w : wins) {
+                if (w.release.size() != size_t(kSlots)) continue;
+                snap(w, cur);
+                for (int i = 0; i < kSlots; ++i) {
+                    const float fr = asFloat(w.release[i]), fc = asFloat(cur[i]);
+                    if (std::isfinite(fr) && std::isfinite(fc) && fc > fr + std::max(1e-4f, std::fabs(fr) * 0.02f) && w.refilled[i] < 60000) ++w.refilled[i];
+                }
+            }
+        }
+        if (!held && (!uses || now - releasedAt > 35000) && now - lastQuiet >= 3000) {
+            lastQuiet = now;
+            for (Win& w : wins) {
+                snap(w, cur);
+                if (w.haveQuiet)
+                    for (int i = 0; i < kSlots; ++i)
+                        if (cur[i] != w.quietPrev[i] && cur[i] != 0xFFFFFFFFu && w.quietPrev[i] != 0xFFFFFFFFu && w.quiet[i] < 60000) ++w.quiet[i];
+                w.quietPrev.swap(cur); w.haveQuiet = true;
+            }
+        }
+    }
+} g_scriptNitro;
+
 Natives loadNatives() {
     Natives n;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -13006,6 +13149,7 @@ void scriptMain() {
                             uint8_t* const car = g_tyres.live ? reinterpret_cast<uint8_t*>(g_tyres.obj) : nullptr;
                             g_nitroScanCar.tick(car, nitroNow, t);
                             g_nitroNatives.tick(natives, veh, nitroNow, t);
+                            g_scriptNitro.tick(nitroNow, t);
                         }
                     }
                     if (driving && natives.dynamics) {
