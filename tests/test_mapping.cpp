@@ -93,6 +93,8 @@ int main() {
     CHECK(pedalPressure(0, 65535, 0, 0.03) == 1.0);      // inverted pedal fully pressed
     CHECK(pedalPressure(1000, 0, 65535, 0.03) == 0.0);   // inside deadzone
     CHECK(pedalPressure(100, 100, 100, 0.0) == 0.0);     // degenerate calibration
+    CHECK(fullThrottle(0.9, 0.9) == 1.0 && fullThrottle(0.95, 0.9) == 1.0 && fullThrottle(0.45, 0.9) == 0.5 && fullThrottle(0, 0.9) == 0.0 && fullThrottle(0.97, 1.0) == 0.97);
+    CHECK(pressureToTrigger(fullThrottle(0.9, 0.9)) == 32767);   // exactly full, as the turbo needs
 
     CHECK(pressureToTrigger(0.0) == -32768);
     CHECK(pressureToTrigger(1.0) == 32767);
@@ -233,6 +235,14 @@ int main() {
         CHECK(engineBuzz(4000, 0.5, 6, 0.5, true).magnitude < engineBuzz(4000, 0.5, 8, 0.5, true).magnitude);
         CHECK(engineBuzz(4000, 0.5, 4, 1.0, true).magnitude > engineBuzz(4000, 0.5, 4, 0.0, true).magnitude);
         CHECK(engineBuzz(9000, 1.1, 2, 1.0, true).magnitude <= 1.0);
+        // From the engine's real torque: cruising is light, pulling strong, boost stronger.
+        auto m = [](double load, double frac = 0.6) { return engineBuzzLoad(7300 * frac, frac, 6, load, true).magnitude; };
+        CHECK(m(0.1) < 0.6 * m(1.0) && m(1.4) > 1.2 * m(1.0) && m(-0.4) > m(0.0) && m(-0.4) < m(0.6));
+        CHECK(m(1.4) < 1.0 && engineBuzzLoad(8000, 1.1, 2, 9.0, true).magnitude <= 1.0);
+        CHECK(engineBuzzLoad(1900, 0.26, 6, 0.9, true).hz < 0.6 * engineBuzzLoad(1900, 0.26, 6, 0.2, true).hz);   // labouring: slower
+        CHECK(engineBuzzLoad(1900, 0.26, 6, 0.9, true).magnitude > 1.5 * engineBuzzLoad(1900, 0.26, 6, 0.2, true).magnitude);
+        CHECK(engineBuzzLoad(7250, 0.99, 6, 1.0, true).hz == 15.0);
+        CHECK(engineBuzzLoad(0, 0, 6, 0, true).magnitude == 0.0 && engineBuzzLoad(3000, 0.4, 6, NAN, true).magnitude == 0.0 && engineBuzzLoad(3000, 0.4, 6, 1, false).magnitude == 0.0);
     }
     {   // Landings, bumps, surfaces.
         CHECK(landingJolt(5.0, 0.1) == 0.0);
@@ -307,6 +317,51 @@ int main() {
         int qe = 0;
         for (double t = 0; t < 1.0; t += dt) { nitroStep(q, dt, true, 1.0, 2.0, 25.0, false); if (q.event) qe = q.event; }
         CHECK(qe == 2 && q.learnedBurn == 0.0);
+    }
+    {   // Nitro bar from the game's own state: exact start and end, timed between.
+        NitroModel n; n.refillS = 30;
+        const double dt = 0.02;
+        auto run = [&](double secs, bool firing) {
+            int ev = 0;
+            for (int i = 0; i < int(std::lround(secs / dt)); ++i) { nitroFollow(n, dt, firing); if (n.event) ev = n.event; }
+            return ev;
+        };
+        CHECK(run(5.0, false) == 0 && n.level == 1.0 && !n.firing);   // driving hard without it: nothing moves
+        nitroFollow(n, dt, true);
+        CHECK(n.event == 1 && n.firing);                              // on at once, not after a push is felt
+        CHECK(run(2.98, true) == 0 && std::fabs(n.level - 0.02) < 1e-9 && std::fabs(n.fireTime - 3.0) < 1e-6);
+        nitroFollow(n, dt, false);
+        CHECK(n.event == 2 && !n.firing && n.level < 0.001);          // off at once, and empty
+        run(15.0, false); CHECK(std::fabs(n.level - 0.5) < 0.01);     // half back after half the refill
+        run(20.0, false); CHECK(n.level == 1.0);
+        // Seen in game: 0.1 s, then again 0.7 s later for the other 2.9 s.
+        run(0.12, true); run(0.7, false); CHECK(n.level > 0.95);
+        run(2.94, true); CHECK(n.level < 0.05);
+        nitroFollow(n, dt, false); CHECK(n.level < 0.001);
+        run(40.0, false);
+        nitroFollow(n, 0.0, true); CHECK(!n.firing && n.event == 0);  // no time passed: no step
+    }
+
+    {   // Real steering ratio: the front wheels turn rim / ratio at any speed,
+        // up to the most the game allows there.
+        CHECK(std::fabs(gameFrontLock(0) - 57.3) < 0.01 && std::fabs(gameFrontLock(5) - 57.3) < 0.01);
+        CHECK(std::fabs(gameFrontLock(18) - 24.94) < 0.05 && std::fabs(gameFrontLock(63) - 8.38) < 0.05 && gameFrontLock(-18) == gameFrontLock(18));
+        SteeringConfig r; r.realRatio = true; r.ratio = 12; r.halfTurnDeg = 450;
+        r.gain = 3; r.speedBoost = 2;                                 // neither is used
+        for (double v : {0.0, 4.0, 10.0, 20.0, 40.0, 65.0})
+            for (double rim : {5.0, 40.0, 90.0, 300.0, 450.0}) {
+                const double input = std::min(1.0, rim / 450.0 * steeringGainAtSpeed(r, v * 3.6));
+                const double front = input * gameFrontLock(v);
+                CHECK(input < 1.0 ? std::fabs(front - rim / 12.0) < 1e-9 : front <= rim / 12.0 + 1e-9);
+                CHECK(input < 1.0 || std::fabs(front - gameFrontLock(v)) < 1e-9);
+            }
+        // Parked, the whole rim turns the wheels 37.5 degrees, as a road car does.
+        CHECK(std::fabs(steeringGainAtSpeed(r, 0) * gameFrontLock(0) - 37.5) < 1e-9);
+        // The rim for a front angle (counter-steer): 10 degrees is 120 of rim.
+        CHECK(std::fabs(wheelForSteer(10.0, gameFrontLock(20), steeringGainAtSpeed(r, 72)) * 450.0 - 120.0) < 1e-6);
+        // Off: exactly as before.
+        r.realRatio = false; r.boostFullKmh = 100;
+        CHECK(std::fabs(steeringGainAtSpeed(r, 0) - 3.0) < 1e-9 && std::fabs(steeringGainAtSpeed(r, 200) - 9.0) < 1e-9);
     }
 
     if (failures == 0) std::puts("all mapping tests passed");

@@ -4,7 +4,7 @@
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
-Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.27.1 or newer
+Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.29.2 or newer
 
 ## What's new in 0.9.1 beta
 
@@ -82,10 +82,10 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!IMPORTANT]
 > **Install SDL3 before testing your pedals.** Open **System → Runtimes** in the VODKA launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
 
-**ViceHook** — Use version 0.27.1 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
+**ViceHook** — Use version 0.29.2 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
 
 > [!WARNING]
-> **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [ViceHook 0.27.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) or newer. Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
+> **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [the latest ViceHook](https://github.com/0x000NULL/vicehook/releases). Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
 1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
 2. Extract the ZIP and open the **WheelBridge-0.9.1-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
@@ -287,13 +287,15 @@ Wheel Bridge reads DirectInput devices and creates a virtual gamepad inside VODK
 
 Match **Wheel rotation** to your wheel software. Adjust gain, inversion and inner deadzone to suit the wheel. **Deadzone compensation** helps small movements get past the game's stick deadzone. **High-speed steering boost** adds steering as speed rises, leaving parking manoeuvres alone. The game still applies its own steering filters.
 
+**Real steering ratio** replaces the gain and the boost with one number, like a real rack: at 12 : 1, turning the rim 120° turns the front wheels 10°, at any speed and in every car. The game limits how far the front wheels turn as you go faster (57° when slow, 25° at 65 km/h, 8° at 230 km/h, the same in every car measured), so at high speed the steering lock comes sooner. 12 to 16 feels like a road car, 8 to 11 like a race or drift car. It works best with 900° of rotation.
+
 </details>
 
 ### Force feedback
 
 **Realistic** steering starts light when parked. As you roll, cornering builds weight in the rim. Approach the estimated front grip limit and the weight drops away. When the rear starts to slide, counter-steer uses estimated rear slip and front axle motion to guide the wheel towards opposite lock. That pull fades at low forward speed and in a spin.
 
-Choose **Classic** for a steady pull to centre. You can also turn centring off. Adjust damping, road texture, rumble, bumps and landings, shift kicks and impact feedback separately. Optional engine vibration follows revs and throttle.
+Choose **True tyres** for the pull of the car's own front tyres instead of a spring; **Centering** sets how strong, **Light at the grip limit** how clearly it lets go, and **Torque steer and brake pull** and **Parking twist** (Simulation) their share. Choose **Classic** for a steady pull to centre. You can also turn centring off. Adjust damping, road texture, rumble, bumps and landings, shift kicks and impact feedback separately. Optional **Engine vibration** follows the engine's real torque: light when you cruise, strong when it pulls, stronger as a turbo comes on boost, and slow and lumpy when it labours from low revs.
 
 <details>
 <summary><strong>Logitech G920 timing test and feedback behaviour</strong></summary>
@@ -347,7 +349,7 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 
 ### Car functions on wheel buttons
 
-Map indicators, hazards, headlights, high beam, flash to pass, cabin light, windows, doors, hood and trunk. Horn, camera, look behind and exit are under **Button mapping**.
+With a controller, bind a key or a button combo. It works with no wheel connected too. Map indicators, hazards, headlights, high beam, flash to pass, cabin light, windows, doors, hood and trunk. Horn, camera, look behind and exit are under **Button mapping**.
 
 **Engine on / off** · If you held the button while getting in, release it first. Tap to start a stopped engine. During the first two seconds after entry, on controller takeover or when RPM data is stale, hold for **half a second** to stop a running engine.
 
@@ -360,11 +362,15 @@ Map indicators, hazards, headlights, high beam, flash to pass, cabin light, wind
 
 Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or Classic. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
 
+**Fuel, temperature and the shift light**
+
+The fuel gauge is the car's own tank; the pump turns red below 12%. A thermometer flashes from **Overheat light at** (115 C). With **Shift light for each car** on, the shift light and beep come from the car's own torque curve and gear ratios. To teach it a car, drive one or two gears at full throttle up to the redline; a turbo car has to be on full boost. In most cars the best point is close to the redline. Until it is learned, **Shift light at** is used. The gear ratios need ViceHook 0.29.2 or newer.
+
 **Custom portraits, skins and the nitro bar**
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. The game doesn't report nitro, so the bar stays full by default. **Nitro bar follows nitro** estimates three seconds of boost and a 30-second refill.
+A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. For your own skin, `fuel_on`, `fuel_level` (0 to 1), `fuel_low`, `fuel_litres`, `overheat`, `engine_temp` and `boost` (-1 to 1) are new values, and `tools/fuel_gauge.py` draws a gauge. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
 
 </details>
 
@@ -374,7 +380,7 @@ The wheel LEDs follow engine RPM and flash at your shift point. Close MOZA Pit H
 
 ### Telemetry
 
-Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. Choose the panels, size, position and opacity you want.
+Turn on **Telemetry** for pedal and steering inputs, a force feedback bar that turns red when clipping, a G-meter, the [drift meter](#drift-challenge), **Trip computer**, **Dyno sheet** (your car's measured power and torque), **Tyres** and a five-second graph of throttle, brake, steering and speed. Tyres shows each tyre filled by the grip it's using. Green changes to yellow at 70% and red at the limit. Blue signals lock-up and orange signals wheelspin. **Engine data** shows power, torque and temperature, fuel left, a turbo's boost and the nitro left, all read from the game. Choose the panels, size, position and opacity you want.
 
 ### In-game settings menu
 
@@ -409,6 +415,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 |---|---|---|
 | Steering gain | 1.3 | How much the car steers for a given wheel angle |
 | High-speed steering boost | 150% | Extra steering at speed, where the game cuts steering |
+| Real steering ratio | Off (12 : 1) | The front wheels follow the rim by a fixed ratio at any speed, instead of the gain and boost |
 | Boost complete at | 80 km/h | Speed where the boost reaches full strength |
 | Deadzone compensation | 24% | Skips the game's stick deadzone so small turns steer |
 | Force feedback strength | 100% | Overall force level |
@@ -433,6 +440,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
 | Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
+| Full throttle at | 90% | Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly full throttle |
 | Clutch bite point | 50% | First contact as you release the clutch |
 | Clutch travel | 30% | Travel from first contact to full drive |
 | G920SmoothFFB | 1 | Experimental Logitech G920 timing in `[ForceFeedback]` |
@@ -498,7 +506,6 @@ These are base values. Presets and saved profiles can change how the wheel feels
 
 ### Next
 
-- **Telemetry out to SimHub**, so bass shakers, motion seats and dashboards can use Wheel Bridge's data, including each wheel's suspension.
 - **Auto-tune for each car**: the force tuner (0.9.1) per car, so each keeps its own level.
 - **Sand that drags the wheel**, told apart from grass.
 - **A flicker-free moving first-person camera.** Any camera movement from a script currently makes the roadside flicker.

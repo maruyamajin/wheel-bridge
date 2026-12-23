@@ -159,3 +159,17 @@ launch turning out of a junction read 1.86 while the launch had taken weight
 off the fronts; an AWD launch 1.9 forward. Learning now: settled cornering
 only (sideways force > 2x forward/back, front load within 20% of rest, 0.5 s),
 per speed band, saved as three values.
+
+## Front tyres and stability (57 recordings, build 1.0.2.1)
+
+Slip is the front wheels' angle against where the front of the car travels.
+
+- Sideways force per load rises by 0.09 to 0.15 per degree at the front, 0.19 to
+  0.33 at the rear, so the cars understeer: 2 to 3.5 degrees per g.
+- It levels off at 6 to 9 degrees. Elegy: 1.15 of the load up to 110 km/h, near
+  1.95 above. The highest force ever read (2.0, `TyreSideGrip`) comes from
+  landings and bumps and is no use as a limit.
+- `src/TrueSteer.h` uses this. Hands off, with the readings 36 times a second and
+  up to 50 ms late, the least stable of these cars settles in 216 of 216 cases
+  (30 to 260 km/h); without steering damping 129 don't, without following the rim
+  between readings 19 don't.

@@ -300,7 +300,7 @@ Height=450
 Image=panel.png
 
 [Layer2]
-; Nitro bar (the game does not report it): read from the car, drains while nitro pushes.
+; Nitro bar: the game's own nitro, how much is left.
 Frames=nos_%03d.png
 Count=101
 Value=nitro_level
@@ -433,6 +433,8 @@ def racing_dash(out, ini=SKIN_INI, after_panel=None):
             ordered.append(body)
         if n == 1:
             ordered += dial_portrait_layers(CX, CY, R_FACE)
+    from fuel_gauge import dash_fuel
+    ordered += dash_fuel(out, CYAN, PINK)
     write_ini(out, header.rstrip("\n") + "\n", ordered)
     panel_top(out, CX, CY, R_FACE)
 

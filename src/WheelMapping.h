@@ -25,12 +25,25 @@ struct SteeringConfig {
     bool invert = false;
     double speedBoost = 0.0;    // extra gain at speed: 0.5 = +50% at boostFullKmh
     double boostFullKmh = 100;  // speed where the boost is complete
+    bool realRatio = false;     // the front wheels turn 1/ratio of the rim's angle at any speed (gain and boost unused)
+    double ratio = 12.0;        // rim degrees per degree at the front wheels
+    double halfTurnDeg = 450.0; // the rim's angle at the end of its rotation
 };
+
+// How far the game turns the front wheels at full steering input (degrees), by
+// the speed along the car's nose: 57.3 below 5 m/s, 25 at 65 km/h, 8 at 230.
+// Measured from the front wheels' real angle, sliding too; the same within 2%
+// in every car recorded, light to heavy (docs/research/CAR-OBJECT.md).
+inline double gameFrontLock(double forwardMs) {
+    return 57.29578 * std::min(1.0, 1.0 / (0.4814 + 0.1009 * std::fabs(forwardMs)));
+}
 
 // Steering gain at a speed: the game cuts steering at speed, so the gain
 // rises smoothly from the base at a standstill to base * (1 + boost) at
 // boostFullKmh and stays there.
 inline double steeringGainAtSpeed(const SteeringConfig& c, double speedKmh) {
+    // A real ratio: just the input that turns the front wheels by rim / ratio.
+    if (c.realRatio && c.ratio > 0.0) return c.halfTurnDeg / (c.ratio * gameFrontLock(speedKmh / 3.6));
     const double full = std::max(c.boostFullKmh, 1.0);
     const double t = std::clamp(speedKmh / full, 0.0, 1.0);
     const double s = t * t * (3.0 - 2.0 * t);
@@ -109,6 +122,13 @@ inline double pedalPressure(long raw, long rest, long full, double deadzone) {
     const double dz = std::clamp(deadzone, 0.0, 0.5);
     if (p <= dz) return 0.0;
     return std::clamp((p - dz) / (1.0 - dz), 0.0, 1.0);
+}
+
+// The pedal travel that counts as full throttle. GTA VI lets a turbo build
+// boost only at exactly full throttle: at 99% it makes half the torque, and
+// few pedals stay at their very last percent.
+inline double fullThrottle(double pressure, double fullAt) {
+    return std::clamp(pressure / std::clamp(fullAt, 0.5, 1.0), 0.0, 1.0);
 }
 
 // 0..1 pressure -> SDL virtual axis. A full-range joystick axis bound to a
@@ -268,6 +288,27 @@ inline EngineBuzz engineBuzz(double rpm, double rpmFrac, int cylinders, double t
     b.hz = std::clamp(fire, 20.0, 90.0);
     double m = (0.45 + 0.55 * std::clamp(throttle, 0.0, 1.0)) * (0.6 + 0.4 * std::min(frac, 1.0));
     if (frac < 0.25) m += 0.15;
+    if (frac >= 0.985) { b.hz = 15.0; m *= 1.8; }
+    b.magnitude = std::clamp(m * engineCharacter(cylinders), 0.0, 1.0);
+    return b;
+}
+
+// The same from what the engine really does: `load` is its torque as a part of
+// its rated torque, from the game (a turbo on full boost goes to about 1.4;
+// below 0 the car drives the engine). Light when it cruises, strong when it
+// pulls, stronger still on boost, and slow and lumpy when it has to pull hard
+// from low revs.
+inline EngineBuzz engineBuzzLoad(double rpm, double rpmFrac, int cylinders, double load, bool running) {
+    EngineBuzz b;
+    if (!running || !(rpm > 100.0) || !std::isfinite(load)) return b;
+    const double frac = std::clamp(rpmFrac, 0.0, 1.2);
+    b.hz = std::clamp(rpm / 60.0 * std::max(1, cylinders) / 2.0, 20.0, 90.0);
+    const double work = load >= 0 ? 0.30 + 0.50 * std::min(load, 1.5) : 0.30 + 0.25 * std::min(-load, 1.0);
+    double m = work * (0.6 + 0.4 * std::min(frac, 1.0));
+    if (frac < 0.25) m += 0.12;
+    const double lug = std::clamp((load - 0.5) / 0.3, 0.0, 1.0) * std::clamp((0.38 - frac) / 0.13, 0.0, 1.0);
+    m += 0.25 * lug;
+    b.hz += (std::max(12.0, b.hz * 0.45) - b.hz) * lug;
     if (frac >= 0.985) { b.hz = 15.0; m *= 1.8; }
     b.magnitude = std::clamp(m * engineCharacter(cylinders), 0.0, 1.0);
     return b;
@@ -449,6 +490,28 @@ inline void nitroStep(NitroModel& n, double dt, bool held, double throttle, doub
         n.firing = false;
         n.event = 2;
     }
+}
+
+// The same bar where the game says whether nitro fires (GameCar.h): one step of
+// `dt` seconds. Firing is exact; how much is left is timed. A full one fires
+// for 3.0 s in all, in one go or in parts (recorded in two cars, 2.94 to 3.09 s
+// each time the game ran at full speed), then refills over `refillS`.
+constexpr double kNitroFires = 3.0;
+inline void nitroFollow(NitroModel& n, double dt, bool firing) {
+    n.event = 0;
+    if (!(dt > 0.0)) return;
+    if (firing) {
+        if (!n.firing) { n.firing = true; n.fireTime = 0.0; n.event = 1; }
+        n.fireTime += dt;
+        n.level = std::max(0.02, n.level - dt / kNitroFires);   // still firing: not empty yet
+        return;
+    }
+    if (n.firing) {
+        n.firing = false;
+        n.event = 2;
+        if (n.level < 0.08) n.level = 0.0;
+    }
+    n.level = std::min(1.0, n.level + dt / std::max(1.0, n.refillS));
 }
 
 // Final centering scale 0..1: the speed-based weight, of which `cornering`

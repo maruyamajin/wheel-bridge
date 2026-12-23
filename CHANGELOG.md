@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.9.3-beta (2026-12-24)
+
+0.9.3 reads your car's real engine from the game: torque, boost, fuel and nitro,
+on the dash, in the sound and through the rim, with a wheel or a controller.
+Needs ViceHook 0.29.2 or newer for all of it.
+
+- **True tyres** (Force feedback > Centering style, optional): the steering pull comes from the force on the two front tyres as the game has it, instead of a centring spring. It builds in a corner, goes light just before the front slides and turns into a slide by itself. New with it: **Torque steer and brake pull** and **Parking twist** (Simulation).
+- **Recording views** (View > Camera): eight fixed cameras inside the car for filming, over any view you drive in. **Next recording view** (Camera buttons) switches while you drive; each view can be moved, turned and zoomed and keeps its place; **Cut to the next view every** changes them by itself, and the HUD can be hidden in them.
+- **Damage feel** (Force feedback, 60%): a hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side, more with speed, and the wheel wobbles once per turn; a burst front tyre pulls hard. Until the car is repaired or you change car.
+- **Kerbs and speed bumps hit harder:** a strike now also jolts the rim (Bumps & landings), the rear wheels too; the kerb pull and front thump last longer.
+- **The Multi-Shift's handbrake axis** is ignored once its buttons are used (H or sequential), so switching it out of handbrake mode can't hold the car. Detect handbrake needs a pull and a release.
+- **First person:** no motion blur by default (Camera > Motion blur).
+- The small gear box at the bottom right is gone; the gear shows in the speedometer.
+- **The DualSense always reaches the game.** VODKA reads one SDL pad at a time and could pick Wheel Bridge's virtual pad after a reload, leaving the controller dead. While the wheel isn't driving (controller in use, or on foot) the PlayStation pad is now copied into the virtual pad, also with no wheel connected, where it opens and drives the menu too. Without a PlayStation pad the virtual pad is removed after 3 s with no wheel, and an Xbox pad still drives the menu.
+- **No wheel connected** (a controller alone): the manual gearbox steps aside after 3 s and the game's own gearbox drives, instead of holding the car in neutral with no pedals or shifter to put it in gear.
+- **SimHub output** (HUD > Telemetry > SimHub, off by default): your car as Forza Horizon packets to SimHub on this PC (127.0.0.1 only), about 60 a second, for SimHub dashboards, phone and tablet dashes (Dash Studio > Open in phone or tablet), shift lights and bass shakers. Pick Forza Horizon 5 in SimHub with the same UDP port (5300 by default). Revs, idle, redline, gear, engine torque and power, a turbo's boost, the driven wheels, pedals and steering are the game's own values, with a wheel or a controller; suspension compression per wheel too. What can't be read is sent as 0, and nothing is estimated.
+- **Engine data** (HUD > Telemetry, off by default): power, torque, temperature, fuel left, the boost gauge of a turbo car and the nitro left, all read from the game (ViceHook 0.28.1 or newer).
+- **Fuel:** GTA VI cars have a real tank that empties with the engine's work. SimHub's fuel gauge and Engine data show it.
+- **Fuel gauge** on every speedometer skin, with the pump in red below 12% of the tank, and an overheat light (115 C by default).
+- **Engine vibration follows the engine's real torque** instead of the throttle: light when you cruise, strong when it pulls, stronger as a turbo comes on boost, slow and lumpy when it labours from low revs. Still off by default.
+- **Shift light for each car:** the shift light and beep use the car's own best shift point, from its torque curve (learned while you drive at full throttle) and gear ratios. Shift light at is used until then.
+- **Dyno sheet** (HUD > Telemetry, off by default): the learned power and torque curves with their peaks, kept for each car.
+- **Trip computer** (HUD > Telemetry, off by default): distance, driving time, average speed, fuel use and range; Reset trip sets it to zero.
+- **Turbo sounds** (Cabin, off by default): a spool whistle and blow-off made from the game's real boost, only in cars with a turbo. A turbo seen once is remembered for that car.
+- **Cabin sounds** keep playing when you pick up a controller.
+- **Full throttle at** (Gearbox & clutch, 90%): the pedal travel that counts as full throttle. The game's turbo builds boost only at exactly 100% throttle, so a pedal held at 99% lost it, and about half the torque with it.
+- **Turbo whistle at the rev limit:** it stays while your foot is down, instead of fading as the limiter cuts the engine.
+- **Lights with a controller:** headlights, indicators, hazards, doors and windows work by key or controller combo while a controller drives, with or without a wheel connected.
+- **Gear display:** with a controller or the automatic, the new gear shows when the shift starts, not when it is over. Taking the wheel again after a controller carries on in the car's gear.
+- **Nitro, exactly:** the speedometer's nitro bar shows the game's own nitro, how much is left and when it fires, instead of a guess from the car's push, with any input device. A **Nitro kick** (Force feedback, 30%) goes through the rim as it fires.
+- **Real steering ratio** (Steering, off by default): the front wheels turn by your rim's angle divided by a ratio you set (12 : 1 by default), the same at any speed and in every car, like a real rack. Replaces the gain and the high-speed boost.
+- **Direct input (test)** (Steering, off by default): steering, throttle and brake go to the game through its own control function instead of only the virtual controller's stick: full precision and no dead zone. It checks that the car follows and stops by itself if it doesn't.
+- **After parking,** the game can carry on with your car in another object. The old one was still read, so tyre feel and engine data froze while you drove until you got out. A copy that stands still while the car moves is now left for the live one.
+- **With a controller,** the speedometer's rev needle and gear, the pedal block and recordings are live. They used to freeze at the wheel's last values.
+- **SimHub:** the dash gets a "race off" when the output is turned off or its port changes, and an analog handbrake shows its travel instead of on and off.
+- **Direct input** stops and says so when the game refuses a control, and is judged afresh in every car.
+
 ## 0.9.2-beta (2026-12-23)
 
 0.9.2 is about the cockpit and the controls: a first-person camera that no

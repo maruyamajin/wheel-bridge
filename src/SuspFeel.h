@@ -77,6 +77,7 @@ struct Feel {
     double kick = 0;      // directional kick, + = rim to the right, |0..0.8|
     double thump = 0;     // central thump strength 0..0.8 (0 = none this step)
     double rear = 0;      // rear chassis vibration level 0..1 (smoothed)
+    double rearHit = 0;   // a rear wheel striking a kerb or bump this step 0..0.6 (felt as a jolt, no pull)
     double light = 1;     // steering weight scale 0.6..1 (fronts extending)
     double texture = 0;   // road texture level 0..1 (smoothed)
     double surf[5]{};     // how much of the front is on each Surface, 0..1 (smoothed)
@@ -85,7 +86,7 @@ struct Feel {
 
     void step(const double depth[4], const unsigned material[4], const unsigned offroadFlag[4],
               double speed, double t, bool ok, bool landed = false) {
-        kick = 0; thump = 0; learned = false;
+        kick = 0; thump = 0; rearHit = 0; learned = false;
         if (!ok || !std::isfinite(t)) {
             have = false;
             rear *= 0.8; texture *= 0.8;
@@ -134,7 +135,10 @@ struct Feel {
             bottomed[i] = depth[i] >= stop - 0.01 && (bottomed[i] || at);
         }
         kick = std::clamp(kick, -0.8, 0.8);
-        // Rears: vibration only.
+        // Rears: a strike is a jolt through the car (never a pull on the rim)...
+        const double rv = std::max(quick[2], quick[3]);
+        rearHit = rv > 0.45 ? std::min(0.6, (rv - 0.45) * 0.35 * gain) : 0.0;
+        // ...and vibration.
         const double r = std::min(1.0, std::max(0.0, 0.5 * (std::fabs(quick[2]) + std::fabs(quick[3])) - 0.06) * 3.0);
         rear += (r - rear) * std::min(1.0, dt / (r > rear ? 0.03 : 0.15));
         // Fronts extending fast: lighter, back over about 0.2 s.

@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.2_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta"><img alt="0.9.2 release notes" src="https://img.shields.io/badge/Release_notes-0.9.2-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.3_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.3-beta"><img alt="0.9.3 release notes" src="https://img.shields.io/badge/Release_notes-0.9.3-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -26,16 +26,18 @@ Open the drive report and see what happened in the second before the spin.
 
 </div>
 
-## 0.9.2 beta · The cockpit
+## 0.9.3 beta · The engine
 
-The easiest way to try this update is to take a car you already know around the block. Switch to first person, look into a corner and watch the wheel unwind as you drive out. Then park and try the same corner with **Record drive** on.
+Wheel Bridge now reads your car's real engine from the game: torque, boost, fuel and nitro. Take a turbo car you know, hold it at full throttle in third and watch the boost build. All of this works with a wheel or a controller. Turbo sounds, the extra telemetry blocks and SimHub start off, so turn them on first.
 
 | Try this | Where to find it |
 |---|---|
-| **Set your view.** Adjust how far you look into a slide and how quickly you look back down the road. The new camera glide tackles roadside flicker and works with opentrack. | **View → Camera** |
-| **Find the right button.** Press a paddle or pull the handbrake to see which device responds, how far the axis travels and what it controls. | **Button mapping → Button test** |
-| **Build a cockpit HUD.** Keep the radar near your mirror, move the pedal bars next to the tach and leave the windscreen clear. | Park, open the menu and press <kbd>H</kbd> |
-| **Review a slide.** See your entry speed, sustained angle, transitions and exit. Compare wheelspin with the moment the car straightened. | [Record a drive](#record-a-drive) |
+| **Watch the tank.** GTA VI cars really burn fuel. Every speedometer skin has a fuel gauge, and the nitro bar shows exactly how much is left. | **HUD → Speedometer** |
+| **Hear the turbo.** A spool whistle and a blow-off follow the game's real boost, in cars that have a turbo. | **View → Cabin** |
+| **See what your engine makes.** Drive a car at full throttle to draw its dyno sheet. The shift light learns from the same curve. | **HUD → Telemetry** |
+| **Film from inside.** Eight cameras: over the shoulder, hands on the wheel, pedals, gear stick and more. | **View → Camera** |
+| **Put the dash on your phone.** Send the car to SimHub for dashboards, shift lights and bass shakers. | [SimHub, phone and tablet dashes](#simhub-phone-and-tablet-dashes) |
+| **Review a slide.** See your entry speed, sustained angle, transitions and exit. | [Record a drive](#record-a-drive) |
 
 [Full changelog](CHANGELOG.md) · [Controls](#controls) · [Menu map](#the-menu) · [HUD and telemetry](#hud-and-telemetry) · [Share a drive](#share-a-drive)
 
@@ -43,8 +45,8 @@ The easiest way to try this update is to take a car you already know around the 
 
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
-1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.2-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip).
+1. Close the game. Install [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
+2. Download [WheelBridge-0.9.3-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip).
 3. Choose **Mods → Open folder**. Open the ZIP’s outer folder. Copy its contents directly into `mods` so that `WheelBridge.asi` sits beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -121,10 +123,10 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 
 ### Multiplayer mods
 
-Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
+Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `8a54f746d3c615505952e53630225ec4bc6c2ced70c92b7263b1b3b42c337991`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.3 beta's `WheelBridge.asi` that's `9980463f9520de20c65fcb188a020fc2527f8549b65ba6b459c708d9c512468d`.
 
 ## Why
 
@@ -142,6 +144,8 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **A real clutch pedal.** It has a bite point and engagement travel. Slip it to pull away smoothly; dump it and the car lurches, the engine judders and the wheel kicks (**Rough clutch shock**).
 - **Stalling** (Engine can stall). If the revs fall too low in gear, the engine dies. Restart with the clutch in or in neutral, like most manual cars. Starting in gear with the clutch up is refused.
 - **Engine braking and clutch inertia** you can feel (Simulation).
+- **Engine vibration from real torque** (off by default). Light when you cruise, strong on boost, lumpy when the engine struggles.
+- **Full throttle at.** The game's turbo builds boost only at exactly full throttle, and most pedals stop just short. The last 10% of travel counts as full, so turbo cars pull as they should. You can change the point.
 
 ### 🕹️ Gearbox
 - **A real manual.** Use H-pattern gates, a sequential lever or paddles, in any combination.
@@ -162,11 +166,15 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
   - Landings thump, and crests go light.
   - Each surface has its own feel: cobbles chatter, gravel crunches, grass wobbles.
 - **Wet roads.** The steering goes lighter in rain, and heavy rain at speed can make the front float.
-- **Crash jolt and impact kick** when you hit something.
+- **Crash jolt and impact kick** when you hit something, and a **nitro kick** the moment nitro fires.
+- **Damage feel.** A hard hit bends a corner: the steering pulls to that side and the wheel wobbles until the car is repaired. A burst front tyre pulls too.
 
 ### 🎯 Steering
 - **Steering lock.** Match your rim rotation to the car with **Real steering lock**. Steering gain and speed settings also affect the response.
 - **Steering feel.** Rack friction and weight, a softer feel around centre, small-turn boost and speed-sensitive steering.
+- **Real steering ratio** (optional). The game turns the front wheels less and less as you go faster. This takes that out: the front wheels turn by your rim's angle divided by a ratio you choose, such as 12:1, the same at any speed and in every car, like a real steering rack.
+- **True tyres** (Force feedback → Centering style). No centring spring: the pull is the real force on your car's two front tyres. It builds in a corner, goes light just before the front slides, and turns into a slide by itself. Left and right count separately, so a wheel on grass, uneven braking and driven front wheels tug the rim, and parked tyres twist and spring back.
+- **Direct input** (test, off by default). Your steering, throttle and brake go to the game through its own control function: full precision, and no stick dead zone to skip.
 - **Driving feel presets** (Futo, City, SUV and more), each with its own force and steering character.
 - **Auto-tune force** and **Wheel type** settings suit gear, belt and direct-drive bases.
 
@@ -175,7 +183,8 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. **Head turn limit** and **Head return speed** are adjustable.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
-- **Cabin sounds** (shift, grind, indicators) are optional.
+- **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
+- **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🛟 Optional assists
 - Steering assist modes: Custom, Off, Street, Training.
@@ -229,12 +238,35 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 ## HUD and telemetry
 
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
-- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph and a **car radar**.
+- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
   - Telemetry is on by default, showing the drift meter and the radar.
 - **Car radar:** a spotter showing cars within 20 m from above. The side a car is alongside glows orange.
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
+- **Engine data:** power, torque and temperature, fuel left in litres, the boost gauge of a turbo car and the nitro left. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.
+- **Fuel gauge.** Every speedometer skin shows the car's own tank, with the pump in red when it is nearly empty, and a light when the engine overheats.
+- **Shift light for each car.** Wheel Bridge learns a car's real torque curve while you drive, and lights up when the next gear would pull harder.
+- **Dyno sheet:** that curve as power and torque over the revs, with the peak of each, kept for every car you drive.
+- **Trip computer:** distance, driving time, average speed, fuel use and range.
+- **Nitro bar.** The speedometer's nitro bar shows the game's own nitro: how much is left, and lit exactly while it fires.
 - **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.
+
+### SimHub, phone and tablet dashes
+
+**SimHub output** (HUD → Telemetry → SimHub, off by default) sends your car to [SimHub](https://www.simhubdash.com/) on the same PC about 60 times a second, in the Forza Horizon "Data Out" format. SimHub then drives its dashboards, phone and tablet dashes, shift lights and bass shakers from it. Packets go only to 127.0.0.1, and nothing is received.
+
+1. In Wheel Bridge, turn on **SimHub output**. **SimHub port** is 5300 by default.
+2. In SimHub, pick **Forza Horizon 5** and set its UDP port (Game config) to the same number. If SimHub offers to configure the game, dismiss it.
+3. **Phone or tablet:** in SimHub open **Dash Studio**, choose a dashboard and press **Open in phone or tablet**. Scan the QR code with the phone on the same Wi-Fi.
+
+It works with a wheel or a controller. What's sent:
+
+- **Engine, from the game itself:** revs, idle and redline, torque and power (negative while the engine brakes), boost for cars with a turbo, and which wheels are driven. Torque, power, boost and idle need ViceHook 0.28.1 or newer, the driven wheels 0.29.2. A turbo's boost shows once it has first pushed the car.
+- **Driving:** speed, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering. With a controller they're what the game takes from it; the game itself holds a stopped car on the handbrake.
+- **Motion:** g-forces, velocity, yaw, pitch and roll with their rates, position, distance and time in the car.
+- **Each wheel:** spin, slip and grip use (when the tyres are read) and suspension compression.
+
+Anything that can't be read is sent as 0: tyre temperatures, laps and car class. The fuel gauge is the car's own tank: GTA VI cars really burn fuel. It reads full only when the tank can't be read.
 
 ### Drift challenge
 
@@ -266,6 +298,8 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 | Problem | First check |
 |---|---|
+| Lights or indicators don't show on the speedometer | The icons follow Wheel Bridge's own switches. Set them in **Button mapping → Car buttons**. |
+| No fuel, torque or boost readings | Update ViceHook to 0.29.2 or newer. |
 | Pedal bars move but the car stays still | Install SDL3 in VODKA and restart the game. |
 | Steering pulls away from centre | **Force feedback → Invert force direction**. |
 | A shift grinds and stays out | **Clutch to shift** is on. Press the clutch past the bite point, or turn it off under **Driving → Gearbox & clutch**. |
@@ -288,12 +322,12 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 ## Building
 
-Build **0.9.2 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.3 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.2-beta
+git switch --detach 0.9.3-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
