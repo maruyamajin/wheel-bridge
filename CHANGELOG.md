@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.9.1-beta (unreleased)
+## 0.9.2-beta (unreleased)
+
+- **Multiplayer mods:** Wheel Bridge notes VI:MP in the log, and lists the
+  features an older ViceHook turns off. Many multiplayer mods bring their own,
+  often older ViceHook (VI:MP does), so some features are off there. The
+  README says how VI:MP server owners let Wheel Bridge in (vimp_allowed_files).
+
+## 0.9.1-beta (2026-12-23)
 
 0.9.1 is about hill starts, stalls and an easier setup. Codex (OpenAI)
 built the stall and creep model, per-model gearbox, HUD editor and setup
@@ -61,10 +68,6 @@ wizard, and merged both.
   the "no SDL3" message says where that runtime expects SDL3.dll. Each one
   loads SDL3.dll and lists pads with SDL_GetGamepads, as VODKA does, so the
   virtual controller should reach the game. Untested outside VODKA so far.
-- **Multiplayer mods:** Wheel Bridge notes VI:MP in the log, and lists the
-  features an older ViceHook turns off. Many multiplayer mods bring their own,
-  often older ViceHook (VI:MP does), so some features are off there. The
-  README says how VI:MP server owners let Wheel Bridge in (vimp_allowed_files).
 
 ### HUD and menu
 - **Research recorders left out of the release:** the Record gearbox,

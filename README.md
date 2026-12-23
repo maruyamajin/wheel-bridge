@@ -5,8 +5,8 @@
 
 **Racing wheels, pedals and H-shifters for GTA VI**
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1"><img alt="0.9.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.1-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1-beta"><img alt="0.9.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.1-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -31,7 +31,7 @@ Some of you sent logs from wheels I’ve never owned. Trevor drove six test sess
 
 ## Wheel Bridge 0.9.1 beta · Hill starts
 
-**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1) · [Changelog](CHANGELOG.md)
+**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1-beta) · [Changelog](CHANGELOG.md)
 
 **Stop on a hill in a manual car.** Press the clutch, lift off the brake and the car starts to roll back. Find the bite point with a little throttle and it holds. Drop the clutch in 2nd and it stalls. That's the ordinary driving 0.9.1 is about.
 
@@ -65,7 +65,7 @@ All of it lives on the new **Stalls & hill starts** page: **Engine can stall**, 
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip). Use this package to play.
+2. Download [WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip). Use this package to play.
 3. Choose **Mods → Open folder**. Extract the package and place the files below beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -98,9 +98,9 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop, driving your own car with the wheel, pedals, gearbox and force feedback as usual. None of them is tested yet, so a [wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) from a multiplayer session is very welcome.
 
-- **Expect some features to be missing.** Many multiplayer mods bring their own ViceHook, and often an older version than Wheel Bridge is built for. VI:MP does: there, the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading are all off. Driving, force feedback and the manual gearbox don't need those. `WheelBridge.log` lists exactly what's off.
+- **Expect some features to be missing.** Many multiplayer mods bring their own ViceHook, and often an older version than Wheel Bridge is built for. VI:MP does: there, the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading are all off. Driving, force feedback and the manual gearbox don't need those. From the next version, `WheelBridge.log` lists exactly what's off.
 - **Leave Wheel Bridge in `mods`.** A mod that swaps in its own `ViceHook.dll` while you play should put yours back afterwards.
-- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256 from the release notes, to `vimp_allowed_files` in `server.cfg`.
+- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.1 beta's `WheelBridge.asi` that's `051990860482a915ed6d061b45ea1a37d5c8300447b1db9e439a4f9418a7b01b`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 
@@ -177,7 +177,7 @@ Build **0.9.1 beta** from its release tag. Run these commands with Git, CMake an
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.1
+git switch --detach 0.9.1-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

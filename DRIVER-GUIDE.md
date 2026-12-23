@@ -87,7 +87,7 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [ViceHook 0.27.1](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) or newer. Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
+1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
 2. Extract the ZIP and open the **WheelBridge-0.9.1-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
 3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
 
@@ -540,7 +540,7 @@ Of all things, it was the traffic that made me want a wheel in GTA VI. Someone s
 <details>
 <summary>Build the Windows x64 plugin and run the tests</summary>
 
-To build **0.9.1 beta**, check out the `0.9.1` release tag (`git switch --detach 0.9.1`). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip).
+To build **0.9.1 beta**, check out the `0.9.1-beta` release tag (`git switch --detach 0.9.1-beta`). To play, download the [packaged ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip).
 
 With CMake and Visual Studio's x64 C++ tools, run the following from the project root.
 
@@ -594,4 +594,4 @@ g++ -std=c++17 -O2 -Isrc tools/tyre_replay.cpp -o tyre_replay   # replays a rese
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) for the terms and [NOTICE.md](NOTICE.md) for third-party credits and trademark notices.
 
-[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip)
+[Back to top](#top) · [Download Wheel Bridge](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)
