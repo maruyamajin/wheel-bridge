@@ -152,6 +152,8 @@ int main() {
         assert(shownGear(0, 1, 0) == 0 && shownGear(1, 1, 0) == 1 && shownGear(6, 1, 0) == 6);
         assert(shownGear(2, 2, 0) == 1 && shownGear(1, 2, 0) == -1);      // a neutral between them
         assert(shownGear(0, 0, -1) == 1);                                // one speed, no reverse
+        assert(gearToShow(2, 3, 7, 1, 0) == 3 && gearToShow(3, 3, 7, 1, 0) == 3 && gearToShow(1, 0, 7, 1, 0) == 0);   // during a shift: the new one
+        assert(gearToShow(2, -1, 7, 1, 0) == 2 && gearToShow(2, 9, 7, 1, 0) == 2);
         assert(shownGear(-1, 1, 0) == -1 && shownGear(3, -1, 0) == -1);
     }
     {   // Drivetrain from the wheels' shares of the drive.

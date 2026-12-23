@@ -344,6 +344,7 @@ struct GearConfig {
     int upButton = -1, downButton = -1, toggleButton = -1;  // wheel button numbers
     int reverseButton = -1;      // sequential: straight into R (stopped), again for N
     double bite = 50;            // % clutch travel where the engine disconnects
+    double fullGas = 90;         // % of the throttle pedal's travel that is full throttle
     double engagement = 30;      // pedal percentage points from contact to lock
     double clutchShock = 70;     // % jolt for letting the clutch up roughly (0 = off)
     double overRev = 115;        // % of top revs a downshift may reach
@@ -1485,6 +1486,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.toggleButton = static_cast<int>(iniLong(L"Gearbox", L"ToggleButton", -1));
     c.gear.reverseButton = static_cast<int>(iniLong(L"Gearbox", L"ReverseButton", -1));
     c.gear.bite = std::clamp(iniDouble(L"Gearbox", L"ClutchBite", 50), 5.0, 95.0);
+    c.gear.fullGas = std::clamp(iniDouble(L"Throttle", L"FullAt", 90), 50.0, 100.0);
     c.gear.engagement = std::clamp(iniDouble(L"Gearbox", L"ClutchTravel", 30), 0.0, 95.0);
     c.gear.clutchShock = std::clamp(iniDouble(L"Gearbox", L"ClutchShock", 70), 0.0, 100.0);
     c.gear.overRev = std::clamp(iniDouble(L"Gearbox", L"DownshiftRevLimit", 115), 100.0, 160.0);
@@ -3919,6 +3921,7 @@ void runWheel() {
             double throttle = 0.0, brake = 0.0;
             if (preview || (driving && g_pad)) {
                 throttle = pedal(L"Throttle", g_setup.throttle, g_throttle, axisValue(pedalState, g_setup.throttleAxis), g_setup.throttleAxis);
+                throttle = wb::fullThrottle(throttle, g_live.gear.fullGas / 100.0);
                 brake = pedal(L"Brake", g_setup.brake, g_brake, axisValue(pedalState, g_setup.brakeAxis), g_setup.brakeAxis);
             }
             if (driving && g_pad) {
@@ -4914,8 +4917,9 @@ void publishRevs(const wb::hook::Regs* r, uint8_t* gb) {
     g_engineRadS.store(engine, std::memory_order_relaxed);
     g_topRadS.store(wb::hook::savedXmm(r, 3), std::memory_order_relaxed);
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
-    g_gearShown.store(wb::gamecar::shownGear(engaged, first, reverse), std::memory_order_relaxed);
+    g_gearShown.store(wb::gamecar::gearToShow(engaged, gbInt(gb, kGbWanted), count, first, reverse), std::memory_order_relaxed);
 }
+std::atomic<bool> g_gearFromGame{false};   // the controller drove: its gear is taken over with the wheel
 
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
@@ -4937,6 +4941,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     }
     if (!g_driving.load(std::memory_order_relaxed)) return;
     if (g_wheelPaused.load(std::memory_order_relaxed)) {
+        g_gearFromGame.store(true, std::memory_order_relaxed);
         // Keep position matching and owner telemetry alive even if the driver
         // entered with the controller. Always return before manual gear control.
         if (uint8_t* mine = g_playerGbPub.load(std::memory_order_relaxed)) {
@@ -4969,7 +4974,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
 
     if (!g_manualActive.load(std::memory_order_relaxed)) {
-        g_gearShown.store(engaged == reverse ? 0 : (engaged >= first ? engaged - first + 1 : -1), std::memory_order_relaxed);
+        g_gearShown.store(wb::gamecar::gearToShow(engaged, wanted, count, first, reverse), std::memory_order_relaxed);
         return;
     }
 
@@ -4991,6 +4996,13 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     const double speed = g_speedMs.load(std::memory_order_relaxed);
     wb::SeqState st{held, g_neutral.load(std::memory_order_relaxed)};
     const int hGear = g_hGear.load(std::memory_order_relaxed);
+    // Back from the controller: go on in the gear the car is in, not the one the
+    // wheel had before (a stopped car was put back into 4th). An H shifter's
+    // lever decides for itself.
+    if (g_gearFromGame.exchange(false, std::memory_order_relaxed) && hGear == -2 && (engaged >= first || engaged == reverse)) {
+        st.held = engaged;
+        st.neutral = false;
+    }
     if (hGear != -2) {
         // H-pattern: the gear the stick sits in; nothing engaged is neutral.
         g_shiftReq.store(0);
@@ -6760,6 +6772,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Game rumble", "The game's controller rumble (crashes, impacts) as vibration."},
     {"Invert force direction", "Only if the wheel pulls AWAY from center."},
     {"Manual gearbox", "R - N - 1 - 2 ... with your shift buttons. Off = the game shifts."},
+    {"Full throttle at", "Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly 100% throttle, so keep this a little below what your foot holds. 100 = the very end of the pedal."},
     {"Clutch bite point", "Clutch travel where the engine disconnects."},
     {"Clutch travel", "Pedal travel from first bite to full drive. Larger values soften takeoff. 0 restores the switch."},
     {"Downshift rev limit", "A downshift that would rev the engine past this is refused."},
@@ -6917,6 +6930,7 @@ void buildMenu() {
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         sub("Clutch and engine"),
+        num("Full throttle at", L"Throttle", L"FullAt", &c.gear.fullGas, 1, 50, 100, 5, "%", 0),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
         num("Clutch travel", L"Gearbox", L"ClutchTravel", &c.gear.engagement, 1, 0, 95, 5, "%", 0),
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
@@ -8757,7 +8771,7 @@ bool basicItem(int page, const Item& it) {
         "Controller pauses the wheel", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
-        "Manual gearbox", "This car gearbox", "Clutch bite point", "Gear display",
+        "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
         "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",

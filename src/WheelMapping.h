@@ -124,6 +124,13 @@ inline double pedalPressure(long raw, long rest, long full, double deadzone) {
     return std::clamp((p - dz) / (1.0 - dz), 0.0, 1.0);
 }
 
+// The pedal travel that counts as full throttle. GTA VI lets a turbo build
+// boost only at exactly full throttle: at 99% it makes half the torque, and
+// few pedals stay at their very last percent.
+inline double fullThrottle(double pressure, double fullAt) {
+    return std::clamp(pressure / std::clamp(fullAt, 0.5, 1.0), 0.0, 1.0);
+}
+
 // 0..1 pressure -> SDL virtual axis. A full-range joystick axis bound to a
 // gamepad trigger is mapped by SDL from -32768..32767 to trigger 0..32767.
 inline int16_t pressureToTrigger(double p) {

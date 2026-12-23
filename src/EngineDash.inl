@@ -151,13 +151,20 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
     g_engineLoad.store(static_cast<float>(e.torque / e.ratedTorque));
     g_engineLoadAt.store(now);
 
+    // Your own pedal: the car's input, which the rev limiter leaves alone. A
+    // short gap in its readings is bridged.
     static wb::BlowOff blow;
+    static wb::HeldBoost hold;
+    static double pedal = 0; static uint64_t pedalAt = 0;
+    if (g.carOk) { pedal = g.car.throttle; pedalAt = now; }
+    else if (now - pedalAt > 500) pedal = e.throttle;
+    const double boost = hold.step(std::clamp(dt, 0.0, 0.2), pedal, e.throttle, e.boost, revs, g.gearNamed ? g.gear : -1);
     const bool heard = g.turbo.fitted() && !g_hudBlocked.load() && !g_menuOpen && !g_phoneUp.load();
-    if (const double s = blow.step(std::clamp(dt, 0.0, 0.2), e.throttle, e.boost); s > 0 && heard) {
+    if (const double s = blow.step(std::clamp(dt, 0.0, 0.2), hold.letGo() ? 0.0 : e.throttle, boost); s > 0 && heard) {
         g_turboBlow.store(static_cast<float>(s));
         if (g_cfg.feelLog) log(fmt(L"Turbo: blow-off %.2f.", s));
     }
-    g_turboBoost.store(static_cast<float>(e.boost));
+    g_turboBoost.store(static_cast<float>(boost));
     g_turboRevs.store(static_cast<float>(revs));
     if (heard) g_turboAt.store(now);
 }

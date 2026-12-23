@@ -93,6 +93,8 @@ int main() {
     CHECK(pedalPressure(0, 65535, 0, 0.03) == 1.0);      // inverted pedal fully pressed
     CHECK(pedalPressure(1000, 0, 65535, 0.03) == 0.0);   // inside deadzone
     CHECK(pedalPressure(100, 100, 100, 0.0) == 0.0);     // degenerate calibration
+    CHECK(fullThrottle(0.9, 0.9) == 1.0 && fullThrottle(0.95, 0.9) == 1.0 && fullThrottle(0.45, 0.9) == 0.5 && fullThrottle(0, 0.9) == 0.0 && fullThrottle(0.97, 1.0) == 0.97);
+    CHECK(pressureToTrigger(fullThrottle(0.9, 0.9)) == 32767);   // exactly full, as the turbo needs
 
     CHECK(pressureToTrigger(0.0) == -32768);
     CHECK(pressureToTrigger(1.0) == 32767);

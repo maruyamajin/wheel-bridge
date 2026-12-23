@@ -30,6 +30,37 @@ private:
     bool armed_ = false;
 };
 
+// The boost to sound like. At the rev limit the game shuts its throttle and
+// lets the boost go although your foot is still down, so the whistle faded away
+// in every drift held there. While the pedal is down at the limit in one gear,
+// the pressure stays; a gear change or a lifted foot lets it go as before.
+class HeldBoost {
+public:
+    // Seconds since the last reading, your pedal 0..1, the engine's own
+    // throttle, its boost -1..1, revs 0..1 of the redline, the gear.
+    double step(double dt, double pedal, double throttle, double boost, double revs, int gear) {
+        top_ = revs > 0.95 ? 0.0 : std::min(10.0, top_ + dt);
+        const bool same = gear == gear_ && gear != -1;
+        gear_ = gear;
+        let_ = false;
+        if (pedal > 0.5 && same && top_ < 0.6 && revs > 0.8) {
+            const double most = -1.0 + 2.0 * std::clamp((pedal - 0.3) / 0.6, 0.0, 1.0);   // a half lifted foot: less
+            held_ = std::min(std::max(held_, boost), std::max(most, boost));
+            holding_ = held_ > boost + 0.01 || throttle < pedal - 0.3;
+            return held_;
+        }
+        let_ = holding_ && !(throttle > 0.4 && pedal > 0.5 && same);   // for the blow-off: the pressure goes now
+        holding_ = false;
+        held_ = boost;
+        return boost;
+    }
+    bool letGo() const { return let_; }
+private:
+    double top_ = 10, held_ = -1;
+    int gear_ = -1;
+    bool holding_ = false, let_ = false;
+};
+
 class TurboSynth {
 public:
     explicit TurboSynth(double rate = 44100) : rate_(rate) {}

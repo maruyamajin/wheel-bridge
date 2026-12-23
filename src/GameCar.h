@@ -222,6 +222,13 @@ inline int shownGear(int current, int first, int reverse) {
     return current >= first ? current - first + 1 : -1;
 }
 
+// The gear to show while the game shifts by itself: the one it has chosen, from
+// the start of the shift. The engaged one only follows once the shift is over,
+// so a display of that lags every change.
+inline int gearToShow(int engaged, int wanted, int count, int first, int reverse) {
+    return shownGear(wanted >= 0 && wanted < count ? wanted : engaged, first, reverse);
+}
+
 // Which wheels are driven, from each wheel's share of the drive, the front
 // wheels first: 0 front, 1 rear, 2 all (Forza's numbers), -1 unknown.
 inline int drivetrain(const float* share, int wheels) {

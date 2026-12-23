@@ -20,6 +20,9 @@
 - **Trip computer** (HUD > Telemetry, off by default): distance, driving time, average speed, fuel use and range; Reset trip sets it to zero.
 - **Turbo sounds** (Cabin, off by default): a spool whistle and blow-off made from the game's real boost, only in cars with a turbo. A turbo seen once is remembered for that car.
 - **Cabin sounds** keep playing when you pick up a controller.
+- **Full throttle at** (Gearbox & clutch, 90%): the pedal travel that counts as full throttle. The game's turbo builds boost only at exactly 100% throttle, so a pedal held at 99% lost it, and about half the torque with it.
+- **Turbo whistle at the rev limit:** it stays while your foot is down, instead of fading as the limiter cuts the engine.
+- **Gear display:** with a controller or the automatic, the new gear shows when the shift starts, not when it is over. Taking the wheel again after a controller carries on in the car's gear.
 - **Nitro, exactly:** the speedometer's nitro bar shows the game's own nitro, how much is left and when it fires, instead of a guess from the car's push, with any input device. A **Nitro kick** (Force feedback, 30%) goes through the rim as it fires.
 - **Real steering ratio** (Steering, off by default): the front wheels turn by your rim's angle divided by a ratio you set (12 : 1 by default), the same at any speed and in every car, like a real rack. Replaces the gain and the high-speed boost.
 - **Direct input (test)** (Steering, off by default): steering, throttle and brake go to the game through its own control function instead of only the virtual controller's stick: full precision and no dead zone. It checks that the car follows and stops by itself if it doesn't.
