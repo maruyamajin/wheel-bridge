@@ -5975,18 +5975,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Lighter when sliding", "How much lighter the wheel goes when the car slides."},
     {"Road texture", "Vibration measured from vertical motion. Start low when testing a new wheel."},
     {"Tyre load detail", "Adds short changes in four tyre loads. Needs Tyre force feedback. Start at 50% and lower it if the wheel feels too busy."},
-#if WB_RESEARCH
-    {"Record suspension test", "Research only. Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
-#endif
-#if WB_RESEARCH
+    {"Record suspension test", "Advanced (research). Turn on Tyre force feedback. Drive over a kerb on each side. Select again to save or wait 90 seconds."},
     {"Record gearbox test", "Up to 5 minutes in this car. Select again to save. Choose Automatic first for stock shifts."},
-#endif
-#if WB_RESEARCH
     {"Record driving session", "Record up to five minutes. Switch modes between runs. Select again to save early."},
-#endif
-#if WB_RESEARCH
     {"Record road test", "Start a local 45 second CSV on closing the menu in a car. Select again to finish early."},
-#endif
     {"Front grip limit", "Sideways grip (g) where the front tyres reach their limit. Watch the telemetry g-meter in fast corners and set it a little above what you see."},
     {"Front grip drop-off", "How much lighter the wheel gets past the grip limit, the warning before the front washes wide."},
     {"Engine vibration", "Engine hum through the rim: follows the revs and throttle, with a bounce on the rev limiter."},
@@ -6385,11 +6377,10 @@ void buildMenu() {
         Item{ItemKind::Action, "Close without saving", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActDiscardClose},
         Item{ItemKind::Action, "Setup guide", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGuide},
         Item{ItemKind::Action, "Calibrate pedals", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActPedals},
-#if WB_RESEARCH
+        // Research recorders: in every build, shown with Show advanced settings on.
         Item{ItemKind::Action, "Record gearbox test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGearStudy},
         Item{ItemKind::Action, "Record suspension test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSuspension},
         Item{ItemKind::Action, "Record road test", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActRoad},
-#endif
         Item{ItemKind::Action, g_advancedLabel, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActAdvanced},
         Item{ItemKind::Action, "Copy setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActCopySetup},
         Item{ItemKind::Action, "Read setup code", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReadSetup},
@@ -7589,11 +7580,9 @@ void runAction(int action) {
             undoToSaved(); saveMenu(); g_menuDirty = false; g_menuOpen = false;
             toast("Changes undone, menu closed");
             break;
-#if WB_RESEARCH
         case kActGearStudy: toggleRoadCapture(false,false,true); break;
         case kActSuspension: toggleRoadCapture(true,true); break;
         case kActRoad: toggleRoadCapture(); break;
-#endif
         case kActSession: toggleRoadCapture(true); break;   // Record drive (every build)
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
@@ -7993,7 +7982,12 @@ std::vector<int> visibleItems() {
                 if (topLevel(i) && groupIndexOf(i) == g_group - g_groupFirst &&
                     (std::strcmp(m, "*preset") == 0 ? g_items[i].label == g_carHeader
                      : std::strcmp(m, "*advanced") == 0 ? g_items[i].label == g_advancedLabel
-                     : std::strcmp(m, g_items[i].label) == 0)) { rows.push_back(i); break; }
+                     : std::strcmp(m, g_items[i].label) == 0)) {
+                    const int act = g_items[i].action;   // research recorders: only with Show advanced settings
+                    if (!g_showAdvanced && g_items[i].kind == ItemKind::Action &&
+                        (act == kActGearStudy || act == kActSuspension || act == kActRoad)) break;
+                    rows.push_back(i); break;
+                }
     } else {
         for (int i = g_category + 1; i < n && g_items[i].kind != ItemKind::Header && g_items[i].kind != ItemKind::Action; ++i)
             if (g_showAdvanced || g_items[i].kind == ItemKind::Sub || basicItem(g_category, g_items[i])) rows.push_back(i);

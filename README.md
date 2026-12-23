@@ -5,8 +5,8 @@
 
 **A realistic driving overhaul for GTA VI**
 
-Racing wheels, pedals and shifters, and the car behaviour that makes them matter:<br>
-a clutch you have to use, an engine that stalls, hills that roll you back, tyres you feel through the rim and a cockpit you can sit in.
+Racing wheels, pedals and shifters, plus the car behaviour that makes them matter:<br>
+a clutch you have to use, an engine that stalls, hills that roll you back, tyres you can feel through the rim and a cockpit you can sit in.
 
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.2_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
 <a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta"><img alt="0.9.2 release notes" src="https://img.shields.io/badge/Release_notes-0.9.2-F64187?style=for-the-badge"></a>
@@ -22,58 +22,80 @@ a clutch you have to use, an engine that stalls, hills that roll you back, tyres
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
 [![GPL 3 or later](https://img.shields.io/badge/license-GPL_3.0_or_later-7954cf)](LICENSE)
 
-[What it changes](#what-changes-in-the-car) · [Install](#install) · [What's new](#wheel-bridge-092-beta--the-cockpit) · [My R5 settings](#my-r5-settings) · [Share a drive](#share-a-drive) · [Wheel support](#supported-hardware) · [Help](#troubleshooting) · [Discord](https://discord.gg/p3cAEgYJYh) · [Support](#support)
+[Why](#why) · [The car](#how-the-car-behaves) · [Install](#install) · [First drive](#first-drive) · [Menu](#the-menu) · [Controls](#controls) · [Telemetry](#hud-and-telemetry) · [Help](#troubleshooting) · [Changelog](CHANGELOG.md) · [Discord](https://discord.gg/p3cAEgYJYh)
 
 </div>
 
 ## Why
 
-I started Wheel Bridge because I wanted to do something ordinary in GTA VI. Wait at a red light, find first gear and ease off the clutch when the light turns green.
+I started Wheel Bridge because I wanted to do something ordinary in GTA VI: wait at a red light, find first gear and ease off the clutch when the light turns green.
 
-A wheel alone doesn't get you there. GTA's cars shift for you, never stall, stop dead on hills and tell your hands nothing about the road. So Wheel Bridge grew from a wheel driver into an overhaul of how the car behaves, and every part of it applies everywhere: city traffic, a mountain road, a car park drift. There are no drift zones, no gates and no separate "drift physics". It's one car, driven properly, on any road.
+A wheel alone can't do that. GTA's cars shift for you, never stall, sit still on hills and tell your hands nothing about the road. So Wheel Bridge grew from a wheel driver into an overhaul of how the car behaves. It aims to be as realistic as the game allows, and the same rules apply everywhere: city traffic, a mountain road, a car-park drift. There are no drift zones, gates or prescribed lines, and no separate "drift physics". It's one car, driven properly, on any road.
 
-**Thank you** to everyone who sent logs from wheels I've never owned, drove test sessions, or spotted things as small as a controller stick drifting enough to steal the steering. You've helped me get the little things right.
+**Thank you** to everyone who sent logs from wheels I've never owned, drove test sessions, or spotted things as small as a controller stick drifting enough to steal the steering. You helped me get the little things right.
 
-## What changes in the car
+## How the car behaves
 
-| | What you get | Where |
-|---|---|---|
-| ⚙️ **Engine and clutch** | A clutch pedal with a bite point and travel. Dump it and the car lurches; slip it and it pulls away smoothly. Let the revs drop in gear and it stalls; restart with the clutch in or in neutral. Engine braking and clutch inertia. | Driving › Gearbox & clutch, Stalls & hill starts |
-| 🕹️ **Gearbox** | A real manual: H-pattern gates, a sequential lever and paddles together, downshifts that would over-rev refused, clutch needed for every shift (or it grinds), reverse only when stopped. Remembered per car model. Automatic still works. | Driving › Gearbox & clutch |
-| ⛰️ **Hills and weight** | Stop on a slope with the clutch in and the car rolls back. Pull away in a tall gear and it labours. Idle creep in 1st and reverse. Steering weight follows the car's mass and weight transfer. | Driving › Stalls & hill starts |
-| 🛞 **Tyres and road** | Force feedback built from the game's own tyre forces: the rim goes light at the grip limit, pulls into counter-steer in a slide, kicks over kerbs, thumps on landings, chatters on cobbles, floats on wet roads. | Wheel & force feedback |
-| 🎯 **Steering** | 1:1 rotation with real steering lock per car, rack friction and weight, softer-around-centre ratios, speed-sensitive steering. The in-car wheel turns exactly as far as yours. | Wheel & force feedback › Steering |
-| 🎥 **Cockpit** | A first-person camera from the driver's eyes in any car, a head that looks into corners and slides and comes back to the road, opentrack head tracking, a gear stick that follows your gear. | View › Camera, Cabin |
-| 🛟 **Assists, optional** | Auto-blip, ignition cut, launch control, counter-steer help, cruise and a speed limiter. All off unless you want them, and none of them ever drives for you. | Driving › Assists |
-| 📊 **See what happened** | Telemetry (pedals, G-meter, tyres, drift analysis, a car radar) and **Record drive**: a report of every slide, tyre recovery, steering delay and force-feedback response from one drive. | HUD, Setup & tools › Record drive |
+Everything here is a setting with a description, and it starts at sensible defaults. The harshest parts (stalling, clutch to shift) are off until you turn them on.
 
-Everything is a setting. Each page has a short description of every slider, and realistic defaults you can soften.
+### ⚙️ Engine and clutch
+- **A real clutch pedal.** It has a bite point and engagement travel. Slip it to pull away smoothly; dump it and the car lurches, the engine judders and the wheel kicks (**Rough clutch shock**).
+- **Stalling** (Engine can stall). If the revs fall too low in gear, the engine dies. Restart with the clutch in or in neutral, like most manual cars. Starting in gear with the clutch up is refused.
+- **Engine braking and clutch inertia** you can feel (Simulation).
 
-## Wheel Bridge 0.9.2 beta · The cockpit
+### 🕹️ Gearbox
+- **A real manual.** Use H-pattern gates, a sequential lever or paddles, in any combination.
+- **Clutch to shift.** Every shift needs the clutch past the bite point, otherwise it grinds and stays out.
+- **Safety refusals.** Downshifts that would over-rev are refused, and reverse goes in only when you're (nearly) stopped.
+- **Per car.** The manual or automatic choice is remembered for each car model. The automatic still works.
 
-**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta) · [Changelog](CHANGELOG.md)
+### ⛰️ Hills and weight
+- **Roll back on hills.** Clutch in and off the brake on a slope, and the car rolls back. Stalled in gear, it holds.
+- **Hill load.** Pulling away uphill in a tall gear, the engine labours.
+- **Idle creep** in 1st, 2nd and reverse.
+- **Weight transfer and braking weight** change how heavy the steering feels.
 
-**Sit in the car and drive it.** First person no longer flickers at the roadside, the head looks into corners and slides and comes back to the road, and it works in any car.
+### 🛞 Tyres and road
+- **Tyre force feedback** is built from the game's own tyre forces. The rim goes light at the front grip limit, pulls into counter-steer in a slide and buzzes on wheelspin.
+- **The road through the wheel.** Each wheel's suspension is read:
+  - A kerb under one front wheel kicks the rim toward it.
+  - Landings thump, and crests go light.
+  - Each surface has its own feel: cobbles chatter, gravel crunches, grass wobbles.
+- **Wet roads.** The steering goes lighter in rain, and heavy rain at speed can make the front float.
+- **Crash jolt and impact kick** when you hit something.
 
-| What | How |
-|---|---|
-| 🎥 **First person** | Head swing glides between two cameras (no flicker). Head turn limit, return speed and field of view in **View > Camera**. |
-| 🎮 **Map anything, anywhere** | Every gear, car, camera, cruise and limiter function takes a wheel button, a second button, a key and a controller combo. **Button mapping** folder. |
-| 🕹️ **One shifter, two modes** | H gates, the sequential lever and wheel paddles all work together; gate to gate without a stop in neutral. |
-| 🦶 **Clutch matters** | With **Engine can stall** on: no clutch, no shift (it grinds). A rough release lurches the car. |
-| 📊 **Record a drive** | **Setup & tools > Record drive**, then open `WheelBridge\tools\drive-report.html`: slides, tyre recovery, steering response and force feedback, explained. |
-| 📡 **Car radar** | A spotter in the telemetry: cars beside you light up the side they're on. |
+### 🎯 Steering
+- **1:1 rotation.** The game steers exactly as far as your rim turns, with **Real steering lock** per car.
+- **Steering feel.** Rack friction and weight, a softer feel around centre, small-turn boost and speed-sensitive steering.
+- **Driving feel presets** (Futo, City, SUV and more), each with its own force and steering character.
+- **Auto-tune force** and **Wheel type** settings suit gear, belt and direct-drive bases.
 
-The menu is simpler: six folders, a description under every setting, and a **Button test** page that shows each device's axes and buttons. The HUD editor moves every telemetry block on its own.
+### 🎥 Cockpit
+- **First person from the driver's eyes** in any car. You can set the field of view and the seat position.
+- **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. **Head turn limit** and **Head return speed** are adjustable.
+- **opentrack head tracking.**
+- **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
+- **Cabin sounds** (shift, grind, indicators) are optional.
 
-[Read the full changelog](CHANGELOG.md) · [Drive recording and analysis](docs/drive-analysis.md)
+### 🛟 Assists (optional, none drives for you)
+- Steering assist modes: Custom, Off, Street, Training.
+- Counter-steer assist.
+- Auto-blip on downshifts, ignition cut on upshifts and launch control.
+- Cruise control and a speed limiter.
+
+### 🧰 Setup and sharing
+- **Setup guide** on first start: pedals, clutch, rotation and force direction, step by step.
+- **Auto-tune force** sets your force level by driving for 45 s. **Wheel type** picks starting settings for gear, belt or direct-drive bases.
+- **Setup codes:** copy your tuning as a WB1 code and paste someone else's. It never includes bindings, strength or calibration, and **Undo changes** brings yours back.
+- **Button layouts** are saved per wheel brand, up to 3 each, and the controller can take over at any time (the wheel pauses and comes back).
+- **Local report ZIP** collects your log and settings for a bug report. Nothing is sent anywhere.
 
 ## Install
 
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.2-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip). Use this package to play.
+2. Download [WheelBridge-0.9.2-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip).
 3. Choose **Mods → Open folder**. Extract the package and place the files below beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -83,107 +105,176 @@ mods/
 ├── WheelBridge.asi
 ├── WheelBridge.manifest.ini
 ├── WheelBridge.ini
-└── WheelBridge/
+└── WheelBridge/          menus, skins, sounds, tools (drive report)
 ```
 
 > [!TIP]
-> **Updating?** Back up all Wheel Bridge files outside `mods` first. Replace the ASI, copy the manifest beside it, merge the asset folder and **keep your INI** for bindings and calibration. New settings start at their defaults.
+> **Updating?** First back up all Wheel Bridge files somewhere outside `mods`. Then replace the ASI, copy the manifest beside it, merge the `WheelBridge` folder and **keep your own INI** so your bindings and calibration stay. New settings start at their defaults. To roll back, restore the backup.
 
 ### Other runtimes
 
-VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 1.0.2.1 should work when they run **ViceHook** and load **SDL3.dll**, because that's all Wheel Bridge needs from them. They're untested so far, so please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one. Put the same files beside `ViceHook.dll` in the runtime's mods folder.
+VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 1.0.2.1 should work if they run **ViceHook** and load **SDL3.dll**, because that's all Wheel Bridge needs from them. They're untested so far, so please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
 
 | Runtime | Mods folder | SDL3 |
 |---|---|---|
 | **larp, larp-more-better and other larp forks** | `mods` beside `larp.exe`, or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH` |
 | **Project ReVIve** | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
-| **Kelvaroq** | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) added on Kelvaroq's Mods page | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
-| **VIctory and its forks** (such as VIctory Bogdy) | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
+| **Kelvaroq** | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
+| **VIctory and its forks** | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
 
-`WheelBridge.log` names the runtime it found on its `Runtime:` line. If the pedals move in the menu but not the car, the log says where that runtime expects `SDL3.dll`.
+`WheelBridge.log` names the runtime it found on its `Runtime:` line. If the pedals move in the menu but not in the car, the log says where that runtime expects `SDL3.dll`.
 
 ### Multiplayer mods
 
-Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop, driving your own car with the wheel, pedals, gearbox and force feedback as usual. None of them is tested yet, so a [wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) from a multiplayer session is very welcome.
+Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
-- **Expect some features to be missing.** Many multiplayer mods bring their own ViceHook, and often an older version than Wheel Bridge is built for. VI:MP does: there, the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading are all off. Driving, force feedback and the manual gearbox don't need those. From the next version, `WheelBridge.log` lists exactly what's off.
-- **Leave Wheel Bridge in `mods`.** A mod that swaps in its own `ViceHook.dll` while you play should put yours back afterwards.
-- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `68cafddabb0ba46fa19bf6f2ce233ca8feb2ced0c9825a00266c9df364a4069f`.
+- **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `e01aa41bab5abaae069c4c1a31d3546b8febf30ad31ab5ab424d2da2a535a524`.
 
-**To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
+**To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and your other mods in place.
 
 ## First drive
 
-Start with low force, 900° rotation and your wheel driver’s centring spring off. Park before opening the menu.
+1. **Start gently:** low force, 900° rotation, and your wheel software's centring spring off. Park before opening the menu.
+2. **Open the menu:**
 
-| Keyboard | DualSense | Xbox |
-|:---:|:---:|:---:|
-| Press <kbd>&#92;</kbd> | Press R1 + D-pad right | Hold View + Menu |
+   | Keyboard | DualSense | Xbox |
+   |:---:|:---:|:---:|
+   | <kbd>&#92;</kbd> | R1 + D-pad right | Hold View + Menu |
 
-Open **Setup & tools → Calibrate pedals**. Release all pedals, press **Right**, then press and release each pedal separately. With two pedals, press **Enter** at the clutch prompt. Check the bars and press **Enter** to save.
+3. **Calibrate the pedals:** **Setup & tools → Calibrate pedals**. Release every pedal, press **Right**, then press and release each pedal on its own. Check the bars and press **Enter**.
+4. **Check the direction:** make a slow turn. If the wheel pulls away from centre, turn on **Wheel & force feedback → Force feedback → Invert force direction**.
+5. **Tune the force:** run **Auto-tune force (drive 45 s)** on a normal drive.
+6. **Go full manual** when you're ready:
+   - **Driving → Gearbox & clutch → Manual gearbox** and **Clutch to shift**.
+   - **Driving → Stalls & hill starts → Engine can stall**.
+   - Map your shifter under **Button mapping → Gear buttons**. **Map gears with the shifter** asks for each gear in turn.
 
-Make a slow turn. If the wheel pulls away from centre, stop and check **Force feedback → Invert force direction**. Then try **Auto-tune force** on a normal drive.
+   Save your game before trying the manual gearbox.
 
-For the full experience, turn on **Driving › Gearbox & clutch › Manual gearbox** and **Driving › Stalls & hill starts › Engine can stall**, map your shifter under **Button mapping › Gear buttons**, and drive into town. Save your game before trying the manual gearbox.
+## The menu
+
+The first page has six folders, plus Save, Undo, Save & close and Close without saving. Esc goes back one level. Every setting has a description underneath, and a page's current state shows there too.
+
+| Folder | Pages |
+|---|---|
+| **Wheel & force feedback** | Steering · Force feedback · Driving feel preset · Simulation |
+| **Driving** | Gearbox & clutch · Stalls & hill starts · Assists · Handbrake |
+| **View** | Camera · Cabin |
+| **HUD** | Speedometer · RPM LEDs · Telemetry |
+| **Button mapping** | Gear buttons · Car buttons · Camera buttons · Controller buttons · Button test |
+| **Setup & tools** | Setup guide · Calibrate pedals · Show advanced settings · Copy / Read / Apply setup code · Record drive · Create local report ZIP · Change menu key · Menu theme |
+
+With **Show advanced settings** off, each page shows only its main settings.
+
+- **Mouse:** click to change settings, and use **EDIT HUD** to drag the HUD around.
+- **Sharing a setup:** **Copy setup code** puts your tuning on the clipboard as a WB1 code. It doesn't include your bindings, strength or calibration.
+
+## Controls
+
+**Every function, any input.** Select a function under **Button mapping**, press **Enter**, then press one of these:
+
+- **A wheel or shifter button.** If the function already has one, the new button is added as a second. That way your wheel paddles and your shifter's sequential lever both shift.
+- **A key.** Wheel Bridge takes the key away from the game only while you drive, and warns you if the game uses it, for example H for headlights.
+- **Two controller buttons held together**, such as Touchpad + Square. Wheel Bridge can't hide a controller press from the game, so a single button would do two jobs at once. Each button alone keeps its game job. The menu's own R1 + D-pad right combo can't be used.
+
+Press **Left** on a function to clear all its bindings. The H-pattern gears and the controller-button pages use wheel buttons only.
+
+**Shifters with H and sequential on the same buttons** (VelocityOne Multi-Shift): map both. Wheel Bridge tells them apart by how you press:
+- **A quick tap is a sequential shift.** After the first tap, later taps shift instantly.
+- **A hold is the H gear.** The first time, gears that share a button with the sequential lever take about a quarter of a second to engage; after that, holds go straight in.
+
+**Button test** shows every connected device like a sim's controller page:
+- its eight axes, with the travel you've reached so far and what each one drives;
+- a numbered button grid that lights when you press a button and is tinted for buttons that already have a job.
+
+## HUD and telemetry
+
+- **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
+- **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph and a **car radar**.
+  - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
+  - Telemetry is on by default, showing the drift meter and the radar.
+- **Car radar:** a spotter showing cars within 20 m from above. The side a car is alongside glows orange.
+- **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
+- **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.
+
+### Drift challenge
+
+**Can you hold a slide for eight seconds?** Select **Futo** and drive forward at 20 km/h or more, keeping the slip angle between 10° and 90°.
+
+- **Outcomes:** each slide ends as a controlled exit, recovered, stopped, spin, impact or interrupted.
+- **Personal bests:** only clean slides set one, and records are kept per car, input, assist setting and scoring version. A spin or a crash loses the run, and a bad data sample can't erase your best.
+- **Fair scoring:** there's no line, proximity or wall bonus, and the score never changes how the car drives.
+
+## Record a drive
+
+**Setup & tools → Record drive** records one drive into `WheelBridge-session-<n>.csv` in `mods`. Press it again to stop and save.
+
+- All channels share one clock: inputs, steering, force feedback, tyres, motion and slides.
+- It's written after you stop, never in the force loop, so driving is exactly the same with it on or off.
+- Files stay on your PC.
+
+To read a recording, open **`mods\WheelBridge\tools\drive-report.html`** in a browser and pick the CSV. You'll see:
+- every **slide**, with its lead-up and a plain sentence such as "Throttle fell from 100% to 44% while sideslip grew from 24° to 93°";
+- **tyre recovery**, with when the wheelspin settled and when the car straightened, reported separately;
+- **steering response**, measured from your input to the game and then to the front wheels;
+- **self-alignment**, showing how the wheel returns to centre and how often the force clips;
+- **differential behaviour**, the left/right drive per axle.
+
+With **Show advanced settings** on, **Setup & tools** also lists the research recorders (gearbox test, suspension test, road test) for anyone helping me dig into the game.
+
+Every figure is labelled **observed** (read from the game), **estimated** (derived by Wheel Bridge) or **modeled** (Wheel Bridge's own output). The report states facts and doesn't guess causes. Details are in [docs/drive-analysis.md](docs/drive-analysis.md).
 
 ## My R5 settings
 
-I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Here are the settings people have been asking for. Park, open the menu with <kbd>&#92;</kbd> and select **Futo** under **Driving feel preset** first. Turn on **Show advanced settings** in **Setup & tools** to see all the sliders.
+I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Park, open the menu, select **Futo** under **Wheel & force feedback → Driving feel preset**, and turn on **Setup & tools → Show advanced settings** to see every slider.
 
-| Menu | My settings |
+| Page | My settings |
 |---|---|
 | Steering | Wheel rotation **900°**, steering speed **1.45×**, center dead zone **0%**, small-turn boost **26%** |
 | Steering at speed | High-speed steering boost **200%**, boost complete at **80 km/h** |
 | Force feedback | Centering **55%**, damper **40%**, lighter when sliding **70%**, road texture **45%**, crash jolt **60%** |
-| Simulation | Steering rack friction **30%**, steering rack weight **20%**, braking weight **50%**, tyre scrub **40%** |
-| Suspension (Simulation) | Kerb kicks **50%**, front thump **50%**, rear vibration **40%**, surface feel **50%** |
-| Stalls & hill starts | Engine can stall **on**, hill load **100%**, roll back on hills **on**, creep **off** |
-| Speedometer | **km/h**, size **24%**, horizontal position **79%**, vertical position **84%**, shift light **92%** |
+| Simulation | Steering rack friction **30%**, steering rack weight **20%**, braking weight **50%**, tyre scrub **40%**, kerb kicks **50%**, front thump **50%**, rear vibration **40%**, surface feel **50%** |
+| Gearbox & clutch | Manual **on**, clutch to shift **on** |
+| Stalls & hill starts | Engine can stall **on**, hill load **100%**, roll back on hills **on**, rough clutch shock **70%**, creep **off** |
+| Camera | Head swing **on**, head turn limit **20°** |
+| Speedometer | **km/h**, size **24%**, position **79% / 84%**, shift light **92%** |
 
-These are my in-game values. Keep your own pedal calibration, bindings and force direction. Start with low force and try the steering at low speed before adding the high-speed boost. If the car feels twitchy, reduce that boost first. Got your own? Share it with **Copy setup code**.
+Keep your own pedal calibration, bindings and force direction. If the car feels twitchy, reduce the high-speed boost first. If you have your own setup, share it with **Copy setup code**.
 
 ## Supported hardware
 
-Community reports cover MOZA, Logitech, Thrustmaster and other devices. Check your exact model for known issues. The Turtle Beach VelocityOne Race wheelbase still needs a confirmation.
+Community reports cover MOZA, Logitech, Thrustmaster, Fanatec, Simucube, Simagic, Asetek, Cammus, VRS, PXN and others. USB pedals, shifters and handbrakes are recognised by their USB ids, including VNM, Heusinkveld, Leo Bodnar and the VelocityOne Multi-Shift. Check your exact model for known issues.
 
 **[Check your wheel and shifter](DRIVER-GUIDE.md#supported-hardware)** · [Send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)
-
-## Drift challenge
-
-**Can you hold a slide for eight seconds?** Select **Futo** and drive. The drift meter is on by default in **HUD › Telemetry**. Drive forward at 20 km/h or more, keep the slip angle between 10° and 90° and watch the multiplier climb to **×5**. A spin or a crash loses the run; only clean slides set your personal record, kept per car. Prefer evidence to points? Set **Drift meter style** to **Analysis**.
-
-| [Choose a driving preset](DRIVER-GUIDE.md#find-your-driving-feel) | [Set up your HUD](DRIVER-GUIDE.md#speedometer-hud) |
-|:---:|:---:|
-| <img src="docs/menu-preview-neon.png" width="415" alt="Wheel Bridge settings in the Neon theme"> | <img src="docs/speedometer-preview.png" width="415" alt="Custom speedometer and RPM display"> |
-
-[Challenge rules](DRIVER-GUIDE.md#drift-challenge) · [Manual gearbox](DRIVER-GUIDE.md#manual-gearbox-optional) · [Force feedback](DRIVER-GUIDE.md#force-feedback) · [Telemetry](DRIVER-GUIDE.md#telemetry)
-
-## Share a drive
-
-**Show me what you drive.** A clean hill start, a missed shift or a drift you barely saved all count. A 15-second phone clip is plenty. If you can, get the wheel and screen in the same shot.
-
-- **[Share a clip or setup](https://github.com/maruyamajin/wheel-bridge/issues/new?template=community_drive.yml)** · Link your video or paste your WB1 setup code. Include your wheel model so another driver can try it.
-- **[Report a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)** · Even if everything works, tell me. Try a slow turn, brake, open the map and go back to driving. Did the steering come straight back?
-
-**[Join the Wheel Bridge Discord](https://discord.gg/p3cAEgYJYh)** for clips, setups and quick help. Post clips in #clips, share setup codes in #setups-and-presets, and ask in #help. GitHub posts and Discord are both public, so keep personal details out of screenshots and check an INI before you share it.
 
 ## Troubleshooting
 
 | Problem | First check |
 |---|---|
 | Pedal bars move but the car stays still | Install SDL3 in VODKA and restart the game. |
-| Game stopped launching with ViceHook 0.25.0 | [Update ViceHook](https://github.com/0x000NULL/vicehook/releases/tag/v0.27.1) before changing wheel settings. |
-| Steering pulls away from centre | Stop and check **Force feedback → Invert force direction**. |
-| **CLUTCH IN TO START** | The car is in gear. Press the clutch or shift to neutral, then press Engine. |
-| The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off under **Driving › Stalls & hill starts**. |
-| A shift grinds and stays out | **Clutch to shift** is on: press the clutch past the bite point to shift, or turn it off under **Driving › Gearbox & clutch**. |
-| Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)** under **Force feedback**. |
+| Steering pulls away from centre | **Force feedback → Invert force direction**. |
+| A shift grinds and stays out | **Clutch to shift** is on. Press the clutch past the bite point, or turn it off under **Driving → Gearbox & clutch**. |
+| The engine won't start | You're in gear. Press the clutch or shift to neutral, then press Engine. |
+| The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off. |
+| A button does two things | It may also be bound as a key or second button. Select the function and press **Left** to clear it, then map it again. |
+| Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)**. |
+| The wheel pauses when I touch the controller | That's on purpose (the controller takes over). Turn it off with **Controller pauses the wheel** under Steering. |
 
-[Full driver guide](DRIVER-GUIDE.md) · [Settings reference](DRIVER-GUIDE.md#settings-reference) · [Troubleshooting](DRIVER-GUIDE.md#troubleshooting) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)
+[Full driver guide](DRIVER-GUIDE.md) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)
+
+## Share a drive
+
+**Show me what you drive.** A clean hill start, a missed shift or a drift you barely saved all count. A 15-second phone clip is plenty; get the wheel and the screen in the same shot if you can.
+
+- **[Share a clip or setup](https://github.com/maruyamajin/wheel-bridge/issues/new?template=community_drive.yml)**: link your video or paste your WB1 setup code, with your wheel model.
+- **[Report a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)**: even if everything works.
+
+**[Join the Discord](https://discord.gg/p3cAEgYJYh)** for clips (#clips), setup codes (#setups-and-presets) and help (#help). GitHub and Discord are public, so keep personal details out of screenshots and check an INI before you share it.
 
 ## Building
 
-Build **0.9.2 beta** from its release tag. Run these commands with Git, CMake and Visual Studio’s x64 C++ tools.
+Build **0.9.2 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
@@ -194,14 +285,16 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-[Build guide and tests](DRIVER-GUIDE.md#building) · [Contributing](CONTRIBUTING.md) · [Roadmap](DRIVER-GUIDE.md#roadmap) · [Community credits](DRIVER-GUIDE.md#community-credits)
+The drive report has its own test: `node tests/js/drive-analysis.test.js`. [Build guide](DRIVER-GUIDE.md#building) · [Contributing](CONTRIBUTING.md) · [Roadmap](DRIVER-GUIDE.md#roadmap)
 
-## Support
+## Credits and support
 
-Wheel Bridge stays **free and open source**. If you enjoy driving with it, you can support me as an independent developer. Every feature and update is available to everyone.
+Wheel Bridge stays **free and open source**. The **softer centre** and the extra hardware recognition come from [trevorkinzer's Linux port](https://github.com/trevorkinzer/wheel-bridge). The cabin wheel's pose hook follows ViceHook's pose code by Ethan Aldrich (MIT). Full credits are in [NOTICE.md](NOTICE.md).
+
+If you enjoy driving with it, you can support me as an independent developer. Every feature stays available to everyone.
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy_me_a_coffee-E63779?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/mrmjin)
 
-A star, a driving clip or a test report from your wheel helps too. Come say hi on [Discord](https://discord.gg/p3cAEgYJYh).
+A star, a driving clip or a test report from your wheel helps too.
 
 [GPL-3.0-or-later](LICENSE) · [Third-party credits](NOTICE.md) · [Back to top ↑](#top)

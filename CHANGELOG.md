@@ -38,6 +38,7 @@ a controller, and a drive recorder that explains what the car did.
 - **Driving tips** pop-ups (clutch in to start, stalled ...) are off by default.
 
 ### HUD and telemetry
+- **Research recorders** (gearbox, suspension, road test) are back in every build, listed under Setup & tools when Show advanced settings is on.
 - **Every telemetry block moves on its own** in the HUD editor; JOIN puts them back in one strip.
 - **Car radar:** cars within 20 m from above, orange on the side where one is alongside.
 - Telemetry is on by default with the drift meter and the radar. The radar and G-meter glide between readings instead of stepping.
