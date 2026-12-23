@@ -272,6 +272,7 @@ struct MotionConfig {
     double gForce = 0.5;      // 0..1: the head shifts and nods with the g-forces
     double horizon = 0.5;     // 0..1: the head holds the horizon against the car's roll
     double swing = 0.5;       // 0..1: 0 = settles without overshoot, 1 = loose neck
+    double returnSpeed = 2.0; // how fast the head turns back to the road ahead (1 = as fast as it turns away)
 };
 
 struct HeadPose { double yaw = 0, pitch = 0, roll = 0, x = 0, y = 0, z = 0; };
@@ -291,8 +292,10 @@ inline double slipDeg(double vRight, double vForward) {
 struct HeadMotion {
     Spring yaw, pitch, roll, x, y;
     HeadPose target;   // last aim, for tests and logs
+    double slipPeak = 0;      // the slide's biggest angle so far (degrees, signed)
+    bool returning = false;   // turning back toward the road ahead
 
-    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; }
+    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; slipPeak = 0; returning = false; }
 
     HeadPose step(const MotionInput& in, const MotionConfig& c) {
         const double dt = std::clamp(in.dt, 0.0, 0.1);
@@ -301,7 +304,14 @@ struct HeadMotion {
         // toward the corner (in a slide to the right, the car drifts left
         // and the head turns left), a little more than the slide angle.
         // At most 45 degrees at 100%: past that the far side of the road is gone.
-        const double look = std::clamp(slipDeg(in.vRight, in.vForward) * 0.9, -45.0, 45.0) * c.driftLook * moving;
+        // As the slide fades the look lets go sooner than the slide itself: at
+        // half the slide's peak it looks a quarter as far (with a quick return).
+        const double slip = slipDeg(in.vRight, in.vForward) * moving;
+        if (slip * slipPeak <= 0 || std::fabs(slip) > std::fabs(slipPeak)) slipPeak = slip;
+        else slipPeak += (slip - slipPeak) * (1.0 - std::exp(-dt / 1.5));   // a new, smaller slide later starts fresh
+        const double rel = std::fabs(slipPeak) > 1.0 ? std::clamp(std::fabs(slip) / std::fabs(slipPeak), 0.0, 1.0) : 1.0;
+        const double release = std::pow(rel, std::clamp(c.returnSpeed, 0.5, 4.0) - 0.0);
+        const double look = std::clamp(slip * 0.9, -45.0, 45.0) * release * c.driftLook;
         // Look into the corner: about a third of a second of the car's turning.
         const double ahead = std::clamp(in.yawRate * 0.3, -25.0, 25.0) * c.lookAhead * smooth01(2.0, 6.0, in.speed);
         target.yaw = std::clamp(look + ahead, -55.0, 55.0);
@@ -318,7 +328,8 @@ struct HeadMotion {
         // Turning back toward the road ahead is quicker than turning away, so
         // the view is forward again as the slide ends.
         const bool back = std::fabs(target.yaw) < std::fabs(yaw.x) - 1.0 || target.yaw * yaw.x < 0;
-        yaw.step(target.yaw, dt, back ? 3.0 : 1.6, back ? std::max(zeta, 0.85) : zeta);
+        returning = back && std::fabs(yaw.x) > 3.0;
+        yaw.step(target.yaw, dt, back ? 1.6 * std::clamp(c.returnSpeed, 0.5, 4.0) : 1.6, back ? std::max(zeta, 0.85) : zeta);
         pitch.step(target.pitch, dt, 2.2, zeta);
         roll.step(target.roll, dt, 2.0, zeta);
         x.step(target.x, dt, 2.0, zeta);

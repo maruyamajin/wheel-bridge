@@ -195,6 +195,24 @@ int main() {
             do { p = h.step(straight, full); ++k; } while (std::fabs(p.yaw) > 5 && k < 600);
             assert(k < 30);
         }
+        // A slide that fades over 1.2 s: the head is back before the slide ends,
+        // and sooner with a higher Head return speed.
+        {
+            auto backAfter = [&](double returnSpeed) {
+                MotionConfig f = cfg; f.driftLook = 1.0; f.returnSpeed = returnSpeed;
+                HeadMotion h; HeadPose p; double t = 0; const double dt = 1.0 / 35;
+                for (int i = 0; i < 35 * 8; ++i, t += dt) {
+                    const double slip = t < 2 ? 40 * t / 2 : t < 3 ? 40 : t < 4.2 ? 40 * (1 - (t - 3) / 1.2) : 0;
+                    MotionInput in; in.dt = dt; in.speed = 15;
+                    in.vForward = 15 * std::cos(slip * kDeg); in.vRight = 15 * std::sin(slip * kDeg);
+                    p = h.step(in, f);
+                    if (t > 3 && std::fabs(p.yaw) < 5) return t - 3;
+                }
+                return 99.0;
+            };
+            const double slow = backAfter(1.0), normal = backAfter(2.0), quick = backAfter(3.0);
+            assert(normal < 1.0 && quick < normal && normal < slow);
+        }
         // Turning left at 30 deg/s, 20 m/s: look left into the corner, pushed right.
         MotionInput corner; corner.speed = 20; corner.vForward = 20; corner.yawRate = 30;
         const HeadPose c = settle(corner);
