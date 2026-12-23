@@ -5,8 +5,8 @@
 
 **Racing wheels, pedals and H-shifters for GTA VI**
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1-beta"><img alt="0.9.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.1-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.2_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta"><img alt="0.9.2 release notes" src="https://img.shields.io/badge/Release_notes-0.9.2-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -29,43 +29,31 @@ I started Wheel Bridge because I wanted to do something ordinary in GTA VI. Wait
 
 Some of you sent logs from wheels I’ve never owned. Trevor drove six test sessions to help track down gearbox delays. Others spotted things as small as a controller stick drifting enough to steal the steering. **Thank you for helping me get the little things right.**
 
-## Wheel Bridge 0.9.1 beta · Hill starts
+## Wheel Bridge 0.9.2 beta · The cockpit
 
-**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.1-beta) · [Changelog](CHANGELOG.md)
+**[Download the Windows x64 ZIP](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip)** · [Release notes](https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.2-beta) · [Changelog](CHANGELOG.md)
 
-**Stop on a hill in a manual car.** Press the clutch, lift off the brake and the car starts to roll back. Find the bite point with a little throttle and it holds. Drop the clutch in 2nd and it stalls. That's the ordinary driving 0.9.1 is about.
+**Sit in the car and drive it.** First person no longer flickers at the roadside, the head looks into corners and slides and comes back to the road, and it works in any car.
 
-| On the hill | At the wheel |
+| What | How |
 |---|---|
-| 🟢 **Clutch in, foot off the brake** | The car rolls back down the slope. Stalled in gear with the clutch up, it holds. |
-| 🟠 **Pulling away in a taller gear** | The engine labours. 1st pulls, 2nd needs revs and a slipping clutch, 3rd stalls. |
-| 🔵 **Revving with the clutch up** | It can't save you. A stopped car in gear can't rev, so dumping the clutch stalls. |
-| 🟣 **Restarting after a stall** | Clutch in, or neutral, before the engine will turn over, like most manual cars. |
+| 🎥 **First person** | Head swing glides between two cameras (no flicker). Head turn limit, return speed and field of view in **View > Camera**. |
+| 🎮 **Map anything, anywhere** | Every gear, car, camera, cruise and limiter function takes a wheel button, a second button, a key and a controller combo. **Button mapping** folder. |
+| 🕹️ **One shifter, two modes** | H gates, the sequential lever and wheel paddles all work together; gate to gate without a stop in neutral. |
+| 🦶 **Clutch matters** | With **Engine can stall** on: no clutch, no shift (it grinds). A rough release lurches the car. |
+| 📊 **Record a drive** | **Setup & tools > Record drive**, then open `WheelBridge\tools\drive-report.html`: slides, tyre recovery, steering response and force feedback, explained. |
+| 📡 **Car radar** | A spotter in the telemetry: cars beside you light up the side they're on. |
 
-All of it lives on the new **Stalls & hill starts** page: **Engine can stall**, **Hill load**, **Roll back on hills** and idle creep. Stalling stays off until you turn it on. Roll back works with the manual gearbox, and braking while rolling backward now brakes instead of revving the engine.
+The menu is simpler: six folders, a description under every setting, and a **Button test** page that shows each device's axes and buttons. The HUD editor moves every telemetry block on its own.
 
-### Easier setup
-
-- **Auto-tune force.** In **Force feedback**, select **Auto-tune force (drive 45 s)** and drive normally. It sets **Force level** so the strongest forces stay just below clipping, and adjusts **Overall strength** so the wheel feels as strong as before.
-- **Settings for your wheel type.** **Wheel type** detects gear, belt or direct drive from your wheel's name. **Use settings for this wheel type** sets minimum force, damper, spring stiffness and soft clipping to suit it. **Minimum force** lifts small forces past the dead band of gear-driven wheels such as the G29, G923 and T150.
-- **Map gears with the shifter.** In **Shifter**, select **Map gears with the shifter**, then put the stick in each gear as the menu asks.
-- **Share your setup as a code.** **Copy setup code** in the main menu puts your steering, feedback, simulation and HUD tuning on the clipboard as a WB1 code. Bindings, strength and calibration stay yours. Someone else parks, copies the code, then uses **Read setup code** and **Apply setup code**. **Undo changes** brings their own settings back.
-
-### HUD and cars
-
-- **Move the HUD with the mouse.** Park, open the menu and press <kbd>H</kbd> (or click **EDIT HUD**) to drag the speedometer and telemetry. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels. Needs ViceHook's mouse support.
-- **Live preview** under **Speedometer** shows sample speed, gear and revs while you're parked on that page. **Auto brightness** dims the HUD in dark scenes and is off by default.
-- **This car gearbox** (Gearbox & clutch) remembers Manual or Automatic for each car model.
-- **Drift catches on road cars.** When the rim spins back fast during a slide, the pull eases just before the wheels line up with the car, so it doesn't overshoot. **Drift mode** is now **Steering assist**: Custom, Off, Street or Training.
-
-0.9's road feel is all still here: kerb kicks, surface feel, wet roads and the crash jolt. [Read the full changelog](CHANGELOG.md) · [Explore the tyre data](docs/research/TYRES.md) · [How suspension works](docs/SUSPENSION.md)
+[Read the full changelog](CHANGELOG.md) · [Drive recording and analysis](docs/drive-analysis.md)
 
 ## Install
 
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip). Use this package to play.
+2. Download [WheelBridge-0.9.2-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.2-beta/WheelBridge-0.9.2-beta.zip). Use this package to play.
 3. Choose **Mods → Open folder**. Extract the package and place the files below beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -100,7 +88,7 @@ Wheel Bridge has no multiplayer of its own and sends nothing over the network. I
 
 - **Expect some features to be missing.** Many multiplayer mods bring their own ViceHook, and often an older version than Wheel Bridge is built for. VI:MP does: there, the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading are all off. Driving, force feedback and the manual gearbox don't need those. From the next version, `WheelBridge.log` lists exactly what's off.
 - **Leave Wheel Bridge in `mods`.** A mod that swaps in its own `ViceHook.dll` while you play should put yours back afterwards.
-- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.1 beta's `WheelBridge.asi` that's `051990860482a915ed6d061b45ea1a37d5c8300447b1db9e439a4f9418a7b01b`.
+- **VI:MP server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256, to `vimp_allowed_files` in `server.cfg`. For 0.9.2 beta's `WheelBridge.asi` that's `1b2738fa5209ea1e2c0438793af73db06453216d019f6829b5085fcdd02ce2c0`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 
@@ -172,12 +160,12 @@ Community reports cover MOZA, Logitech, Thrustmaster and other devices. Check yo
 
 ## Building
 
-Build **0.9.1 beta** from its release tag. Run these commands with Git, CMake and Visual Studio’s x64 C++ tools.
+Build **0.9.2 beta** from its release tag. Run these commands with Git, CMake and Visual Studio’s x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.1-beta
+git switch --detach 0.9.2-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
