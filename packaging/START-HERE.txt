@@ -1,7 +1,7 @@
 Wheel Bridge 0.9.1-beta for Windows x64
 =======================================
 
-Unofficial, single-player only, use at your own risk.
+Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
 BETA: please report how your wheel works (GitHub > Issues > Wheel test report).
 Help, clips and setups: Discord https://discord.gg/p3cAEgYJYh
 Save your game before trying the manual gearbox.
@@ -43,6 +43,9 @@ NEW IN 0.9.1 (menu: backslash key)
   speedometer and telemetry with the mouse. Enter saves, Esc cancels.
 - Gearbox & clutch > This car gearbox remembers Manual or Automatic per model.
 - Drift mode is now Steering assist (Custom, Off, Street, Training).
+- Other runtimes (larp forks, Project ReVIve, Kelvaroq) and VI:MP multiplayer
+  should work but are untested: see the README. WheelBridge.log names the
+  runtime and lists any features its ViceHook can't provide.
 
 NEW IN 0.9
 - The road through the wheel (menu > Simulation): each wheel's suspension

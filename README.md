@@ -62,7 +62,7 @@ All of it lives on the new **Stalls & hill starts** page: **Engine can stall**, 
 
 ## Install
 
-**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Single-player only** · Unofficial
+**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([VI:MP multiplayer](#multiplayer-vimp) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.27.1 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
 2. Download [WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1/WheelBridge-0.9.1-beta.zip). Use this package to play.
@@ -93,6 +93,14 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 | **VIctory and its forks** (such as VIctory Bogdy) | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
 
 `WheelBridge.log` names the runtime it found on its `Runtime:` line. If the pedals move in the menu but not the car, the log says where that runtime expects `SDL3.dll`.
+
+### Multiplayer (VI:MP)
+
+Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside [VI:MP](https://github.com/VI-MP/VI-MP), driving your own car with the wheel, pedals, gearbox and force feedback as usual. That's untested so far, so a [wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) from a VI:MP session is very welcome.
+
+- **Leave Wheel Bridge in `mods`.** VI:MP puts its own `ViceHook.dll` there while its game runs, and puts yours back afterwards.
+- **Some features are off in VI:MP** because its ViceHook is an older build: the mouse in the menu and HUD editor, the 1:1 steering wheel in the car, cabin sounds and the car-weight reading. Driving, force feedback and the manual gearbox don't need any of those. `WheelBridge.log` lists what's off.
+- **Server owners:** VI:MP servers check the files in each player's `mods` folder. To let Wheel Bridge in, add its file name, or better its SHA-256 from the release notes, to `vimp_allowed_files` in `server.cfg`.
 
 **To uninstall**, close the game and move the Wheel Bridge files and folder out of `mods`. Leave ViceHook and other mods in place. Restore your backup together to roll back.
 

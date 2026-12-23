@@ -103,7 +103,7 @@ mods/
     └── sounds/
 ```
 
-**Another runtime?** larp-more-better, Project ReVIve, Kelvaroq and VIctory forks need ViceHook and SDL3.dll too. See [Other runtimes](README.md#other-runtimes) for their mods folders.
+**Another runtime?** larp-more-better, Project ReVIve, Kelvaroq and VIctory forks need ViceHook and SDL3.dll too. See [Other runtimes](README.md#other-runtimes) for their mods folders. Playing on [VI:MP](README.md#multiplayer-vimp)? See what changes there.
 
 **Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel and 0.9.1's **Roll back on hills** are on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
 
@@ -508,7 +508,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 
 More wheel tests are welcome, especially on the G920 and VelocityOne Race. I'd like to get better starting settings for each wheel and make the setup guide catch problems like reversed feedback and a busy MOZA serial port.
 
-Longer-term ideas include a wheel-button lap timer with splits, rev lights for more wheel brands, more car controls and support for additional runtimes and game builds. I'd love to cruise with friends on wheels one day. The current plugin is for single-player use.
+Longer-term ideas include a wheel-button lap timer with splits, rev lights for more wheel brands, more car controls and support for additional runtimes and game builds. I'd love to cruise with friends on wheels one day. Wheel Bridge has no multiplayer of its own, but it is meant to work inside VI:MP ([details](README.md#multiplayer-vimp)).
 
 ## Reporting issues
 

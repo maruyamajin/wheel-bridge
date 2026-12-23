@@ -9053,6 +9053,26 @@ void loadUi() {
             const wchar_t* slash = wcsrchr(exe, L'\\');
             log(fmt(L"Runtime: %ls (layer \"%hs\", %ls).", runtimeName(g_runtime), layer, slash ? slash + 1 : exe));
         }
+        {
+            // Older ViceHooks (such as the one VI:MP brings) lack some calls: say
+            // which features that turns off, so a report shows it at once.
+            static const struct { const char* fn; const wchar_t* what; } kOptional[] = {
+                {"getMouseState", L"mouse in the menu and HUD editor"},
+                {"gameFn", L"1:1 steering wheel in the car"},
+                {"unloadHandlerRegister", L"steering kept through the pause menu"},
+                {"audioPlay", L"cabin sounds"},
+                {"vehicleHandlingGet", L"car weight (stalls and hills use an average car)"},
+                {"worldGetAll", L"tandem distance"},
+                {"blockGameKey", L"menu keys kept from the game"},
+                {"hudNotice", L"game-style notices"},
+            };
+            std::wstring off;
+            for (const auto& o : kOptional)
+                if (!GetProcAddress(hook, o.fn)) off += (off.empty() ? L"" : L"; ") + std::wstring(o.what);
+            if (!off.empty()) log(L"ViceHook features missing here, so these are off: " + off + L".");
+        }
+        if (GetModuleHandleW(L"vimp.asi"))
+            log(L"Multiplayer: VI:MP found. Wheel Bridge drives only your own car and sends nothing over the network.");
         if (hookBuild && hookBuild(build, sizeof(build)) > 0) {
             log(fmt(L"ViceHook %hs.", build));
             known = std::sscanf(build, "%u.%u.%u", &major, &minor, &patch) == 3;

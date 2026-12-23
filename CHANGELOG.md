@@ -61,6 +61,9 @@ wizard, and merged both.
   the "no SDL3" message says where that runtime expects SDL3.dll. Each one
   loads SDL3.dll and lists pads with SDL_GetGamepads, as VODKA does, so the
   virtual controller should reach the game. Untested outside VODKA so far.
+- **VI:MP multiplayer:** Wheel Bridge notes VI:MP in the log, and lists the
+  features an older ViceHook (such as the one VI:MP brings) turns off. The
+  README says how server owners let Wheel Bridge in (vimp_allowed_files).
 
 ### HUD and menu
 - **Research recorders left out of the release:** the Record gearbox,
