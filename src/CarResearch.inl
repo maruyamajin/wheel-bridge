@@ -381,7 +381,26 @@ void inputs(Natives& n, uint64_t now, double speed) {
     run.nameAt = run.okSince = 0;
 }
 
+// Once a session: the code of the game's wheel-by-tag function (its first bytes
+// are ViceHook's), to read where a car keeps its wheels. Reads only.
+void wheelCode() {
+    static bool done = false;
+    if (done || !g_gameCar.carOk) return;
+    done = true;
+    static const auto find = proc<void* (*)(const char*, int*)>(GetModuleHandleW(L"ViceHook.dll"), "patternFind");
+    int count = 0;
+    const uint64_t at = find ? reinterpret_cast<uint64_t>(find("41 89 D0 41 8D 40 E2", &count)) : 0;
+    uint8_t code[384];
+    if (!at || !g_link.mem.get(at, code, sizeof(code))) { log(fmt(L"Wheel code: not found (%d).", count)); return; }
+    for (int k = 0; k < 3; ++k) {
+        std::wstring hex;
+        for (int i = 0; i < 128; ++i) hex += fmt(L"%02X", code[k * 128 + i]);
+        log(fmt(L"Wheel code (%d found) %llX+%03X: ", count, static_cast<unsigned long long>(at), k * 128) + hex);
+    }
+}
+
 void tick(Natives& n, const Entity& veh, bool driving, double speed) {
+    if (driving) wheelCode();
     Run& r = run;
     if (r.step == kOff) return;
     const uint64_t now = GetTickCount64();

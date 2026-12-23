@@ -165,6 +165,38 @@ private:
 // on a boost gauge. Forza sends PSI.
 constexpr double kPsiPerBar = 14.5038;
 
+// Handing the game its controls directly (SET_CONTROL_VALUE_NEXT_FRAME): what
+// to ask for so the car gets `steer` (-1..1) or `pedal` (0..1). The game bends
+// steering (control^1.2, no dead zone) and skips the first 3% of a pedal, as
+// recorded: 0.20 -> 0.143, 0.60 -> 0.542; pedal 0.14 -> 0.11, 0.72 -> 0.71.
+inline double steerControl(double steer) {
+    if (!std::isfinite(steer)) return 0.0;
+    return std::copysign(std::pow(std::min(1.0, std::fabs(steer)), 1.0 / 1.2), steer);
+}
+inline double pedalControl(double pedal) {
+    if (!(pedal > 0.0)) return 0.0;
+    return 0.03 + 0.97 * std::min(1.0, pedal);
+}
+// Does the car follow what it is asked for? Fed steady moments with the wheel
+// turned; decides after 40: 1 follows, -1 does not, 0 not known yet.
+class Follows {
+public:
+    void reset() { n_ = 0; err_ = size_ = 0; }
+    int step(double asked, double got) {
+        if (std::fabs(asked) < 0.1) return 0;
+        err_ += std::fabs(asked - got); size_ += std::fabs(asked);
+        if (++n_ < 40) return 0;
+        const int r = err_ < 0.35 * size_ ? 1 : -1;
+        error = err_ / n_;
+        reset();
+        return r;
+    }
+    double error = 0;
+private:
+    int n_ = 0;
+    double err_ = 0, size_ = 0;
+};
+
 // The game's gear numbers -> ours: 0 reverse, 1.. forward, -1 neutral / unknown.
 inline int shownGear(int current, int first, int reverse) {
     if (first < 0 || current < 0) return -1;

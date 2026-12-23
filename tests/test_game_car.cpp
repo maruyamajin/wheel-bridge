@@ -171,5 +171,16 @@ int main() {
         put(d, 0xD0, 0, 0); put(d, 0xD4, 0, 0);                                    // no tank: never shown empty
         assert(decodeTanks(d.data(), d.size(), engine, k) && k.fuelLevel() == 1);
     }
+    {   // Direct input: the control that gives a steering or pedal value, against what the game made of it.
+        assert(near_(steerControl(0.542), 0.60, 0.002) && near_(steerControl(-0.143), -0.20, 0.003) && near_(steerControl(0.301), 0.37, 0.003));
+        assert(steerControl(0) == 0 && steerControl(1) == 1 && steerControl(-3) == -1 && steerControl(NAN) == 0);
+        assert(near_(pedalControl(0.11), 0.14, 0.004) && near_(pedalControl(0.71), 0.72, 0.004) && pedalControl(0) == 0 && pedalControl(1) == 1 && pedalControl(NAN) == 0);
+        Follows w; int r = 0;
+        for (int i = 0; i < 200; ++i) assert(w.step(0.05, 0) == 0);                // straight ahead says nothing
+        for (int i = 0; i < 40; ++i) r = w.step(0.4, 0.38);
+        assert(r == 1 && near_(w.error, 0.02, 1e-9));
+        for (int i = 0; i < 40; ++i) r = w.step(-0.4, 0);
+        assert(r == -1);
+    }
     std::puts("game_car ok");
 }

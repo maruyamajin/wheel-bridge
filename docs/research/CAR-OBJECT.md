@@ -94,7 +94,21 @@ Setup & tools > **Car research run** (`src/CarResearch.inl`) says on screen what
 to do and records every part, the four wheel objects and what the parts point
 at, for: tyre temperature and wear, damage per wheel.
 At the end, hands off, it asks the game to steer and to pull the handbrake, by
-name: with SET_CONTROL_VALUE_NEXT_FRAME (0x045C4FA1175DA798, controls named as
+name (result below): with SET_CONTROL_VALUE_NEXT_FRAME (0x045C4FA1175DA798, controls named as
 INPUT_VEH_MOVE_LR) and with the driver-input function behind ViceHook's
 `vehiclePedal` (0xEA0151DC is joaat `throttle`, 0x0E83633C is joaat `brake`).
 Either would let Wheel Bridge steer without a virtual controller.
+
+## Second run: direct input
+
+- SET_CONTROL_VALUE_NEXT_FRAME(0, INPUT_VEH_MOVE_LR, 0.6) steered a parked car,
+  hands off: steering input 0.542 at once and held, front wheels moving at about
+  90 degrees a second. INPUT_VEH_HANDBRAKE pulls the handbrake.
+- The function behind `vehiclePedal` pulls the handbrake as joaat `handbrake`
+  (the control stayed 0 while the car's own handbrake was on). No name tried
+  steers with it.
+- Control to car: steering = control^1.2, some moments at speed nearer ^1.45;
+  pedals = (control - 0.03) / 0.97.
+- Nothing that was recorded warms up in a 34 s burnout but the engine, so no tyre
+  temperature in the car's parts. The four wheel objects weren't among them; how
+  the game finds them is next.

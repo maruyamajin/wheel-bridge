@@ -413,6 +413,7 @@ struct Config {
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
+    bool directInput = false;    // hand the game steering and pedals itself, over the virtual controller
     bool nitroScan = false;      // research: look for the nitro amount near the gearbox
     bool feelLog = false;        // log bumps, landings, shift kicks and peak g (tuning)
     CarProfile car;              // the chosen driving feel preset, applied to every car
@@ -553,6 +554,9 @@ void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotat
 }
 std::atomic<float> g_forwardMs{0};        // the car's speed along its own length, + = forward (script thread)
 std::atomic<uint64_t> g_forwardAt{0};
+// Direct input: what the wheel thread wants the car to get, for the script thread.
+std::atomic<float> g_directSteer{0}, g_directGas{0}, g_directBrake{0};
+std::atomic<uint64_t> g_directAt{0};
 double shiftPoint(const Config& c) { return (c.car.known && c.car.enabled) ? c.car.shiftAt : c.hud.shiftAt; }
 Live g_live;  // wheel thread only
 std::atomic<uint64_t> g_heartbeat{0};    // GetTickCount64 of the last script tick
@@ -1252,6 +1256,7 @@ void loadConfig(Config& c = g_cfg) {
     c.steering.speedBoost = std::clamp(iniDouble(L"Steering", L"SpeedBoost", 150.0) / 100.0, 0.0, 3.0);
     c.steering.boostFullKmh = std::clamp(iniDouble(L"Steering", L"BoostFullSpeedKmh", 80.0), 20.0, 250.0);
     c.steering.realRatio = iniBool(L"Steering", L"RealRatio", false);
+    c.directInput = iniBool(L"Steering", L"DirectInput", false);
     c.steering.ratio = std::clamp(iniDouble(L"Steering", L"Ratio", 12.0), 5.0, 25.0);
     c.throttle = readPedal(L"Throttle");
     c.brake = readPedal(L"Brake");
@@ -3828,6 +3833,18 @@ void runWheel() {
                     stickOut = wb::counterSteerAssist(stickOut, wb::steeringToStick(targetRaw, steer), csAmount, assist);
                 }
                 g_studyStick.store(float(stickOut/32767.));
+                {   // The same for Direct input: the steering itself, no stick dead zone to skip.
+                    wb::SteeringConfig plain = steer;
+                    plain.deadzoneComp = 0.0;
+                    double want = wb::steeringToStick(steerRaw, plain);
+                    if (assist > 0.0 && csAmount > 0.0) {
+                        const double lockDeg = steer.realRatio ? wb::gameFrontLock(steerMs) : g_live.ffb.frontLock;
+                        const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), lockDeg, steer.gain, steer.innerDeadzone, steer.centerSoftness);
+                        const long targetRaw = static_cast<long>(std::lround(wb::kAxisCenter + frac * 32767.0 * (steer.invert ? -1.0 : 1.0)));
+                        want = wb::counterSteerAssist(want, wb::steeringToStick(targetRaw, plain), csAmount, assist);
+                    }
+                    g_directSteer.store(static_cast<float>(want / 32767.0));
+                }
                 g_sdl.setAxis(g_pad, kLeftX, static_cast<int16_t>(std::lround(stickOut)));
                 const bool lookOn = allowCamera && cameraOut.mode == wb::cam::kGame && !g_camLookBehind.load() &&
                     !g_phoneUp.load() && now < g_nativeLookUntil.load();
@@ -4018,6 +4035,8 @@ void runWheel() {
                 g_simCoupling.store(float(coupling),std::memory_order_relaxed);
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
+                g_directGas.store(static_cast<float>(rt)); g_directBrake.store(static_cast<float>(lt));
+                g_directAt.store(now);
                 const int timedGear = g_manualActive.load() ? gearNo : g_gearShown.load();
                 // Input check (issue #7): throttle or brake sent, but neither the
                 // engine nor the car answers - the game is taking its triggers
@@ -6524,6 +6543,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "Blocks pedal starts when parked with the engine off. Entry never switches off a running engine. The game can still start a car itself."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
+    {"Direct input (test)", "Gives the game your steering, throttle and brake itself, through its own control function: full precision, no stick dead zone. The virtual controller stays underneath, and it switches itself off if the car doesn't follow. Off by default."},
     {"Real steering ratio", "Like a real steering rack: the front wheels turn by your rim's angle divided by Steering ratio, the same at any speed and in every car. The game cuts steering as you go faster; this takes the cut out, up to what the game allows. Replaces Steering speed and the boost. Off by default."},
     {"Steering ratio", "Real steering ratio: how far you turn the rim for one degree at the front wheels. 12 to 16 is a road car, 8 to 11 a race or drift car."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
@@ -6657,6 +6677,7 @@ void buildMenu() {
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
         tog("Real steering ratio", L"Steering", L"RealRatio", &c.steering.realRatio),
         num("Steering ratio", L"Steering", L"Ratio", &c.steering.ratio, 1, 5, 25, 0.5, " : 1", 1),
+        tog("Direct input (test)", L"Steering", L"DirectInput", &c.directInput),
         num("Softer around center", L"Steering", L"CenterSoftness", &c.steering.centerSoftness, 100, 0, 80, 5, "%", 0),
         num("Center dead zone", L"Steering", L"InnerDeadzone", &c.steering.innerDeadzone, 100, 0, 10, 0.5, "%", 1),
         sub("Your wheel"),
@@ -13304,6 +13325,46 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
     g_nitroLevel.store(static_cast<float>(nitro.level));
 }
 
+// Direct input, every script tick: steering, throttle and brake handed to the
+// game by its own function, on top of the virtual controller, which still
+// carries them (a missed tick changes nothing). The car's own steering input is
+// compared with what was asked; if it doesn't follow, this stops for the session.
+void directTick(Natives& n, bool driving) {
+    constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
+    static bool off = false, said = false, confirmed = false, taken = true;
+    static wb::gamecar::Follows follows;
+    static double was = 0;
+    if (!g_cfg.directInput) { off = said = confirmed = false; follows.reset(); return; }
+    const uint64_t now = GetTickCount64();
+    if (off || !driving || g_wheelPaused.load() || !g_wheelConnected.load() || g_hudBlocked.load() || !g_directAt.load() || ageMs(now, g_directAt.load()) > 100) return;
+    if (!n.has(kSetNext)) { off = true; log(L"Direct input: not in this game build; the virtual controller drives."); return; }
+    static const uint32_t steerId = joaat("INPUT_VEH_MOVE_LR"), gasId = joaat("INPUT_VEH_ACCELERATE"), brakeId = joaat("INPUT_VEH_BRAKE");
+    auto give = [&](uint32_t id, double v) {
+        const float f = static_cast<float>(v);
+        uint64_t cell = 0;
+        std::memcpy(&cell, &f, sizeof(f));
+        const uint64_t* r = n.run(kSetNext, {0, id, cell});
+        return r && (r[0] & 0xFF) != 0;
+    };
+    const double steer = g_directSteer.load();
+    // What the car took of the last one (read this tick, before asking again).
+    if (g_gameCar.fresh(now) && g_gameCar.carOk && std::fabs(steer - was) < 0.01) {
+        const int f = follows.step(steer, g_gameCar.car.steer);
+        if (f > 0 && !confirmed) { confirmed = true; log(fmt(L"Direct input: the car follows (off by %.3f on average).", follows.error)); }
+        if (f < 0) {
+            off = true;
+            log(fmt(L"Direct input: the car doesn't follow (off by %.2f on average); off, the virtual controller drives.", follows.error));
+            toast("Direct input off: the car didn't follow");
+            return;
+        }
+    }
+    was = steer;
+    const bool a = give(steerId, wb::gamecar::steerControl(steer)), b = give(gasId, wb::gamecar::pedalControl(g_directGas.load())),
+               c = give(brakeId, wb::gamecar::pedalControl(g_directBrake.load()));
+    taken = a && b && c;
+    if (!said) { said = true; log(fmt(L"Direct input: steering, throttle and brake go straight to the game (%ls).", taken ? L"taken" : L"NOT taken")); }
+}
+
 void clearSlide(bool resetBest) {
     g_tandemDistance=0;
     const double best=resetBest ? 0. : g_sessionDrift.best;
@@ -13991,6 +14052,7 @@ void scriptMain() {
                     }
                 }
             }
+            directTick(natives, driving);
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
 #if WB_RESEARCH
             carresearch::tick(natives,camVeh,driving,speed);

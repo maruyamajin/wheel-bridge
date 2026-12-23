@@ -13,6 +13,7 @@
 - **Fuel:** GTA VI cars have a real tank that empties with the engine's work. SimHub's fuel gauge and Engine data show it.
 - **Nitro, exactly:** the speedometer's nitro bar shows the game's own nitro, how much is left and when it fires, instead of a guess from the car's push, with any input device. A **Nitro kick** (Force feedback, 30%) goes through the rim as it fires.
 - **Real steering ratio** (Steering, off by default): the front wheels turn by your rim's angle divided by a ratio you set (12 : 1 by default), the same at any speed and in every car, like a real rack. Replaces the gain and the high-speed boost.
+- **Direct input (test)** (Steering, off by default): steering, throttle and brake go to the game through its own control function instead of only the virtual controller's stick: full precision and no dead zone. It checks that the car follows and stops by itself if it doesn't.
 - **With a controller,** the speedometer's rev needle and gear, the pedal block and recordings are live. They used to freeze at the wheel's last values.
 
 ## 0.9.2-beta (2026-12-23)
