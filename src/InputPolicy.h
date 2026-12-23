@@ -75,6 +75,7 @@ constexpr WheelId kSimWheels[] = {
     {0x3670, 0x0500, L"Simagic", true},      // EVO Sport
     {0x3670, 0x0501, L"Simagic", true},      // EVO
     {0x3670, 0x0502, L"Simagic", true},      // EVO Pro
+    {0x36E6, 0x400D, L"PXN", true},          // VD4
     {0x36E6, 0x400F, L"PXN", true},          // VD6
     {0x11FF, 0x1212, L"PXN", true},          // V12
     {0x11FF, 0x1112, L"PXN", true},          // V12 Lite

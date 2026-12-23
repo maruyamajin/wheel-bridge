@@ -10449,7 +10449,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.3-beta");
+        else std::snprintf(pos, sizeof(pos), "v0.9.4-dev");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -13668,7 +13668,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.3-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.4-dev starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -14439,7 +14439,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.3-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4-dev"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

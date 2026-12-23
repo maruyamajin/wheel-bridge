@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (after 0.9.3-beta)
+
+- **PXN VD4:** recognised without any setting, and starts at 20% strength like the other direct-drive bases.
+
 ## 0.9.3-beta (2026-12-24)
 
 0.9.3 reads your car's real engine from the game: torque, boost, fuel and nitro,
