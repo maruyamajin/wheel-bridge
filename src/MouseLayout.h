@@ -11,8 +11,8 @@ struct Rect {
 struct Place {double x=0,y=0,size=0;};
 // The speedometer, then each telemetry block on its own (they can sit
 // apart), then the old radio slot (kept for the box maths).
-enum Panel {Dial,Inputs,GMeter,Drift,Tyres,Graph,Radio,kPanels};
-constexpr int kTeleParts=5;   // Inputs..Graph
+enum Panel {Dial,Inputs,GMeter,Drift,Tyres,Graph,Radar,Radio,kPanels};
+constexpr int kTeleParts=6;   // Inputs..Radar
 inline Rect box(int i,Place p,double ratio) {
     const float h=float(p.size*.01),w=float(h*ratio);
     return {float(p.x*.01)-(i==Dial?w*.5f:i==Radio?w:0),
@@ -44,7 +44,7 @@ inline void snap(int i,Place& p,double ratio){
 // top-left and height (% of the screen), the shown blocks and the aspect.
 inline Place stripPlace(Place strip,int part,const bool shown[kTeleParts],double aspect){
     double x=strip.x;
-    for(int k=0;k<part;k++) if(shown[k]) x+=strip.size*1.04/aspect;
+    for(int k=0;k<part;k++) if(shown[k]) x+=strip.size*(k==Graph-Inputs?1.84:1.04)/aspect;
     return {x,strip.y,strip.size};
 }
 inline bool safe(float speed,bool blocked,bool phone) {

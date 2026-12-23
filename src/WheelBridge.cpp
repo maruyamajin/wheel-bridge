@@ -31,6 +31,7 @@
 #include <windows.h>
 #include "DashTools.h"
 #include "MouseLayout.h"
+#include "Bindings.h"
 #include "CityClutch.h"
 #include "GearStudy.h"
 #include "VehicleCatalog.h"
@@ -347,6 +348,20 @@ struct GearConfig {
     double limiterKmh = 50;      // speed limiter (its button switches it on)
 };
 
+// Per function (wb::bind::Fn): a second device button, a key and a
+// controller combo, beside its main wheel button.
+struct BindSet {
+    int alt[wb::bind::kCount], key[wb::bind::kCount], pad[wb::bind::kCount];
+    BindSet() { for (int i = 0; i < wb::bind::kCount; ++i) { alt[i] = -1; key[i] = 0; pad[i] = -1; } }
+    bool any(int f) const { return alt[f] >= 0 || key[f] > 0 || pad[f] >= 0; }
+};
+// Their ini names (the wheel button's own key; [Keyboard] / [Controller], and +"2" in the button layout).
+const wchar_t* const kBindKey[wb::bind::kCount] = {
+    L"ShiftUpButton", L"ShiftDownButton", L"ReverseButton", L"ToggleButton",
+    L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
+    L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
+    L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame"};
+
 struct Config {
     GearConfig gear;
     AxisId clutchAxis = kSlider0;
@@ -357,11 +372,13 @@ struct Config {
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
     bool padButtonsOnly = true;      // only its buttons and D-pad do: a drifting stick never takes over (0.9)
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
+    bool drivingTips = false;        // on-screen driving tips (clutch in to start, stall, lugging)
     DeviceMatch pedals;
     AxisId steeringAxis = kX, throttleAxis = kZ, brakeAxis = kRz;
     wb::SteeringConfig steering;
     wb::PedalConfig throttle, brake;
     wb::cam::Bindings cameraKeys;
+    BindSet binds;
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];  // wheel button per car function, -1 = none
     bool swapIndicators = false; // left and right indicator swapped
@@ -382,6 +399,7 @@ struct Config {
     bool logRawAxes = false;
     double cabinVolume = 0;
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
+    bool cabinStick = true;      // the cabin's gear stick moves to the gear held
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
@@ -421,13 +439,13 @@ struct Config {
     } leds;
     struct Telemetry {
         bool enabled = false;
-        bool inputs = true, gmeter = true, graph = true, drift = true, tyres = true;
+        bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true;
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
         // Each block's own place (pedals, G-meter, drift, tyres, graph) once
         // moved apart in the HUD editor; x < 0: it sits in the strip above.
-        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+        wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
     } tele;
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
@@ -467,6 +485,7 @@ struct Live {
     FfbConfig ffb;
     GearConfig gear;
     wb::cam::Bindings cameraKeys;
+    BindSet binds;
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];
     bool povDpad = false;
@@ -667,6 +686,11 @@ void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_reverseReq{0};         // Reverse button presses (sequential: R, again N)
+// Keyboard and controller bindings (wb::bind::Fn bits).
+std::atomic<uint32_t> g_vKeyHeld{0}, g_vKeyLatch{0};   // keys held / pressed since the wheel thread looked
+std::atomic<uint32_t> g_vPadHeld{0};                   // controller combos held
+std::atomic<bool> g_padLearnWanted{false};             // the menu waits for a controller combo
+std::atomic<int> g_padLearnGot{-1};                    // a learned combo (or -2 - button: one button alone)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
 std::atomic<bool> g_clutchIn{false};
 std::atomic<float> g_padThrottle{0.0f};   // driver's pedal before clutch modulation
@@ -780,6 +804,7 @@ std::atomic<uint64_t> g_forwardAt{0};
 std::atomic<bool> g_brakeReverses{false};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
+std::atomic<int> g_forwardGears{6};        // the car's forward gears (manual gearbox)
 std::atomic<uint8_t*> g_playerGbPub{nullptr};  // the player's gearbox, once found
 std::atomic<bool> g_nitroHeld{false};
 std::atomic<float> g_nitroLevel{1.0f};
@@ -1100,7 +1125,7 @@ long iniLong(const wchar_t* section, const wchar_t* key, long fallback) {
     return (end && *end == L'\0') ? v : fallback;
 }
 
-const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph"};
+const wchar_t* const kTelePartKey[wb::layout::kTeleParts] = {L"Inputs", L"GMeter", L"Drift", L"Tyres", L"Graph", L"Radar"};
 double iniDouble(const wchar_t* section, const wchar_t* key, double fallback) {
     const std::wstring s = iniString(section, key, L"");
     if (s.empty()) return fallback;
@@ -1173,6 +1198,7 @@ void loadConfig(Config& c = g_cfg) {
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
     c.padButtonsOnly = iniBool(L"Wheel", L"ControllerButtonsOnly", true);
     c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
+    c.drivingTips = iniBool(L"Cabin", L"DrivingTips", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
     c.shifter = readMatch(L"Shifter", L"", L"");
     c.extraNames = splitList(iniString(L"Shifter", L"AlsoNames", L"conspit"));
@@ -1228,6 +1254,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.extensionLight = pct(L"Simulation", L"ExtensionLight", 50);
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
+    c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
     c.ffb.weightTransfer = pct(L"Simulation", L"WeightTransfer", 0);
@@ -1289,16 +1316,22 @@ void loadConfig(Config& c = g_cfg) {
     c.leds.flash = iniBool(L"RpmLeds", L"Flash", true);
     c.leds.protocol = std::clamp(iniDouble(L"RpmLeds", L"Protocol", 0.0), 0.0, 2.0);
     c.leds.logitech = iniBool(L"RpmLeds", L"Logitech", false);
-    c.tele.enabled = iniBool(L"Telemetry", L"Enabled", false);
-    c.tele.inputs = iniBool(L"Telemetry", L"Inputs", true);
-    c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", true);
-    c.tele.graph = iniBool(L"Telemetry", L"Graph", true);
+    c.tele.enabled = iniBool(L"Telemetry", L"Enabled", true);
+    c.tele.inputs = iniBool(L"Telemetry", L"Inputs", false);
+    c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", false);
+    c.tele.graph = iniBool(L"Telemetry", L"Graph", false);
     c.tele.drift = iniBool(L"Telemetry", L"Drift", true);
-    c.tele.tyres = iniBool(L"Telemetry", L"Tyres", true);
+    c.tele.tyres = iniBool(L"Telemetry", L"Tyres", false);
+    c.tele.radar = iniBool(L"Telemetry", L"Radar", true);
     c.tele.size = std::clamp(iniDouble(L"Telemetry", L"Size", 16.0), 6.0, 40.0);
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
+    for (int f = 0; f < wb::bind::kCount; ++f) {
+        const long k = iniLong(L"Keyboard", kBindKey[f], 0), pd = iniLong(L"Controller", kBindKey[f], -1);
+        c.binds.key[f] = (k > 0 && k < 256 && !wb::bind::menuOnlyKey(static_cast<unsigned>(k))) ? static_cast<int>(k) : 0;
+        c.binds.pad[f] = wb::bind::valid(static_cast<int>(pd)) ? static_cast<int>(pd) : -1;
+    }
     for (int k = 0; k < wb::layout::kTeleParts; ++k) {
         const std::wstring n = kTelePartKey[k];
         const double px = iniDouble(L"Telemetry", (n + L"X").c_str(), -1.0);
@@ -2890,8 +2923,30 @@ void stopLedThread() {
 // thread (PadMenu.h). gs null: no pad this pass.
 void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
     static wb::padmenu::Nav nav;
-    if (!gs) { nav.reset(); return; }
+    static wb::bind::ComboLearner learner;
+    static bool learning = false;
+    if (!gs) { nav.reset(); g_vPadHeld.store(0); return; }
     const auto lay = wb::padmenu::layoutFor(g_padVid.load());
+    const uint64_t held = wb::bind::padMask(gs->rgbButtons, gs->rgdwPOV[0]);
+    {   // Combos held (both buttons) for the functions bound to them.
+        uint32_t v = 0;
+        for (int f = 0; f < wb::bind::kCount; ++f) {
+            const uint64_t m = wb::bind::comboMask(g_live.binds.pad[f]);
+            if (m && (held & m) == m) v |= 1u << f;
+        }
+        g_vPadHeld.store(v);
+    }
+    // The menu waits for a combo: the pad doesn't move the menu meanwhile.
+    if (g_padLearnWanted.load()) {
+        if (!learning) { learner.begin(held); learning = true; }
+        int got = -1, single = -1;
+        const auto r = learner.step(held, got, single);
+        if (r == wb::bind::ComboLearner::Got) g_padLearnGot.store(got);
+        else if (r == wb::bind::ComboLearner::Single) g_padLearnGot.store(-2 - single);
+        nav.reset();
+        return;
+    }
+    learning = false;
     wb::padmenu::Pad p;
     const DWORD pov = gs->rgdwPOV[0];
     if (LOWORD(pov) != 0xFFFF) {
@@ -2949,6 +3004,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
             g_live.cameraKeys=g_cfg.cameraKeys;
+            g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
         }
         if (g_wheel && g_ffbAvailable && g_live.ffb.strength != appliedStrength) {
@@ -3109,15 +3165,18 @@ void runWheel() {
                     const bool toggleHeld = (gs.rgbButtons[lay.toggleA] & 0x80) &&
                                             (lay.toggleB < 0 || (gs.rgbButtons[lay.toggleB] & 0x80));
                     const bool baseline = wb::padBaseline(padReads,live,g_menuUiNow.load());
+                    uint64_t reserved = 0;   // buttons of a bound combo don't pick the pad up
+                    for (int f = 0; f < wb::bind::kCount; ++f) reserved |= wb::bind::comboMask(g_live.binds.pad[f]);
                     if (!baseline) {
                         for (int bt = 0; bt < 32 && !padUsed; ++bt) {
+                            if ((reserved >> bt) & 1) continue;
                             if (bt == lay.toggleA && (lay.toggleB < 0 || toggleHeld)) continue;
                             if (bt == lay.toggleB && toggleHeld) continue;
                             if ((gs.rgbButtons[bt] & 0x80) && !(padLast.rgbButtons[bt] & 0x80)) {
                                 padUsed = true; padSource = bt;
                             }
                         }
-                        if (!padUsed && LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) { padUsed = true; padSource = 32; }
+                        if (!padUsed && !(reserved >> wb::bind::kPovUp) && LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) { padUsed = true; padSource = 32; }
                         for (int ax = 0; ax < kAxisIdCount && !padUsed && !g_cfg.padButtonsOnly; ++ax)
                             if (std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span) { padUsed = true; padSource = 33 + ax; }
                     }
@@ -3289,13 +3348,36 @@ void runWheel() {
         cameraSession=g_inputSession;
         const bool allowCamera=ok && sameDevice && driving && !g_menuUiNow.load() &&
             !g_menuOpenNow.load() && !g_wheelPaused.load() && !g_hudBlocked.load();
-        const auto cameraOut=camera.step(g_live.cameraCycle,g_live.cameraKeys,
+        // Keyboard, controller combos and second buttons: one bit per function.
+        auto rawDown=[&](int src)->bool {
+            if (src<0 || src>=kButtonLimit) return false;
+            if (src<64) return ok && (ws.rgbButtons[src]&0x80)!=0;
+            const int slot=extraSlot(src);
+            return slot>=0 && haveExtra[slot] && (ss[slot].rgbButtons[(src-64)%64]&0x80)!=0;
+        };
+        uint32_t vHeld=g_vKeyHeld.load()|g_vKeyLatch.exchange(0)|g_vPadHeld.load();
+        for (int f=0;f<wb::bind::kCount;++f) if (rawDown(g_live.binds.alt[f])) vHeld|=1u<<f;
+        static uint32_t vLast=0;
+        const uint32_t vPressed=vHeld&~vLast;
+        vLast=vHeld;
+        constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
+        wb::cam::Bindings camKeys=g_live.cameraKeys;
+        int* camField[4]={&camKeys.next,&camKeys.cockpit,&camKeys.tracked,&camKeys.game};
+        for (int i=0;i<4;++i) if (*camField[i]<0 && g_live.binds.any(wb::bind::kCamNext+i)) *camField[i]=kVirt+wb::bind::kCamNext+i;
+        const auto cameraOut=camera.step(g_live.cameraCycle,camKeys,
             g_live.buttonSource[4],g_live.buttonSource[6],allowCamera,[&](int src)->int {
-                if (!allowCamera || src<0 || src>=kButtonLimit) return -1;
-                if (src<64) return (ws.rgbButtons[src]&0x80)!=0;
-                const int slot=extraSlot(src);
-                if (slot<0 || !haveExtra[slot]) return -1;
-                return (ss[slot].rgbButtons[(src-64)%64]&0x80)!=0;
+                if (!allowCamera || src<0) return -1;
+                if (src>=kVirt) return (vHeld>>(src-kVirt))&1;
+                if (src>=kButtonLimit) return -1;
+                int level;
+                if (src<64) level=(ws.rgbButtons[src]&0x80)!=0;
+                else {
+                    const int slot=extraSlot(src);
+                    if (slot<0 || !haveExtra[slot]) return -1;
+                    level=(ss[slot].rgbButtons[(src-64)%64]&0x80)!=0;
+                }
+                for (int i=0;i<4;++i) if (src==*camField[i] && ((vHeld>>(wb::bind::kCamNext+i))&1)) level=1;
+                return level;
             });
         if (g_camMode.exchange(cameraOut.mode)!=cameraOut.mode)
             log(cameraOut.mode==wb::cam::kCockpit ? L"Camera: cockpit." :
@@ -3659,6 +3741,8 @@ void runWheel() {
                 const int xs = extraSlot(button);
                 return xs >= 0 && ((shPressed[xs] >> ((button - 64) % 64)) & 1) != 0;
             };
+            // A function's press: its wheel button, or its second button, key or combo.
+            auto hitFn = [&](int button, int fn) { return hit(button) || ((vPressed >> fn) & 1) != 0; };
             // H-pattern: the gear the stick sits in (or neutral). A sequential
             // shift (up/down buttons) hands the gear back to sequential shifting.
             {
@@ -3667,7 +3751,8 @@ void runWheel() {
                     shifterSession = g_inputSession;
                 }
                 const bool paddle = driving && !g_menuOpenNow.load() &&
-                    (hit(g_live.gear.upButton) || hit(g_live.gear.downButton) || hit(g_live.gear.reverseButton));
+                    (hitFn(g_live.gear.upButton, wb::bind::kShiftUp) || hitFn(g_live.gear.downButton, wb::bind::kShiftDown) ||
+                     hitFn(g_live.gear.reverseButton, wb::bind::kReverse));
                 const int hNow = hPattern.sample(now, g_live.shifterGear, bits, shBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
@@ -3693,13 +3778,16 @@ void runWheel() {
             }
             // Read the actual key after controller arbitration, including
             // an accessory press that itself returns control to the wheel.
-            const int key = g_live.carButton[kFnEngine];
+            const int engFn = wb::bind::kCarFirst + kFnEngine;
+            const bool vEngine = g_live.binds.any(engFn);
+            const int key = g_live.carButton[kFnEngine] >= 0 ? g_live.carButton[kFnEngine] : (vEngine ? 9999 : -1);
             const int slot = extraSlot(key);
-            const bool available = key >= 0 && (key < 64 || (slot >= 0 && haveExtra[slot]));
+            const bool available = vEngine || (key >= 0 && (key < 64 || (slot >= 0 && haveExtra[slot])));
             const uint64_t session = available && live && !calibrating && !g_menuOpenNow.load()
                 ? g_driverSession.load() : 0;
-            const bool down = available && ((key < 64 ? bits : shBits[slot]) >> (key % 64) & 1);
-            const bool enginePress = engineKey.sample(session, key, down, hit(key));
+            const bool down = available && ((key >= 0 && key < kButtonLimit && ((key < 64 ? bits : (slot >= 0 ? shBits[slot] : 0)) >> (key % 64) & 1)) ||
+                                            ((vHeld >> engFn) & 1));
+            const bool enginePress = engineKey.sample(session, key, down, hit(key) || ((vPressed >> engFn) & 1));
             g_engineHeld.store(down ? session : 0);
             if (enginePress) {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
@@ -3707,15 +3795,15 @@ void runWheel() {
                 g_enginePress.store(session);
             }
             if (driving && !g_menuOpenNow.load()) {
-                if (hit(g_live.gear.upButton)) g_shiftReq.fetch_add(1);
-                if (hit(g_live.gear.downButton)) g_shiftReq.fetch_sub(1);
-                if (hit(g_live.gear.toggleButton)) g_toggleReq.fetch_add(1);
-                if (hit(g_live.gear.reverseButton)) g_reverseReq.fetch_add(1);
+                if (hitFn(g_live.gear.upButton, wb::bind::kShiftUp)) g_shiftReq.fetch_add(1);
+                if (hitFn(g_live.gear.downButton, wb::bind::kShiftDown)) g_shiftReq.fetch_sub(1);
+                if (hitFn(g_live.gear.toggleButton, wb::bind::kGearboxToggle)) g_toggleReq.fetch_add(1);
+                if (hitFn(g_live.gear.reverseButton, wb::bind::kReverse)) g_reverseReq.fetch_add(1);
                 uint32_t fns = 0;
                 for (int f = 0; f < kCarFnCount; ++f)
-                    if (f != kFnEngine && f != kFnCruise && f != kFnLimiter && hit(g_live.carButton[f])) fns |= 1u << f;
-                if (hit(g_live.carButton[kFnCruise])) g_cruiseToggle.fetch_add(1);
-                if (hit(g_live.carButton[kFnLimiter])) g_limiterToggle.fetch_add(1);
+                    if (f != kFnEngine && f != kFnCruise && f != kFnLimiter && hitFn(g_live.carButton[f], wb::bind::kCarFirst + f)) fns |= 1u << f;
+                if (hitFn(g_live.carButton[kFnCruise], wb::bind::kCarFirst + kFnCruise)) g_cruiseToggle.fetch_add(1);
+                if (hitFn(g_live.carButton[kFnLimiter], wb::bind::kCarFirst + kFnLimiter)) g_limiterToggle.fetch_add(1);
                 if (fns) g_carFnPressed.fetch_or(fns);
             }
             {
@@ -3723,6 +3811,7 @@ void runWheel() {
                 for (int f = 0; f < kCarFnCount; ++f) {
                     const int b = g_live.carButton[f];
                     if (driving && b >= 0 && b < 64 && ((bits >> b) & 1)) held |= 1u << f;
+                    if (driving && ((vHeld >> (wb::bind::kCarFirst + f)) & 1)) held |= 1u << f;
                 }
                 g_carFnHeld.store(held);
             }
@@ -4427,6 +4516,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     const int shown = st.neutral ? -1 : (rev ? 0 : held - first + 1);
     g_gearShown.store(shown, std::memory_order_relaxed);
     g_heldGearNo.store(st.neutral ? -1 : (rev ? 0 : held - first + 1), std::memory_order_relaxed);
+    g_forwardGears.store(std::max(1, hiGame - first + 1), std::memory_order_relaxed);
 
     CallSlot* slot = mySlot();
     if (!slot || !g_afterStub) return;
@@ -5570,6 +5660,23 @@ struct Item {
     const char* help = nullptr;  // shown under the menu for the selected item
 };
 std::vector<Item> g_items;
+// The function (wb::bind::Fn) a Button item is, or -1 (H-pattern gears and
+// controller-button mapping have only their wheel button).
+int bindIdOf(const Item& it) {
+    if (it.kind != ItemKind::Button || !it.button) return -1;
+    const Config& c = g_cfg;
+    if (it.button == &c.gear.upButton) return wb::bind::kShiftUp;
+    if (it.button == &c.gear.downButton) return wb::bind::kShiftDown;
+    if (it.button == &c.gear.reverseButton) return wb::bind::kReverse;
+    if (it.button == &c.gear.toggleButton) return wb::bind::kGearboxToggle;
+    for (int f = 0; f < kCarFnCount; ++f) if (it.button == &c.carButton[f]) return wb::bind::kCarFirst + f;
+    if (it.button == &c.cameraKeys.next) return wb::bind::kCamNext;
+    if (it.button == &c.cameraKeys.cockpit) return wb::bind::kCamCockpit;
+    if (it.button == &c.cameraKeys.tracked) return wb::bind::kCamTracked;
+    if (it.button == &c.cameraKeys.game) return wb::bind::kCamGame;
+    return -1;
+}
+bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
 bool g_showAdvanced = false;   // the menu shows every setting (Menu > Advanced)
 char g_advancedLabel[48] = "Show advanced settings: Off";
 double g_buttonSlot = 1;         // button profile slot 1..3 (per wheel brand)
@@ -5609,6 +5716,9 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
+    {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
+    {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
     {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
     {"Standstill weight", "How heavy the wheel feels when the car is stopped (tyres scrubbing on the ground)."},
     {"Tyre force feedback", "Builds the force from the game's own tyre forces: you feel grip build and fade. Off: the simpler speed-and-angle model."},
@@ -6098,11 +6208,13 @@ void buildMenu() {
         num("opentrack UDP port", L"Camera", L"TrackPort", &c.cam.port, 1, 1024, 65535, 1, "", 0),
         head("Cabin"),
         tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
+        tog("Gear stick follows the gear", L"Cabin", L"GearStick", &c.cabinStick),
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
         tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
         tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
         tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
         tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
+        tog("Driving tips", L"Cabin", L"DrivingTips", &c.drivingTips),
         head("Speedometer"),
         sub("Look"),
         tog("Speedometer on", L"HUD", L"Enabled", &c.hud.enabled),
@@ -6143,6 +6255,7 @@ void buildMenu() {
         tog("Drift meter", L"Telemetry", L"Drift", &c.tele.drift),
         tog("Graph", L"Telemetry", L"Graph", &c.tele.graph),
         tog("Tyres", L"Telemetry", L"Tyres", &c.tele.tyres),
+        tog("Car radar", L"Telemetry", L"Radar", &c.tele.radar),
         sub("Size and place"),
         num("Telemetry size", L"Telemetry", L"Size", &c.tele.size, 1, 6, 40, 1, "%", 0),
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
@@ -6487,13 +6600,25 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.kind == ItemKind::Toggle) return *it.flag ? "On" : "Off";
     if (it.kind == ItemKind::Button) {
-        if (learning) return "Press a button...";
-        if (*it.button < 0) return "Not set";
-        const int xs = extraSlot(*it.button);
-        if (xs == 0) std::snprintf(buf, sizeof(buf), "Shifter %d", *it.button - 64);
-        else if (xs > 0) std::snprintf(buf, sizeof(buf), "%s%d %d", g_extraHandbrake[xs] ? "Handbrake" : "Device", xs + 1, (*it.button - 64) % 64);
-        else std::snprintf(buf, sizeof(buf), "Button %d", *it.button);
-        return buf;
+        const int fn = bindIdOf(it);
+        if (learning) return fn >= 0 ? "Press a button, key or 2 pad buttons..." : "Press a button...";
+        auto one = [&](int b) {
+            const int xs = extraSlot(b);
+            if (xs == 0) std::snprintf(buf, sizeof(buf), "Shifter %d", b - 64);
+            else if (xs > 0) std::snprintf(buf, sizeof(buf), "%s%d %d", g_extraHandbrake[xs] ? "Handbrake" : "Device", xs + 1, (b - 64) % 64);
+            else std::snprintf(buf, sizeof(buf), "Button %d", b);
+            return std::string(buf);
+        };
+        std::string out;
+        auto add = [&](const std::string& part) { out += (out.empty() ? "" : ", ") + part; };
+        if (*it.button >= 0) add(one(*it.button));
+        if (fn >= 0) {
+            const BindSet& bs = g_cfg.binds;
+            if (bs.alt[fn] >= 0) add(one(bs.alt[fn]));
+            if (bs.key[fn] > 0) add("Key " + keyName(static_cast<UINT>(bs.key[fn])));
+            if (bs.pad[fn] >= 0) add("Pad");
+        }
+        return out.empty() ? "Not set" : out;
     }
     std::snprintf(buf, sizeof(buf), "%.*f%s", it.decimals, *it.value * it.scale, it.unit);
     return buf;
@@ -6513,6 +6638,10 @@ void saveButtonLayout(const std::wstring& section) {
         else swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
         iniWrite(section.c_str(), it.key, buf, ini.c_str());
     }
+    for (int f = 0; f < wb::bind::kCount; ++f) {   // second buttons (none: key removed)
+        wchar_t buf[16]; swprintf_s(buf, L"%d", g_cfg.binds.alt[f]);
+        iniWrite(section.c_str(), (std::wstring(kBindKey[f]) + L"2").c_str(), g_cfg.binds.alt[f] >= 0 ? buf : nullptr, ini.c_str());
+    }
 }
 
 // Loads a layout into the settings (caller holds g_cfgLock). A layout never
@@ -6530,6 +6659,10 @@ void loadButtonLayout(const std::wstring& section) {
         } else {
             *it.flag = from ? iniBool(from, it.key, false) : false;
         }
+    }
+    for (int f = 0; f < wb::bind::kCount; ++f) {
+        const long v = exists ? iniLong(section.c_str(), (std::wstring(kBindKey[f]) + L"2").c_str(), -1) : -1;
+        g_cfg.binds.alt[f] = (v >= 0 && v < kButtonLimit) ? static_cast<int>(v) : -1;
     }
     g_loadedButtonSection = section;
     log(L"Button layout " + section + (exists ? L" loaded." : legacy ? L" taken from the original settings." : L" is new (empty)."));
@@ -7585,8 +7718,14 @@ void changeItem(int dir) {
     } else if (it.kind == ItemKind::Button) {
         *it.button = -1;
         g_learning = -1;
+        if (const int fn = bindIdOf(it); fn >= 0) {   // and its second button, key and combo
+            g_cfg.binds.alt[fn] = -1; g_cfg.binds.key[fn] = 0; g_cfg.binds.pad[fn] = -1;
+            iniWrite(L"Keyboard", kBindKey[fn], nullptr, iniFile().c_str());
+            iniWrite(L"Controller", kBindKey[fn], nullptr, iniFile().c_str());
+        }
         saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
-        log(fmt(L"%hs: button cleared (saved).", it.label));
+        log(fmt(L"%hs: buttons, key and combo cleared (saved).", it.label));
+        toast("Cleared");
         return;
     } else if (it.kind == ItemKind::Number) {
         const bool fast = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -7599,8 +7738,68 @@ void changeItem(int dir) {
     g_menuDirty = true;
 }
 
+// A key for a function: refused for the menu's own keys and ones another
+// function has; the game's usual keys are allowed with a warning (Wheel
+// Bridge takes the key from the game while you drive).
+void learnKey(int fn, unsigned vk) {
+    const bool menuKey = g_menuKey ? vk == g_menuKey : (vk == VK_OEM_5 || vk == VK_OEM_102);
+    if (wb::bind::menuOnlyKey(vk) || menuKey) { toast("That key runs the menu - pick another"); return; }
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        for (int f = 0; f < wb::bind::kCount; ++f) if (f != fn && g_cfg.binds.key[f] == static_cast<int>(vk)) {
+            g_cfg.binds.key[f] = 0;
+            iniWrite(L"Keyboard", kBindKey[f], nullptr, iniFile().c_str());
+        }
+        g_cfg.binds.key[fn] = static_cast<int>(vk);
+    }
+    iniWrite(L"Keyboard", kBindKey[fn], std::to_wstring(vk).c_str(), iniFile().c_str());
+    const std::string name = keyName(vk);
+    char msg[140];
+    if (const char* use = wb::bind::gameKeyUse(vk))
+        std::snprintf(msg, sizeof(msg), "Key %s saved - it is also %s; taken from the game while driving", name.c_str(), use);
+    else std::snprintf(msg, sizeof(msg), "Key %s saved", name.c_str());
+    toast(msg);
+    log(fmt(L"Key %hs assigned to %hs (saved)%hs.", name.c_str(), g_items[g_learning].label,
+            wb::bind::gameKeyUse(vk) ? " - also a game key" : ""));
+    g_learning = -1;
+}
+// A controller combo: never the menu's own pair; one combo per function.
+void learnCombo(int fn, int combo) {
+    const auto lay = wb::padmenu::layoutFor(g_padVid.load());
+    if (lay.toggleB >= 0 && combo == wb::bind::combo(lay.toggleA, lay.withRight ? wb::bind::kPovRight : lay.toggleB)) {
+        toast("That combo opens this menu - pick another"); return;
+    }
+    if (!lay.withRight && lay.toggleB >= 0 && combo == wb::bind::combo(lay.toggleA, lay.toggleB)) {
+        toast("That combo opens this menu - pick another"); return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_cfgLock);
+        for (int f = 0; f < wb::bind::kCount; ++f) if (f != fn && g_cfg.binds.pad[f] == combo) {
+            g_cfg.binds.pad[f] = -1;
+            iniWrite(L"Controller", kBindKey[f], nullptr, iniFile().c_str());
+        }
+        g_cfg.binds.pad[fn] = combo;
+    }
+    iniWrite(L"Controller", kBindKey[fn], std::to_wstring(combo).c_str(), iniFile().c_str());
+    const std::string name = wb::bind::comboName(combo, padIsSony());
+    toast((name + " saved").c_str());
+    log(fmt(L"Controller %hs assigned to %hs (saved).", name.c_str(), g_items[g_learning].label));
+    g_learning = -1;
+}
 void learnButton() {
+    g_padLearnWanted.store(g_learning >= 0 && bindIdOf(g_items[g_learning]) >= 0);
     if (g_learning < 0) return;
+    if (const int got = g_padLearnGot.exchange(-1); got != -1 && bindIdOf(g_items[g_learning]) >= 0) {
+        if (got >= 0) { learnCombo(bindIdOf(g_items[g_learning]), got); return; }
+        const int single = -2 - got;
+        const auto lay = wb::padmenu::layoutFor(g_padVid.load());
+        if (single == lay.back) { g_learning = -1; toast("Not changed"); return; }
+        const char* n = wb::bind::padButtonName(single, padIsSony());
+        char msg[120];
+        std::snprintf(msg, sizeof(msg), "%s alone is a game button - hold two together (e.g. Touchpad + it)", n ? n : "That button");
+        toast(msg);
+        return;
+    }
     const uint64_t down = g_buttonsDown.load();
     g_learnBaseline &= down;  // released buttons can count again
     const uint64_t fresh = down & ~g_learnBaseline;
@@ -7620,13 +7819,21 @@ void learnButton() {
         while (!((shFresh[shDev] >> b) & 1)) ++b;
         b += 64 + 64 * shDev;   // a shifter / handbrake button
     }
+    const int fn = bindIdOf(g_items[g_learning]);
+    bool second = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         // One job per button: clear it wherever else it was assigned.
         for (Item& other : g_items)
             if (other.kind == ItemKind::Button && other.button != g_items[g_learning].button && *other.button == b)
                 *other.button = -1;
-        *g_items[g_learning].button = b;
+        for (int f = 0; f < wb::bind::kCount; ++f) if (f != fn && g_cfg.binds.alt[f] == b) g_cfg.binds.alt[f] = -1;
+        // A function with a button already gets this one as its second
+        // (a wheel paddle and the shifter's sequential lever, say).
+        int& main = *g_items[g_learning].button;
+        if (fn >= 0 && main >= 0 && main != b) {
+            if (g_cfg.binds.alt[fn] != b) { g_cfg.binds.alt[fn] = b; second = true; }
+        } else if (fn < 0 || main != b) main = b;
     }
     if (b < 64) g_ignoreButtons.fetch_or(1ull << b);  // this press does nothing else
     else g_ignoreExtra[extraSlot(b)].fetch_or(1ull << ((b - 64) % 64));
@@ -7643,7 +7850,7 @@ void learnButton() {
         log(fmt(L"Extra device %d ('%ls') button %d assigned to %hs (saved as %d).", slot + 1,
                 name.empty() ? L"not connected" : name.c_str(), (b - 64) % 64, g_items[g_learning].label, b));
     }
-    toast("Button saved");
+    toast(second ? "Second button saved (Left clears both)" : "Button saved");
     g_learning = -1;
     if (g_wizardStep >= 0) {
         if (++g_wizardStep < static_cast<int>(std::size(kWizardGears))) wizardLearn();
@@ -7758,7 +7965,24 @@ wb::layout::Editor g_edit;
 void finishLayout(bool save);
 void startLayout();
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL isUpNow) {
-    if (isUpNow || isWithAlt || supersededByReload()) return;   // a reloaded copy has the keys
+    if (supersededByReload()) return;   // a reloaded copy has the keys
+    {   // Keys bound to functions: held state for the wheel thread (driving, menu closed).
+        uint32_t bits = 0;
+        for (int f = 0; f < wb::bind::kCount; ++f) if (g_cfg.binds.key[f] == static_cast<int>(key)) bits |= 1u << f;
+        if (bits) {
+            if (isUpNow) g_vKeyHeld.fetch_and(~bits);
+            else if (!g_menuOpen && g_guideStep < 0 && !g_edit.active && !isWithAlt) {
+                g_vKeyHeld.fetch_or(bits);
+                if (!wasDownBefore) g_vKeyLatch.fetch_or(bits);
+                return;
+            }
+        }
+    }
+    if (isUpNow || isWithAlt) return;
+    // Learning a function's key: the next key that isn't Esc / Backspace.
+    if (g_menuOpen && g_learning >= 0 && !wasDownBefore && key != VK_ESCAPE && key != VK_BACK) {
+        if (const int fn = bindIdOf(g_items[g_learning]); fn >= 0) { learnKey(fn, key); return; }
+    }
     g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
@@ -7848,6 +8072,10 @@ std::string buttonRole(int b) {
     if (b == c.gear.downButton) return "Shift down";
     if (b == c.gear.reverseButton) return "Reverse button";
     if (b == c.gear.toggleButton) return "Manual / auto";
+    for (const Item& it : g_items) {
+        const int fn = bindIdOf(it);
+        if (fn >= 0 && c.binds.alt[fn] == b) return it.label;
+    }
     for (const Item& it : g_items)
         if (it.kind == ItemKind::Button && it.section && std::wcscmp(it.section, L"Buttons") == 0 && *it.button == b)
             return it.label;
@@ -7867,6 +8095,14 @@ std::string narrow(const wchar_t* w) {
 bool drawStatusStyled(const std::string& line, bool bad);
 bool drawGearStyled(const char* text, bool alert, bool clutch);
 bool drawGuideStyled();
+// The menu theme for every other panel (device panels, HUD editor, mouse
+// buttons, telemetry): its panel artwork, fonts and colours, or plain ones.
+void themePanel(float x, float y, float w, float h, float alpha = 0.95f);
+void themeText(const std::string& s, float x, float y, float size, int align, int kind = 0, float alpha = 1.0f);
+uint32_t themeAccent();
+uint32_t themeTrack();
+uint32_t themeDimFill();
+bool themeImage(float x, float y, float w, float h, float alpha);   // the theme's panel only (false: none)
 
 // Button test: a panel per device (like a sim's controller page): its eight
 // axes with the travel reached so far, what each one drives, and a grid of
@@ -7902,9 +8138,9 @@ void drawDevicePanels() {
         const int col = colY[0] <= colY[1] ? 0 : 1;
         const float x = x0 + col * (colW + 0.012f), y0 = colY[col];
         const float h = 0.034f + 8 * bar + 0.012f + (buttons / 8) * cell + 0.01f;
-        g_ui.rect(x, y0, colW, h, 0x0E1116E6);
+        themePanel(x, y0, colW, h);
         const std::string name = d == 0 ? inputName(g_wheelName) : d == 1 ? inputName(g_pedalsName) : inputName(g_extraName[d - 2]);
-        g_ui.text((name.empty() ? std::string("Device") : name).c_str(), x + 0.008f, y0 + 0.007f, 0.018f, 0xFFFFFFFF, 0);
+        themeText(name.empty() ? std::string("Device") : name, x + 0.010f, y0 + 0.008f, 0.018f, 0);
         float y = y0 + 0.034f;
         for (int a = 0; a < 8; ++a) {
             const int v = std::clamp(g_devAxis[d][a].load(), 0, 65535);
@@ -7912,17 +8148,17 @@ void drawDevicePanels() {
             const char* r = role(d, a);
             char lab[32];
             std::snprintf(lab, sizeof(lab), "%ls", kAxisNames[a]);
-            g_ui.text(lab, x + 0.008f, y - 0.001f, 0.012f, 0xB8C0D0FF, 0);
+            themeText(lab, x + 0.010f, y + 0.0005f, 0.011f, 0, 1);
             const float bx = x + 0.035f, bw = colW - 0.035f - (r ? 0.075f : 0.012f);
-            g_ui.rect(bx, y + 0.002f, bw, bar - 0.004f, 0x2A2E36FF);
+            g_ui.rect(bx, y + 0.002f, bw, bar - 0.004f, themeTrack());
             if (hi[d][a] > lo[d][a] + 600)   // the travel reached since the page opened
-                g_ui.rect(bx + bw * lo[d][a] / 65535.0f, y + 0.002f, bw * (hi[d][a] - lo[d][a]) / 65535.0f, bar - 0.004f, 0x3A4A5CFF);
-            const uint32_t fill = r ? 0x1AEBE6FF : 0xD9304AFF;
+                g_ui.rect(bx + bw * lo[d][a] / 65535.0f, y + 0.002f, bw * (hi[d][a] - lo[d][a]) / 65535.0f, bar - 0.004f, themeDimFill());
+            const uint32_t fill = r ? themeAccent() : 0xFFFFFFE0;
             g_ui.rect(bx + bw * v / 65535.0f - 0.002f, y + 0.001f, 0.004f, bar - 0.002f, fill);
             if (r) {
                 char rl[40];
                 std::snprintf(rl, sizeof(rl), "%s %d%%", r, static_cast<int>(std::lround(v / 655.35)));
-                g_ui.text(rl, x + colW - 0.006f, y - 0.001f, 0.012f, 0x1AEBE6FF, 2);
+                themeText(rl, x + colW - 0.008f, y + 0.0005f, 0.011f, 2, 3);
             }
             y += bar;
         }
@@ -7933,14 +8169,14 @@ void drawDevicePanels() {
             const bool down = bits >> b & 1;
             const bool assigned = global >= 0 && buttonRole(global).rfind("not assigned", 0) != 0;
             const float bx = x + 0.008f + (b % 8) * cw, by = y + (b / 8) * cell;
-            g_ui.rect(bx + 0.002f, by + 0.002f, cw - 0.004f, cell - 0.004f, down ? 0xD9304AFF : assigned ? 0x1C5C5CFF : 0x2A2E36FF);
+            g_ui.rect(bx + 0.002f, by + 0.002f, cw - 0.004f, cell - 0.004f, down ? themeAccent() : assigned ? themeDimFill() : themeTrack());
             char num[8]; std::snprintf(num, sizeof(num), "%d", b);
-            g_ui.text(num, bx + cw / 2, by + 0.008f, 0.0135f, down ? 0xFFFFFFFF : 0xC8D0DCFF, 1);
+            themeText(num, bx + cw / 2, by + 0.008f, 0.013f, 1, down ? 0 : 1);
         }
         colY[col] = y0 + h + 0.012f;
         ++shown;
     }
-    if (!shown) g_ui.text("No wheel or device found", x0 + 0.01f, top, 0.018f, 0xFFFFFFFF, 0);
+    if (!shown) themeText("No wheel or device found", x0 + 0.01f, top, 0.018f, 0);
 }
 void drawWheelStatus() {
     // Only while the menu's Button test page is open.
@@ -8522,6 +8758,9 @@ void drawHud() {
 // Telemetry panel (rectangles only): pedal and force feedback bars with a
 // steering bar, a g-meter, and a 5-second graph of throttle, brake, steering
 // and speed. Sections can be turned off; the rest close up.
+struct RadarCar { float x, y, turn; };
+std::mutex g_radarLock;
+std::vector<RadarCar> g_radarCars;
 struct TeleSample { float thr, brk, steer, speed; };
 struct TeleState {
     TeleSample hist[150] = {};
@@ -8556,7 +8795,7 @@ void drawTelemetry() {
     // Units: a block is 100 units high; u / ux convert to screen fractions.
     // Each block has its own place: moved apart in the HUD editor, or in the
     // strip (side by side from X / Y).
-    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph};
+    const bool shownPart[wb::layout::kTeleParts] = {c.inputs, c.gmeter, c.drift, c.tyres, c.graph, c.radar};
     float u = 0, ux = 0, x0 = 0, y0 = 0;
     auto place = [&](int k) {
         const wb::layout::Place pl = c.part[k].x >= 0 ? c.part[k]
@@ -8567,19 +8806,17 @@ void drawTelemetry() {
     const float a = static_cast<float>(c.opacity / 100.0);
     auto col = [a](uint32_t rgba) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>((rgba & 0xFF) * a); };
     auto R = [&](float x, float y, float w, float h, uint32_t rgba) { g_ui.rect(x0 + x * ux, y0 + y * u, w * ux, h * u, col(rgba)); };
-    GlyphFont* font = nullptr;
-    {
-        GlyphFont& f = glyphFont(skinsDir() + L"fonts\\fredoka-white\\");
-        if (f.ok && g_hudApi.ok) font = &f;
-    }
-    auto T = [&](const char* t, float x, float y, float size) {   // centred text
-        if (font) drawGlyphText(*font, t, x0 + x * ux, y0 + y * u, size * u, size * ux, 1, a);
-        else g_ui.text(t, x0 + x * ux, y0 + y * u, size * u, col(0xFFFFFFFF), 1);
+    auto T = [&](const char* t, float x, float y, float size) {   // centred text, in the menu theme's font
+        themeText(t, x0 + x * ux, y0 + y * u, size * u, 1, 0, a);
     };
-    const uint32_t bg = 0x0E1116C8, track = 0x2A2E36FF;
+    const uint32_t track = 0x2A2E36FF;
+    // Each block's background: the menu theme's panel, else a dark box.
+    auto panel = [&](float w) {
+        if (!themeImage(x0, y0, w * ux, 100 * u, a)) g_ui.rect(x0, y0, w * ux, 100 * u, col(0x0E1116C8));
+    };
     if (c.inputs) {
         place(0);
-        R(0, 0, 100, 100, bg);
+        panel(100);
         struct Bar { const char* label; float v; uint32_t rgba; } bars[] = {
             {"C", clu, 0x3D8BFFFF}, {"B", brk, 0xFF3A4AFF}, {"T", thr, 0x2EE66BFF},
             {"F", ffb, g_ffbClip.load() ? 0xFF2E6BFF : 0xE8ECF2FF}};
@@ -8594,12 +8831,12 @@ void drawTelemetry() {
         R(8, 88, 84, 5, track);
         R(49.5f, 86, 1, 9, 0x8A90A0FF);
         const float sx = 50 + 41 * std::clamp(steer, -1.0f, 1.0f);
-        R(std::min(50.0f, sx), 88, std::fabs(sx - 50), 5, 0x1AEBE6FF);
+        R(std::min(50.0f, sx), 88, std::fabs(sx - 50), 5, themeAccent());
         R(sx - 1.2f, 85, 2.4f, 11, 0xFFFFFFFF);
     }
     if (c.gmeter) {
         place(1);
-        R(0, 0, 100, 100, bg);
+        panel(100);
         // Rings at 1 g and 2 g as dots, crosshair, then the dot.
         for (int ring = 1; ring <= 2; ++ring)
             for (int k = 0; k < 40; ++k) {
@@ -8610,7 +8847,7 @@ void drawTelemetry() {
         R(49.6f, 8, 0.8f, 84, 0x3A4050FF);
         const float gx = std::clamp(g_gLat.load(), -2.2f, 2.2f), gy = std::clamp(g_gLong.load(), -2.2f, 2.2f);
         const float dx = 50 + gx * 20, dy = 50 - gy * 20;   // braking pushes the dot forward (up)
-        R(dx - 4, dy - 4, 8, 8, 0x1AEBE6FF);
+        R(dx - 4, dy - 4, 8, 8, themeAccent());
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%.1fg", std::sqrt(gx * gx + gy * gy));
         T(buf, 50, 82, 14);
@@ -8618,7 +8855,7 @@ void drawTelemetry() {
     if (c.drift) {
         // Drift meter: angle, the combo being built (or how the last one ended), best.
         place(2);
-        R(0, 0, 100, 100, bg);
+        panel(100);
         auto score = [](double v) {
             const long long n = std::llround(v);
             std::string digits = std::to_string(n), out;
@@ -8654,7 +8891,7 @@ void drawTelemetry() {
         } else T("DEG", 50, 50, 10);
         // Angle bar: 0 to 60 degrees.
         R(10, 60, 80, 4, track);
-        R(10, 60, 80 * std::clamp(angle / 60.0f, 0.0f, 1.0f), 4, angle >= 30.0f ? 0xFF4FA3FF : 0x1AEBE6FF);
+        R(10, 60, 80 * std::clamp(angle / 60.0f, 0.0f, 1.0f), 4, angle >= 30.0f ? 0xFF4FA3FF : themeAccent());
         const uint64_t endAt = g_driftEndAt.load();
         if (combo > 0.0f) {
             std::snprintf(buf, sizeof(buf), "x%d %s", g_driftMult.load(), score(combo).c_str());
@@ -8673,7 +8910,7 @@ void drawTelemetry() {
         // green, then yellow from 70%, red at the limit; blue while it
         // locks, orange while it spins.
         place(3);
-        R(0, 0, 100, 100, bg);
+        panel(100);
         T("TYRES", 50, 4, 11);
         R(34, 18, 32, 66, 0x1C2028FF);                          // the car
         const bool live = g_tyreLive.load();
@@ -8693,10 +8930,42 @@ void drawTelemetry() {
         else std::snprintf(buf, sizeof(buf), "NO TYRE DATA");
         T(buf, 50, 88, 10);
     }
+    if (c.radar) {
+        // Car radar: rings at 5 and 10 m, your car in the middle, the others
+        // as boxes (turned ones wider), orange on a side with a car alongside.
+        place(5);
+        panel(100);
+        const float scale = 50.0f / 20.0f;   // 20 m to the edge
+        std::vector<RadarCar> cars;
+        { std::lock_guard<std::mutex> lock(g_radarLock); cars = g_radarCars; }
+        bool left = false, right = false;
+        for (const auto& rc : cars)
+            if (std::fabs(rc.y) < 5.0f && std::fabs(rc.x) < 4.5f && std::fabs(rc.x) > 0.8f) (rc.x < 0 ? left : right) = true;
+        for (int k = 0; k < 8; ++k) {   // the warning glow, fading outward
+            const uint32_t glow = 0xFF6A1A00 | static_cast<uint32_t>(150 - k * 18);
+            if (left) R(50 - 6 - k * 5.5f, 50 - 22 + k * 1.5f, 5.5f, 44 - k * 3.0f, glow);
+            if (right) R(50 + 6 + k * 5.5f, 50 - 22 + k * 1.5f, 5.5f, 44 - k * 3.0f, glow);
+        }
+        for (int ring = 1; ring <= 2; ++ring)
+            for (int k = 0; k < 48; ++k) {
+                const float t = k / 48.0f * 6.2831853f, r = 5.0f * ring * scale;
+                R(50 + r * std::cos(t) - 0.5f, 50 + r * std::sin(t) - 0.5f, 1.0f, 1.0f, 0x5A6070FF);
+            }
+        R(4, 49.7f, 92, 0.6f, 0x3A4050FF);
+        R(49.7f, 4, 0.6f, 92, 0x3A4050FF);
+        for (const auto& rc : cars) {
+            const float cx = 50 + rc.x * scale, cy = 50 - rc.y * scale;
+            if (cx < 3 || cx > 97 || cy < 3 || cy > 97) continue;
+            const bool side = std::fabs(std::fabs(rc.turn) - 90.0f) < 45.0f;
+            const float w = (side ? 4.5f : 1.9f) * scale, h = (side ? 1.9f : 4.5f) * scale;
+            R(cx - w / 2, cy - h / 2, w, h, 0xE8ECF2E0);
+        }
+        R(50 - 1.9f * scale / 2, 50 - 4.5f * scale / 2, 1.9f * scale, 4.5f * scale, themeAccent());   // you
+    }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
         place(4);
-        R(0, 0, W, 100, bg);
+        panel(W);
         R(6, 50, W - 12, 0.6f, 0x3A4050FF);
         const int n = g_tele.count;
         const float step = (W - 12) / 150.0f;
@@ -8706,7 +8975,7 @@ void drawTelemetry() {
             R(x, 92 - 84 * sm.thr, step + 0.3f, 1.8f, 0x2EE66BFF);
             R(x, 92 - 84 * sm.brk, step + 0.3f, 1.8f, 0xFF3A4AFF);
             R(x, 50 - 42 * std::clamp(sm.steer, -1.0f, 1.0f), step + 0.3f, 1.8f, 0xFFFFFFFF);
-            R(x, 92 - 84 * std::clamp(sm.speed / 300.0f, 0.0f, 1.0f), step + 0.3f, 1.8f, 0x1AEBE6FF);
+            R(x, 92 - 84 * std::clamp(sm.speed / 300.0f, 0.0f, 1.0f), step + 0.3f, 1.8f, themeAccent());
         }
     }
 }
@@ -8779,6 +9048,13 @@ std::string menuHelpText() {
     }
     if (aboutText.empty() && g_items[g_menuSel].kind == ItemKind::Button)
         aboutText = "Enter, then press the wheel or shifter button for this. Left or Del clears it. Each button has one job.";
+    if (const int fn = bindIdOf(g_items[g_menuSel]); fn >= 0) {
+        const BindSet& bs = g_cfg.binds;
+        aboutText += "  Enter, then press a wheel or shifter button (a second one adds to the first), a key, or two controller buttons together. Left clears all.";
+        if (bs.pad[fn] >= 0) aboutText += "  Controller: " + wb::bind::comboName(bs.pad[fn], padIsSony()) + ".";
+        if (bs.key[fn] > 0 && wb::bind::gameKeyUse(static_cast<unsigned>(bs.key[fn])))
+            aboutText += std::string("  Its key is also the game's ") + wb::bind::gameKeyUse(static_cast<unsigned>(bs.key[fn])) + ".";
+    }
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
@@ -8901,6 +9177,31 @@ MenuArt& menuArt() {
                  : L"Menu: artwork or fonts missing in " + d + L"; plain menu.");
     return g_art;
 }
+
+void themePanel(float x, float y, float w, float h, float alpha) {
+    MenuArt& art = menuArt();
+    if (art.ok && art.body >= 0) { g_hudApi.image(art.body, x, y, w, h, alpha); g_ui.rect(x, y, 0.003f, h, art.fill); }
+    else g_ui.rect(x, y, w, h, 0x0E1116E6);
+}
+void themeText(const std::string& s, float x, float y, float size, int align, int kind, float alpha) {
+    MenuArt& art = menuArt();
+    if (art.ok) {
+        GlyphFont* f = kind == 1 ? art.dim : kind == 2 ? art.accent : kind == 3 ? art.value : art.text;
+        drawGlyphText(*f, s, x, y, size, size / windowAspect(), align, alpha);
+    } else {
+        const uint32_t col = kind == 1 ? 0xB8C0D0FF : kind == 2 ? 0xFF9060FF : kind == 3 ? 0x1AEBE6FF : 0xFFFFFFFF;
+        g_ui.text(s.c_str(), x, y, size, (col & 0xFFFFFF00) | static_cast<uint32_t>(255 * alpha), align);
+    }
+}
+bool themeImage(float x, float y, float w, float h, float alpha) {
+    MenuArt& art = menuArt();
+    if (!art.ok || art.body < 0) return false;
+    g_hudApi.image(art.body, x, y, w, h, alpha);
+    return true;
+}
+uint32_t themeAccent() { MenuArt& art = menuArt(); return art.ok ? art.fill : 0x1AEBE6FF; }
+uint32_t themeTrack() { MenuArt& art = menuArt(); return art.ok ? art.track : 0x2A2E36FF; }
+uint32_t themeDimFill() { MenuArt& art = menuArt(); return art.ok ? art.fillDim : 0x1C5C5CFF; }
 
 float glyphWidth(GlyphFont& f, const std::string& text, float sizeX) {
     float total = 0;
@@ -9227,13 +9528,9 @@ void drawMenuStyled(MenuArt& art) {
     // Footer: live readout and keys.
     const float fy = top + hh + bodyH - footH + 0.004f;
     if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.022f, fy - 0.006f, w - 0.044f, 0.004f, 0.5f * alpha);
-    char live[160];
-    std::snprintf(live, sizeof(live), "%.0f km/h   corner %.0f%%   grip %.0f%%   road %.0f%%",
-                  g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
-    text(art.dim, live, x + 0.024f, fy + 0.004f, 0.016f, 0, 0.75f);
     std::string keys;
     if (g_keyLearning) keys = "Press the new menu key now   (Esc cancels)";
-    else if (g_learning >= 0) keys = "Press a wheel or shifter button   (Esc cancels)";
+    else if (g_learning >= 0) keys = bindIdOf(g_items[g_learning]) >= 0 ? "Press a button, a key, or 2 pad buttons together   (Esc cancels)" : "Press a wheel or shifter button   (Esc cancels)";
     else if (g_category < 0) keys = "Up/Down move    Enter open    " + keyName(g_menuKey) + " or Esc save & close";
     else keys = "Left/Right change    Enter set    Del default    Bksp back";
     text((g_keyLearning || g_learning >= 0) ? art.accent : art.text, keys, x + 0.024f, fy + 0.028f, 0.016f, 0,
@@ -9310,6 +9607,7 @@ void drawMenu() {
         toast(ip == 1 ? "No throttle response detected - see WheelBridge.log" : "No braking response detected - see WheelBridge.log");
     tuneTick();
     g_calibrating.store(g_menuOpen && (onPedalPage() || g_clutchOnly));
+    if (!g_menuOpen) g_padLearnWanted.store(false);
     if (g_menuOpen) { learnButton(); updatePedals(); }
     else if (g_learn.phase != wb::PedalLearn::Off) finishPedals("");
     MenuArt& art = menuArt();
@@ -9441,13 +9739,9 @@ void drawMenu() {
         y += row;
     }
     if (scroll + shown < n) g_ui.text("v  more below", x + w / 2, y - row * 0.05f, 0.012f, 0x8890A0FF, 1);
-    char live[160];
-    std::snprintf(live, sizeof(live), "Live: %.0f km/h  corner %.0f%%  grip %.0f%%  road %.0f%%",
-                  g_speedMs.load() * 3.6, g_load.load() * 100.0, g_grip.load() * 100.0, g_rough.load() * 100.0);
-    g_ui.text(live, x + 0.01f, y + row * 0.45f, 0.0145f, 0xB0B8C0FF, 0);
     std::string keys;
     if (g_keyLearning) keys = "Press the new menu key now (Esc cancels)";
-    else if (g_learning >= 0) keys = "Press a wheel or shifter button   Esc cancel";
+    else if (g_learning >= 0) keys = bindIdOf(g_items[g_learning]) >= 0 ? "Press a button, a key, or 2 pad buttons   Esc cancel" : "Press a wheel or shifter button   Esc cancel";
     else if (g_category < 0) keys = "Up/Down move   Enter open   " + keyName(g_menuKey) + " or Esc save & close";
     else keys = "Left/Right change   Enter set   Del default   Bksp back";
     g_ui.text(keys.c_str(), x + 0.01f, y + row * 1.35f, 0.0145f,
@@ -10118,6 +10412,82 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
     }
     return 0;
 }
+// The gear stick's bone: by name, else the bone where a stick sits (beside
+// and below the driver, toward the middle of the car). Its record.
+uintptr_t cabinStickRecord(Natives& n, const Entity& veh, const wb::cam::Vec& eye, uintptr_t wheelRec) {
+    constexpr uint64_t kBoneByName = 0x3893EDB145357016ull, kBonePos = 0xCB97E35A7D305AF1ull;
+    HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
+    auto gameFn = proc<void* (*)(const char*)>(hook, "gameFn");
+    auto* ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
+    if (!ref || ref[5] != 0xE8) return 0;
+    using RefFn = void*(__fastcall*)(const Entity*);
+    const void* ent = reinterpret_cast<RefFn>(ref + 10 + *reinterpret_cast<int32_t*>(ref + 6))(&veh);
+    wb::probe::Parts parts;
+    uintptr_t lo, hi;
+    int bones = 0;
+    if (!wb::probe::recordRange(ent, lo, hi, bones, &parts)) return 0;
+    int index = -1;
+    const wchar_t* how = L"";
+    for (const char* name : {"gearstick", "gear_stick", "gearlever", "gear_lever", "gearshift", "gear_shift", "shifter", "gear", "stick"}) {
+        if (!n.has(kBoneByName)) break;
+        uint64_t* r = n.run(kBoneByName, {veh.a, veh.b, joaat(name)});
+        const int i = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+        if (i >= 0) { index = i; how = L"by name"; break; }
+    }
+    auto local = [&](int i, wb::cam::Vec& l) {
+        wb::cam::Vec w;
+        if (!n.has(kBonePos) || !vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(i)}), w)) return false;
+        uint64_t a, b;
+        vcells(w, a, b);
+        return vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), l);
+    };
+    auto recordOf = [&](int i) -> uintptr_t {
+        for (int p = 0; p < parts.count; ++p) {
+            if (i < static_cast<int>(parts.n[p])) return parts.at[p] + static_cast<uintptr_t>(i) * 0x50;
+            i -= static_cast<int>(parts.n[p]);
+        }
+        return 0;
+    };
+    if (index < 0) {
+        // Where a stick sits: the car's middle (x 0), about 0.3 m ahead of the eyes, 0.45 m down.
+        const wb::cam::Vec guess{0.0, eye.y + 0.30, eye.z - 0.45};
+        double best = 0.14;
+        for (int i = 0; i < bones && i < 1000; ++i) {
+            wb::cam::Vec l;
+            if (!local(i, l) || recordOf(i) == wheelRec) continue;
+            const double d = wb::cam::length(l - guess);
+            if (d < best) { best = d; index = i; }
+        }
+        how = L"by its place (no name found)";
+    }
+    if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
+    wb::cam::Vec at;
+    const bool placed = local(index, at);
+    log(fmt(L"Cabin gear stick: bone %d (%ls), at %.2f %.2f %.2f in the car.", index, how,
+            placed ? at.x : 0.0, placed ? at.y : 0.0, placed ? at.z : 0.0));
+    return recordOf(index);
+}
+// Each tick: ease the stick toward the gear held.
+void cabinStickTick() {
+    using namespace wb::probe;
+    static double fwd = 0, right = 0;
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    const double dt = std::clamp((now - last) / 1000.0, 0.0, 0.1);
+    last = now;
+    int gear = g_heldGearNo.load();
+    if (gear == -2) gear = g_gearShown.load() == -2 ? -1 : g_gearShown.load();
+    const auto spot = wb::cabin::stickSpot(gear, g_forwardGears.load());
+    const double tgtF = spot.row * 13.0, tgtR = spot.col * 9.0;
+    // Through neutral: across only while near the middle row, as in a gate.
+    const double k = 1.0 - std::exp(-dt / 0.05);
+    const bool across = std::fabs(tgtR - right) > 0.5;
+    if (across && std::fabs(fwd) > 2.0) fwd += (0.0 - fwd) * k;
+    else { right += (tgtR - right) * k; if (!across || std::fabs(fwd) <= 2.0) fwd += (tgtF - fwd) * k; }
+    g_stickForward.store(static_cast<float>(fwd));
+    g_stickRight.store(static_cast<float>(right));
+}
+
 void cabinWheelTick(Natives& n, const Entity& veh) {
     using namespace cabin_state;
     {   // the rain, for wet roads (SimFeel.h)
@@ -10137,13 +10507,16 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         }
     }
     wb::probe::g_wheelApply.store(g_cfg.cabinWheel, std::memory_order_relaxed);
-    if (!g_cfg.cabinWheel || !veh.valid()) {
+    if (!g_cfg.cabinStick) wb::probe::g_stickRec = 0;
+    else cabinStickTick();
+    if ((!g_cfg.cabinWheel && !g_cfg.cabinStick) || !veh.valid()) {
         wb::probe::g_wheelRec = 0;
+        wb::probe::g_stickRec = 0;
         cabin_state::veh = {};
         return;
     }
     const uint64_t now = GetTickCount64();
-    if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; return; }
+    if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; wb::probe::g_stickRec = 0; return; }
     if (wb::probe::g_wheelRec.load() || now - vehAt < 1500 || vehAt == 0) {
         if (wb::probe::g_wheelRec.load() && now >= report) {
             report = now + 10000;
@@ -10164,7 +10537,12 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     wb::probe::g_wheelLearn = {};
     wb::probe::g_wheelLock.clear(std::memory_order_release);
     wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
-    wb::probe::g_wheelRec = rec;
+    wb::probe::g_wheelRec = g_cfg.cabinWheel ? rec : 0;
+    if (g_cfg.cabinStick) {
+        const uintptr_t stick = cabinStickRecord(n, veh, eye, rec);
+        wb::probe::g_stickRestOk.store(false);
+        wb::probe::g_stickRec = stick;
+    }
     report = now + 3000;
 }
 
@@ -11052,7 +11430,7 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
             keyPress = false;
             if (tNow - toldAt > 1500) {
                 toldAt = tNow;
-                toast("CLUTCH IN TO START  /  Or shift to neutral");
+                if (g_cfg.drivingTips) toast("CLUTCH IN TO START  /  Or shift to neutral");
                 log(L"Engine button: in gear with the clutch up; clutch in or neutral to start.");
             }
         }
@@ -11136,7 +11514,7 @@ void carFunctions(Natives& n, const Entity& veh, float speed) {
     static bool tipShown = false;
     if (!tipShown && g_cfg.engineKeyOnly && g_cfg.carButton[kFnEngine] < 0 && tNow - ignition.entered > 1500) {
         tipShown = true;
-        toast("Tip: set an Engine on / off button (Button mapping > Car buttons) to start cars with it");
+        if (g_cfg.drivingTips) toast("Tip: set an Engine on / off button (Button mapping > Car buttons) to start cars with it");
     }
 }
 
@@ -11257,7 +11635,7 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
                 log(L"Engine restarted with pedal.");
             } else if(now-lastWarning>2500) {
                 lastWarning=now;
-                toast("CLUTCH IN TO START  /  Or shift to neutral");
+                if (g_cfg.drivingTips) toast("CLUTCH IN TO START  /  Or shift to neutral");
             }
         }
         return;
@@ -11273,7 +11651,7 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
         n.engineOn(veh,false,true,true);
         g_stalled=true;g_stalledVeh=veh;pedalArmed=false;restartAt=now;
         log(fmt(L"Engine didn't catch: clutch let out in gear %d while cranking (clutch %.0f%%).",gear,clutch*100));
-        toast("DIDN'T START  /  Keep the clutch in until it runs");
+        if (g_cfg.drivingTips) toast("DIDN'T START  /  Keep the clutch in until it runs");
         clear();
         return;
     }
@@ -11310,11 +11688,11 @@ void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCou
         g_stalled=true;g_stalledVeh=veh;pedalArmed=false;restartAt=now;
         log(fmt(L"Engine stalled: gear %d, grade %+.1f%%, gas %.0f%%, coupling %.0f%%, rpm %.0f, mass %.0f kg.",
             gear,slope*100,gas*100,coupling*100,rad*9.5493,in.kg));
-        toast(engineButtonOnly()?"STALL  /  Use the engine button":"STALL  /  Clutch in or N, then tap throttle");
+        if (g_cfg.drivingTips) toast(engineButtonOnly()?"STALL  /  Use the engine button":"STALL  /  Clutch in or N, then tap throttle");
         clear();
     } else if(g_lugWarning>.35f && now-lastWarning>3500) {
         lastWarning=now;
-        toast("Engine struggling  /  Dip clutch or add throttle");
+        if (g_cfg.drivingTips) toast("Engine struggling  /  Dip clutch or add throttle");
     }
 }
 
@@ -11445,12 +11823,38 @@ void waitMs(DWORD ms) { if (g_wait) g_wait(ms); else Sleep(ms); }
 // This copy's menu-key claims. A copy superseded by Insert stays loaded, so it
 // gives its claims back itself (ViceHook drops them only on unload).
 int g_keyClaims[2]{};
+int g_bindClaims[wb::bind::kCount]{};
 void releaseKeyClaims() {
     static auto release=proc<void(*)(int)>(GetModuleHandleW(L"ViceHook.dll"),"inputRelease");
     for (int& id:g_keyClaims) { if (id>0 && release) release(id); id=0; }
+    for (int& id:g_bindClaims) { if (id>0 && release) release(id); id=0; }
+}
+
+// Keys bound to functions are taken from the game while you drive (and
+// given back on foot, in the menu or after a change), so a key that is also
+// a game key does only Wheel Bridge's job in the car.
+void bindingClaimsTick() {
+    static HMODULE hook=GetModuleHandleW(L"ViceHook.dll");
+    static auto claim=proc<int(*)(HMODULE,const char*,const int*,int,const char*)>(hook,"inputClaim");
+    static auto release=proc<void(*)(int)>(hook,"inputRelease");
+    static int claimed[wb::bind::kCount]{};
+    static bool logged=false;
+    if (!claim || !release) return;
+    const bool want=g_driving.load() && !g_menuOpen && g_guideStep<0;
+    for (int f=0;f<wb::bind::kCount;++f) {
+        const int k=want ? g_cfg.binds.key[f] : 0;
+        if (claimed[f]==k) continue;
+        if (g_bindClaims[f]>0) release(g_bindClaims[f]);
+        g_bindClaims[f]=0; claimed[f]=k;
+        if (k>0) {
+            g_bindClaims[f]=claim(g_module,"Wheel Bridge",&k,1,"Wheel Bridge function");
+            if (g_bindClaims[f]<=0 && !logged) { logged=true; log(fmt(L"Keyboard: key %hs is held by another mod; it still works, but the game may see it too.", keyName(static_cast<UINT>(k)).c_str())); }
+        }
+    }
 }
 
 void cabinTick() {
+    bindingClaimsTick();
     static HMODULE hook=GetModuleHandleW(L"ViceHook.dll");
     static auto claim=proc<int(*)(HMODULE,const char*,const int*,int,const char*)>(hook,"inputClaim");
     static auto release=proc<void(*)(int)>(hook,"inputRelease");
@@ -11502,6 +11906,38 @@ void onPluginUnload() {
         g_natives->engineOn(g_reloadVeh, false, true, false);
         g_stalled.store(false);
     }
+}
+
+// Car radar (telemetry): the cars around yours in its own frame (x right,
+// y ahead, metres) and how they're turned to yours, ten times a second.
+void radarTick(Natives& n, const Entity& car) {
+    using List=int(*)(int,Entity*,int);
+    static auto list=proc<List>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
+    static uint64_t due=0;
+    const uint64_t now=GetTickCount64();
+    if (!(g_cfg.tele.enabled && g_cfg.tele.radar) || !list || !car.valid() || !n.has(kGetOffsetGivenWorld) || !n.has(kGetEntityCoords)) {
+        std::lock_guard<std::mutex> lock(g_radarLock); g_radarCars.clear(); return;
+    }
+    if (now<due) return;
+    due=now+100;
+    float p[3];
+    if (!n.coords(car,p)) return;
+    const double myHeading=n.heading(car);
+    Entity cars[64]{};
+    const int count=std::min(64,list(1,cars,64));
+    std::vector<RadarCar> found;
+    for (int i=0;i<count;++i) {
+        float q[3];
+        const auto other=cars[i];
+        if (!other.valid() || other==car || !n.coords(other,q)) continue;
+        if (std::hypot(q[0]-p[0],q[1]-p[1])>22 || std::fabs(q[2]-p[2])>4) continue;
+        uint64_t a,b; wb::cam::Vec l;
+        vcells({q[0],q[1],q[2]},a,b);
+        if (!vecOf(n.run(kGetOffsetGivenWorld,{car.a,car.b,a,b}),l)) continue;
+        found.push_back({float(l.x),float(l.y),float(wb::headingDelta(myHeading,n.heading(other)))});
+    }
+    std::lock_guard<std::mutex> lock(g_radarLock);
+    g_radarCars.swap(found);
 }
 
 void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {
@@ -12241,6 +12677,7 @@ void scriptMain() {
             const double camStart = hudSeconds();
             cockpitTick(natives, camVeh, ped);
             cabinWheelTick(natives, camVeh);
+            radarTick(natives, camVeh);
             nativeSwingTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
             // Script cadence includes render waits. Time in cockpitTick is CPU-side only.

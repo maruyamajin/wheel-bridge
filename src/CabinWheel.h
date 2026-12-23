@@ -65,4 +65,16 @@ struct Learner {
     Quat pose(double deg) const { return mul(rest, axisAngle(ax, ay, az, deg * 3.14159265358979 / 180.0)); }
 };
 
+// Where an H-pattern stick sits for a gear: column (-1 left .. +1 right,
+// reverse beyond) and row (+1 forward, -1 back, 0 neutral). `gear`: -1 N,
+// 0 R, 1.. forward gears; `gears`: how many forward gears the car has.
+struct StickSpot { double col = 0, row = 0; };
+inline StickSpot stickSpot(int gear, int gears) {
+    if (gear < 0) return {};
+    if (gear == 0) return gears >= 6 ? StickSpot{1.5, -1} : StickSpot{1, -1};   // R: right and back
+    const int g = gear > 7 ? 7 : gear;
+    const double col = (g - 1) / 2 - 1.0;                                       // 1-2 left, 3-4 middle, 5-6 right, 7 beyond
+    return {col, (g % 2) ? 1.0 : -1.0};
+}
+
 }  // namespace wb::cabin

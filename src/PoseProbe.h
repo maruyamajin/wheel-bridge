@@ -75,6 +75,21 @@ inline wb::cabin::Learner g_wheelLearn;
 inline std::atomic_flag g_wheelLock = ATOMIC_FLAG_INIT;
 inline std::atomic<bool> g_probing{false};
 
+// The cabin gear stick: its bone record, its pose at rest (the game doesn't
+// move it), and the tilt for the gear held (degrees: forward +, right +).
+inline std::atomic<uintptr_t> g_stickRec{0};
+inline std::atomic<float> g_stickForward{0.0f}, g_stickRight{0.0f};
+inline std::atomic<bool> g_stickRestOk{false};
+inline wb::cabin::Quat g_stickRest;
+inline std::atomic<uint64_t> g_stickSet{0};
+// The stick's pose: its rest tilted in its parent's (the car's) frame, x
+// right, y forward, z up: forward is a turn about -x, right about +y.
+inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg, double rightDeg) {
+    using namespace wb::cabin;
+    const double k = 3.14159265358979 / 180.0;
+    return normalized(mul(axisAngle(1, 0, 0, -forwardDeg * k), mul(axisAngle(0, 1, 0, rightDeg * k), rest)));
+}
+
 inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* places, const float* record) {
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
@@ -90,6 +105,15 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
             }
             g_wheelLock.clear(std::memory_order_release);
         }
+    }
+    if (r && r == g_stickRec.load(std::memory_order_relaxed)) {
+        if (!g_stickRestOk.load(std::memory_order_acquire)) {
+            g_stickRest = wb::cabin::normalized({out[0], out[1], out[2], out[3]});
+            g_stickRestOk.store(true, std::memory_order_release);
+        }
+        const auto q = stickPose(g_stickRest, g_stickForward.load(std::memory_order_relaxed), g_stickRight.load(std::memory_order_relaxed));
+        out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
+        g_stickSet.fetch_add(1, std::memory_order_relaxed);
     }
     if (!g_probing.load(std::memory_order_relaxed)) return;
     g_calls.fetch_add(1, std::memory_order_relaxed);

@@ -24,17 +24,18 @@ void ratios(double* r) {
     r[Dial]=g_skin.width/std::max(1.f,g_skin.height)/a;
     for(int k=Inputs;k<=Tyres;k++) r[k]=1./a;
     r[Graph]=1.8/a;
+    r[Radar]=1./a;
     r[Radio]=.419/.096/std::clamp(a,1.,4.);
 }
 // The panels the editor shows: the dial, and each telemetry block that is on.
 void shownParts(bool* s) {
     const auto& c=g_cfg.tele;
     const bool coach=g_cfg.gear.driftMode==3, only=coach&&!c.enabled;
-    s[0]=c.inputs&&!only; s[1]=c.gmeter&&!only; s[2]=c.drift||coach; s[3]=c.tyres&&!only; s[4]=c.graph&&!only;
+    s[0]=c.inputs&&!only; s[1]=c.gmeter&&!only; s[2]=c.drift||coach; s[3]=c.tyres&&!only; s[4]=c.graph&&!only; s[5]=c.radar&&!only;
 }
 bool shown(int i) {
     if(i==Dial) return true;
-    if(i<Inputs||i>Graph) return false;
+    if(i<Inputs||i>Radar) return false;
     bool s[kTeleParts]; shownParts(s);
     return s[i-Inputs];
 }
@@ -72,7 +73,7 @@ void startLayout() {
         all[wb::layout::Inputs+k]=t.part[k].x>=0?t.part[k]:wb::layout::stripPlace({t.x,t.y,t.size},k,s,a);
     g_edit.start(all,wb::layout::kPanels);
     double r[wb::layout::kPanels];mousehud::ratios(r);
-    for(int i=0;i<=wb::layout::Graph;i++) wb::layout::fit(i,g_edit.p[i],r[i]);
+    for(int i=0;i<=wb::layout::Radar;i++) wb::layout::fit(i,g_edit.p[i],r[i]);
     mousehud::reset();
     mousehud::joinedTele=false;
 }
@@ -82,7 +83,7 @@ void finishLayout(bool save){
     if(save) {
         auto* p=g_edit.p;
         double r[wb::layout::kPanels];mousehud::ratios(r);
-        for(int i=0;i<=wb::layout::Graph;i++)wb::layout::snap(i,p[i],r[i]);
+        for(int i=0;i<=wb::layout::Radar;i++)wb::layout::snap(i,p[i],r[i]);
         auto round1=[](double x){return std::round(x*10)*.1;};
         bool s[wb::layout::kTeleParts]; mousehud::shownParts(s);
         {
@@ -121,8 +122,9 @@ void sliderAt(const MouseRow& row,float x){
 void menu(const Mouse& m) {
     const Rect button{.58f,.018f,.19f,.04f},back{.78f,.018f,.19f,.04f};
     auto btn=[&](Rect b,const char* label) {
-        g_ui.rect(b.x,b.y,b.w,b.h,b.hit(m.x,m.y)?0x127C79FF:0x101B29F5);
-        g_ui.text(label,b.x+b.w/2,b.y+.009f,.019f,0xE1FFFAFF,1);
+        themePanel(b.x,b.y,b.w,b.h,b.hit(m.x,m.y)?1.f:.85f);
+        if(b.hit(m.x,m.y)) g_ui.rect(b.x,b.y+b.h-.003f,b.w,.003f,themeAccent());
+        themeText(label,b.x+b.w/2,b.y+.010f,.018f,1,b.hit(m.x,m.y)?3:0);
         return (input.pressed&1) && b.hit(m.x,m.y);
     };
     const bool layout=btn(button,"EDIT HUD   [H]");
@@ -165,28 +167,29 @@ void menu(const Mouse& m) {
 void layout(const Mouse& m) {
     double ratio[kPanels];ratios(ratio);
     int hover=-1;
-    for(int i=0;i<=Graph;i++){
+    for(int i=0;i<=Radar;i++){
         if(!shown(i)) continue;
         const Rect b=box(i,g_edit.p[i],ratio[i]);
         if(b.hit(m.x,m.y)) hover=i;
-        border(b,i==g_edit.selected?0x4BF8DFFF:0xC0CBDAB0);
+        border(b,i==g_edit.selected?themeAccent():0xC0CBDAB0);
     }
     const Rect toolbar{.08f,.012f,.84f,.057f};
-    g_ui.rect(toolbar.x,toolbar.y,toolbar.w,toolbar.h,0x0F1628F8);
-    g_ui.text("Drag to move  /  Scroll to resize",.092f,.029f,.017f,0xF5FFFFFF,0);
+    themePanel(toolbar.x,toolbar.y,toolbar.w,toolbar.h,.97f);
+    themeText("Drag to move  /  Scroll to resize",.094f,.031f,.016f,0,1);
     auto button=[&](float x,float w,const char* label,bool active) {
         Rect b{x,.021f,w,.039f};
-        g_ui.rect(x,b.y,w,b.h,b.hit(m.x,m.y)?0x097D77FF:active?0x16595CFF:0x2A354CFF);
-        g_ui.text(label,x+w/2,.031f,.016f,0xFFFFFFFF,1);
-        return (input.pressed&1) && b.hit(m.x,m.y);
+        const bool over=b.hit(m.x,m.y);
+        g_ui.rect(x,b.y,w,b.h,over?themeAccent():active?themeDimFill():themeTrack());
+        themeText(label,x+w/2,.032f,.015f,1,over||active?0:1);
+        return (input.pressed&1) && over;
     };
     if(input.pressed&2){finishLayout(false);return;}
-    const char* labels[]={"DIAL","PEDALS","G","DRIFT","TYRES","GRAPH"};
-    float bx=.33f;
-    for(int i=0;i<=Graph;i++) {
+    const char* labels[]={"DIAL","PEDALS","G","DRIFT","TYRES","GRAPH","RADAR"};
+    float bx=.30f;
+    for(int i=0;i<=Radar;i++) {
         if(!shown(i)) continue;
-        if(button(bx,.058f,labels[i],g_edit.selected==i))g_edit.selected=i;
-        bx+=.062f;
+        if(button(bx,.055f,labels[i],g_edit.selected==i))g_edit.selected=i;
+        bx+=.058f;
     }
     if(button(.712f,.058f,"JOIN",joinedTele)){joinTele();return;}
     if(button(.774f,.058f,"SAVE",true)){finishLayout(true);return;}
@@ -210,7 +213,7 @@ void early() {
     input.sample(m.buttons,m.wheel);
     double ratio[kPanels];ratios(ratio);
     int hover=-1;
-    for(int i=0;i<=Graph;i++) if(shown(i) && box(i,g_edit.p[i],ratio[i]).hit(m.x,m.y)) hover=i;
+    for(int i=0;i<=Radar;i++) if(shown(i) && box(i,g_edit.p[i],ratio[i]).hit(m.x,m.y)) hover=i;
     if(box(g_edit.selected,g_edit.p[g_edit.selected],ratio[g_edit.selected]).hit(m.x,m.y)) hover=g_edit.selected;
     const Rect toolbar{.08f,.012f,.84f,.057f};
     if(!(toolbar.hit(m.x,m.y)&&g_edit.drag<0)) g_edit.move(hover,m.x,m.y,input,ratio);
