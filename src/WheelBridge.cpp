@@ -3804,6 +3804,7 @@ void runWheel() {
                     }
                 }
                 if (otherGear) { if (!gearSince) gearSince = now; shared.gearHeld(now - gearSince); } else gearSince = 0;
+                hPattern.holdMs = 350;   // gate to gate without passing through neutral (DriverInput.h)
                 const int hNow = hPattern.sample(now, g_live.shifterGear, hBits, hShBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).

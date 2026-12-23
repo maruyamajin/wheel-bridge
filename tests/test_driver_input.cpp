@@ -28,6 +28,14 @@ static void testShifter() {
         CHECK(read(t + 100, 1ull << 17) == 0);
         CHECK(read(t + 160) == -1);
     }
+    {   // a longer hold: 2 -> 3 through the gap without neutral, neutral when left there
+        wb::HPattern h; h.holdMs = 350;
+        CHECK(h.sample(0, gears, 1ull << 12, accessories, online, false) == 2);
+        CHECK(h.sample(200, gears, 0, accessories, online, false) == 2);
+        CHECK(h.sample(300, gears, 1ull << 13, accessories, online, false) == 3);
+        CHECK(h.sample(400, gears, 0, accessories, online, false) == 3);
+        CHECK(h.sample(760, gears, 0, accessories, online, false) == -1);
+    }
     CHECK(read(5000, 1ull << 13) == 3);
     CHECK(read(5001, 1ull << 13, true) == -2);
     CHECK(read(5005, 1ull << 13) == -2);

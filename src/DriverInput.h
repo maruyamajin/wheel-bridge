@@ -12,6 +12,11 @@ struct HPattern {
     int last = neutral;
     uint64_t lastAt = 0;
     bool active = true;
+    // How long the last gear is kept after its button lets go. Passing from
+    // one gate to the next takes 0.15-0.4 s; keeping the gear that long goes
+    // straight 2 -> 3 instead of 2 -> N -> 3 (the game's shift animation and
+    // the cabin stick were caught in neutral). Left in neutral, it is N after this.
+    uint64_t holdMs = 60;
 
     template <std::size_t N>
     int sample(uint64_t now, const int (&binding)[8], uint64_t wheel,
@@ -38,7 +43,7 @@ struct HPattern {
         if (gear >= 0) {
             last = gear;
             lastAt = now;
-        } else if (now - lastAt >= 60) {
+        } else if (now - lastAt >= holdMs) {
             last = neutral;
         }
         return active ? last : sequential;
