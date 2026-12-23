@@ -74,4 +74,15 @@ struct ClutchRelease {
     }
 };
 
+// Analog handbrake (0.9.2): the game's handbrake is on or off, so a lever's
+// pull sets how much of the time it is held, in 100 ms periods. Under the
+// dead zone it is off; from `full` percent on it stays on.
+inline bool handbrakePulse(double pulledPct, uint64_t now, double deadPct = 5.0, double fullPct = 85.0) {
+    if (!(pulledPct > deadPct)) return false;
+    if (pulledPct >= fullPct) return true;
+    const double duty = (pulledPct - deadPct) / (fullPct - deadPct);
+    constexpr uint64_t kPeriodMs = 100;
+    return static_cast<double>(now % kPeriodMs) < duty * kPeriodMs;
+}
+
 } // namespace wb

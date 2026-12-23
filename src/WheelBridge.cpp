@@ -84,6 +84,7 @@
 #include "SuspFeel.h"
 #include "FfbTune.h"
 #include "HillPhysics.h"
+#include "ClutchShock.h"
 
 namespace {
 
@@ -324,6 +325,7 @@ struct GearConfig {
     int upButton = -1, downButton = -1, toggleButton = -1;  // wheel button numbers
     double bite = 50;            // % clutch travel where the engine disconnects
     double engagement = 30;      // pedal percentage points from contact to lock
+    double clutchShock = 70;     // % jolt for letting the clutch up roughly (0 = off)
     double overRev = 115;        // % of top revs a downshift may reach
     bool brakeReverses = false;  // stock: holding the brake when stopped reverses (else only via R)
     double hillLoad=100;
@@ -370,6 +372,7 @@ struct Config {
     double shifterHbDevice = 0;  // which extra device has the handbrake: 0 automatic, 1..3
     double shifterHbAxis = 0;    // its analog handbrake axis: 0 none (any axis on a device named like a handbrake), 1 X .. 8 S1
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
+    bool shifterHbAnalog = true; // a handbrake lever's pull sets how much it brakes (pulsed), not just on/off
     bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
     bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
     bool onlyWhenDriving = true;
@@ -467,6 +470,7 @@ struct Live {
     int shifterHbAxis = 0;
     int shifterHbDevice = 0;
     double shifterHbAt = 30;
+    bool shifterHbAnalog = true;
 };
 
 // ---------------------------------------------------------------------------
@@ -517,6 +521,8 @@ std::atomic<uint64_t> g_roadAt{0}, g_bumpAt{0};
 std::atomic<float> g_rough{0.0f};
 std::atomic<float> g_simWet{0}, g_simWetScale{1}, g_simRack{0}, g_simScrub{0}, g_simTransfer{1};
 std::atomic<float> g_simRT{0}, g_simLT{0}, g_simCoupling{1};
+std::atomic<uint64_t> g_shockAt{0};       // wheel thread -> script: a rough clutch release (the car lurches)
+std::atomic<float> g_shockMag{0};
 std::atomic<float> g_suspKick{0.0f};      // suspension: last kerb kick (+ right), script thread -> wheel thread
 std::atomic<uint64_t> g_suspKickAt{0};
 std::atomic<float> g_surfRough{0.0f}, g_surfSoft{0.0f}, g_surfLoose{0.0f};   // front wheels on each surface kind, 0..1
@@ -1161,6 +1167,7 @@ void loadConfig(Config& c = g_cfg) {
     c.shifterHbAxis = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeAxis", 0.0)), 0.0, 8.0);
     c.shifterHbDevice = std::clamp(std::round(iniDouble(L"Shifter", L"HandbrakeDevice", 0.0)), 0.0, 3.0);
     c.shifterHbAt = std::clamp(iniDouble(L"Shifter", L"HandbrakeAt", 30.0), 5.0, 90.0);
+    c.shifterHbAnalog = iniBool(L"Shifter", L"AnalogHandbrake", true);
     c.shifterClutch = iniBool(L"Shifter", L"ClutchToShift", false);
     c.steeringAxis = iniAxis(L"Steering", L"Axis", kX);
     c.throttleAxis = iniAxis(L"Throttle", L"Axis", kZ);
@@ -1338,6 +1345,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.toggleButton = static_cast<int>(iniLong(L"Gearbox", L"ToggleButton", -1));
     c.gear.bite = std::clamp(iniDouble(L"Gearbox", L"ClutchBite", 50), 5.0, 95.0);
     c.gear.engagement = std::clamp(iniDouble(L"Gearbox", L"ClutchTravel", 30), 0.0, 95.0);
+    c.gear.clutchShock = std::clamp(iniDouble(L"Gearbox", L"ClutchShock", 70), 0.0, 100.0);
     c.gear.overRev = std::clamp(iniDouble(L"Gearbox", L"DownshiftRevLimit", 115), 100.0, 160.0);
     c.gear.brakeReverses = iniBool(L"Gearbox", L"BrakeReverses", false);
     c.gear.hillLoad=std::clamp(iniDouble(L"Gearbox",L"HillLoad",100),0.,150.);
@@ -2915,6 +2923,7 @@ void runWheel() {
             g_live.shifterHbAxis = static_cast<int>(g_cfg.shifterHbAxis);
             g_live.shifterHbDevice = static_cast<int>(g_cfg.shifterHbDevice);
             g_live.shifterHbAt = g_cfg.shifterHbAt;
+            g_live.shifterHbAnalog = g_cfg.shifterHbAnalog;
             g_clutchToShift.store(g_cfg.shifterClutch && g_setup.clutchEnabled);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = g_cfg.povDpad;
@@ -3214,6 +3223,7 @@ void runWheel() {
         // itself on any device named like a handbrake (any axis pulled), or the
         // set axis on the others.
         bool shHandbrake = false;
+        double shHbPulled = 0.0;   // the handbrake lever's pull, %
         {
             using Brake = wb::Handbrake<kAxisIdCount>;
             static Brake::Rests rests;
@@ -3241,11 +3251,17 @@ void runWheel() {
                     if (moved > 15.0) {
                         g_shAxisDev.store(k); g_shAxisMoved.store(a); g_shAxisPct.store(static_cast<int>(moved)); g_shAxisAt.store(now);
                     }
-                    if (!chosen || !reading.active) continue;
-                    if (g_live.shifterHbAxis > 0 ? a + 1 == g_live.shifterHbAxis : g_extraHandbrake[k].load()) shHandbrake = true;
+                    if (!chosen) continue;
+                    const bool isHandbrake = g_live.shifterHbAxis > 0 ? a + 1 == g_live.shifterHbAxis : g_extraHandbrake[k].load();
+                    if (isHandbrake) shHbPulled = std::max(shHbPulled, moved);
+                    if (!reading.active) continue;
+                    if (isHandbrake) shHandbrake = true;
                 }
             }
         }
+        // Analog handbrake: the pull sets how much of the time the game's
+        // (on/off) handbrake is held; a light pull taps it, a full pull holds it.
+        if (g_live.shifterHbAnalog && shHbPulled > 0.0) shHandbrake = wb::handbrakePulse(shHbPulled, now);
         // Poll even without an SDL virtual pad. Suppress held keys across
         // learning, pause, reconnect and changes of button layout.
         const bool sameDevice=cameraSession==g_inputSession;
@@ -3447,6 +3463,27 @@ void runWheel() {
                             : launch.state == wb::LaunchState::Launching ? fmt(L"Launch control: holding %.0f%% of top revs.", gc.launchRevs)
                             : std::wstring(L"Launch control off."));
                     }
+                }
+                // Clutch shock: a rough release after a gear change (or N into 1st)
+                // jolts the wheel, judders the engine and, on the script side,
+                // makes the car lurch. A smooth release gives nothing.
+                {
+                    static wb::shock::Detector shockDet;
+                    static uint64_t shockAt = 0;
+                    static double shockMag = 0;
+                    const bool can = manualOn && g_setup.clutchEnabled && g_playerGbPub.load() && gc.clutchShock > 0 &&
+                                     !g_stalled.load() && revsKnown && engNow > 30 && !block;
+                    double shock = 0.0;
+                    if (!can) shockDet.reset();
+                    else shock = shockDet.step(now, wb::clutchCoupling(clutch, bite, gc.engagement / 100.), gearNo, throttle,
+                                               gc.engagement < 1.0) * gc.clutchShock / 100.0;
+                    if (shock > 0.05) {
+                        shockAt = now; shockMag = shock;
+                        g_shockMag.store(static_cast<float>(shock)); g_shockAt.store(now);
+                        fireJolt(0.4 + 0.6 * shock, 2);
+                        if (g_cfg.feelLog) log(fmt(L"Feel: clutch shock %.2f in gear %d (throttle %.0f%%).", shock, gearNo, throttle * 100));
+                    }
+                    if (shockAt && now - shockAt < 300) throttle *= wb::shock::judder(shockMag, (now - shockAt) / 1000.0);
                 }
                 if (block) throttle = 0.0;  // Final authority after all assists, before trigger mapping.
                 g_driveThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
@@ -5706,6 +5743,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Clutch travel", "Pedal travel from first bite to full drive. Larger values soften takeoff. 0 restores the switch."},
     {"Downshift rev limit", "A downshift that would rev the engine past this is refused."},
     {"Brake reverses (stock)", "On: holding the brake when stopped reverses. Off: the brake only brakes; shift to R to reverse."},
+    {"Rough clutch shock", "Letting the clutch up too fast after a gear change, or from N into 1st, jolts the car, judders the engine and kicks the wheel; more with throttle and in low gears. A smooth release (about a third of a second) gives nothing. 0 = off."},
+    {"Analog handbrake", "A handbrake lever brakes as much as you pull it: the game's handbrake is pulsed, held longer the further you pull, fully held near the top. Off: on/off at Handbrake at. A handbrake button stays on/off."},
     {"Engine can stall", "Clutch load, slope, gear and revs affect stalls. Restart with Engine, or clutch in / N + tap gas if button-only is off."},
     {"Hill load", "How hard a hill start is: the engine labours and can stall uphill, more in taller gears (2nd needs revs and a slipping clutch). 0 = flat-road behaviour."},
     {"Roll back on hills", "Manual gearbox: with the clutch in or in neutral, off the brake and handbrake, the car rolls back down a slope. Stalled in gear with the clutch up, it holds."},
@@ -5861,6 +5900,7 @@ void buildMenu() {
         num("Handbrake device", L"Shifter", L"HandbrakeDevice", &c.shifterHbDevice, 1, 0, 3, 1, "", 0),
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
+        tog("Analog handbrake", L"Shifter", L"AnalogHandbrake", &c.shifterHbAnalog),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
         head("Gearbox & clutch"),
         sub("Gearbox"),
@@ -5876,6 +5916,7 @@ void buildMenu() {
         head("Stalls & hill starts"),
         sub("Stalling"),
         tog("Engine can stall", L"Gearbox", L"EngineStall", &c.gear.stall),
+        num("Rough clutch shock", L"Gearbox", L"ClutchShock", &c.gear.clutchShock, 1, 0, 100, 10, "%", 0),
         sub("Hills"),
         num("Hill load",L"Gearbox",L"HillLoad",&c.gear.hillLoad,1,0,150,5,"%",0),
         tog("Roll back on hills", L"Gearbox", L"HillRoll", &c.gear.hillRoll),
@@ -10860,6 +10901,32 @@ void rollTick(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCount
     if(now-loggedAt>5000){loggedAt=now;log(fmt(L"Hill roll: slope %+.1f%%, rolling %.1f m/s.",slope*100,target));}
 }
 
+// Clutch shock, the car's side: a short fore-and-aft lurch that dies away,
+// added to the car's speed as the change since last tick.
+void clutchShockTick(Natives& n,const Entity& veh,uint64_t now=GetTickCount64()) {
+    static uint64_t seen=0;
+    static double prev=0;
+    const uint64_t at=g_shockAt.load();
+    if(!at || now-at>650 || !g_driving.load() || !(g_car.veh==veh) || !n.has(kSetEntityVelocity) || !n.has(kGetOffsetInWorld)) {prev=0;return;}
+    if(at!=seen){seen=at;prev=0;}
+    const double o=wb::shock::lurch(g_shockMag.load(),(now-at)/1000.0);
+    const double add=o-prev;
+    prev=o;
+    if(std::fabs(add)<1e-4) return;
+    uint64_t a,b;
+    wb::cam::Vec front,back,vel;
+    vcells({0,.5,0},a,b);
+    if(!vecOf(n.run(kGetOffsetInWorld,{veh.a,veh.b,a,b}),front)) return;
+    vcells({0,-.5,0},a,b);
+    if(!vecOf(n.run(kGetOffsetInWorld,{veh.a,veh.b,a,b}),back)) return;
+    if(!vecOf(n.run(kGetEntitySpeedVector,{veh.a,veh.b,0}),vel)) return;
+    const wb::cam::Vec fwd{front.x-back.x,front.y-back.y,front.z-back.z};
+    const double len=std::sqrt(fwd.x*fwd.x+fwd.y*fwd.y+fwd.z*fwd.z);
+    if(!(len>.9&&len<1.1)) return;
+    vcells({vel.x+fwd.x/len*add,vel.y+fwd.y/len*add,vel.z+fwd.z/len*add},a,b);
+    n.run(kSetEntityVelocity,{veh.a,veh.b,a,b});
+}
+
 void stallLogic(Natives& n,const Entity& veh,float speed,uint64_t now=GetTickCount64()) {
     static wb::city::Load load;
     static uint8_t* gearbox=nullptr;
@@ -11396,7 +11463,7 @@ void scriptMain() {
                         ageMs(sampleTime,g_revsAt.load())<200 && !g_menuUiNow.load()))
                         log(fmt(L"Gearbox study %016llX: two stock upshifts observed. Factory type unknown.",
                             static_cast<unsigned long long>(g_profileModel)));
-                    if (driving) { stallLogic(natives, veh, speed); rollTick(natives, veh, speed); }
+                    if (driving) { stallLogic(natives, veh, speed); rollTick(natives, veh, speed); clutchShockTick(natives, veh); }
                     if (driving) carFunctions(natives, veh, speed);
                     if (driving) camVeh = veh;
                     // Hurt: the game rumbles a heartbeat on the gamepad, which

@@ -103,7 +103,18 @@ static void testG920() {
     }
 }
 
+static void testAnalogHandbrake() {
+    // Off at rest, held at full pull, about half the time at half pull.
+    int on = 0;
+    for (uint64_t t = 0; t < 1000; ++t) on += wb::handbrakePulse(45.0, t);
+    CHECK(on > 400 && on < 600);
+    bool any = false, all = true;
+    for (uint64_t t = 0; t < 1000; ++t) { any = any || wb::handbrakePulse(3.0, t); all = all && wb::handbrakePulse(95.0, t); }
+    CHECK(!any && all);
+}
+
 int main() {
+    testAnalogHandbrake();
     testShifter();
     testClutch();
     testG920();
