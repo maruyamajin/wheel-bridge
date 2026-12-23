@@ -13,8 +13,18 @@ static void stickSpots() {
     assert(at(7, 7, 2, 1));
     assert(at(0, 5, 1, -1) && at(0, 6, 1.5, -1));   // reverse: right and back
 }
+static void idleAnimation() {
+    using namespace wb::cabin;
+    Learner l;
+    for (int i = 0; i < 25; ++i) l.observe({}, 0.0, true);       // rest: identity
+    assert(l.haveRest);
+    const Quat nudged = axisAngle(0, 0, 1, 10 * 3.14159265358979 / 180);
+    for (int i = 0; i < 50; ++i) l.observe(nudged, 0.0, true);   // the game's idle nudge
+    assert(std::fabs(l.rest.w - 1.0) < 1e-9);                     // the rest stays put
+}
 int main() {
     stickSpots();
+    idleAnimation();
     // A rest pose tilted like a steering column; the game turns the wheel
     // about the bone's own y axis, the other way to our steering sign.
     const Quat rest = normalized(axisAngle(1, 0, 0, 0.4));

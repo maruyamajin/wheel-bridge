@@ -72,6 +72,8 @@ inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
 inline wb::cabin::Learner g_wheelLearn;
+inline wb::cabin::Learner g_wheelPose;            // the learned rest and axis, once ready (fixed after that)
+inline std::atomic<bool> g_wheelReady{false};
 inline std::atomic_flag g_wheelLock = ATOMIC_FLAG_INIT;
 inline std::atomic<bool> g_probing{false};
 
@@ -101,12 +103,15 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
             l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed), g_wheelCentred.load(std::memory_order_relaxed));
-            if (l.ready() && g_wheelApply.load(std::memory_order_relaxed)) {
-                const auto q = l.pose(g_wheelDeg.load(std::memory_order_relaxed));
-                out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
-                g_wheelSet.fetch_add(1, std::memory_order_relaxed);
-            }
+            if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelReady.store(true, std::memory_order_release); }
             g_wheelLock.clear(std::memory_order_release);
+        }
+        // Set it every time the game poses it, even when another thread is
+        // learning at that moment (else that frame shows the game's own pose).
+        if (g_wheelReady.load(std::memory_order_acquire) && g_wheelApply.load(std::memory_order_relaxed)) {
+            const auto q = g_wheelPose.pose(g_wheelDeg.load(std::memory_order_relaxed));
+            out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
+            g_wheelSet.fetch_add(1, std::memory_order_relaxed);
         }
     }
     if (r) for (int k = 0; k < kStickRecs; ++k) {

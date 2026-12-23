@@ -10668,6 +10668,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     const uintptr_t rec = cabinWheelRecord(n, veh, eye);
     while (wb::probe::g_wheelLock.test_and_set(std::memory_order_acquire)) {}
     wb::probe::g_wheelLearn = {};
+    wb::probe::g_wheelReady.store(false);
     wb::probe::g_wheelLock.clear(std::memory_order_release);
     wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
     wb::probe::g_wheelRec = g_cfg.cabinWheel ? rec : 0;

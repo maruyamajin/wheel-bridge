@@ -43,6 +43,15 @@ struct Learner {
     void observe(const Quat& game, double steer, bool centred) {
         const Quat q = normalized(game);
         if (centred && std::fabs(steer) < 0.03) {
+            // The rest is learned once, from 20 steady poses, then kept: the
+            // game's own idle animation (the driver nudging the wheel) must
+            // not pull the cabin wheel with it.
+            if (haveRest) return;
+            if (restSeen) {
+                Quat d = mul(conj(rest), q);
+                if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+                if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > std::sin(1.0 * 3.14159265358979 / 360.0)) { restSeen = 0; }   // moved over 1 degree: start again
+            }
             rest = restSeen ? normalized({rest.x + (q.x - rest.x) * 0.1, rest.y + (q.y - rest.y) * 0.1,
                                           rest.z + (q.z - rest.z) * 0.1, rest.w + (q.w - rest.w) * 0.1}) : q;
             if (++restSeen >= 20) haveRest = true;
