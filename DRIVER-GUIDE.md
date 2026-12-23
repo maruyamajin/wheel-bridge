@@ -125,7 +125,7 @@ Start with **low strength** in your wheel software, set rotation to **900°** an
 | Control | Open menu | Move / adjust | Select / back |
 |---|---|---|---|
 | Keyboard | <kbd>&#92;</kbd> | ↑ ↓ / ← → | Enter / Backspace |
-| DualSense | Hold touchpad button | D-pad | Cross / Circle |
+| DualSense | R1 + D-pad right | D-pad | Cross / Circle |
 | Xbox | Hold View + Menu | D-pad | A / B |
 
 ### Setup guide

@@ -110,7 +110,7 @@ Start with low force, 900° rotation and your wheel driver’s centring spring o
 
 | Keyboard | DualSense | Xbox |
 |:---:|:---:|:---:|
-| Press <kbd>&#92;</kbd> | Hold the touchpad button | Hold View + Menu |
+| Press <kbd>&#92;</kbd> | Press R1 + D-pad right | Hold View + Menu |
 
 Open **Setup guide → Pedals**. Release all pedals, press **Right**, then press and release each pedal separately. With two pedals, press **Enter** at the clutch prompt. Check the bars and press **Enter** to save.
 

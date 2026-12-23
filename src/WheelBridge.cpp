@@ -2389,9 +2389,9 @@ void openGamepad(const std::vector<Candidate>& all, HWND window) {
             g_gamepadDev->Acquire();
             g_padVid.store(c.vid);
             const bool sony = c.vid == 0x054C;
-            log(fmt(L"Controller '%ls' watched: %lsit drives the menu (D-pad, %ls select, %ls back; hold %ls to open).",
+            log(fmt(L"Controller '%ls' watched: %lsit drives the menu (D-pad, %ls select, %ls back; %ls to open).",
                     c.name.c_str(), g_cfg.pauseForController ? L"using it pauses the wheel; " : L"",
-                    sony ? L"Cross" : L"A", sony ? L"Circle" : L"B", sony ? L"the touchpad" : L"View + Menu"));
+                    sony ? L"Cross" : L"A", sony ? L"Circle" : L"B", sony ? L"R1 + D-pad right" : L"hold View + Menu"));
             return;
         }
     }
@@ -2873,8 +2873,9 @@ void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
     }
     p.confirm = (gs->rgbButtons[lay.confirm] & 0x80) != 0;
     p.back = (gs->rgbButtons[lay.back] & 0x80) != 0;
-    p.toggle = (gs->rgbButtons[lay.toggleA] & 0x80) && (lay.toggleB < 0 || (gs->rgbButtons[lay.toggleB] & 0x80));
-    const auto events = nav.step(p, now, g_menuUiNow.load());
+    p.toggle = (gs->rgbButtons[lay.toggleA] & 0x80) && (lay.toggleB < 0 || (gs->rgbButtons[lay.toggleB] & 0x80)) &&
+               (!lay.withRight || p.right);
+    const auto events = nav.step(p, now, g_menuUiNow.load(), lay.withRight ? 0 : wb::padmenu::kToggleHoldMs);
     if (events.empty()) return;
     std::lock_guard<std::mutex> lock(g_padKeyLock);
     for (const auto& e : events)
