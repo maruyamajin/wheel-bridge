@@ -1496,6 +1496,37 @@ void writeNeutral() {
     g_padNeutral = true;
 }
 
+// The controller (PlayStation pad, DirectInput order) as last read by the
+// wheel thread, copied into the virtual pad while the wheel isn't driving it.
+// VODKA reads one SDL pad at a time and may pick ours after a reload; then the
+// controller reaches the game only through it. Wheel thread only.
+DIJOYSTATE2 g_mirrorPad{};
+uint64_t g_mirrorAt = 0;
+bool mirrorControllerToPad(uint64_t now) {
+    if (!g_pad || !g_mirrorAt || now - g_mirrorAt > 200 || g_menuUiNow.load()) return false;
+    const uint16_t vid = g_padVid.load();
+    if (vid != 0x054C) return false;   // only the Sony layout is known here
+    const DIJOYSTATE2& p = g_mirrorPad;
+    auto axis = [](long v) { return static_cast<int16_t>(std::clamp(v - 32768L, -32768L, 32767L)); };
+    g_sdl.setAxis(g_pad, kLeftX, axis(p.lX));
+    g_sdl.setAxis(g_pad, kLeftY, axis(p.lY));
+    g_sdl.setAxis(g_pad, kRightX, axis(p.lZ));
+    g_sdl.setAxis(g_pad, kRightY, axis(p.lRz));
+    g_sdl.setAxis(g_pad, kLeftTrigger, axis(p.lRx));    // L2
+    g_sdl.setAxis(g_pad, kRightTrigger, axis(p.lRy));   // R2
+    // SDL order: south, east, west, north, back, guide, start, L3, R3, L1, R1, d-pad up/down/left/right.
+    static const int kFrom[11] = {1 /*Cross*/, 2 /*Circle*/, 0 /*Square*/, 3 /*Triangle*/, 8 /*Create*/, 12 /*PS*/,
+                                  9 /*Options*/, 10 /*L3*/, 11 /*R3*/, 4 /*L1*/, 5 /*R1*/};
+    for (int b = 0; b < 11; ++b) g_sdl.setButton(g_pad, b, (p.rgbButtons[kFrom[b]] & 0x80) != 0);
+    const DWORD a = p.rgdwPOV[0];
+    const bool pov = (a & 0xFFFF) != 0xFFFF;
+    g_sdl.setButton(g_pad, 11, pov && (a >= 31500 || a <= 4500));
+    g_sdl.setButton(g_pad, 12, pov && a >= 13500 && a <= 22500);
+    g_sdl.setButton(g_pad, 13, pov && a >= 22500 && a <= 31500);
+    g_sdl.setButton(g_pad, 14, pov && a >= 4500 && a <= 13500);
+    return true;
+}
+
 // 1 = ready, 0 = not loaded yet, -1 = unusable (permanent).
 int loadSdl() {
     HMODULE m = GetModuleHandleW(L"SDL3.dll");
@@ -3305,8 +3336,16 @@ void runWheel() {
             drivingSince = driving ? now : 0;
         }
 
-        // The virtual gamepad.
-        if (!g_pad && !sdlUnusable && now - lastSdlTry >= 1000) {
+        // The virtual gamepad, while a wheel is connected. With none for 3 s it
+        // goes, so the game reads the controller (VODKA reads one SDL pad).
+        static uint64_t noWheelSince = 0;
+        if (g_wheel) noWheelSince = 0; else if (!noWheelSince) noWheelSince = now;
+        const bool wheelGone = noWheelSince && now - noWheelSince > 3000;
+        if (g_pad && wheelGone) {
+            destroyVirtualPad();
+            log(L"No wheel connected: Wheel Bridge's virtual gamepad removed, so the game reads your controller. It comes back with the wheel.");
+        }
+        if (!g_pad && !wheelGone && !sdlUnusable && now - lastSdlTry >= 1000) {
             lastSdlTry = now;
             const bool verbose = (sdlAttempts++ % 30) == 0;
             const int r = g_sdl.module ? 1 : loadSdl();
@@ -3407,6 +3446,7 @@ void runWheel() {
                 g_studyFace=mask;
             }
             g_studyPadAt.store(padRead ? now : 0);
+            if (padRead) { g_mirrorPad = gs; g_mirrorAt = now; }
             padMenuTick(padRead ? &gs : nullptr, now);
             if (!g_cfg.pauseForController) {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
@@ -3972,6 +4012,11 @@ void runWheel() {
                     if (b == 6) down = cameraOut.start;
                     g_sdl.setButton(g_pad, b, down);
                 }
+                g_padNeutral = false;
+            } else if (mirrorControllerToPad(now)) {
+                // The wheel isn't driving the pad (controller in use, or on foot): the controller is.
+                static bool said = false;
+                if (!said) { said = true; log(L"Controller: copied into Wheel Bridge's virtual pad while the wheel isn't driving it (the game may read either)."); }
                 g_padNeutral = false;
             } else if (!g_padNeutral) {
                 writeNeutral();
