@@ -9497,6 +9497,9 @@ struct Cockpit {
     uint64_t renderSince = 0, seatSince = 0, phoneAt = 0;
     Entity veh;
     wb::cam::Vec seatEye;                 // eyes estimated from where the driver sits
+    wb::cam::Vec headEye;                 // eyes from the driver's head bone (any car, no F7 needed)
+    int headSamples = 0;
+    bool headEyeSet = false, headLogged = false;
     wb::cam::Vec learnedEye;              // this car's eyes, from the game's own first person
     double learnedFov = 0;
     bool eyeSet = false, learned = false, seatLogged = false;
@@ -9559,6 +9562,8 @@ void cockpitOff(Natives& n) {
     Cockpit& c = g_cockpit;
     c.veh = {};
     c.eyeSet = c.learned = c.seatLogged = c.fpLogged = false;
+    c.headEyeSet = c.headLogged = false;
+    c.headSamples = 0;
     c.learner.reset();
     c.takeover.reset();
     c.lastT = 0;
@@ -9906,7 +9911,51 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
         if (!c.eyeSet) return;
     }
-    wb::cam::Vec eyeBase = c.learned ? c.learnedEye : c.seatEye;
+    // The driver's eyes from their head bone, averaged over the second after
+    // they sit down (the animation settles), then kept. The bone sits behind
+    // and below the eyes: that offset is measured once in a car whose eyes
+    // were learned from the game's own first person, and saved.
+    {
+        constexpr uint64_t kHeadBone = 21030;   // SKEL_HEAD in this game
+        static wb::cam::Vec headToEye{0.0, 0.10, 0.07};
+        static bool offsetRead = false;
+        if (!offsetRead) {
+            offsetRead = true;
+            double x = 0, y = 0, z = 0;
+            const std::wstring v = iniString(L"Learned", L"CockpitHeadToEye", L"");
+            if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && std::fabs(x) < 0.3 && std::fabs(y) < 0.3 && std::fabs(z) < 0.3)
+                headToEye = {x, y, z};
+        }
+        const uint64_t since = now - c.seatSince;
+        if (!c.headLogged && since >= 500 && n.has(kGetPedBoneCoords)) {
+            uint64_t oa, ob;
+            vcells({0, 0, 0}, oa, ob);
+            wb::cam::Vec w, local;
+            if (vecOf(n.run(kGetPedBoneCoords, {ped.a, ped.b, kHeadBone, oa, ob}), w) && toCar(w, local) && wb::cam::cabinEye(local)) {
+                const wb::cam::Vec e = local + headToEye;
+                c.headEye = c.headSamples ? c.headEye + (e - c.headEye) * (1.0 / (c.headSamples + 1)) : e;
+                ++c.headSamples;
+                if (since >= 1500 && c.headSamples >= 3) {
+                    c.headEyeSet = c.headLogged = true;
+                    const wb::cam::Vec head = c.headEye - headToEye;
+                    if (c.learned) {
+                        // Measure the head-to-eyes offset here, for cars not learned.
+                        const wb::cam::Vec d = c.learnedEye - head;
+                        if (std::fabs(d.x) < 0.3 && std::fabs(d.y) < 0.3 && std::fabs(d.z) < 0.3) {
+                            headToEye = d;
+                            iniWrite(L"Learned", L"CockpitHeadToEye", fmt(L"%.3f %.3f %.3f", d.x, d.y, d.z).c_str(), iniFile().c_str());
+                        }
+                        log(fmt(L"Cockpit camera: head bone at %.3f %.3f %.3f; learned eyes %.3f from it (%.3f %.3f %.3f), saved for other cars.",
+                                head.x, head.y, head.z, wb::cam::length(d), d.x, d.y, d.z));
+                    } else {
+                        log(fmt(L"Cockpit camera: eyes from the driver's head at %.3f %.3f %.3f (no first-person calibration needed).",
+                                c.headEye.x, c.headEye.y, c.headEye.z));
+                    }
+                }
+            }
+        }
+    }
+    wb::cam::Vec eyeBase = c.learned ? c.learnedEye : c.headEyeSet ? c.headEye : c.seatEye;
     // The game's own first person, seen by where its camera is (only while
     // ours is off the screen, and only the game's own driving camera: not
     // the aiming camera or a cutscene's): learn this car's eyes and view from it.
@@ -9986,8 +10035,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
         return;
     }
-    if (!c.learned) {
-        if (pressed) log(L"Cockpit camera: waiting for VODKA first person. Use F7 while parked.");
+    if (!c.learned && !c.headEyeSet) {
+        // Finding the driver's eyes takes a second and a half after sitting down.
+        if (pressed) log(L"Cockpit camera: finding the driver's eyes (a moment after sitting down).");
         if (c.cam >= 0) cockpitHide(n);
         return;
     }
