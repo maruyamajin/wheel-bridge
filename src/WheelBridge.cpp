@@ -34,6 +34,7 @@
 #include "Bindings.h"
 #include "ShiftOverlap.h"
 #include "DamageFeel.h"
+#include "SimHubOut.h"
 #include "CityClutch.h"
 #include "GearStudy.h"
 #include "VehicleCatalog.h"
@@ -479,6 +480,10 @@ struct Config {
         bool headBoneTest = true;     // test: the camera rides the driver's head bone; the game moves it, we never do    // test: the camera moves (g-forces) but never turns or re-aims         // test: turn with SET_CAM_ROT from the car's own angles, never re-aim    // test: head turns, but the camera never moves (attached once)      // test: no head motion at all, so the camera is never moved after it is placed
         bool takeOverGameFp = false;    // the game's own first person (VODKA F7, Kerosene): ours takes its place
     } cam;
+    struct SimHub {
+        bool enabled = false;          // send the car to SimHub (Forza Horizon format, 127.0.0.1 only)
+        double port = wb::simhub::kDefaultPort;
+    } simhub;
 };
 
 // The settings the in-game menu changes while driving. The script edits them
@@ -1341,6 +1346,8 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
+    c.simhub.enabled = iniBool(L"SimHub", L"Enabled", false);
+    c.simhub.port = std::round(std::clamp(iniDouble(L"SimHub", L"Port", double(wb::simhub::kDefaultPort)), 1024.0, 65535.0));
     for (int f = 0; f < wb::bind::kCount; ++f) {
         const long k = iniLong(L"Keyboard", kBindKey[f], 0), pd = iniLong(L"Controller", kBindKey[f], -1);
         c.binds.key[f] = (k > 0 && k < 256 && !wb::bind::menuOnlyKey(static_cast<unsigned>(k)) && !wb::bind::notAKey(static_cast<unsigned>(k))) ? static_cast<int>(k) : 0;
@@ -2948,6 +2955,208 @@ void stopLedThread() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// SimHub output (opt-in): the car as Forza Horizon "Data Out" packets
+// (SimHubOut.h) to 127.0.0.1 only, about 60 a second, from a thread of its
+// own. The script thread publishes what it reads of the car (SimSnap); the
+// pedals, gear and revs come from the wheel thread's values. Winsock is
+// loaded only while the output is on. Nothing is received.
+struct SimSnap {
+    uint64_t at = 0;              // GetTickCount64 of the script tick that published it
+    bool driving = false;
+    float position[3] = {};       // the game's world axes: x, y, z (up)
+    float pitch = 0, roll = 0, heading = 0;   // deg, the game's
+    float velocity[3] = {};       // m/s: right, up, forward
+    float angular[3] = {};        // rad/s: pitch, yaw (+ turning right), roll
+    float accel[3] = {};          // m/s^2: right, up, forward
+    bool tyres = false;
+    float wheelSpeed[4] = {}, slip[4] = {}, use[4] = {};
+    int32_t ordinal = 0;
+    float speed = 0, raceTime = 0, distance = 0;
+};
+std::mutex g_simLock;
+SimSnap g_simSnap;
+std::atomic<bool> g_simOn{false};
+std::atomic<int> g_simPort{wb::simhub::kDefaultPort};
+
+// Sender socket, owned by the sender thread alone.
+struct SimSocket {
+    using Startup = int (__stdcall*)(WORD, void*);
+    using Socket = uintptr_t (__stdcall*)(int, int, int);
+    using SendTo = int (__stdcall*)(uintptr_t, const char*, int, int, const void*, int);
+    using Ioctl = int (__stdcall*)(uintptr_t, long, unsigned long*);
+    using Close = int (__stdcall*)(uintptr_t);
+    using Cleanup = int (__stdcall*)();
+    using LastError = int (__stdcall*)();
+    HMODULE ws{};
+    Startup startup{}; Socket socket{}; SendTo sendto{}; Ioctl ioctl{}; Close close{}; Cleanup cleanup{}; LastError lastError{};
+    bool started = false;
+    uintptr_t s = ~static_cast<uintptr_t>(0);
+    int port = 0;
+    uint64_t lastTry = 0;
+    bool loggedFail = false;
+    bool open() const { return s != ~static_cast<uintptr_t>(0); }
+    void closeSocket() {
+        if (open() && close) close(s);
+        s = ~static_cast<uintptr_t>(0);
+        port = 0;
+    }
+    // A socket for this port; tried again at most every 3 s after a failure.
+    bool ensure(int want, uint64_t now) {
+        if (open() && port == want) return true;
+        if (open()) { closeSocket(); lastTry = 0; }
+        if (lastTry && now - lastTry < 3000) return false;
+        lastTry = now;
+        if (!ws) {
+            ws = LoadLibraryW(L"ws2_32.dll");
+            if (!ws) return fail(L"can't load Winsock");
+            startup = proc<Startup>(ws, "WSAStartup");
+            socket = proc<Socket>(ws, "socket");
+            sendto = proc<SendTo>(ws, "sendto");
+            ioctl = proc<Ioctl>(ws, "ioctlsocket");
+            close = proc<Close>(ws, "closesocket");
+            cleanup = proc<Cleanup>(ws, "WSACleanup");
+            lastError = proc<LastError>(ws, "WSAGetLastError");
+        }
+        if (!startup || !socket || !sendto || !ioctl || !close || !cleanup || !lastError) return fail(L"Winsock functions missing");
+        if (!started) {
+            uint8_t data[1024];   // WSADATA
+            if (startup(0x0202, data) != 0) return fail(L"Winsock didn't start");
+            started = true;
+        }
+        const uintptr_t made = socket(2 /*AF_INET*/, 2 /*SOCK_DGRAM*/, 17 /*UDP*/);
+        if (made == ~static_cast<uintptr_t>(0)) return fail(L"no UDP socket");
+        unsigned long nonBlocking = 1;   // a send never waits
+        if (ioctl(made, static_cast<long>(0x8004667E) /*FIONBIO*/, &nonBlocking) != 0) { close(made); return fail(L"socket setup failed"); }
+        s = made; port = want; loggedFail = false;
+        log(fmt(L"SimHub output: sending to 127.0.0.1:%d, about 60 times a second (Forza Horizon layout, %d bytes). "
+                L"In SimHub pick Forza Horizon 5 with UDP port %d.", want, int(wb::simhub::kPacketSize), want));
+        return true;
+    }
+    bool fail(const wchar_t* why) {
+        if (!loggedFail) { loggedFail = true; log(fmt(L"SimHub output: %ls; trying again every 3 s.", why)); }
+        return false;
+    }
+    bool send(const uint8_t* data, int n) {
+        struct { uint16_t family, port; uint32_t addr; uint8_t zero[8]; } to{};
+        to.family = 2;
+        to.port = static_cast<uint16_t>(((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
+        to.addr = 0x0100007F;   // 127.0.0.1
+        return sendto(s, reinterpret_cast<const char*>(data), n, 0, &to, sizeof(to)) == n;
+    }
+    void shutdown() {
+        closeSocket();
+        if (started && cleanup) cleanup();
+        if (ws) FreeLibrary(ws);
+        *this = {};
+    }
+};
+
+// One packet from the latest values (sender thread).
+wb::simhub::Frame simFrame(const SimSnap& sn, uint64_t now) {
+    using namespace wb::simhub;
+    Frame f;
+    f.timestampMs = static_cast<uint32_t>(now);
+    // Race on only while driving and the script runs (not paused or loading).
+    if (!sn.driving || !sn.at || now - sn.at > 500 || g_hudBlocked.load()) return f;
+    f.raceOn = 1;
+    f.maxRpm = rpmOf(g_topRadS.load(std::memory_order_relaxed));
+    f.rpm = rpmOf(g_engineRadS.load(std::memory_order_relaxed));
+    for (int i = 0; i < 3; ++i) { f.accel[i] = sn.accel[i]; f.velocity[i] = sn.velocity[i]; f.angular[i] = sn.angular[i]; }
+    f.yaw = radOf(sn.heading); f.pitch = radOf(sn.pitch); f.roll = radOf(sn.roll);
+    if (sn.tyres)
+        for (int w = 0; w < 4; ++w) {
+            f.slipRatio[w] = slipOf(sn.slip[w]);
+            f.wheelSpeed[w] = sn.wheelSpeed[w];
+            f.combinedSlip[w] = sn.use[w];
+        }
+    f.carOrdinal = sn.ordinal;
+    f.position[0] = sn.position[0]; f.position[1] = sn.position[2]; f.position[2] = sn.position[1];   // Forza: Y up
+    f.speed = std::fabs(sn.speed);
+    f.fuel = 1.0f;   // cars here never run dry
+    f.distance = sn.distance;
+    f.raceTime = f.currentLap = sn.raceTime;
+    if (!g_wheelPaused.load()) {   // the wheel and pedals (a controller in use: left at 0)
+        f.throttle = unitByte(g_padThrottle.load(std::memory_order_relaxed));
+        f.brake = unitByte(g_padBrake.load(std::memory_order_relaxed));
+        f.clutch = unitByte(g_clutchPct.load(std::memory_order_relaxed) / 100.0);
+        f.handbrake = g_studyHandbrake.load() ? 255 : 0;
+        f.steer = steerByte(g_steerNorm.load(std::memory_order_relaxed));
+    }
+    f.gear = gearByte(g_gearShown.load(std::memory_order_relaxed));
+    return f;
+}
+
+std::atomic<bool> g_simStop{false};
+HANDLE g_simThread{}, g_simEvent{};
+DWORD WINAPI simThread(void* module) {
+    SimSocket sock;
+    uint64_t lastSend = 0, windowAt = 0;
+    unsigned sent = 0, racing = 0, failed = 0;
+    bool reported = false;
+    while (!g_simStop.load()) {
+        WaitForSingleObject(g_simEvent, 15);   // one timer tick: ~64 a second
+        if (g_simStop.load()) break;
+        const uint64_t now = GetTickCount64();
+        if (!g_simOn.load()) {
+            if (sock.open()) { sock.closeSocket(); log(L"SimHub output: off."); }
+            sock.lastTry = 0; reported = false;
+            continue;
+        }
+        if (!sock.ensure(std::clamp(g_simPort.load(), 1024, 65535), now)) continue;
+        SimSnap sn;
+        { std::lock_guard<std::mutex> lock(g_simLock); sn = g_simSnap; }
+        const auto f = simFrame(sn, now);
+        if (!f.raceOn && lastSend && now - lastSend < 100) continue;   // not driving: 10 a second is plenty
+        uint8_t packet[wb::simhub::kPacketSize];
+        wb::simhub::pack(f, packet);
+        lastSend = now;
+        if (sock.send(packet, sizeof(packet))) { ++sent; if (f.raceOn) ++racing; }
+        else if (++failed == 1) log(fmt(L"SimHub output: a send failed (Winsock error %d).", sock.lastError()));
+        if (!windowAt) windowAt = now;
+        if (!reported && now - windowAt >= 10000) {   // once per start: proof it runs
+            reported = true;
+            log(fmt(L"SimHub output: %u packets in %.0f s (%u while driving, %u failed).", sent, (now - windowAt) / 1000.0, racing, failed));
+        }
+    }
+    if (sock.open()) {   // race off, so a dash doesn't freeze on the last values
+        uint8_t packet[wb::simhub::kPacketSize];
+        wb::simhub::pack(wb::simhub::Frame{}, packet);
+        sock.send(packet, sizeof(packet));
+    }
+    sock.shutdown();
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
+}
+
+// Wheel thread, every pass: one sender thread runs (as the LED thread).
+void ensureSimThread() {
+    if (g_simThread) {
+        if (WaitForSingleObject(g_simThread, 0) != WAIT_OBJECT_0) return;
+        CloseHandle(g_simThread);
+        g_simThread = nullptr;
+    }
+    if (!g_simOn.load()) return;   // started only when the output is on
+    if (!g_simEvent) g_simEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_simEvent) return;
+    HMODULE self{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&simThread), &self)) return;
+    g_simStop.store(false);
+    g_simThread = CreateThread(nullptr, 0, simThread, self, 0, nullptr);
+    if (!g_simThread) FreeLibrary(self);
+}
+
+void stopSimThread() {
+    g_simStop.store(true);
+    if (!g_simThread) return;
+    SetEvent(g_simEvent);
+    if (WaitForSingleObject(g_simThread, 2000) == WAIT_OBJECT_0) {
+        CloseHandle(g_simThread);
+        g_simThread = nullptr;
+    } else {
+        log(L"SimHub output: the sender is still finishing; it ends on its own.");
+    }
+}
+
 // Wheel thread: the gamepad's D-pad and buttons, as menu keys for the script
 // thread (PadMenu.h). gs null: no pad this pass.
 void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
@@ -2999,6 +3208,7 @@ void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_ledWant.store(0);
     ensureLedThread();
+    ensureSimThread();
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
     uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
@@ -3987,6 +4197,7 @@ void runWheel() {
         }
 
         ensureLedThread();
+        ensureSimThread();
         updateLeds(driving, now);
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
@@ -3997,6 +4208,7 @@ void runWheel() {
     }
 
     stopLedThread();
+    stopSimThread();
     releaseDevices();
     destroyVirtualPad();
     if (g_di) { g_di->Release(); g_di = nullptr; }
@@ -5789,7 +6001,7 @@ const MenuGroup kGroups[] = {
     {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists and the handbrake.",
      {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake"}},
     {"View", "camera", "First-person camera, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Camera", "Cabin"}},
-    {"HUD", "speedo", "Speedometer, RPM LEDs and telemetry. EDIT HUD (or H) moves them with the mouse.", {"Speedometer", "RPM LEDs", "Telemetry"}},
+    {"HUD", "speedo", "Speedometer, RPM LEDs, telemetry and SimHub output. EDIT HUD (or H) moves them with the mouse.", {"Speedometer", "RPM LEDs", "Telemetry"}},
     {"Button mapping", "buttons", "Every wheel and shifter button: gears, car functions, cameras, controller buttons, and the button test.",
      {"Gear buttons", "Car buttons", "Camera buttons", "Controller buttons", "Button test"}},
     {"Setup & tools", "menu", "Setup guide, pedal calibration, setup codes, advanced settings, report ZIP and the menu itself.",
@@ -5810,6 +6022,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
     {"Drift meter style", "Points: the score (as before). Analysis: during a slide its signed angle, speed, time held and your steering; after it, entry and exit speed, the angle you held, the peak, transitions and how it ended. Both use the same slides; the score never changes how the car drives."},
     {"Record drive", "Records one drive to WheelBridge-session-<n>.csv in mods (inputs, steering, force feedback, tyres, motion and slides on one clock). Press again to stop and save. Open tools\\drive-report.html to read it. Driving is the same with it on or off."},
+    {"SimHub output", "Sends your car to SimHub on this PC (dashboards, shift lights, bass shakers), 60 times a second. In SimHub pick Forza Horizon 5 and set its UDP port to SimHub port below. Nothing leaves your computer. Off by default."},
+    {"SimHub port", "The UDP port SimHub listens on for Forza Horizon (SimHub: Game config). Both must match. 5300 by default."},
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
@@ -6350,6 +6564,9 @@ void buildMenu() {
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
+        sub("SimHub"),
+        tog("SimHub output", L"SimHub", L"Enabled", &c.simhub.enabled),
+        num("SimHub port", L"SimHub", L"Port", &c.simhub.port, 1, 1024, 65535, 1, "", 0),
         head("Gear buttons"),
         sub("Sequential"),
         btn("Shift up", L"ShiftUpButton", &c.gear.upButton),
@@ -8018,7 +8235,7 @@ bool basicItem(int page, const Item& it) {
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
         "RPM LEDs on", "Logitech rev lights (test)",
-        "Telemetry on", "Telemetry size",
+        "Telemetry on", "Telemetry size", "SimHub output", "SimHub port",
         "Auto-tune force (drive 45 s)", "Wheel type", "Use settings for this wheel type"};
     for (const char* k : kBasic) if (std::strcmp(it.label, k) == 0) return true;
     return false;
@@ -12164,6 +12381,84 @@ void onPluginUnload() {
 
 // Car radar (telemetry): the cars around yours in its own frame (x right,
 // y ahead, metres) and how they're turned to yours, ten times a second.
+// SimHub output, script thread, every tick: publishes the car for the
+// sender thread (velocity and yaw from the physics reading, the rest read here).
+void simhubTick(Natives& n, const Entity& veh, float speed) {
+    const bool on = g_cfg.simhub.enabled;
+    g_simPort.store(static_cast<int>(g_cfg.simhub.port));
+    g_simOn.store(on);
+    static Entity car{};
+    static double lastT = -1, lastPitch = 0, lastRoll = 0, lastUp = 0, upAccel = 0, pitchRate = 0, rollRate = 0;
+    static float raceTime = 0, distance = 0;
+    SimSnap s;
+    s.at = GetTickCount64();
+    if (!on || !veh.valid()) {
+        car = {}; lastT = -1;
+        std::lock_guard<std::mutex> lock(g_simLock);
+        g_simSnap = s;
+        return;
+    }
+    if (!(veh == car)) {   // another car: its clock and distance start over
+        car = veh; lastT = -1; raceTime = distance = 0;
+        upAccel = pitchRate = rollRate = 0;
+    }
+    constexpr double kRad = 3.14159265358979323846 / 180.0;
+    const double t = hudSeconds();
+    s.driving = true;
+    float pos[3];
+    if (n.has(kGetEntityCoords) && n.coords(veh, pos)) std::memcpy(s.position, pos, sizeof(pos));
+    wb::cam::Vec rot;
+    const bool haveRot = n.has(kGetEntityRot) && vecOf(n.run(kGetEntityRot, {veh.a, veh.b, 2}), rot);   // x pitch, y roll, z heading
+    if (haveRot) { s.pitch = float(rot.x); s.roll = float(rot.y); s.heading = float(rot.z); }
+    float vx = 0, vy = 0, vz = 0;
+    const bool haveVel = n.localVelocity(veh, vx, vy, vz);
+    // Sideways speed and yaw with the directions learned while driving.
+    const CamMotion m = g_camMotion;
+    const bool motion = m.at > 0 && t - m.at >= 0 && t - m.at < 0.3;
+    const double yawLeft = motion ? m.yawLeft * kRad : 0.0;   // rad/s
+    s.velocity[0] = motion ? float(m.vRight) : 0.0f;
+    s.velocity[1] = haveVel ? vz : 0.0f;
+    s.velocity[2] = motion ? float(m.vForward) : (haveVel ? vy : 0.0f);
+    const double dt = lastT >= 0 ? t - lastT : 0.0;
+    if (dt > 0.001 && dt < 0.25) {
+        const double a = 1.0 - std::exp(-dt / 0.05);   // 50 ms smoothing against frame jitter
+        if (haveRot) {
+            pitchRate += (wb::simhub::angleStep(lastPitch, rot.x) * kRad / dt - pitchRate) * a;
+            rollRate += (wb::simhub::angleStep(lastRoll, rot.y) * kRad / dt - rollRate) * a;
+        }
+        if (haveVel) upAccel += ((vz - lastUp) / dt - upAccel) * a;
+        raceTime += float(dt);
+        distance += float(std::fabs(speed) * dt);
+    } else if (dt >= 0.25) {   // a gap (pause, hitch): rates start over
+        upAccel = pitchRate = rollRate = 0;
+    }
+    if (dt != 0.0 || lastT < 0) {
+        lastT = t;
+        if (haveRot) { lastPitch = rot.x; lastRoll = rot.y; }
+        if (haveVel) lastUp = vz;
+    }
+    s.angular[0] = float(pitchRate);
+    s.angular[1] = float(-yawLeft);   // + turning right
+    s.angular[2] = float(rollRate);
+    s.accel[0] = float(-yawLeft * s.velocity[2]);              // turning left pulls the car left
+    s.accel[1] = float(upAccel);
+    s.accel[2] = float(-g_gLong.load() * 9.81);                // g_gLong: felt, + braking
+    if (g_tyres.live) {
+        s.tyres = true;
+        for (int w = 0; w < 4; ++w) {
+            s.wheelSpeed[w] = float(g_tyres.latest.spin[w]);
+            s.slip[w] = float(wb::tyre::slipRatio(g_tyres.latest.road[w], g_tyres.latest.spin[w]));
+            s.use[w] = float(g_tyres.feel.use[w]);
+        }
+    }
+    s.ordinal = static_cast<int32_t>((g_carModel ^ (g_carModel >> 32)) & 0x7FFFFFFF);
+    s.speed = speed;
+    s.raceTime = raceTime;
+    s.distance = distance;
+    std::lock_guard<std::mutex> lock(g_simLock);
+    g_simSnap = s;
+}
+
 void radarTick(Natives& n, const Entity& car) {
     using List=int(*)(int,Entity*,int);
     static auto list=proc<List>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
@@ -13047,6 +13342,7 @@ void scriptMain() {
             cockpitTick(natives, camVeh, ped);
             cabinWheelTick(natives, camVeh);
             radarTick(natives, camVeh);
+            simhubTick(natives, camVeh, speed);
             nativeSwingTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
             // Script cadence includes render waits. Time in cockpitTick is CPU-side only.

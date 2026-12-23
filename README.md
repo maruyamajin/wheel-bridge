@@ -198,6 +198,16 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
 - **RPM LEDs** on wheels that have them. Logitech rev lights are an opt-in test.
 
+### SimHub, phone and tablet dashes
+
+**SimHub output** (HUD > Telemetry > SimHub, off by default) sends your car to [SimHub](https://www.simhubdash.com/) on the same PC about 60 times a second, in the Forza Horizon "Data Out" format. SimHub then drives its dashboards, phone and tablet dashes, shift lights and bass shakers from it. Packets go only to 127.0.0.1, and nothing is received.
+
+1. In Wheel Bridge, turn on **SimHub output**. **SimHub port** is 5300 by default.
+2. In SimHub, pick **Forza Horizon 5** and set its UDP port (Game config) to the same number. If SimHub offers to configure the game, dismiss it.
+3. **Phone or tablet:** in SimHub open **Dash Studio**, choose a dashboard and press **Open in phone or tablet**. Scan the QR code with the phone on the same Wi-Fi.
+
+What's sent: speed, revs and redline, gear (reverse 0, neutral 11), throttle, brake, clutch, handbrake and steering from your wheel, g-forces, velocity, yaw/pitch/roll and their rates, position, per-wheel spin, slip and grip use (when the tyres are read), distance and time in the car. Not known here, so sent as 0: suspension travel, tyre temperatures, power, torque, boost, laps and car class. Fuel always reads full. With a controller in use the pedals and steering read 0.
+
 ### Drift challenge
 
 **Can you hold a slide for eight seconds?** Select **Futo** and drive forward at 20 km/h or more, keeping the slip angle between 10° and 90°.
