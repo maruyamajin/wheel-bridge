@@ -9489,6 +9489,11 @@ struct Cockpit {
     int spare = -1;
     uint64_t glideAt = 0;
     bool glideLogged = false;
+    // How fast the eyes and the aim point move (per second, smoothed), to aim
+    // each glide at where the head will be when it ends; and the script's tick.
+    wb::cam::Vec lastEye, lastTarget, eyeVel, targetVel;
+    bool haveLast = false;
+    double tickMs = 28;
     bool rendering = false, yielded = false, rotMode = false, boneMode = false;
     // Riding the head bone: which of the bone's axes are the car's up, forward
     // and side, and which way a turn about each looks (learned).
@@ -9551,6 +9556,8 @@ void cockpitHide(Natives& n) {
     if (c.spare >= 0 && n.has(kDestroyCam)) n.run(kDestroyCam, {icell(c.spare), 0});
     c.spare = -1;
     c.glideAt = 0;
+    c.haveLast = false;
+    c.eyeVel = c.targetVel = {};
     c.cam = -1;
     c.rendering = c.yielded = false;
     c.head.reset();
@@ -10280,11 +10287,29 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         // Turning back to the road: shorter glides, so the camera adds little delay.
         const double glide = tracking ? std::min(cfg.swingGlide, 100.0) : c.head.returning ? std::max(50.0, cfg.swingGlide * 0.5) : cfg.swingGlide;
         const uint64_t ms = static_cast<uint64_t>(std::lround(glide));
-        const bool moved = wb::cam::length(eye - c.attachedEye) > 0.002 || wb::cam::length(target - c.aimedTarget) > 0.01;
-        constexpr uint64_t kIsCamInterpolating = 0x55E842D4A87070E3ull;
-        const bool gliding = c.glideAt && now - c.glideAt < ms + 100 && n.has(kIsCamInterpolating) &&
-                             flag(kIsCamInterpolating, {icell(c.cam)});
-        if (moved && !gliding && (!c.glideAt || now - c.glideAt + 20 >= ms)) {
+        // The head's speed, smoothed over about a tenth of a second.
+        if (c.haveLast && dt > 0.001) {
+            const double k = 1.0 - std::exp(-dt / 0.1);
+            c.eyeVel = c.eyeVel + ((eye - c.lastEye) * (1.0 / dt) - c.eyeVel) * k;
+            c.targetVel = c.targetVel + ((target - c.lastTarget) * (1.0 / dt) - c.targetVel) * k;
+            c.tickMs += (dt * 1000.0 - c.tickMs) * 0.1;
+        }
+        c.lastEye = eye; c.lastTarget = target; c.haveLast = true;
+        // Aim at where the head will be when this glide ends (at most a little
+        // ahead), so the view keeps up instead of trailing by a glide.
+        const double lead = static_cast<double>(ms) / 1000.0;
+        auto capped = [](wb::cam::Vec v, double most) {
+            const double l = wb::cam::length(v);
+            return l > most ? v * (most / l) : v;
+        };
+        const wb::cam::Vec aimEye = eye + capped(c.eyeVel * lead, 0.04);
+        const wb::cam::Vec aimTarget = target + capped(c.targetVel * lead, 1.2);
+        const bool moved = wb::cam::length(aimEye - c.attachedEye) > 0.001 || wb::cam::length(aimTarget - c.aimedTarget) > 0.003;
+        // The next glide starts just before this one ends (half a script tick
+        // early), so there is no pause between them; the jump that leaves is
+        // a few hundredths of a degree.
+        const double early = std::clamp(c.tickMs * 0.6, 5.0, 40.0);
+        if (moved && (!c.glideAt || static_cast<double>(now - c.glideAt) + early >= static_cast<double>(ms))) {
             if (c.spare < 0) {
                 vcells(pos, a, b);
                 static const uint32_t kScriptedCam = joaat("DEFAULT_SCRIPTED_CAMERA");
@@ -10293,9 +10318,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 if (c.spare >= 0 && n.has(kDoesCamExist) && !flag(kDoesCamExist, {icell(c.spare)})) c.spare = -1;
             }
             if (c.spare >= 0) {
-                vcells(eye, a, b);
+                vcells(aimEye, a, b);
                 n.run(kAttachCamToEntity, {icell(c.spare), veh.a, veh.b, a, b, 1});
-                vcells(target, a, b);
+                vcells(aimTarget, a, b);
                 n.run(kPointCamAtEntity, {icell(c.spare), veh.a, veh.b, a, b, 1});
                 n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
                 if (n.has(kSetCamNearClip))
@@ -10303,8 +10328,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 // No easing: back-to-back glides then join into one steady movement.
                 n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 0, 0});
                 std::swap(c.cam, c.spare);
-                c.attachedEye = eye;
-                c.aimedTarget = target;
+                c.attachedEye = aimEye;
+                c.aimedTarget = aimTarget;
                 c.glideAt = now;
                 if (!c.glideLogged) { c.glideLogged = true; log(fmt(L"Cockpit camera: %ls glides between two cameras (%llu ms).", tracking ? L"head tracking" : L"head swing", static_cast<unsigned long long>(ms))); }
             }
