@@ -241,11 +241,21 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
     s.right = unit(s.right); s.fwd = unit(s.fwd - s.right * dot(s.fwd, s.right)); s.up = cross(s.right, s.fwd);
     const V moved = s.nudged - s.hub;
     const bool seen = std::fabs(len(moved) - kNudge) < 0.008;
-    if (seen) s.axis = unit(moved);
+    if (seen) {
+        s.axis = unit(moved);
+        // Turning right is clockwise for the driver: about a line pointing away from them.
+        if (dot(s.axis, s.fwd) < 0) {
+            auto& l = wb::probe::g_wheelPose;
+            s.axis = s.axis * -1.0;
+            wb::probe::g_wheelReady.store(false, std::memory_order_release);
+            l.ax = -l.ax; l.ay = -l.ay; l.az = -l.az;
+            wb::probe::g_wheelReady.store(true, std::memory_order_release);
+            cabin_state::wheelSaved = false;
+            log(L"Cabin wheel: it was learned turning the wrong way; put right.");
+        }
+    }
     else {   // not shown in the bone's position: an ordinary column, 22 degrees up
-        const auto& l = wb::probe::g_wheelPose;
-        const V a = turn(l.rest, {l.ax, l.ay, l.az});
-        s.axis = unit(s.fwd * -0.927 + s.up * 0.375) * (a.y > 0 ? -1.0 : 1.0);
+        s.axis = unit(s.fwd * 0.927 - s.up * 0.375);
         log(fmt(L"Driver animation: the column's tilt couldn't be measured (moved %.1f cm of 3); 22 degrees taken.", len(moved) * 100));
     }
     rimFrom(seen ? L"measured" : L"measured, tilt guessed");

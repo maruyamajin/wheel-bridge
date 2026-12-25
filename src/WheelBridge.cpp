@@ -11833,7 +11833,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     if (!wheelSaved && g_carModel && wb::probe::g_wheelRec.load() && wb::probe::g_wheelReady.load(std::memory_order_acquire)) {
         wheelSaved = true;
         const auto& l = wb::probe::g_wheelPose;
-        iniWrite(L"Learned", fmt(L"CabinWheel.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(),
+        iniWrite(L"Learned", fmt(L"CabinWheelPose.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(),
                  fmt(L"%.6f %.6f %.6f %.6f %.6f %.6f %.6f", l.rest.x, l.rest.y, l.rest.z, l.rest.w, l.ax, l.ay, l.az).c_str(), iniFile().c_str());
     }
     if (wb::probe::g_wheelRec.load() || now - vehAt < 1500 || vehAt == 0) {
@@ -11842,7 +11842,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
             const auto& l = wb::probe::g_wheelLearn;
             log(fmt(L"Cabin wheel: %llu poses seen, %llu set to the real wheel (%.0f deg now); %ls. Most turned: real wheel %.0f%% of its lock, the game's own wheel %.1f deg from rest.",
                     static_cast<unsigned long long>(wb::probe::g_wheelSeen.load()), static_cast<unsigned long long>(wb::probe::g_wheelSet.load()),
-                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : l.haveRest ? L"turn the wheel to teach its axis" : L"hold the wheel straight to learn its rest",
+                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : L"turn the wheel both ways to teach it",
                     l.maxSteer * 100.0, l.maxGameTurnDeg));
             if (wb::probe::g_stickRecs[0].load())
                 log(fmt(L"Cabin gear stick: poses set %llu / %llu / %llu / %llu (0 = the game never poses that bone), tilt %.0f fwd %.0f right.",
@@ -11866,7 +11866,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     wheelSaved = false;
     {   // this car model's wheel, learned before: right from the start
         double v[7];
-        const std::wstring k = g_carModel ? iniString(L"Learned", fmt(L"CabinWheel.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(), L"") : std::wstring();
+        const std::wstring k = g_carModel ? iniString(L"Learned", fmt(L"CabinWheelPose.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(), L"") : std::wstring();
         if (rec && swscanf(k.c_str(), L"%lf %lf %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) == 7 &&
             std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01 && std::fabs(v[4] * v[4] + v[5] * v[5] + v[6] * v[6] - 1) < 0.05) {
             wb::cabin::Learner l;

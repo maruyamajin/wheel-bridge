@@ -148,7 +148,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
-            l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed), g_wheelCentred.load(std::memory_order_relaxed));
+            l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed));
             if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelPose.rest = wb::cabin::straight(l.rest, l.ax, l.ay, l.az); g_wheelReady.store(true, std::memory_order_release); }
             g_wheelLock.clear(std::memory_order_release);
         }
