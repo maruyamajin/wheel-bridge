@@ -52,6 +52,13 @@ struct State {
     int seenN = 0, handN[2]{}, gear = -99, stickArm = kArmR, lets = 0;
     Grip grip;
     Feet feet;
+    // What is around the left forearm before our pose, to see what doesn't follow it.
+    struct Near { int bone; V fore, hand; };
+    std::vector<Near> around;
+    wb::probe::Parts parts;
+    int bones = 0;
+    double ownFor = 0;
+    bool compared = false;
 } s;
 // Whether our picture of a limb matches the game's: judged once per character.
 uint64_t g_model = 0;
@@ -63,6 +70,7 @@ void off() { wb::probe::g_wheelNudge.store(0); for (auto& x : wb::probe::g_limbO
 void forget() {
     off();
     wb::probe::g_limbLo.store(1); wb::probe::g_limbHi.store(0);
+    wb::probe::g_twins.store(0);
     for (auto& r : wb::probe::g_limbRec) r.store(0);
     s = State{};
 }
@@ -137,6 +145,80 @@ void headTick(Natives& n, const Entity& ped, bool driving) {
         log(fmt(L"Hide the driver's head: hidden %llu times in 3 s; the game posed %llu bodies, %llu times ours.", static_cast<unsigned long long>(wb::probe::g_headHidden.load()),
                 static_cast<unsigned long long>(wb::probe::g_passes.load()), static_cast<unsigned long long>(wb::probe::g_pedPasses.load())));
     }
+}
+
+// A bone's record as numbers, for the log.
+std::wstring recordTail(uintptr_t rec) {
+    uint16_t v[16]{};
+    std::wstring t;
+    if (g_link.mem.get(rec + 0x30, v, sizeof(v))) for (uint16_t x : v) t += fmt(L" %04X", x);
+    return t;
+}
+uintptr_t recordOf(int i) {
+    for (int p = 0; p < s.parts.count; ++p) { if (i < static_cast<int>(s.parts.n[p])) return s.parts.at[p] + static_cast<uintptr_t>(i) * 0x50; i -= static_cast<int>(s.parts.n[p]); }
+    return 0;
+}
+// Every bone within 14 cm of the left wrist or forearm, seen from both.
+std::vector<State::Near> nearLeft(Natives& n, const Entity& ped, bool all) {
+    constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
+    std::vector<State::Near> out;
+    V elbow, wrist; Quat fore, hand;
+    if (!n.has(kBonePos) || !bone(n, ped, boneTag("SKEL_L_Forearm"), {0, 0, 0}, elbow) || !bone(n, ped, boneTag("SKEL_L_Hand"), {0, 0, 0}, wrist) ||
+        !boneTurn(n, ped, boneTag("SKEL_L_Forearm"), fore) || !boneTurn(n, ped, boneTag("SKEL_L_Hand"), hand)) return out;
+    for (int i = 0; i < s.bones; ++i) {
+        wb::cam::Vec w; V p;
+        if (!vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(i)}), w) || !inPed(n, ped, w, p)) continue;
+        if (!all && len(p - wrist) > 0.14 && len(p - (elbow + wrist) * 0.5) > 0.14) continue;
+        out.push_back({i, turn(wb::cabin::conj(fore), p - elbow), turn(wb::cabin::conj(hand), p - wrist)});
+    }
+    return out;
+}
+// Once our hands have been on for a while: what stayed behind? For the log.
+void compareLeft(Natives& n, const Entity& ped) {
+    s.compared = true;
+    const auto now = nearLeft(n, ped, true);
+    std::wstring list;
+    int behind = 0;
+    for (const auto& b : s.around) for (const auto& x : now) if (x.bone == b.bone) {
+        if (len(x.fore - b.fore) < 0.02 || len(x.hand - b.hand) < 0.02) break;
+        if (++behind <= 12) list += fmt(L" %d (%.0f cm off;%ls)", b.bone, std::min(len(x.fore - b.fore), len(x.hand - b.hand)) * 100, recordTail(recordOf(b.bone)).c_str());
+        break;
+    }
+    log(fmt(L"Driver animation: of %d bones round the left forearm %d don't follow it (%d parts of %d read, %d copies, posed %llu times).", static_cast<int>(s.around.size()), behind,
+            s.parts.count, s.parts.said, wb::probe::g_twins.load(), static_cast<unsigned long long>(wb::probe::g_twinSet.load())) + list);
+}
+// The bones we pose, wherever else in the skeleton they are.
+void findTwins(const wb::probe::Parts& parts) {
+    wb::probe::g_twins.store(0); wb::probe::g_twinSet.store(0);
+    uint32_t tagAt = 0;
+    for (uint32_t off = 0x30; off < 0x50 && !tagAt; off += 2) {
+        bool all = true;
+        for (int l = 0; l < kLimbs && all; ++l) for (int k = 0; k < 3 && all; ++k) {
+            uint16_t v = 0;
+            all = g_link.mem.get(wb::probe::g_limbRec[l * 3 + k].load() + off, &v, 2) && v == static_cast<uint16_t>(boneTag(kBones[l][k + 1]));
+        }
+        if (all) tagAt = off;
+    }
+    std::wstring list;
+    int n = 0;
+    if (tagAt) for (int k = 0; k < wb::probe::kLimbBones; ++k) {
+        const uintptr_t own = wb::probe::g_limbRec[k].load();
+        uint16_t tag = 0;
+        if (!own || !g_link.mem.get(own + tagAt, &tag, 2) || !tag) continue;
+        for (int p = 0; p < parts.count; ++p) {
+            if (own >= parts.at[p] && own < parts.at[p] + static_cast<uintptr_t>(parts.n[p]) * 0x50) continue;
+            for (uint32_t i = 0; i < parts.n[p] && n < wb::probe::kTwins; ++i) {
+                uint16_t v = 0;
+                const uintptr_t rec = parts.at[p] + static_cast<uintptr_t>(i) * 0x50;
+                if (!g_link.mem.get(rec + tagAt, &v, 2) || v != tag) continue;
+                wb::probe::g_twinRec[n].store(rec); wb::probe::g_twinOf[n].store(k); ++n;
+                if (list.size() < 500) list += fmt(L" %d in part %d", k, p);
+            }
+        }
+    }
+    wb::probe::g_twins.store(n, std::memory_order_release);
+    log(fmt(L"Driver animation: %d parts of %d; bone tags at %X; %d of our bones are there again:", parts.count, parts.said, tagAt, n) + list +
+        L"; left forearm" + recordTail(wb::probe::g_limbRec[1].load()) + L"; left hand" + recordTail(wb::probe::g_limbRec[2].load()));
 }
 
 bool resolve(Natives& n, const Entity& ped) {
@@ -297,6 +379,8 @@ bool resolve(Natives& n, const Entity& ped) {
         wb::probe::g_limbRec[kBodyAt + i].store(rec);
         body += rec != 0;
     }
+    findTwins(parts);
+    s.parts = parts; s.bones = bones; s.around = nearLeft(n, ped, false);
     log(fmt(L"Driver animation: found the driver's arms, legs%ls and %d bones of the upper body (%d bones in all).", s.fingers ? L", fingers" : L"", body, bones));
     return true;
 }
@@ -637,6 +721,8 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         for (int j = 0; j < 3; ++j) show(l * 3 + j, q[j], ease(s.w[l]));
     }
     wb::probe::limbSet(out, on);
+    s.ownFor = s.w[kArmL] >= 1 && s.grip.hand[0].state == Hand::kHold ? s.ownFor + dt : 0;
+    if (!s.compared && s.ownFor > 1.5) compareLeft(n, ped);
     if (now - s.logAt > 10000) {
         s.logAt = now;
         log(fmt(L"Driver animation: first person %d, wheel %.0f deg; hands %.0f / %.0f deg round, let go %d times; stick %.0f%%; pedals %.0f / %.0f / %.0f%%; ours: %.0f %.0f %.0f %.0f%%.",

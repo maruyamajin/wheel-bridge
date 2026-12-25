@@ -6,11 +6,12 @@
 namespace frontwheels {
 constexpr int kWheelsPart = 0x32;
 uint64_t g_part = 0;             // for the recorder
+wb::parts::Tables tables;
+int g_row = -1;
 
 bool find(uint64_t (&at)[4]) {
     const auto& m = g_link.mem;
     static const auto pattern = proc<void* (*)(const char*, int*)>(GetModuleHandleW(L"ViceHook.dll"), "patternFind");
-    static wb::parts::Tables tables;
     static int state = 0;        // 0 not looked, 1 found, 2 not in this game
     uint8_t* const gearbox = g_playerGbPub.load();
     if (state == 2 || !gearbox || !g_gameCar.engineAt) return false;
@@ -33,10 +34,67 @@ bool find(uint64_t (&at)[4]) {
         for (uint64_t w : at) all = all && wb::link::plausiblePtr(w) && m.get(w + wb::hidden::kWheelAngle, &probe, 4) && std::isfinite(probe) && std::fabs(probe) < 1.6f;
         if (!all) continue;
         g_part = v[kWheelsPart].at;
+        g_row = r;
         return true;
     }
     return false;
 }
+
+#if WB_RESEARCH
+// Each car model once: its gearbox, drive, handling and engine data as the game
+// holds them, to find what tells a manual car from an automatic one.
+// WheelBridge\\research\\cars.txt; nothing leaves this PC.
+void carFacts(bool driving) {
+    static std::vector<uint64_t> done;
+    static uint64_t tryAt = 0, model = 0;
+    static int tries = 0;
+    const uint64_t now = GetTickCount64();
+    if (!driving || !g_carModel || !g_gameCar.engineOk || now - tryAt < 2000 || std::find(done.begin(), done.end(), g_carModel) != done.end()) return;
+    tryAt = now;
+    if (model != g_carModel) { model = g_carModel; tries = 0; }
+    uint64_t w[4];
+    if (!find(w)) { if (++tries >= 5) done.push_back(g_carModel); return; }
+    done.push_back(g_carModel);
+    const auto& m = g_link.mem;
+    const auto v = wb::parts::all(m, tables, g_row);
+    std::string out;
+    char t[96];
+    auto dump = [&](const char* what, uint64_t at, uint64_t size) {
+        std::snprintf(t, sizeof(t), "%016llX %s %llX", static_cast<unsigned long long>(g_carModel), what, static_cast<unsigned long long>(size));
+        out += t;
+        for (uint64_t i = 0; i + 8 <= size; i += 8) {
+            uint64_t q = 0;
+            if (!m.get(at + i, &q, 8)) { out += " ?"; continue; }
+            std::snprintf(t, sizeof(t), " %llX", static_cast<unsigned long long>(q)); out += t;
+        }
+        out += "\n";
+    };
+    for (int k : {wb::parts::kTransmission, wb::parts::kDrive, wb::parts::kHandling}) {
+        if (static_cast<size_t>(k) >= v.size() || !v[k].ok()) continue;
+        std::snprintf(t, sizeof(t), "part%02X", k);
+        const std::string name = t;
+        const uint64_t size = std::min<uint64_t>(v[k].size, 0x800);
+        dump(name.c_str(), v[k].at, size);
+        for (uint64_t i = 0; i + 8 <= size && i < 0x100; i += 8) {       // what it points at (the shared handling is one of these)
+            uint64_t q = 0;
+            if (!m.get(v[k].at + i, &q, 8) || !wb::link::plausiblePtr(q)) continue;
+            std::snprintf(t, sizeof(t), "%s+%02llX", name.c_str(), static_cast<unsigned long long>(i));
+            const std::string to = t;
+            dump(to.c_str(), q, 0x600);
+        }
+    }
+    dump("engine", g_gameCar.engineAt, 0x400);
+    const std::wstring path = g_dir + L"WheelBridge\\research\\cars.txt";
+    CreateDirectoryW((g_dir + L"WheelBridge").c_str(), nullptr);
+    CreateDirectoryW((g_dir + L"WheelBridge\\research").c_str(), nullptr);
+    HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(f, out.data(), static_cast<DWORD>(out.size()), &wrote, nullptr);
+    CloseHandle(f);
+    log(fmt(L"Car data: model %016llX saved for study (%d KB).", static_cast<unsigned long long>(g_carModel), static_cast<int>(out.size() / 1024)));
+}
+#endif
 
 void tick(bool driving, double speed) {
     static uint64_t wheel[4]{}, tryAt = 0, logAt = 0;

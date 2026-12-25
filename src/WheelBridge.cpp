@@ -6802,7 +6802,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward. Kept for each car."},
-    {"Brightness test", "Changes one part of the first-person camera every 6 seconds above 90 km/h and shows its name. Record a video with it on, on a straight road at a steady speed."},
+    {"Brightness test", "Changes one part of the first-person camera every 6 seconds above 90 km/h and measures how bright the picture is. No recording needed: drive 40 seconds on an open road."},
     {"Seat height", "Moves your eyes up or down. Kept for each car."},
     {"Seat left / right", "Moves your eyes sideways. + is to the right. Kept for each car."},
     {"Look down", "Tips the view down to see more of the dash. Negative looks up."},
@@ -11240,7 +11240,6 @@ constexpr uint64_t kGetPedBoneCoords = 0xBF1794B1E83F8039ull;    // (ped, bone i
 constexpr uint64_t kPointCamAtPedBone = 0x631C84D85C0A271Full;   // (cam, ped, bone tag, offset, ?)
 constexpr uint64_t kPointCamAtEntity = 0xF8B2C59E03D79819ull;  // (cam, entity, local target, relative)
 constexpr uint64_t kSetCamFov = 0x77262BD6D89991A6ull;            // (cam, fov)
-constexpr uint64_t kSetCamCoord = 0x611B6219061182BEull;          // (cam, world)
 constexpr uint64_t kSetCamNearClip = 0x8D59EC9B56DBFD7Dull;       // (cam, metres)
 constexpr uint64_t kSetCamActive = 0x9EC7FF3778D6A435ull;         // (cam, on)
 constexpr uint64_t kRenderScriptCams = 0x1B6BD1B0CCD7EE98ull;     // (on, ease, ms, ?, ?, ?)
@@ -11813,6 +11812,23 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
     if (index < 0) { log(L"Cabin wheel: no steering-wheel bone found in this car."); return 0; }
     const bool placed = local(index, at);
     cabin_state::wheelBone = index;
+#if WB_RESEARCH
+    if (placed) {   // shift paddles that could move by themselves: what else is at the wheel
+        std::wstring by, named;
+        for (int k = 0; k < bones && k < 1500 && by.size() < 900; ++k) {
+            wb::cam::Vec l;
+            if (k == index || !local(k, l) || wb::cam::length(l - at) > 0.26) continue;
+            by += fmt(L" %d(%.1f %.1f %.1f)", k, (l.x - at.x) * 100, (l.y - at.y) * 100, (l.z - at.z) * 100);
+        }
+        for (const char* stem : {"paddle", "paddle_shift", "paddleshift", "shift_paddle", "shifter", "gear_paddle", "gearpaddle", "paddle_shifter", "steeringwheel_paddle"})
+            for (const char* side : {"_l", "_r", "_left", "_right", "_lf", "_rf", ""}) {
+                uint64_t* r = n.has(kBoneByName) ? n.run(kBoneByName, {veh.a, veh.b, joaat((std::string(stem) + side).c_str())}) : nullptr;
+                const int k = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+                if (k >= 0) named += fmt(L" %hs%hs=%d", stem, side, k);
+            }
+        log(L"Shift paddles: bones round the steering wheel (cm from its hub):" + (by.empty() ? L" none" : by) + L"; by name:" + (named.empty() ? L" none" : named));
+    }
+#endif
     int i = index;
     for (int p = 0; p < parts.count; ++p) {
         if (i < static_cast<int>(parts.n[p])) {
@@ -12287,14 +12303,23 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     }
     {
         static uint64_t stepAt = 0, seenAt = 0, ran = 0;
-        static const char* const kSteps[] = {"1 as now", "2 no near clip", "3 game's blur", "4 marked inside", "5 placed in the world", "6 turned by angle"};
+        static const char* const kSteps[] = {"1 as now", "2 no near clip", "3 game's blur", "4 marked inside", "5 above the roof", "6 narrow view"};
         const int was = g_lightStep;
+        // How bright the screen is meanwhile: the HUD's own light meter.
+        static double sum = 0, kmh = 0; static int count = 0;
+        auto report = [&] {
+            if (count > 20) log(fmt(L"Brightness test: %hs: light %.1f at %.0f km/h (%d readings).", kSteps[g_lightStep], sum / count, kmh / count, count));
+            sum = kmh = 0; count = 0;
+        };
+        g_lightWanted.store(g_lightTest);
+        if (g_lightTest && ran > 2500 && g_lightAll.load() >= 0 && g_speedMs.load() * 3.6f > 90) { sum += g_lightAll.load(); kmh += g_speedMs.load() * 3.6f; ++count; }
         if (!g_lightTest) { g_lightStep = 0; stepAt = 0; }
         else if (g_speedMs.load() * 3.6f > 90) {
             ran += seenAt && now - seenAt < 200 ? now - seenAt : 0;
             if (!stepAt) { stepAt = now; ran = 0; g_lightStep = 0; toast("Brightness test: 1 as now"); log(L"Brightness test: 1 as now."); }
             else if (ran >= 6000) {
                 ran = 0;
+                report();
                 g_lightStep = (g_lightStep + 1) % 6;
                 char t[64]; std::snprintf(t, sizeof(t), "Brightness test: %s", kSteps[g_lightStep]);
                 toast(t); log(fmt(L"Brightness test: %hs, %.0f km/h.", kSteps[g_lightStep], g_speedMs.load() * 3.6f));
@@ -12309,7 +12334,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     c.rotMode = cfg.rotTest;
     // Your Field of view, always; only taking over the game's own first person
     // keeps the view it learned from it (so the switch doesn't jump).
-    const double fovNow = (c.takeover.on && c.learned) ? c.learnedFov : cfg.fov;
+    const double fovNow = (c.takeover.on && c.learned) ? c.learnedFov : g_lightStep == 5 ? 50.0 : cfg.fov;
     if (c.cam < 0) {
         uint64_t a, b;
         vcells(pos, a, b);
@@ -12360,7 +12385,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     const double yaw = hp.yaw + tp.yaw + c.behind;
     const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, yaw};
     const wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
-                             wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z};
+                             wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z + (g_lightStep == 4 ? 1.1 : 0.0)};
     if (needWorld) c.camWorld = pos + wb::cam::apply(car, eye);
     uint64_t a, b;
     // Both points follow the vehicle automatically. Only update local changes.
@@ -12521,15 +12546,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                         yawAim, pitchAim, lookYaw, lookPitch, c.yawFix, c.pitchFix, rots ? cr.z : 0.0, rots ? vr.z : 0.0));
             }
         }
-    } else if (g_lightStep == 4) {
-        wb::cam::Vec w, g;                                              // not attached: put where the eyes are, every tick
-        vcells(eye, a, b);
-        if (vecOf(n.run(kGetOffsetInWorld, {veh.a, veh.b, a, b}), w) && n.has(kSetCamCoord)) { vcells(w, a, b); n.run(kSetCamCoord, {icell(c.cam), a, b}); }
-        if (n.has(kGetEntityRot) && vecOf(n.run(kGetEntityRot, {veh.a, veh.b, 2}), g)) {
-            vcells({g.x + headAngles.pitch, g.y + headAngles.roll, g.z + headAngles.yaw}, a, b);
-            n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
-        }
-    } else if (cfg.rotTest || g_lightStep == 5) {
+    } else if (cfg.rotTest) {
         // Placed once (or when the sway moves it); turned by its angle, from
         // the game's own angles for the car, so no convention of ours.
         if (!c.rendering || wb::cam::length(eye - c.attachedEye) > 0.0001) {
@@ -14262,6 +14279,9 @@ void scriptMain() {
                     tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
                     frontwheels::tick(driving, speed);
+#if WB_RESEARCH
+                    frontwheels::carFacts(driving);
+#endif
                     {
                         const CamMotion mo = g_camMotion;
                         const bool known = driving && mo.at > 0 && hudSeconds() - mo.at < 0.3 && g_gameCar.carOk && !g_airborne.load();

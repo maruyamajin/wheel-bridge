@@ -75,7 +75,7 @@ inline bool isOurs(const std::atomic<const void*>& which) {
 inline bool isOurCar() { return !g_passOn.load(std::memory_order_relaxed) || isOurs(g_carSkeleton); }
 inline std::atomic<uintptr_t> g_carLo{0}, g_carHi{0}, g_pedLo{0}, g_pedHi{0};
 // Each part's records exactly: [start, start + count * 0x50), on a record's start.
-struct Parts { uintptr_t at[8]{}, object[8]{}; uint32_t n[8]{}; int count = 0;
+struct Parts { static constexpr int kMax = 40; uintptr_t at[kMax]{}, object[kMax]{}; uint32_t n[kMax]{}; int count = 0, said = 0;
     bool has(uintptr_t r) const {
         for (int i = 0; i < count; ++i)
             if (r >= at[i] && r < at[i] + uintptr_t(n[i]) * 0x50 && (r - at[i]) % 0x50 == 0) return true;
@@ -128,6 +128,12 @@ inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
 inline std::atomic<bool> g_limbOn[kLimbBones]{};
 inline float g_limbPose[4][kLimbBones][4]{};     // the last four sets; the hook reads the newest
 inline std::atomic<int> g_limbNewest{0};
+// The same bones once more, in other parts of the skeleton (what is worn has its
+// own copy of the bones it hangs on): they get the pose of the first.
+constexpr int kTwins = 64;
+inline std::atomic<uintptr_t> g_twinRec[kTwins]{};
+inline std::atomic<int> g_twinOf[kTwins]{}, g_twins{0};
+inline std::atomic<uint64_t> g_twinSet{0};
 inline std::atomic<uintptr_t> g_headRec{0};
 inline std::atomic<bool> g_headHide{false};
 inline std::atomic<uint64_t> g_headHidden{0};
@@ -164,6 +170,14 @@ inline void limbBone(uintptr_t r, float* out) {
         g_limbSeen[k].fetch_add(1, std::memory_order_release);
         if (g_limbOn[k].load(std::memory_order_acquire))
             std::memcpy(out, g_limbPose[g_limbNewest.load(std::memory_order_acquire)][k], 16);
+        return;
+    }
+    for (int i = 0, n = g_twins.load(std::memory_order_acquire); i < n; ++i) {
+        if (r != g_twinRec[i].load(std::memory_order_relaxed)) continue;
+        const int k = g_twinOf[i].load(std::memory_order_relaxed);
+        if (!g_limbOn[k].load(std::memory_order_acquire)) return;
+        std::memcpy(out, g_limbPose[g_limbNewest.load(std::memory_order_acquire)][k], 16);
+        g_twinSet.fetch_add(1, std::memory_order_relaxed);
         return;
     }
 }
@@ -284,14 +298,15 @@ inline bool recordRange(const void* entity, uintptr_t& lo, uintptr_t& hi, int& b
     if (!skel || !readable(skel, 0x1E0)) return false;
     const int parts = *reinterpret_cast<const int*>(skel + 0x14);
     lo = ~uintptr_t(0); hi = 0; bones = 0;
-    for (int p = 0; p < parts && p < 8; ++p) {
+    if (parts_out) parts_out->said = parts;
+    for (int p = 0; p < parts && p < Parts::kMax; ++p) {
         auto* part = *reinterpret_cast<const uint8_t* const*>(skel + 0x18 + p * 8);
-        if (!readable(part, 0x70)) return false;
+        if (!readable(part, 0x70)) { if (p >= 8) break; return false; }
         const int count = *reinterpret_cast<const uint16_t*>(part + 0x6C);
         const auto rec = reinterpret_cast<uintptr_t>(*reinterpret_cast<const uint8_t* const*>(part + 0x28));
         if (!count || !rec) continue;
         lo = std::min(lo, rec); hi = std::max(hi, rec + static_cast<uintptr_t>(count) * 0x50);
-        if (parts_out && parts_out->count < 8) { parts_out->at[parts_out->count] = rec; parts_out->object[parts_out->count] = reinterpret_cast<uintptr_t>(part); parts_out->n[parts_out->count] = count; ++parts_out->count; }
+        if (parts_out && parts_out->count < Parts::kMax) { parts_out->at[parts_out->count] = rec; parts_out->object[parts_out->count] = reinterpret_cast<uintptr_t>(part); parts_out->n[parts_out->count] = count; ++parts_out->count; }
         bones += count;
     }
     return bones > 0;
