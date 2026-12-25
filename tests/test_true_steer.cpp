@@ -19,7 +19,7 @@ struct Rig {
     double friction = 0.10, damping = 0.05, inertia = 0.035, torque = 5.5;   // N m, N m s/rad, kg m2, N m at full force
     double strength = 0.55, stiffness = 0.35, late = 0.03, rate = 1 / 36.0, muRoad = 1.1, rearGrip = 1.0, rearStiff = 1.45;   // the least stable car measured (docs/research/TYRES.md)
     double hold = 0;                                             // N m from a hand
-    bool predict = true, guardOn = true, settled = true;
+    bool predict = true, guardOn = true, settled = true, slides = true;
     TyreTorque t; Settle settle; ShakeGuard guard; Settings set; Front seen; double offset = 0, clock = 0, readAt = 0, force = 0;
     std::deque<std::pair<double, Front>> line;
     static double tyre(double slipDeg, double load, double mu, double stiff = 1.0) { const double x = std::clamp(0.13 * stiff * slipDeg / mu / 1.5, -1.0, 1.0); return mu * load * 1.5 * (x - x * x * x / 3.0); }
@@ -41,7 +41,7 @@ struct Rig {
             }
             while (!line.empty() && line.front().first <= clock) { seen = line.front().second; line.pop_front(); }
             if (std::fmod(clock, 0.004) < dt) {                   // the wheel thread
-                const double T = t.step(seen, predict ? want() : seen.wheelDeg, 0.004, set);
+                const double T = t.step(seen, predict ? want() : seen.wheelDeg, 0.004, set, slides ? tailOut(vy, v, -yaw, delta) : 0.0);
                 const double k = guardOn ? guard.step(rim, 0.004) : 1.0;
                 const double want1 = std::clamp((T + (settled ? settle.step(rim, v, 0.004) : 0.0)) * strength * k, -1.0, 1.0);
                 const double pos = std::clamp(rim / 450.0, -1.0, 1.0);
@@ -138,6 +138,20 @@ Rig r; r.v = 18;                                     // thrown in: held at 120 d
         const double tail = -std::atan2(r.vy, r.v) * 57.2958; double most = 120;
         for (int i = 0; i < 40; ++i) { r.run(0.02); most = std::min(most, r.rim); }
         std::printf("tail %.0f degrees out, hands off: the rim goes from 120 to %.0f by itself\n", tail, most); assert(tail > 5 && most < -40);
+    }
+    {   // The same with a real wheel's weight and the strength a player had: before, the rim hardly moved.
+        auto thrown = [](bool slides, double catches, double friction, double& back, double& ripple) {
+            Rig r; r.v = 18; r.slides = slides; r.set.catches = catches; r.strength = 0.33; r.friction = friction; r.damping = 0.16; r.rearGrip = 0.5;
+            for (int i = 0; i < 450; ++i) { r.rim = 120; r.rimV = 0; r.run(0.002); }
+            double most = 120, at = 9; for (int i = 0; i < 60; ++i) { r.run(0.02); if (r.rim < 0 && at == 9) at = i * 0.02; most = std::min(most, r.rim); }
+            r.rearGrip = 1.0; r.run(3); ripple = r.swing(1.5); back = at; return most;
+        };
+        double t0, t1, r0, r1; const double before = thrown(false, 0.5, 0.35, t0, r0), after = thrown(true, 0.5, 0.35, t1, r1);
+        std::printf("heavy rim, tail out: before it reached %.0f deg (through the middle after %.2f s), now %.0f (%.2f s); swing once it grips %.1f / %.1f\n", before, t0, after, t1, r0, r1);
+        assert(t1 < t0 * 0.75 && after < before - 15 && r1 < 6);
+        for (double c : {0.0, 0.5, 1.0}) for (double fr : {0.05, 0.2, 0.5}) { double a, b; thrown(true, c, fr, a, b); if (b > 8) std::printf("catches %.1f friction %.2f: swing %.1f\n", c, fr, b); assert(b < 8); }
+        assert(tailOut(0, 20, 0, 0) == 0 && tailOut(6, 15, 0, 20) > 0.95 && tailOut(-6, 15, 0, -20) > 0.95 && tailOut(1.2, 15, 0, 1) < 0.01);
+        assert(tailOut(-1.35 * 0.8, 5, 0.8, 5) < 0.01 && tailOut(3, 1, 0, 0) == 0 && tailOut(4, 20, 0, 40) == 0);   // a tight corner, parking, the front washing wide
     }
     if (measured > 0 || beyond > n / 20) { std::puts("the free rim does not settle"); return 1; }
     std::puts("true_steer ok");

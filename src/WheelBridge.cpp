@@ -1789,6 +1789,8 @@ bool createEffects() {
 std::mutex g_frontLock;
 wb::steer::Front g_front;
 uint64_t g_frontAt = 0;                  // both under g_frontLock
+std::atomic<float> g_tailOut{0.0f};      // how far the tail is out, 0..1 (tailOut), script thread
+std::atomic<uint64_t> g_tailAt{0};
 
 double centeringScaleBase() {
     const FfbConfig& f = g_live.ffb;
@@ -1919,7 +1921,8 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         const double fwd = g_forwardMs.load(std::memory_order_relaxed);
         const double want = g_wantSteer.load() * wb::gameFrontLock(fwd);          // where the rim asks the front wheels to go
         const double rim = (static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0 * g_live.wheelRotation / 2.0;
-        const double pull = torque.step(front, want, simDt, {f.tyreLimitLight / 100.0, f.torqueSteer / 100.0});
+        const double pull = torque.step(front, want, simDt, {f.tyreLimitLight / 100.0, f.torqueSteer / 100.0, f.selfSteer / 100.0},
+                                        ageMs(now, g_tailAt.load()) < 250 ? g_tailOut.load() : 0.0);
         const double calm = settle.step(g_live.steering.invert ? -rim : rim, fwd, simDt) ;
         const double keep = guard.step(rim, simDt);
         const double parked = twist.step(want, fwd, simDt) * (1.0 - wb::tyre::smoothstep(1.0, 4.0, std::fabs(fwd)));
@@ -2109,7 +2112,9 @@ void updateForces(bool renewDamper, bool refreshWaves) {
     if (renewDamper && g_damper) {
         DICONDITION c{};
         // Heavier when stopped (the tyres scrub), back to normal by 3.5 m/s.
-        const double damper = wb::standstillDamper(f.damper, f.standstillWeight, g_speedMs.load(std::memory_order_relaxed));
+        // True tyres in a slide: the rim has to run to opposite lock freely.
+        const double tail = static_cast<int>(f.style) == 3 && ageMs(GetTickCount64(), g_tailAt.load()) < 250 ? std::clamp(static_cast<double>(g_tailOut.load()), 0.0, 1.0) : 0.0;
+        const double damper = wb::standstillDamper(f.damper * (1.0 - 0.5 * tail), f.standstillWeight, g_speedMs.load(std::memory_order_relaxed));
         c.lPositiveCoefficient = c.lNegativeCoefficient = wb::ffbMagnitude(damper, 1.0);
         c.dwPositiveSaturation = c.dwNegativeSaturation = DI_FFNOMINALMAX;
         DIEFFECT e = makeEffect(&axis, &direction, &c, sizeof(c));
@@ -6808,7 +6813,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Back / View - change camera", "The game's camera button. With Wheel Bridge cameras on it also goes through the cockpit and head-tracked cameras."},
     {"Soft clipping from", "Strong forces bend smoothly from this share of the limit instead of hitting a flat wall, and leave room for road and kerb shakes. 0 = off."},
     {"Steering lock endstop", "Past the car's full steering lock, turning further does nothing; the rim pushes back here like a rack at its end. 0 = off."},
-    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none. True tyres: no spring; the pull is the force on your car's two front tyres as the game has it. It builds in a corner, goes light just before the front slides, and turns into a slide by itself. Needs Tyre force feedback."},
+    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none. True tyres: no spring; the pull is the force on your car's two front tyres as the game has it. It builds in a corner, goes light just before the front slides, and turns into a slide by itself (Counter-steer pull sets how hard). Needs Tyre force feedback."},
     {"Torque steer and brake pull", "Centering style True tyres: a difference between the left and right front tyre tugs the rim (one wheel on grass, uneven braking), and driven front wheels pull under power. 0 = off."},
     {"Parking twist", "Centering style True tyres: parked, the tyres twist before they slide on the ground, and spring the rim back when you let go. 0 = off."},
     {"Return when rolling", "Realistic style: how strongly the wheel unwinds to center once the car rolls (caster); none at a standstill."},
@@ -14166,6 +14171,12 @@ void scriptMain() {
                     tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
                     frontwheels::tick(driving, speed);
+                    {
+                        const CamMotion mo = g_camMotion;
+                        const bool known = driving && mo.at > 0 && hudSeconds() - mo.at < 0.3 && g_gameCar.carOk && !g_airborne.load();
+                        g_tailOut.store(known ? static_cast<float>(wb::steer::tailOut(mo.vRight, mo.vForward, mo.yawLeft / 57.29578, g_gameCar.car.wheelDeg)) : 0.0f);
+                        g_tailAt.store(GetTickCount64());
+                    }
                     g_slipSteer = g_gameCar.carOk ? g_gameCar.car.steer : 0.0;
                     engineDashTick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
@@ -14654,8 +14665,8 @@ void scriptMain() {
                                 if (g_cfg.feelLog && static_cast<int>(g_cfg.ffb.style) == 3) {
                                     static uint64_t saidAt = 0;
                                     if (now - saidAt > 2000) { saidAt = now;
-                                        log(fmt(L"True tyres: fronts push %.0f / %.0f N sideways, %.0f / %.0f N along, load %.0f / %.0f (rest %.0f), limit %.2f, wheels %.1f deg, pull %.2f.",
-                                                fr.lat[0], fr.lat[1], fr.lon[0], fr.lon[1], fr.load[0], fr.load[1], rest, fr.mu, fr.wheelDeg, g_studyForce.load())); }
+                                        log(fmt(L"True tyres: tail out %.0f%%, fronts push %.0f / %.0f N sideways, %.0f / %.0f N along, load %.0f / %.0f (rest %.0f), limit %.2f, wheels %.1f deg, pull %.2f.",
+                                                g_tailOut.load() * 100.0, fr.lat[0], fr.lat[1], fr.lon[0], fr.lon[1], fr.load[0], fr.load[1], rest, fr.mu, fr.wheelDeg, g_studyForce.load())); }
                                 }
                             }
                         }
