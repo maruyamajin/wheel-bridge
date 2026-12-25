@@ -6,6 +6,8 @@
 - **More wheels recognised:** Logitech G Pro (PlayStation/PC), G923 and G29 in console mode, MOMO Racing, VRS R295 and PXN V900.
 - **Wheels that aren't listed:** when no listed wheel is connected, a force feedback device that says it is a racing wheel is used, starting at 20% strength. The log asks you to report it.
 - **Pedals that need calibrating:** a message says so when the gas or brake pedal can't be found, instead of the pedal silently doing nothing.
+- **USB handbrakes that report only when they move** (an Arduino, for example): the handbrake no longer stays on until the first pull. Reported with a diagnosis by BuckFitty (#11).
+- **Simsonn Pro X Ultra pedals** are found by themselves next to a Simagic or other direct-drive base (#10).
 
 ## 0.9.3-beta (2026-12-24)
 

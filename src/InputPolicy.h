@@ -45,6 +45,7 @@ constexpr SimDeviceId kSimDevices[] = {
     {0x5487, 0x5401, SimDevice::Pedals},      // SimRuito
     {0xDDFD, 0x5008, SimDevice::Pedals},      // Simsonn
     {0xDDFD, 0x6011, SimDevice::Pedals},      // Simsonn Plus X
+    {0xDDFD, 0x6012, SimDevice::Pedals},      // Simsonn Pro X Ultra
     {0x03EB, 0x2406, SimDevice::Pedals},      // SIMTRECS ProPedal GT
     {0x044F, 0xB371, SimDevice::Pedals},      // Thrustmaster T-LCM
     {0x0483, 0xA3BE, SimDevice::Pedals},      // VRS DirectForce Pro
