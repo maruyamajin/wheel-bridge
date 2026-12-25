@@ -134,6 +134,14 @@ constexpr int kTwins = 64;
 inline std::atomic<uintptr_t> g_twinRec[kTwins]{};
 inline std::atomic<int> g_twinOf[kTwins]{}, g_twins{0};
 inline std::atomic<uint64_t> g_twinSet{0};
+// Things worn that hang on the body's root: the whole place, not only a turn.
+constexpr int kWorn = 12;
+inline std::atomic<uintptr_t> g_wornRec[kWorn]{};
+inline std::atomic<uint32_t> g_wornSeen[kWorn]{};
+inline std::atomic<float> g_wornBase[kWorn][7]{}, g_wornPose[kWorn][7]{};
+inline std::atomic<bool> g_wornOn[kWorn]{};
+inline std::atomic<int> g_worns{0};
+inline std::atomic<uint64_t> g_wornSet{0};
 inline std::atomic<uintptr_t> g_headRec{0};
 inline std::atomic<bool> g_headHide{false};
 inline std::atomic<uint64_t> g_headHidden{0};
@@ -170,6 +178,15 @@ inline void limbBone(uintptr_t r, float* out) {
         g_limbSeen[k].fetch_add(1, std::memory_order_release);
         if (g_limbOn[k].load(std::memory_order_acquire))
             std::memcpy(out, g_limbPose[g_limbNewest.load(std::memory_order_acquire)][k], 16);
+        return;
+    }
+    for (int i = 0, n = g_worns.load(std::memory_order_acquire); i < n; ++i) {
+        if (r != g_wornRec[i].load(std::memory_order_relaxed)) continue;
+        for (int j = 0; j < 7; ++j) g_wornBase[i][j].store(out[j], std::memory_order_relaxed);
+        g_wornSeen[i].fetch_add(1, std::memory_order_release);
+        if (!g_wornOn[i].load(std::memory_order_acquire)) return;
+        for (int j = 0; j < 7; ++j) out[j] = g_wornPose[i][j].load(std::memory_order_relaxed);
+        g_wornSet.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     for (int i = 0, n = g_twins.load(std::memory_order_acquire); i < n; ++i) {

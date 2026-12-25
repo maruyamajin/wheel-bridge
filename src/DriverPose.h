@@ -131,6 +131,26 @@ inline Quat upperHelper(const Quat& rest, double t, const Quat& upper, const Qua
     return cabin::normalized(cabin::mul(about(axis, -roll * (1 - std::clamp(t, 0.0, 1.0))), rest));
 }
 
+// Something worn that the game carries along with its own arm (a watch): where it
+// sits on the bone it is worn on, learned from the game's own pose, then put back
+// on that bone as we pose it. All in the frame of the body.
+struct Spot { Quat q; V at; };
+inline Spot on(const Spot& bone, const Spot& local) { return {cabin::normalized(cabin::mul(bone.q, local.q)), bone.at + turn(bone.q, local.at)}; }
+inline Spot off(const Spot& bone, const Spot& world) { return {cabin::normalized(cabin::mul(cabin::conj(bone.q), world.q)), turn(cabin::conj(bone.q), world.at - bone.at)}; }
+struct Worn {
+    Spot local;
+    int n = 0, odd = 0;
+    // One look at the game's own pose. It must sit in one place on the bone.
+    void see(const Spot& bone, const Spot& thing) {
+        const Spot now = off(bone, thing);
+        if (n && (len(now.at - local.at) > 0.02 || degreesApart(now.q, local.q) > 25)) { if (++odd > 20) { n = 0; odd = 0; } return; }
+        n = std::min(n + 1, 40);
+        local.at = local.at + (now.at - local.at) * (1.0 / n);
+        local.q = n == 1 ? now.q : blend(local.q, now.q, 1.0 / n);
+    }
+    bool ok() const { return n >= 15 && len(local.at) < 0.13; }
+};
+
 inline double ease(double k) { k = std::clamp(k, 0.0, 1.0); return k * k * (3 - 2 * k); }
 inline double toward(double v, double to, double step) { return v < to ? std::min(to, v + step) : std::max(to, v - step); }
 
@@ -148,6 +168,8 @@ struct Grip {
     Hand hand[2];
     double last = 0, rate = 0, still = 0, fast = 0;
     bool started = false;
+    static constexpr double kOpens = 0.62;      // a moving hand is half open, not spread
+    static constexpr double kStretch = 25;     // how far past the limit an arm still goes
     static constexpr double kApart = 95;        // of the 180 degrees between them, 85 stay
 
     void reset() { *this = Grip{}; }
@@ -163,7 +185,7 @@ struct Grip {
         auto start = [&](Hand& h, double from, double to) {
             h.state = Hand::kMove; h.t = 0; h.from = from; h.to = to;
             // A longer way takes longer; a quick wheel hurries it.
-            h.takes = std::clamp(0.30 + std::fabs(to - from) / 700.0 - std::fabs(rate) / 6000.0, 0.28, 0.50);
+            h.takes = std::clamp(0.40 + std::fabs(to - from) / 600.0 - std::fabs(rate) / 5000.0, 0.34, 0.62);
         };
         for (int i = 0; i < 2; ++i) {
             Hand& h = hand[i];
@@ -184,16 +206,20 @@ struct Grip {
                 h.lift = toward(h.lift, 0, dt / 0.12);
                 h.open = toward(h.open, 0, dt / 0.16);
                 const double want = wheel - h.grip;
-                if (std::fabs(want) > limit && !otherOff && h.held > 0.15) {
+                // Let go only when it has to: the wheel still going that way at the
+                // limit, or well past it. On its way back the hand just goes with it.
+                const double over = std::fabs(want) - limit;
+                const double soon = rate * want > 0 ? over + std::fabs(rate) * 0.15 : over;
+                if (((over > 0 && soon > kStretch) || over > kStretch - 0.01) && !otherOff && h.held > 0.35) {
                     // Back past its place, ready to pull again, but never onto the other hand.
                     double to = want > 0 ? -limit * 0.45 : limit * 0.45;
                     to = std::clamp(to, other.angle - kApart, other.angle + kApart);
-                    start(h, std::clamp(want, -limit, limit), to);
+                    start(h, std::clamp(want, -limit - kStretch, limit + kStretch), to);
                 } else if (still > 0.5 && std::fabs(wheel) < limit && std::fabs(want - wheel) > 20 && !otherOff) {
                     start(h, std::clamp(want, -limit, limit), std::clamp(wheel, -limit * 0.8, limit * 0.8));   // the wheel is back: so are the hands
                 } else {
-                    h.angle = std::clamp(want, -limit, limit);            // waiting its turn: the rim slides through
-                    if (std::fabs(want) > limit) h.grip = wheel - h.angle;
+                    h.angle = std::clamp(want, -limit - kStretch, limit + kStretch);      // waiting its turn: the rim slides through
+                    if (over > kStretch) h.grip = wheel - h.angle;
                     continue;
                 }
             }
@@ -201,8 +227,8 @@ struct Grip {
             h.t = std::min(1.0, h.t + dt / h.takes);
             const double way = glide((h.t - 0.14) / 0.72);
             h.angle = h.from + (h.to - h.from) * way;
-            h.open = std::max(toward(h.open, 0, dt / 0.1), ease(std::min(h.t / 0.22, (1.0 - h.t) / 0.22)));
-            h.lift = std::max(toward(h.lift, 0, dt / 0.1), 0.75 * ease(std::min((h.t - 0.06) / 0.30, (0.94 - h.t) / 0.30)));
+            h.open = std::max(toward(h.open, 0, dt / 0.1), kOpens * ease(std::min(h.t / 0.22, (1.0 - h.t) / 0.26)));
+            h.lift = std::max(toward(h.lift, 0, dt / 0.1), 0.60 * ease(std::min((h.t - 0.06) / 0.30, (0.94 - h.t) / 0.30)));
             if (h.t >= 1) { h.state = Hand::kHold; h.held = 0; h.open = h.lift = 0; h.grip = wheel - h.angle; }
         }
     }
@@ -252,17 +278,21 @@ inline void holdRim(const Rim& r, const Shape& h, double deg, double lift, V& at
 // The whole arm for a hand on something. `rest` is how the hand would like to sit
 // (its turn), `touch` where its `grip` point has to be. The elbow comes up behind
 // the hand as far as an arm does, hanging down and out otherwise, and a wrist
-// bends 35 degrees; past that the hand gives way, turning on the spot it holds.
-constexpr double kWristBends = 35, kHandGives = 45;
+// bends 24 degrees; past that the hand gives way, turning on the spot it holds.
+// Round a rim (`tube`: the way it runs there) the whole hand rolls first, as a real
+// one does: that costs the grip nothing. Only then does it give in other ways.
+constexpr double kWristBends = 24, kHandGives = 45, kRolls = 55, kGivesOnRim = 26;
 inline double wristBend(const Limb& l, const Quat (&q)[3], V dir) {
     Limb x = l;
     for (int i = 0; i < 3; ++i) x.q[i] = q[i];
     const auto w = x.world();
     return std::acos(std::clamp(dot(unit(w.tip - w.mid), turn(w.r[2], dir)), -1.0, 1.0)) * 180 / 3.14159265358979;
 }
-inline void armTo(const Limb& limb, const Shape& h, V touch, V grip, const Quat& rest, V hang, Quat (&q)[3], double* roll) {
+inline void armTo(const Limb& limb, const Shape& h, V touch, V grip, const Quat& rest, V hang, Quat (&q)[3], double* roll, const V* tube = nullptr) {
     Quat facing = rest;
-    for (int k = 0; k < 4; ++k) {
+    double rolled = 0, given = 0;
+    const V along = tube ? unit(*tube) : V{};
+    for (int k = 0; k < 10; ++k) {
         const V dir = turn(facing, h.dir), at = touch - turn(facing, grip);
         const V bend = unit(dir * -0.75 + hang);
         double keep = roll ? *roll : 0;
@@ -271,12 +301,15 @@ inline void armTo(const Limb& limb, const Shape& h, V touch, V grip, const Quat&
         for (int i = 0; i < 3; ++i) x.q[i] = q[i];
         const auto w = x.world();
         const V fore = unit(w.tip - w.mid);
-        const double angle = std::acos(std::clamp(dot(fore, dir), -1.0, 1.0)) * 180 / 3.14159265358979;
-        const double given = degreesApart(facing, rest);
-        if (k == 3 || angle < kWristBends + 0.5 || given > kHandGives - 0.5) { if (roll) *roll = keep; return; }
+        const double angle = std::acos(std::clamp(dot(fore, dir), -1.0, 1.0)) * 180 / 3.14159265358979, need = angle - kWristBends;
         const V axis = cross(dir, fore);
-        if (len(axis) < 1e-6) { if (roll) *roll = keep; return; }
-        facing = cabin::normalized(cabin::mul(about(axis, std::min(angle - kWristBends, kHandGives - given)), facing));
+        const double c = tube ? dot(unit(axis), along) : 0;
+        const double r = std::clamp(rolled + need * c, -kRolls, kRolls) - rolled;
+        const double g = std::min(need * std::sqrt(std::max(0.0, 1 - c * c)), (tube ? kGivesOnRim : kHandGives) - given);
+        if (k == 9 || need < 0.5 || len(axis) < 1e-6 || (std::fabs(r) < 0.3 && g < 0.3)) { if (roll) *roll = keep; return; }
+        const V across = unit(axis) - along * c;
+        if (g > 0.01 && len(across) > 1e-3) { facing = cabin::normalized(cabin::mul(about(across, g), facing)); given += g; }
+        if (std::fabs(r) > 0.01) { facing = cabin::normalized(cabin::mul(about(along, r), facing)); rolled += r; }
     }
 }
 
@@ -318,7 +351,7 @@ struct Finger {
     // bent over. open 0..1: lifted off, beside the hand.
     void over(const Shape& h, double open, Quat (&out)[4]) const {
         const V closed[3] = {h.dir * 0.62 + h.across * 0.62 + h.palm * 0.34, h.dir * 0.26 + h.across * 0.72 + h.palm * 0.62, h.dir * 0.34 + h.across * 0.42 + h.palm * 0.84};
-        const V away[3] = {h.dir * 0.66 + h.across * 0.70 + h.palm * 0.10, h.dir * 0.52 + h.across * 0.82 + h.palm * 0.12, h.dir * 0.56 + h.across * 0.74 + h.palm * 0.28};
+        const V away[3] = {h.dir * 0.70 + h.across * 0.56 + h.palm * 0.26, h.dir * 0.60 + h.across * 0.56 + h.palm * 0.46, h.dir * 0.66 + h.across * 0.32 + h.palm * 0.62};   // relaxed, bent in
         Quat before;
         for (int i = 0; i < 4; ++i) out[i] = q[i];
         for (int b = 0; b < bones && b < 3; ++b) {

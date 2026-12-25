@@ -57,6 +57,9 @@ struct State {
     std::vector<Near> around;
     wb::probe::Parts parts;
     int bones = 0;
+    struct Thing { int bone = -1, arm = 0; Worn worn; bool checked = false, good = false; double w = 0; };
+    Thing thing[wb::probe::kWorn];
+    int things = 0;
     double ownFor = 0;
     bool compared = false;
 } s;
@@ -66,11 +69,11 @@ int g_good[kLimbs]{}, g_tries[kLimbs]{};
 double g_worst[kLimbs]{};
 bool g_ok[kLimbs]{}, g_bad[kLimbs]{};
 
-void off() { wb::probe::g_wheelNudge.store(0); for (auto& x : wb::probe::g_limbOn) x.store(false); }
+void off() { for (auto& x : wb::probe::g_wornOn) x.store(false); wb::probe::g_wheelNudge.store(0); for (auto& x : wb::probe::g_limbOn) x.store(false); }
 void forget() {
     off();
     wb::probe::g_limbLo.store(1); wb::probe::g_limbHi.store(0);
-    wb::probe::g_twins.store(0);
+    wb::probe::g_twins.store(0); wb::probe::g_worns.store(0);
     for (auto& r : wb::probe::g_limbRec) r.store(0);
     s = State{};
 }
@@ -185,7 +188,8 @@ void compareLeft(Natives& n, const Entity& ped) {
         break;
     }
     log(fmt(L"Driver animation: of %d bones round the left forearm %d don't follow it (%d parts of %d read, %d copies, posed %llu times).", static_cast<int>(s.around.size()), behind,
-            s.parts.count, s.parts.said, wb::probe::g_twins.load(), static_cast<unsigned long long>(wb::probe::g_twinSet.load())) + list);
+            s.parts.count, s.parts.said, wb::probe::g_twins.load(), static_cast<unsigned long long>(wb::probe::g_twinSet.load())) + list +
+        fmt(L"; worn things put on our arm %llu times.", static_cast<unsigned long long>(wb::probe::g_wornSet.load())));
 }
 // The bones we pose, wherever else in the skeleton they are.
 void findTwins(const wb::probe::Parts& parts) {
@@ -219,6 +223,42 @@ void findTwins(const wb::probe::Parts& parts) {
     wb::probe::g_twins.store(n, std::memory_order_release);
     log(fmt(L"Driver animation: %d parts of %d; bone tags at %X; %d of our bones are there again:", parts.count, parts.said, tagAt, n) + list +
         L"; left forearm" + recordTail(wb::probe::g_limbRec[1].load()) + L"; left hand" + recordTail(wb::probe::g_limbRec[2].load()));
+}
+
+// What hangs on the body's root close round a forearm or hand (the game carries it
+// along with its own arm; a watch, 2026-12-26).
+void findWorn(Natives& n, const Entity& ped) {
+    constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
+    s.things = 0; wb::probe::g_worns.store(0); wb::probe::g_wornSet.store(0);
+    V elbow[2], wrist[2];
+    if (!n.has(kBonePos)) return;
+    for (int h = 0; h < 2; ++h) if (!bone(n, ped, boneTag(kBones[h][2]), {0, 0, 0}, elbow[h]) || !bone(n, ped, boneTag(kBones[h][3]), {0, 0, 0}, wrist[h])) return;
+    std::wstring list;
+    int first = 0;
+    for (int p = 0; p < s.parts.count; first += static_cast<int>(s.parts.n[p]), ++p)
+        for (uint32_t i = 1; i < s.parts.n[p] && s.things < wb::probe::kWorn; ++i) {
+            const uintptr_t rec = s.parts.at[p] + static_cast<uintptr_t>(i) * 0x50;
+            uint16_t up = 1;
+            if (!g_link.mem.get(rec + 0x46, &up, 2) || up != 0) continue;         // hangs on the part's first bone
+            wb::cam::Vec w; V at;
+            const int all = first + static_cast<int>(i);
+            if (!vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(all)}), w) || !inPed(n, ped, w, at)) continue;
+            int arm = -1; double best = 0.10;
+            for (int h = 0; h < 2; ++h) {
+                const V fore = wrist[h] - elbow[h];
+                const double t = std::clamp(dot(at - elbow[h], fore) / dot(fore, fore), 0.4, 1.15), d = len(at - elbow[h] - fore * t);
+                if (d < best) { best = d; arm = h; }
+            }
+            if (arm < 0) continue;
+            auto& x = s.thing[s.things];
+            x = {}; x.bone = all; x.arm = arm;
+            wb::probe::g_wornSeen[s.things].store(0); wb::probe::g_wornOn[s.things].store(false);
+            wb::probe::g_wornRec[s.things].store(rec);
+            ++s.things;
+            list += fmt(L" %d (%ls, %.0f cm)", all, arm ? L"right" : L"left", best * 100);
+        }
+    wb::probe::g_worns.store(s.things, std::memory_order_release);
+    log(fmt(L"Driver animation: %d things worn on the arms:", s.things) + list);
 }
 
 bool resolve(Natives& n, const Entity& ped) {
@@ -380,7 +420,7 @@ bool resolve(Natives& n, const Entity& ped) {
         body += rec != 0;
     }
     findTwins(parts);
-    s.parts = parts; s.bones = bones; s.around = nearLeft(n, ped, false);
+    s.parts = parts; s.bones = bones; findWorn(n, ped); s.around = nearLeft(n, ped, false);
     log(fmt(L"Driver animation: found the driver's arms, legs%ls and %d bones of the upper body (%d bones in all).", s.fingers ? L", fingers" : L"", body, bones));
     return true;
 }
@@ -595,7 +635,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};
     bool have[kLimbs]{};
-    Limb limb[kLimbs];
+    Limb limb[kLimbs], theirs[2];
     for (int l = 0; l < kLimbs; ++l) {
         if (!use[l] || g_bad[l]) { s.w[l] = 0; s.frozen[l] = false; continue; }
         Limb live;
@@ -609,6 +649,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
             if (!g_ok[l]) continue;
         }
         if (!s.frozen[l] || (!here && s.w[l] <= 0)) { if (!freeze(l, live)) continue; }
+        if (l <= kArmR) theirs[l] = live;
         limb[l] = s.pose[l];
         limb[l].parent = live.parent; limb[l].root = live.root;    // it still hangs from the body as it is now
         have[l] = true;
@@ -673,7 +714,8 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         const V hang = s.right * (i == kArmL ? -0.45 : 0.45) - s.fwd * 0.05 - s.up * 0.55;
         V at, touch; Quat facing, q[3];
         holdRim(s.rim, s.shape[i], h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing, &touch);
-        armTo(limb[i], s.shape[i], touch, rimGrip(s.shape[i]), facing, hang, q, &s.roll[i][0]);
+        const V tube = cross(s.rim.axis, touch - s.rim.hub);
+        armTo(limb[i], s.shape[i], touch, rimGrip(s.shape[i]), facing, hang, q, &s.roll[i][0], &tube);
         const double k = stickHand ? ease(s.onStick) : 0;
         if (k > 0) {
             const V tilt = s.fwd * (0.13 * std::sin(wb::probe::g_stickForward.load() * 0.01745)) + s.right * (0.13 * std::sin(wb::probe::g_stickRight.load() * 0.01745));
@@ -707,6 +749,50 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
             show(kHelperAt + i * kHelpers + j, x.parent < 0 ? full[j] : wb::cabin::normalized(wb::cabin::mul(wb::cabin::conj(full[x.parent]), full[j])), by);
         }
     }
+    // What is worn: on the bone of ours it is worn on (the last small bone before the
+    // wrist, or the forearm itself), as it sits on the game's own arm.
+    for (int j = 0; j < s.things; ++j) {
+        auto& x = s.thing[j];
+        const int i = x.arm;
+        bool shown = false;
+        if (have[i] && wb::probe::g_wornSeen[j].load(std::memory_order_acquire)) {
+            float v[7], b[7];
+            for (int k = 0; k < 7; ++k) v[k] = wb::probe::g_wornBase[j][k].load(std::memory_order_relaxed);
+            const Spot now1{wb::cabin::normalized({v[0], v[1], v[2], v[3]}), {v[4], v[5], v[6]}};
+            if (!x.checked) {          // is its place told in the body's own frame? Checked against the game's answer
+                wb::cam::Vec w; V at;
+                if (!wb::probe::g_wornOn[j].load() && vecOf(n.run(0xCB97E35A7D305AF1ull, {ped.a, ped.b, static_cast<uint64_t>(x.bone)}), w) && inPed(n, ped, w, at)) {
+                    x.checked = true; x.good = len(at - now1.at) < 0.04;
+                    log(fmt(L"Driver animation: worn thing %d: the pose says %.2f %.2f %.2f, the game %.2f %.2f %.2f%ls.", x.bone, now1.at.x, now1.at.y, now1.at.z, at.x, at.y, at.z,
+                            x.good ? L"" : L": another frame, left alone"));
+                }
+            }
+            int on1 = -1; double far1 = 0.5;
+            for (int k = 0; k < s.helpers[i]; ++k) {
+                const auto& y = s.helper[i][k];
+                if (y.of == 1 && y.parent < 0 && y.t > far1 && y.t < 0.95) { far1 = y.t; on1 = k; }
+            }
+            const int slot = on1 < 0 ? -1 : kHelperAt + i * kHelpers + on1;
+            const bool helped = slot >= 0 && wb::probe::limbBase(slot, b);
+            const Spot small = helped ? Spot{wb::cabin::normalized({b[0], b[1], b[2], b[3]}), {b[4], b[5], b[6]}} : Spot{};
+            if (x.good) {
+                const auto g = theirs[i].world();
+                x.worn.see(wb::driver::on({g.r[1], g.mid}, small), now1);
+                if (x.worn.ok() && s.w[i] > 0) {
+                    Limb mine = limb[i];
+                    for (int k = 0; k < 3; ++k) if (on[i * 3 + k]) mine.q[k] = out[i * 3 + k];
+                    const auto m = mine.world();
+                    const Spot here1 = wb::driver::on({m.r[1], m.mid}, {helped && on[slot] ? out[slot] : small.q, small.at});
+                    const Spot to = wb::driver::on(here1, x.worn.local);
+                    const float p[7] = {float(to.q.x), float(to.q.y), float(to.q.z), float(to.q.w), float(to.at.x), float(to.at.y), float(to.at.z)};
+                    for (int k = 0; k < 7; ++k) wb::probe::g_wornPose[j][k].store(p[k], std::memory_order_relaxed);
+                    shown = true;
+                }
+            }
+        }
+        wb::probe::g_wornOn[j].store(shown, std::memory_order_release);
+    }
+
     // The feet.
     s.feet.step(here ? g_padThrottle.load() : 0, here ? g_padBrake.load() : 0, here ? g_clutchPct.load() / 100.0 : 0, dt);
     for (int l : {kLegL, kLegR}) {
