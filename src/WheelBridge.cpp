@@ -86,6 +86,7 @@
 #include "LogiLeds.h"
 #include "Camera.h"
 #include "CameraKeys.h"
+#include "LookAround.h"
 #include "InputWatch.h"
 #include "Cabin.h"
 #include "Drift2.h"
@@ -380,7 +381,8 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
     L"ShiftUpButton", L"ShiftDownButton", L"ReverseButton", L"ToggleButton",
     L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
     L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
-    L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord"};
+    L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord",
+    L"LookLeft", L"LookRight", L"LookBack"};
 
 struct Config {
     GearConfig gear;
@@ -412,7 +414,8 @@ struct Config {
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
     bool shifterHbAnalog = true; // a handbrake lever's pull sets how much it brakes (pulsed), not just on/off
     bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
-    bool povDpad = false;        // the wheel's D-pad (POV hat) acts as the gamepad D-pad
+    double povDpad = 0;          // the wheel's D-pad (POV hat): wb::look::DpadMode
+    int lookButton[3] = {-1, -1, -1};   // look left, right, back while held
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
     FfbConfig ffb;
@@ -476,6 +479,7 @@ struct Config {
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
         double gameViews = 3;          // car cameras the game cycles through before ours
+        double lookAngle = 70;      // look left / right, degrees
         double fov = 55;               // first-person field of view (deg)
         double seatForward = 0, seatHeight = 0, seatSide = 0;   // cm from where the driver's eyes are
         double lookDown = 0;           // deg the view tips down (to see the dash)
@@ -522,7 +526,8 @@ struct Live {
     BindSet binds;
     int buttonSource[kPadButtonCount];
     int carButton[kCarFnCount];
-    bool povDpad = false;
+    int povDpad = 0;
+    int lookButton[3] = {-1, -1, -1};
     int shifterGear[8];
     int shifterHbAxis = 0;
     int shifterHbDevice = 0;
@@ -691,6 +696,8 @@ std::atomic<int> g_nativeLookX{0};
 std::atomic<int> g_nativeLookY{0};
 std::atomic<uint64_t> g_nativeLookUntil{0};
 std::atomic<int> g_camMode{0};             // wheel thread -> script: 0 the game's cameras, 1 cockpit, 2 head-tracked
+std::atomic<int> g_lookSide{0};          // looking around: +1 left, -1 right (LookAround.h)
+std::atomic<bool> g_lookBack{false};
 std::atomic<bool> g_camLookBehind{false};  // the look-behind button is held
 std::atomic<int> g_camPresses{0};          // change camera presses (wheel thread counts, script reads)
 // Driving assists (wheel thread; the script shows their messages).
@@ -1300,7 +1307,11 @@ void loadConfig(Config& c = g_cfg) {
     c.swapIndicators = iniBool(L"CarFunctions", L"SwapIndicators", false);
     c.engineKeyOnly = iniBool(L"CarFunctions", L"EngineButtonOnly", true);
     c.onlyWhenDriving = iniBool(L"Driving", L"OnlyWhenDriving", true);
-    c.povDpad = iniBool(L"Buttons", L"WheelDpad", false);
+    c.povDpad = std::round(std::clamp(iniDouble(L"Buttons", L"WheelDpad", 0.0), 0.0, 2.0));
+    for (int k = 0; k < 3; ++k) {
+        const long v = iniLong(L"Buttons", kBindKey[wb::bind::kLookLeft + k], -1);
+        c.lookButton[k] = v >= 0 && v < kButtonLimit ? static_cast<int>(v) : -1;
+    }
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
     c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
     c.ffb.strength = pct(L"ForceFeedback", L"Strength", 80);
@@ -1429,6 +1440,7 @@ void loadConfig(Config& c = g_cfg) {
     }
     c.cam.enabled = iniBool(L"Camera", L"Enabled", true);
     c.cam.gameViews = std::clamp(iniDouble(L"Camera", L"GameViews", 3.0), 1.0, 6.0);
+    c.cam.lookAngle = std::clamp(iniDouble(L"Camera", L"LookAngle", 70.0), 20.0, 120.0);
     c.cam.fov = std::clamp(iniDouble(L"Camera", L"Fov", 55.0), 30.0, 110.0);
     c.cam.seatForward = std::clamp(iniDouble(L"Camera", L"SeatForward", 0.0), -60.0, 60.0);
     c.cam.seatHeight = std::clamp(iniDouble(L"Camera", L"SeatHeight", 0.0), -40.0, 40.0);
@@ -3469,7 +3481,8 @@ void runWheel() {
             // Clutch realism (clutch to shift, grind, rough clutch shock) only with Engine can stall on.
             g_clutchToShift.store(g_cfg.shifterClutch && g_setup.clutchEnabled && g_cfg.gear.stall);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
-            g_live.povDpad = g_cfg.povDpad;
+            g_live.povDpad = static_cast<int>(g_cfg.povDpad);
+            std::copy(std::begin(g_cfg.lookButton), std::end(g_cfg.lookButton), std::begin(g_live.lookButton));
             g_live.cameraKeys=g_cfg.cameraKeys;
             g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
@@ -3876,13 +3889,28 @@ void runWheel() {
             if (b>=0 && b<kButtonLimit && sharedFn[b]>=0) continue;   // decided below
             if (rawDown(b)) vHeld|=1u<<f;
         }
+        // Looking around: buttons, keys and combos, or the wheel's D-pad.
+        const bool lookPad=g_live.povDpad==wb::look::kDpadLook;
+        {
+            wb::look::Held h;
+            if (allowCamera) {
+                const bool l=rawDown(g_live.lookButton[0]) || ((vHeld>>wb::bind::kLookLeft)&1);
+                const bool r=rawDown(g_live.lookButton[1]) || ((vHeld>>wb::bind::kLookRight)&1);
+                h.side=int(l)-int(r);
+                h.back=rawDown(g_live.lookButton[2]) || ((vHeld>>wb::bind::kLookBack)&1);
+                if (lookPad && !h.any()) h=wb::look::fromHat(ws.rgdwPOV[0]);
+                if (lookPad && wb::look::hatUp(ws.rgdwPOV[0])) vHeld|=1u<<wb::bind::kCamNext;
+            }
+            g_lookSide.store(h.side);
+            g_lookBack.store(h.back);
+        }
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
         wb::cam::Bindings camKeys=g_live.cameraKeys;
         int* camField[5]={&camKeys.next,&camKeys.cockpit,&camKeys.tracked,&camKeys.game,&camKeys.record};
-        for (int i=0;i<5;++i) if (*camField[i]<0 && g_live.binds.any(wb::bind::kCamNext+i)) *camField[i]=kVirt+wb::bind::kCamNext+i;
+        for (int i=0;i<5;++i) if (*camField[i]<0 && (g_live.binds.any(wb::bind::kCamNext+i) || (i==0 && lookPad))) *camField[i]=kVirt+wb::bind::kCamNext+i;
         const auto cameraOut=camera.step(g_live.cameraCycle,camKeys,
             g_live.buttonSource[4],g_live.buttonSource[6],allowCamera,[&](int src)->int {
                 if (!allowCamera || src<0) return -1;
@@ -4228,7 +4256,7 @@ void runWheel() {
                                                      g_cruiseOn.load() || g_launchState.load() != 0), g_driverSession.load());
                 // D-pad from the wheel's POV hat (centidegrees, 0 = up, clockwise).
                 bool pov[4] = {false, false, false, false};  // up, down, left, right
-                if (g_live.povDpad && LOWORD(ws.rgdwPOV[0]) != 0xFFFF) {
+                if (g_live.povDpad == wb::look::kDpadGame && LOWORD(ws.rgdwPOV[0]) != 0xFFFF) {
                     const DWORD a = ws.rgdwPOV[0];
                     pov[0] = a >= 31500 || a <= 4500;
                     pov[1] = a >= 13500 && a <= 22500;
@@ -4245,6 +4273,8 @@ void runWheel() {
                     if (b == 0) down = down || handbrake || shHandbrake;   // A: handbrake (also the shifter's)
                     if (b == 0) g_studyHandbrake=down;
                     if (b == 7) g_nitroHeld.store(down);      // left stick: horn / nitro
+                    // Straight back in the game's views: its own look behind.
+                    if (b == 8 && g_lookBack.load() && !g_lookSide.load() && cameraOut.mode == wb::cam::kGame) down = true;
                     if (b == 8) g_camLookBehind.store(down);  // right stick: look behind (the cockpit camera too)
                     if (b == 4) down = cameraOut.back;
                     if (b == 6) down = cameraOut.start;
@@ -6505,6 +6535,7 @@ int bindIdOf(const Item& it) {
     if (it.button == &c.cameraKeys.tracked) return wb::bind::kCamTracked;
     if (it.button == &c.cameraKeys.game) return wb::bind::kCamGame;
     if (it.button == &c.cameraKeys.record) return wb::bind::kCamRecord;
+    for (int k = 0; k < 3; ++k) if (it.button == &c.lookButton[k]) return wb::bind::kLookLeft + k;
     return -1;
 }
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
@@ -6841,7 +6872,11 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift down", "Wheel button for the next gear down (1 - N - R)."},
     {"Reverse button", "Wheel button straight into reverse when stopped (sequential shifting); press it again for neutral."},
     {"Manual / auto gearbox", "Wheel button that switches manual and automatic."},
-    {"Wheel D-pad as D-pad", "The wheel's own D-pad acts as the controller D-pad."},
+    {"Wheel D-pad", "What the D-pad on your wheel does. Game D-pad: phone, radar and menus, as on a controller. Look around: hold left, right or down to look there; up switches first person. If nothing happens, your wheel sends its D-pad as buttons: set the ones below."},
+    {"Look left", "Hold to look left; let go to look ahead again. Works in first person and in the game's own views."},
+    {"Look right", "Hold to look right; let go to look ahead again. Works in first person and in the game's own views."},
+    {"Look back", "Hold to look behind the car. Together with Look left or Look right: over that shoulder."},
+    {"Look angle", "How far Look left and Look right turn the view. 90 is straight out of the side window."},
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
     {"Save", "Settings save by themselves a moment after each change; this saves right away."},
     {"Undo changes (since menu opened)", "Put everything back as it was when you opened the menu."},
@@ -7193,6 +7228,12 @@ void buildMenu() {
         btn("Go to tracked cockpit", L"CameraTracked", &c.cameraKeys.tracked, L"Buttons"),
         btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
         btn("Next recording view", L"CameraRecord", &c.cameraKeys.record, L"Buttons"),
+        sub("Look around"),
+        num("Wheel D-pad", L"Buttons", L"WheelDpad", &c.povDpad, 1, 0, 2, 1, "", 0),
+        btn("Look left", L"LookLeft", &c.lookButton[0], L"Buttons"),
+        btn("Look right", L"LookRight", &c.lookButton[1], L"Buttons"),
+        btn("Look back", L"LookBack", &c.lookButton[2], L"Buttons"),
+        num("Look angle", L"Camera", L"LookAngle", &c.cam.lookAngle, 1, 20, 120, 5, " deg", 0),
         head("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
@@ -7209,7 +7250,6 @@ void buildMenu() {
         btn("D-pad left - vehicle menu", L"dpleft", &c.buttonSource[13], L"Buttons"),
         btn("D-pad right - switch character", L"dpright", &c.buttonSource[14], L"Buttons"),
         sub("Layout"),
-        tog("Wheel D-pad as D-pad", L"Buttons", L"WheelDpad", &c.povDpad),
         num("Button profile (per wheel)", L"Buttons", L"ActiveProfile", &g_buttonSlot, 1, 1, 3, 1, "", 0),
         head("Button test"),
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
@@ -7495,6 +7535,7 @@ std::string itemValue(const Item& it, bool learning) {
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
+    if (it.value == &g_cfg.povDpad) { static const char* const m[] = {"Off", "Game D-pad", "Look around"}; return m[std::clamp(int(g_cfg.povDpad), 0, 2)]; }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.hud.phoneMode) {
         const int m = static_cast<int>(g_cfg.hud.phoneMode);
@@ -7545,7 +7586,7 @@ std::string itemValue(const Item& it, bool learning) {
 
 // Items that belong to a button layout (saved per wheel brand and slot).
 bool isLayoutItem(const Item& it) {
-    return it.kind == ItemKind::Button || (it.kind == ItemKind::Toggle && it.key && std::wcscmp(it.key, L"WheelDpad") == 0);
+    return it.kind == ItemKind::Button || (it.kind == ItemKind::Number && it.key && std::wcscmp(it.key, L"WheelDpad") == 0);
 }
 
 void saveButtonLayout(const std::wstring& section) {
@@ -7554,7 +7595,7 @@ void saveButtonLayout(const std::wstring& section) {
         if (!isLayoutItem(it)) continue;
         wchar_t buf[16];
         if (it.kind == ItemKind::Button) swprintf_s(buf, L"%d", *it.button);
-        else swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
+        else swprintf_s(buf, L"%d", static_cast<int>(*it.value));
         iniWrite(section.c_str(), it.key, buf, ini.c_str());
     }
     for (int f = 0; f < wb::bind::kCount; ++f) {   // second buttons (none: key removed)
@@ -7576,7 +7617,7 @@ void loadButtonLayout(const std::wstring& section) {
             const long v = from ? iniLong(from, it.key, -1) : -1;
             *it.button = (v >= 0 && v < kButtonLimit) ? static_cast<int>(v) : -1;
         } else {
-            *it.flag = from ? iniBool(from, it.key, false) : false;
+            *it.value = from ? static_cast<double>(std::clamp(iniLong(from, it.key, 0), 0L, 2L)) : 0.0;
         }
     }
     for (int f = 0; f < wb::bind::kCount; ++f) {
@@ -10128,7 +10169,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_recordView || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10313,7 +10354,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_recordView || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -11326,6 +11367,46 @@ bool cockpitNatives(Natives& n) {
 // build also learned from the phone's camera (old "CockpitEye." keys are ignored).
 std::wstring cockpitEyeKey(uint64_t model) { return fmt(L"CockpitEyeFP.%016llX", static_cast<unsigned long long>(model)); }
 
+// Looking left or right in the game's own views. The game takes only a look
+// speed (the right stick), so the view's own angle is read back and held at the
+// aim; let go, it is brought back to straight ahead, then the stick is released.
+std::atomic<bool> g_gameLook{false};   // it has the stick (nativeSwingTick waits)
+void gameLookTick(Natives& n, const Entity& veh, double t) {
+    constexpr uint64_t kRelHeading = 0xFB7667553B540AC9ull;
+    static wb::cam::AxisHold hold;
+    static double prev = 0, back = 0;
+    static bool active = false, logged = false;
+    const double dt = t - prev;
+    prev = t;
+    const wb::look::Held h{g_lookSide.load(), g_lookBack.load()};
+    const bool can = veh.valid() && g_camMode.load() == wb::cam::kGame && !g_cockpit.rendering && !g_hudBlocked.load() &&
+                     !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() &&
+                     dt > 0 && dt <= 0.15 && n.has(kRelHeading);
+    if (h.side && can) { active = true; back = 0; }
+    if (!active) return;
+    float now = 0;
+    uint64_t* r = can ? n.run(kRelHeading, {}) : nullptr;
+    if (r) std::memcpy(&now, r, sizeof(now));
+    const double err = h.side ? wb::look::target(h, g_cfg.cam.lookAngle, now) - now : -wb::cam::wrap180(now);
+    if (!h.side) back += std::max(dt, 0.0);
+    if (!r || !std::isfinite(now) || (!h.side && (std::fabs(err) < 3.0 || back > 1.2))) {
+        active = false;
+        hold.reset();
+        g_nativeLookX.store(0); g_nativeLookY.store(0); g_nativeLookUntil.store(0);
+        g_gameLook.store(false);
+        return;
+    }
+    const double out = hold.step(-err, dt, 2.0, 0.22, 30.0);
+    g_gameLook.store(true);
+    g_nativeLookX.store(int(std::lround(out * 32767)));
+    g_nativeLookY.store(0);
+    g_nativeLookUntil.store(GetTickCount64() + 150);
+    if (h.side && !logged && std::fabs(err) < 5.0) {
+        logged = true;
+        log(fmt(L"Look around: the game's view reached %.0f deg (stick sign %d, flips %d).", now, hold.sign, hold.flips));
+    }
+}
+
 void nativeSwingTick(Natives& n, const Entity& veh, double t) {
     // VODKA's F7 is the game's own first-person camera (the one the phone
     // uses in a car): it draws the cabin and hides the head itself, but it
@@ -11356,7 +11437,7 @@ void nativeSwingTick(Natives& n, const Entity& veh, double t) {
     };
     bool ok = cfg.enabled && cfg.holdFirstPerson && veh.valid() && veh == last &&
         g_camMode.load() == wb::cam::kGame && !g_cockpit.rendering && !g_hudBlocked.load() &&
-        !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() &&
+        !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() && !g_gameLook.load() &&
         !g_calibrating.load() && dt > 0 && dt <= 0.15 && !flag(kIsAimCamActive, {});
     last = veh;
     float h = 0, p = 0;
@@ -11398,9 +11479,11 @@ void nativeSwingTick(Natives& n, const Entity& veh, double t) {
     } else {
         holdX.reset(); holdY.reset(); head.reset(); accel = {};
     }
-    g_nativeLookX.store(sx);
-    g_nativeLookY.store(sy);
-    g_nativeLookUntil.store(live ? now + 150 : 0);
+    if (!g_gameLook.load()) {   // gameLookTick has the stick while you look around
+        g_nativeLookX.store(sx);
+        g_nativeLookY.store(sy);
+        g_nativeLookUntil.store(live ? now + 150 : 0);
+    }
     if (live != active) {
         active = live;
         log(live ? L"First person hold: on (VODKA's first person found)." : L"First person hold: off.");
@@ -11962,7 +12045,10 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                                    cfg.returnSpeed / 100.0, cfg.maxYaw};
     wb::cam::HeadPose hp = !cfg.headSwing ? wb::cam::HeadPose{} : c.head.step(in, mc);
     if (cfg.turnOnlyTest) hp.x = hp.y = hp.z = 0;
-    c.behind += ((g_camLookBehind.load() ? 1.0 : 0.0) - c.behind) * (1.0 - std::exp(-dt / 0.06));
+    {
+        const wb::look::Held h{g_lookSide.load(), g_lookBack.load() || g_camLookBehind.load()};
+        c.behind = wb::look::ease(c.behind, wb::look::target(h, cfg.lookAngle, c.behind), dt);   // degrees
+    }
     wb::cam::HeadPose tp;
     if (show == wb::cam::kTracked && cfg.headTracking) {
         wb::cam::TrackPose got;
@@ -11973,7 +12059,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     } else {
         c.track = {};
     }
-    const double yaw = hp.yaw + tp.yaw + 180.0 * c.behind;
+    const double yaw = hp.yaw + tp.yaw + c.behind;
     const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, yaw};
     const wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
                              wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z};
@@ -14418,6 +14504,7 @@ void scriptMain() {
             radarTick(natives, camVeh);
             simhubTick(natives, camVeh, speed);
             nativeSwingTick(natives, camVeh, camStart);
+            gameLookTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
             // Script cadence includes render waits. Time in cockpitTick is CPU-side only.
             static double windowStart = 0, tickCost = 0;
