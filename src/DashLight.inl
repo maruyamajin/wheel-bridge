@@ -1,6 +1,9 @@
 // Run on the low-frequency overlay worker, never on the force or render path.
 std::atomic<bool> g_sampleLight{false};
 std::atomic<int> g_sceneLight{-1};
+// Research (Brightness test): the middle of 12 spots over the road and sky, 0..255.
+std::atomic<bool> g_lightWanted{false};
+std::atomic<int> g_lightAll{-1};
 HWND foregroundGame() {
     HWND w=GetForegroundWindow();
     DWORD pid=0;
@@ -17,6 +20,18 @@ void sampleLight(uint64_t age) {
     const auto now=GetTickCount64();
     if(now<next) return;
     next=now+150;
+    if(g_lightWanted.load() && age<300) {
+        int v[12], n=0; RECT q{};
+        if(HWND g=foregroundGame()) if(GetClientRect(g,&q)) if(HDC dc=GetDC(g)) {
+            for(int i=0;i<12;++i) {
+                const COLORREF p=GetPixel(dc,q.right*(44+4*(i%6))/100,q.bottom*(i<6?40:45)/100);
+                if(p!=CLR_INVALID) v[n++]=(54*GetRValue(p)+183*GetGValue(p)+19*GetBValue(p))/256;
+            }
+            ReleaseDC(g,dc);
+        }
+        for(int i=1;i<n;++i) for(int j=i;j>0 && v[j]<v[j-1];--j) std::swap(v[j],v[j-1]);
+        g_lightAll=n>=8 && v[n-1]>0 ? v[n/2] : -1;
+    }
     HWND w=age<300 && g_sampleLight.load() ? foregroundGame() : nullptr;
     if(w!=last || !w) { light.reset(); last=w; g_sceneLight=-1; }
     if(!w) return;

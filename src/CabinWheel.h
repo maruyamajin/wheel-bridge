@@ -7,6 +7,7 @@
 // centred, then the turn it shows when the wheel is turned. Pure math, tested
 // in tests/test_cabin_wheel.cpp.
 #pragma once
+#include <cstdint>
 #include <cmath>
 
 namespace wb::cabin {
@@ -29,49 +30,95 @@ inline Quat normalized(Quat q) {
     return {q.x / n, q.y / n, q.z / n, q.w / n};
 }
 
+// Learns the wheel from the game's own animation of it: the line it turns about,
+// then which way and where its middle is from how its turn goes with the real
+// wheel over many poses. (One pose isn't enough: the game's wheel lags, and coming
+// back to the middle it once looked like turning the other way.)
 struct Learner {
     Quat rest;
     double ax = 0, ay = 0, az = 0;   // the turn axis in the bone's frame, + = the real wheel turned +
     bool haveRest = false, haveAxis = false;
-    int restSeen = 0;
     // For the log: the most the real wheel was turned (fraction of its lock),
-    // and the most the game's own pose turned from rest while it was.
+    // and the most the game's own pose turned from the first one while it was.
     double maxSteer = 0, maxGameTurnDeg = 0;
 
-    // One game pose of the bone. `steer`: the real wheel, -1..1 of its lock;
-    // `centred`: it has been held near the middle for a moment.
-    void observe(const Quat& game, double steer, bool centred) {
+    // One game pose of the bone. `steer`: the real wheel, -1..1 of its lock.
+    void observe(const Quat& game, double steer) {
         const Quat q = normalized(game);
-        if (centred && std::fabs(steer) < 0.03) {
-            // The rest is learned once, from 20 steady poses, then kept: the
-            // game's own idle animation (the driver nudging the wheel) must
-            // not pull the cabin wheel with it.
-            if (haveRest) return;
-            if (restSeen) {
-                Quat d = mul(conj(rest), q);
-                if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
-                if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > std::sin(1.0 * 3.14159265358979 / 360.0)) { restSeen = 0; }   // moved over 1 degree: start again
-            }
-            rest = restSeen ? normalized({rest.x + (q.x - rest.x) * 0.1, rest.y + (q.y - rest.y) * 0.1,
-                                          rest.z + (q.z - rest.z) * 0.1, rest.w + (q.w - rest.w) * 0.1}) : q;
-            if (++restSeen >= 20) haveRest = true;
-            return;
-        }
         maxSteer = std::max(maxSteer, std::fabs(steer));
-        if (!haveRest || haveAxis) return;
-        Quat rel = mul(conj(rest), q);
+        if (ready()) return;
+        if (!seen_) { first_ = q; seen_ = true; }
+        Quat rel = mul(conj(first_), q);
         if (rel.w < 0) rel = {-rel.x, -rel.y, -rel.z, -rel.w};
         const double s = std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
-        maxGameTurnDeg = std::max(maxGameTurnDeg, 2.0 * std::asin(std::min(1.0, s)) * 180.0 / 3.14159265358979);
-        if (std::fabs(steer) < 0.25) return;
-        if (s < std::sin(4.0 * 3.14159265358979 / 360.0)) return;   // under 4 degrees: not turned yet
-        const double k = (steer > 0 ? 1.0 : -1.0) / s;
-        ax = rel.x * k; ay = rel.y * k; az = rel.z * k;
-        haveAxis = true;
+        const double deg = 2.0 * std::atan2(s, rel.w) * kDeg;
+        maxGameTurnDeg = std::max(maxGameTurnDeg, deg);
+        if (!line_) {
+            if (deg < 8.0) return;
+            lx_ = rel.x / s; ly_ = rel.y / s; lz_ = rel.z / s;
+            line_ = true;
+        }
+        const double y = 2.0 * std::atan2(rel.x * lx_ + rel.y * ly_ + rel.z * lz_, rel.w) * kDeg;
+        // Old poses fade out, so a bad start is forgotten.
+        const double keep = 1.0 - 1.0 / 600.0;
+        n_ = n_ * keep + 1; sx_ = sx_ * keep + steer; sy_ = sy_ * keep + y;
+        sxx_ = sxx_ * keep + steer * steer; sxy_ = sxy_ * keep + steer * y; syy_ = syy_ * keep + y * y;
+        if (n_ < 90) return;
+        const double mx = sx_ / n_, my = sy_ / n_, vx = sxx_ / n_ - mx * mx, vy = syy_ / n_ - my * my, c = sxy_ / n_ - mx * my;
+        if (vx < 0.08 * 0.08 || vy < 4.0 || std::fabs(c) < 0.8 * std::sqrt(vx * vy)) return;   // turned enough, and clearly together
+        const double k = c > 0 ? 1.0 : -1.0, middle = my - c / vx * mx;
+        ax = lx_ * k; ay = ly_ * k; az = lz_ * k;
+        rest = normalized(mul(first_, axisAngle(lx_, ly_, lz_, middle / kDeg)));
+        haveRest = haveAxis = true;
     }
     bool ready() const { return haveRest && haveAxis; }
     // The pose for the real wheel at `deg` degrees (+ the way learned).
-    Quat pose(double deg) const { return mul(rest, axisAngle(ax, ay, az, deg * 3.14159265358979 / 180.0)); }
+    Quat pose(double deg) const { return mul(rest, axisAngle(ax, ay, az, deg / kDeg)); }
+private:
+    static constexpr double kDeg = 57.29577951308232;
+    Quat first_;
+    bool seen_ = false, line_ = false;
+    double lx_ = 0, ly_ = 0, lz_ = 0, n_ = 0, sx_ = 0, sy_ = 0, sxx_ = 0, sxy_ = 0, syy_ = 0;
+};
+
+// The wheel at rest, without what it was turned about its own axis when it was
+// learned: the game's wheel can still be off centre while the real one is
+// straight (24 degrees once). A bigger turn is the bone's own, and is kept.
+inline Quat straight(const Quat& rest, double ax, double ay, double az) {
+    const double d = rest.x * ax + rest.y * ay + rest.z * az;
+    const Quat spin = normalized({ax * d, ay * d, az * d, rest.w});
+    if (2 * std::atan2(std::fabs(d), std::fabs(rest.w)) > 50 * 3.14159265358979 / 180) return rest;
+    return normalized(mul(rest, conj(spin)));
+}
+
+// A car never driven before, until its wheel is learned: every car seen so far
+// turns its wheel bone about the bone's own y axis, from the pose the skeleton has.
+// Only used once the game itself is seen turning it that way.
+struct Guess {
+    Quat rest;
+    bool on = false;
+    int fits = 0;
+    bool observe(const Quat& game) {
+        if (!on) return false;
+        const Quat r = mul(conj(rest), normalized(game));
+        fits = std::fabs(r.x) < 0.02 && std::fabs(r.z) < 0.02 ? fits + 1 : 0;
+        return fits >= 30;
+    }
+    Learner wheel() const { Learner l; l.rest = rest; l.ay = 1; l.haveRest = l.haveAxis = true; return l; }
+};
+
+// Holds still: a place that has stayed within `near` of where it was for `ms`.
+struct Settle {
+    double x = 0, y = 0, z = 0, ax = 0, ay = 0, az = 0;   // the average, and where it started
+    int n = 0;
+    uint64_t since = 0;
+    bool step(double px, double py, double pz, uint64_t now, uint64_t ms, double nearBy) {
+        const double dx = px - ax, dy = py - ay, dz = pz - az;
+        if (!n || dx * dx + dy * dy + dz * dz > nearBy * nearBy) { *this = {}; ax = px; ay = py; az = pz; since = now; }
+        ++n;
+        x += (px - x) / n; y += (py - y) / n; z += (pz - z) / n;
+        return n >= 8 && now - since >= ms;
+    }
 };
 
 // Where an H-pattern stick sits for a gear: column (-1 left .. +1 right,

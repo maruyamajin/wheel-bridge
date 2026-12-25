@@ -45,6 +45,7 @@ constexpr SimDeviceId kSimDevices[] = {
     {0x5487, 0x5401, SimDevice::Pedals},      // SimRuito
     {0xDDFD, 0x5008, SimDevice::Pedals},      // Simsonn
     {0xDDFD, 0x6011, SimDevice::Pedals},      // Simsonn Plus X
+    {0xDDFD, 0x6012, SimDevice::Pedals},      // Simsonn Pro X Ultra
     {0x03EB, 0x2406, SimDevice::Pedals},      // SIMTRECS ProPedal GT
     {0x044F, 0xB371, SimDevice::Pedals},      // Thrustmaster T-LCM
     {0x0483, 0xA3BE, SimDevice::Pedals},      // VRS DirectForce Pro
@@ -71,16 +72,19 @@ constexpr WheelId kSimWheels[] = {
     {0x3416, 0x0301, L"Cammus", true},       // C5
     {0x3416, 0x0302, L"Cammus", true},       // C12
     {0x0483, 0xA355, L"VRS", true},          // DirectForce Pro
+    {0x0483, 0xA44C, L"VRS", true},          // R295
     {0x0483, 0x0522, L"Simagic", true},      // M10, Alpha Mini, Alpha, Alpha Ultimate
     {0x3670, 0x0500, L"Simagic", true},      // EVO Sport
     {0x3670, 0x0501, L"Simagic", true},      // EVO
     {0x3670, 0x0502, L"Simagic", true},      // EVO Pro
+    {0x36E6, 0x400D, L"PXN", true},          // VD4
     {0x36E6, 0x400F, L"PXN", true},          // VD6
     {0x11FF, 0x1212, L"PXN", true},          // V12
     {0x11FF, 0x1112, L"PXN", true},          // V12 Lite
     {0x11FF, 0x1211, L"PXN", true},          // V12 Lite, second id
     {0x11FF, 0x3245, L"PXN"},                // V10
     {0x11FF, 0x2141, L"PXN"},                // Lite Star GT987
+    {0x0079, 0x1864, L"PXN"},                // V900, also sold as Superdrive SV-750
     {0x1FC9, 0x804C, L"AccuForce", true},    // SimXperience AccuForce Pro
     {0x045B, 0x59D7, L"FFBeast", true},
     {0x1209, 0xFFB0, L"OpenFFBoard", true},
@@ -93,6 +97,28 @@ inline const WheelId* simWheel(unsigned vid, unsigned pid) {
 inline bool simWheelProfile(std::wstring_view profile) {
     for (const WheelId& w : kSimWheels) if (profile == w.profile) return true;
     return false;
+}
+
+// A wheel that is not listed: a force feedback device whose maker or name says
+// wheel. Only used when no listed wheel is connected. Force feedback leaves out
+// ordinary pads, pedals, shifters and button boxes; the names leave out flight
+// sticks, virtual devices and rumble pads. Null: not a wheel.
+inline const wchar_t* unlistedWheel(std::wstring_view lowerName, unsigned vid, unsigned pid, bool forceFeedback, bool drivingType) {
+    if (!forceFeedback || vid == 0x045E || vid == 0x054C || simDevice(vid, pid) != SimDevice::None) return nullptr;
+    auto has = [&](const wchar_t* k) { return lowerName.find(k) != std::wstring_view::npos; };
+    const bool wheelName = has(L"wheel") || has(L"racing base");
+    for (const wchar_t* k : {L"vjoy", L"virtual", L"joystick", L"yoke", L"rudder", L"flight", L"stick", L"gamepad", L"game pad",
+                             L"shifter", L"handbrake", L"button box"})
+        if (has(k)) return nullptr;
+    if (!wheelName && (has(L"pedal") || has(L"controller"))) return nullptr;
+    struct Hint { const wchar_t* key; unsigned vid; const wchar_t* profile; };
+    static constexpr Hint kHints[] = {
+        {L"pxn", 0x36E6, L"PXN"}, {L"lite star", 0, L"PXN"}, {L"simagic", 0x3670, L"Simagic"},
+        {L"cammus", 0x3416, L"Cammus"}, {L"asetek", 0x2433, L"Asetek"}, {L"simucube", 0, L"Simucube"},
+        {L"directforce", 0, L"VRS"}, {L"accuforce", 0, L"AccuForce"},
+    };
+    for (const Hint& h : kHints) if (has(h.key) || (h.vid && h.vid == vid)) return h.profile;
+    return wheelName || drivingType || has(L"conspit") || has(L"direct drive") ? L"Generic" : nullptr;
 }
 
 inline bool extraHardware(std::wstring_view lowerName, unsigned vid, unsigned pid) {

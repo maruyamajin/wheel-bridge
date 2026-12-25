@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.3_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.3-beta"><img alt="0.9.3 release notes" src="https://img.shields.io/badge/Release_notes-0.9.3-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.4.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.4.1-beta"><img alt="0.9.4.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.4.1-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -26,17 +26,17 @@ Open the drive report and see what happened in the second before the spin.
 
 </div>
 
-## 0.9.3 beta · The engine
+## 0.9.4.1 beta · Behind the wheel
 
-Wheel Bridge now reads your car's real engine from the game: torque, boost, fuel and nitro. Take a turbo car you know, hold it at full throttle in third and watch the boost build. All of this works with a wheel or a controller. Turbo sounds, the extra telemetry blocks and SimHub start off, so turn them on first.
+Look down in first person and there are your hands. They hold the rim, turn with your real wheel, let go one at a time on a big turn and take hold again. Pull a paddle and the fingers pull it too. The driver animation is new and still experimental, so it starts off: turn it on under **View → Cabin**.
 
 | Try this | Where to find it |
 |---|---|
-| **Watch the tank.** GTA VI cars really burn fuel. Every speedometer skin has a fuel gauge, and the nitro bar shows exactly how much is left. | **HUD → Speedometer** |
-| **Hear the turbo.** A spool whistle and a blow-off follow the game's real boost, in cars that have a turbo. | **View → Cabin** |
-| **See what your engine makes.** Drive a car at full throttle to draw its dyno sheet. The shift light learns from the same curve. | **HUD → Telemetry** |
-| **Film from inside.** Eight cameras: over the shoulder, hands on the wheel, pedals, gear stick and more. | **View → Camera** |
-| **Put the dash on your phone.** Send the car to SimHub for dashboards, shift lights and bass shakers. | [SimHub, phone and tablet dashes](#simhub-phone-and-tablet-dashes) |
+| **Drive with hands.** They follow your wheel, reach for the gear stick and work the paddles. The feet use the pedals, and the driver's own head stays out of the view. | **View → Cabin → Driver animation** |
+| **Look around without a mouse.** Hold the D-pad on your wheel to look left, right or back. Up switches first person. | **Button mapping → Camera buttons → Wheel D-pad** |
+| **Keep the car steering.** ABS and traction control in Sport or Street, read from the game's own wheel speeds. | **Driving → Assists** |
+| **Take the hidden help out.** The game turns the front wheels 20 to 40% less than you steer, and into the slide for you. You decide how much of that stays. | **Wheel & force feedback → Steering** |
+| **Hear the turbo, watch the tank.** Torque, boost, fuel and nitro come from your car's real engine in the game. | **HUD** and **View → Cabin** |
 | **Review a slide.** See your entry speed, sustained angle, transitions and exit. | [Record a drive](#record-a-drive) |
 
 [Full changelog](CHANGELOG.md) · [Controls](#controls) · [Menu map](#the-menu) · [HUD and telemetry](#hud-and-telemetry) · [Share a drive](#share-a-drive)
@@ -46,7 +46,7 @@ Wheel Bridge now reads your car's real engine from the game: torque, boost, fuel
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.3-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.3-beta/WheelBridge-0.9.3-beta.zip).
+2. Download [WheelBridge-0.9.4.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip).
 3. Choose **Mods → Open folder**. Open the ZIP’s outer folder. Copy its contents directly into `mods` so that `WheelBridge.asi` sits beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -85,7 +85,7 @@ mods/
 
 ## Supported hardware
 
-Community reports cover MOZA, Logitech, Thrustmaster, Fanatec, Simucube, Simagic, Asetek, Cammus, VRS, PXN and others. USB pedals, shifters and handbrakes are recognised by their USB ids, including VNM, Heusinkveld, Leo Bodnar and the VelocityOne Multi-Shift. Check your exact model for known issues.
+Community reports cover MOZA, Logitech, Thrustmaster, Fanatec, Simucube, Simagic, Asetek, Cammus, VRS, PXN and others. A racing wheel that isn't on the list is still used, starting at a safe 20% strength. USB pedals, shifters and handbrakes are recognised by their USB ids, including VNM, Heusinkveld, Simsonn, Leo Bodnar and the VelocityOne Multi-Shift. Check your exact model for known issues.
 
 **[Check your wheel and shifter](DRIVER-GUIDE.md#supported-hardware)** · [Send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml)
 
@@ -101,7 +101,8 @@ I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Park, open the menu, sel
 | Simulation | Steering rack friction **30%**, steering rack weight **20%**, braking weight **50%**, tyre scrub **40%**, kerb kicks **50%**, front thump **50%**, rear vibration **40%**, surface feel **50%** |
 | Gearbox & clutch | Manual **on**, clutch to shift **on** |
 | Stalls & hill starts | Engine can stall **on**, hill load **100%**, roll back on hills **on**, rough clutch shock **70%**, creep **off** |
-| Camera | Head swing **on**, head turn limit **20°** |
+| Camera | Head swing **on**, head turn limit **20°**, Wheel D-pad **Look around** |
+| Cabin | Hands turn the wheel **on**, hands shift gears **on**, feet on the pedals **on** |
 | Speedometer | **km/h**, size **24%**, position **79% / 84%**, shift light **92%** |
 
 Keep your own pedal calibration, bindings and force direction. If the car feels twitchy, reduce the high-speed boost first. If you have your own setup, share it with **Copy setup code**.
@@ -126,7 +127,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.3 beta's `WheelBridge.asi` that's `9980463f9520de20c65fcb188a020fc2527f8549b65ba6b459c708d9c512468d`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.4.1 beta's `WheelBridge.asi` that's `5c547d059b923340e9bd5ff94cc67fabc2255a33163f74244339e7e1eee76575`.
 
 ## Why
 
@@ -172,21 +173,28 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 ### 🎯 Steering
 - **Steering lock.** Match your rim rotation to the car with **Real steering lock**. Steering gain and speed settings also affect the response.
 - **Steering feel.** Rack friction and weight, a softer feel around centre, small-turn boost and speed-sensitive steering.
+- **Center weight** (off by default) builds a pull from the first degrees, for a wheel that feels floaty around centre.
 - **Real steering ratio** (optional). The game turns the front wheels less and less as you go faster. This takes that out: the front wheels turn by your rim's angle divided by a ratio you choose, such as 12:1, the same at any speed and in every car, like a real steering rack.
-- **True tyres** (Force feedback → Centering style). No centring spring: the pull is the real force on your car's two front tyres. It builds in a corner, goes light just before the front slides, and turns into a slide by itself. Left and right count separately, so a wheel on grass, uneven braking and driven front wheels tug the rim, and parked tyres twist and spring back.
+- **Undo the game's steering help** (off by default). The game quietly turns the front wheels 20 to 40% less than you steer and points them into a slide for you. This reads the real front wheels and gives back as much as you want, from 0 to 100%.
+- **True tyres** (Force feedback → Centering style). No centring spring: the pull is the real force on your car's two front tyres. It builds in a corner and goes light just before the front slides. With the tail out, it pulls into the slide like the Realistic style. Left and right count separately, so a wheel on grass, uneven braking and driven front wheels tug the rim, and parked tyres twist and spring back.
 - **Direct input** (test, off by default). Your steering, throttle and brake go to the game through its own control function: full precision, and no stick dead zone to skip.
 - **Driving feel presets** (Futo, City, SUV and more), each with its own force and steering character.
 - **Auto-tune force** and **Wheel type** settings suit gear, belt and direct-drive bases.
 
 ### 🎥 Cockpit
-- **First person from the driver's eyes** in any car. You can set the field of view and the seat position.
-- **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. **Head turn limit** and **Head return speed** are adjustable.
+- **First person from the driver's eyes** in any car, with your own field of view and a seat position kept for each car.
+- **The game's own camera** (new, off by default). Wheel Bridge's camera gets too bright at speed. Turn on **Use the game's own camera** and first person uses the game's instead, where the light stays right. Its field of view is VODKA's (**F10 → Display → Camera**).
+- **The driver's hands** (experimental, off by default) hold the wheel and turn with yours. They let go on big turns, go to the gear stick for a shift or pull a paddle in cars without one, and the feet work the pedals. They also work in another mod's first person.
+- **Your own head stays out of the view:** no hair, cap or face.
+- **Look around** from the wheel's D-pad or any button, by as many degrees as you like.
+- **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. It needs Wheel Bridge's own camera.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
 - **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🛟 Optional assists
+- **ABS and traction control**, Sport or Street. In this game a locked or spinning tyre still has the most force, so they keep the car steering; they don't stop it sooner.
 - Steering assist modes: Custom, Off, Street, Training.
 - Counter-steer assist.
 - Auto-blip on downshifts, ignition cut on upshifts and launch control.
@@ -306,6 +314,8 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 | The engine won't start | You're in gear. Press the clutch or shift to neutral, then press Engine. |
 | The car rolls back on a hill | That's **Roll back on hills**. Hold the brake until the clutch bites, or turn it off. |
 | A button does two things | It may also be bound as a key or second button. Select the function and press **Left** to clear it, then map it again. |
+| First person is too bright at speed | Turn on **View → Camera → Use the game's own camera**. |
+| The driver's hands sit beside the rim | Move them with **Hands: rim size** and **Hands: toward you** under **View → Cabin**. Each car keeps its own. |
 | Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)**. |
 | The wheel pauses when I touch the controller | That's on purpose (the controller takes over). Turn it off with **Controller pauses the wheel** under Steering. |
 
@@ -322,12 +332,12 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 
 ## Building
 
-Build **0.9.3 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.4.1 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.3-beta
+git switch --detach 0.9.4.1-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.9.4.1-beta (2026-12-26)
+
+0.9.4.1 puts a driver behind the wheel: hands, feet and a look around in first
+person. More wheels and pedals work by themselves.
+
+- **Use the game's own camera** (View > Camera, new, off by default): over Wheel Bridge's first-person camera the game makes the picture brighter the faster you go. With this on, first person uses the game's own camera, where the light stays right. The way to ask for it comes from VODKA, and its field of view is VODKA's setting. Seat, field of view and head swing are for Wheel Bridge's camera only. Where the game's camera can't be had, Wheel Bridge's is used by itself.
+
+- **PXN VD4:** recognised without any setting, and starts at 20% strength like the other direct-drive bases.
+- **More wheels recognised:** Logitech G Pro (PlayStation/PC), G923 and G29 in console mode, MOMO Racing, VRS R295 and PXN V900.
+- **Wheels that aren't listed:** when no listed wheel is connected, a force feedback device that says it is a racing wheel is used, starting at 20% strength. The log asks you to report it.
+- **Pedals that need calibrating:** a message says so when the gas or brake pedal can't be found, instead of the pedal silently doing nothing.
+- **USB handbrakes that report only when they move** (an Arduino, for example): the handbrake no longer stays on until the first pull. Reported with a diagnosis by BuckFitty (#11).
+- **Look around from the wheel:** set **Wheel D-pad** (Button mapping > Camera buttons) to Look around, then hold left, right or down to look there. Up switches first person. Look left, Look right and Look back can also be wheel buttons, keys or controller combos. Works in first person and in the game's own views; **Look angle** sets how far.
+- **ABS and traction control** (Gearbox > Assists, off by default): Sport or Street, from the game's own wheel speeds. They let a tyre slip more in a straight line and less while you steer. In this game a locked or spinning tyre still has the most force, so they are there to keep the car steering, not to stop sooner. The ABS pulse in the rim follows it, and skins can show `abs` and `tc` lights.
+- **Driver animation** (View > Cabin, off by default, new): in first person the driver's hands hold the wheel and turn with yours, and none of the game's own driver animation is left (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again, and open when the wheel spins by itself. A hand goes to the gear stick for a shift, and the feet work the gas, brake and clutch.
+- **Undo the game's steering help** (Steering, off by default, new): the game turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, measured live from the front wheels; the game itself isn't changed. The hidden help was found by Martin (MT6).
+- **Hide the driver's head** now leaves out the head itself, so no hair or face shows in first person. Before, it only cut away what was closest to the camera.
+- **Every car its own seat:** first person waits until the driver sits still before it takes the height of their eyes, and remembers it for that car. Before, it could be taken while they were still sitting down, so the view was too low. **Seat** and **Hands** positions you set are kept for each car too.
+- **Hide when paused** takes the speedometer away 0.6 s after the pause menu opens (was 1.5 s).
+- **Hands in any first person:** the driver animation and the hidden head also work in the game's own first person and in other mods' (Kerosene).
+- **Calmer hands:** they stay on the wheel in small and medium turns, roll round the rim instead of folding at the wrist, and move half open. A watch or bracelet stays on the driver's wrist.
+- **Shift paddles:** in a car with no gear stick, the driver's fingers pull a paddle when you shift: right hand up, left hand down (**Hands shift gears**).
+- **The 1:1 steering wheel** remembers each car model, so it works right away the next time you drive one. It can no longer learn to turn the wrong way, and other cars of the same model nearby don't turn their wheels with yours.
+- **True tyres in a slide:** with the tail out it now uses the Realistic style's force and its **Counter-steer pull**, and goes back to the tyres' own force when they grip. Before, the wheel was almost dead in a drift.
+- **Center weight** (Force feedback > Pull back to center): for steering that feels floaty around center, the pull builds from the first degrees. Off (0) by default. Reported with a drive recording by a Simagic Alpha EVO owner.
+- **Pedals on a Simagic base:** gas, brake and clutch use the right axes without calibrating. Before, the brake could act as the gas.
+- **Simsonn Pro X Ultra pedals** are found by themselves next to a Simagic or other direct-drive base (#10).
+
 ## 0.9.3-beta (2026-12-24)
 
 0.9.3 reads your car's real engine from the game: torque, boost, fuel and nitro,

@@ -40,6 +40,33 @@ struct Settings {
     double pull = 0.5;            // torque steer and brake pull, 0..1
 };
 
+// How far the tail is out, 0..1: how much more the rear tyres slip than the front
+// ones, so neither a tight corner at walking pace nor the front washing wide is
+// one. vRight, vForward in m/s, yaw in rad/s to the left, the front wheels in
+// degrees, + right.
+inline double tailOut(double vRight, double vForward, double yawLeft, double wheelDeg) {
+    if (!(vForward > 3.0) || !std::isfinite(wheelDeg)) return 0.0;
+    const double rear = std::fabs(std::atan2(vRight + yawLeft * 1.35, vForward)) * 57.29578;
+    const double front = std::fabs(wheelDeg - std::atan2(vRight - yawLeft * 1.25, vForward) * 57.29578);
+    const double t = rear < 6.0 ? 0.0 : std::clamp((rear - 0.8 * front - 2.0) / 8.0, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t) * std::clamp((vForward - 3.0) / 3.0, 0.0, 1.0);
+}
+
+// With the tail out the Realistic style's force takes over (its Counter-steer
+// pull is what players know and drift with); with the tyres gripping again it
+// hands back, slower, so a transition isn't chopped up. 0..1.
+class SlideShare {
+public:
+    void reset() { share_ = 0; }
+    double step(double tail, double dt) {
+        tail = std::clamp(tail, 0.0, 1.0);
+        if (dt > 0 && dt < 0.3) share_ += (tail - share_) * (1.0 - std::exp(-dt / (tail > share_ ? 0.10 : 0.45)));
+        return share_;
+    }
+private:
+    double share_ = 0;
+};
+
 constexpr double kStiffness = 0.13;   // force per load and degree of slip
 
 // The aligning pull of a tyre using `u` (0..1) of its grip, 1 at its strongest.

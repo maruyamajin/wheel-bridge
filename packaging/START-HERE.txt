@@ -1,4 +1,4 @@
-Wheel Bridge 0.9.3-beta for Windows x64
+Wheel Bridge 0.9.4.1-beta for Windows x64
 =======================================
 
 Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
@@ -22,6 +22,22 @@ folder outside mods. Replace the ASI, copy WheelBridge.manifest.ini beside it
 and merge the supplied WheelBridge folder. Keep your own INI (new settings use their defaults until you change
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
+
+NEW IN 0.9.4.1
+- Driver animation (View > Cabin, experimental, off by default): in first
+  person the driver's hands turn the wheel with you, shift, pull the paddles,
+  and the feet work the pedals. Your own head stays out of the view.
+- First person too bright at speed? Try View > Camera > Use the game's own
+  camera (new, off by default). Its field of view is in VODKA, F10 > Display >
+  Camera. Seat, field of view and head swing are for Wheel Bridge's own camera.
+- Look around with the wheel's D-pad (Button mapping > Camera buttons).
+- ABS and traction control (Driving > Assists), and Undo the game's steering
+  help (Steering). All off by default.
+- More wheels and pedals work by themselves: PXN VD4 and V900, Logitech G Pro,
+  G923 and G29 in console mode, MOMO Racing, VRS R295, Simagic pedals, Simsonn
+  Pro X Ultra, and racing wheels that aren't on the list (at 20% strength).
+- USB handbrakes that only report when moved no longer hold the car.
+- Center weight (Force feedback): for steering that feels floaty in the middle.
 
 NEW IN 0.9.3 (needs ViceHook 0.29.2 or newer for all of it)
 - The car's real engine, read from the game: a fuel gauge on every

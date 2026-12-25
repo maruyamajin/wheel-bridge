@@ -155,7 +155,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
 | **Other MOZA, Thrustmaster and Fanatec bases** | Vendor detection included. Individual models still need testing. |
 
-You can select another DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. For separate USB pedals, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
+A wheel that isn't listed is used by itself if Windows reports force feedback for it and its name or maker says it's a racing wheel. It starts at 20% strength, and needs **Calibrate pedals**. Otherwise you can select a DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. For separate USB pedals, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
 
 [Back to top](#top) · [Troubleshooting](#troubleshooting) · [Report a wheel test](#reporting-issues)
 
@@ -241,7 +241,7 @@ Normal body roll and pitch are filtered out, so ordinary driving sets nothing of
 
 **1:1 steering wheel** (Cabin, on) · The steering wheel in the car turns exactly as far as yours. Hold your wheel straight for a moment, then turn past a quarter lock once so it learns the wheel's axis. Set **Wheel rotation** to match your wheel software.
 
-**First person** (Camera) · Map **First person on / off** to a wheel button. You get a still cockpit camera at the driver's eyes with seat, height, side, field of view and look-down sliders. It's the one camera view that doesn't make the roadside flicker. **Head swing (experimental)** looks into slides and corners and sways with the g-forces, but the roadside flickers while the camera moves. **Head tracking** works with opentrack: choose the output "UDP over network" to `127.0.0.1` port `4242`. You can hide the driver's head or the whole driver.
+**First person** (Camera) · Map **First person on / off** to a wheel button. You get a still cockpit camera at the driver's eyes with seat, height, side, field of view, look-down and head swing sliders. The picture gets too bright at speed in it: turn on **Use the game's own camera** (new) to use the game's first-person camera instead, where the light stays right. Its field of view is in VODKA (F10 → Display → Camera). **Look around** (Button mapping → Camera buttons): set **Wheel D-pad** to Look around and hold left, right or down to look there; up switches first person. If your wheel sends its D-pad as buttons, map **Look left**, **Look right** and **Look back** instead. **Head tracking** works with opentrack: choose the output "UDP over network" to `127.0.0.1` port `4242`. You can hide the driver's head or the whole driver.
 
 ### Tyre feedback
 
@@ -274,6 +274,7 @@ Set cruise control for a highway run, switch on a speed limiter in town or try l
 
 - **Launch control** · Stopped in first, hold the clutch (or the brake) and floor the throttle until **Launch control armed**, then let go. The default target is 65% of redline. Shifting to second, travelling above 60 km/h, lifting off or braking ends the launch.
 - **Cruise control and speed limiter** · Map a button for each under **Driving assists**. Cruise works from 20 km/h. The brake or the clutch cancels it and the throttle can always ask for more. The limiter caps you at 50 km/h by default.
+- **ABS and traction control** · Off, Sport or Street, for the wheel pedals. They keep the car steering when the tyres lock or spin. Locked tyres brake hardest in this game, so stops get a little longer with ABS. Leave traction control off to drift.
 - **Ignition cut** is on with the manual gearbox. **Auto-blip and launch control are off** since 0.9. Turn them on under **Driving assists**.
 
 **Counter-steer assist is off by default.** Idle creep is now on the [Stalls & hill starts](#stalls-and-hill-starts) page. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.

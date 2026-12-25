@@ -43,5 +43,24 @@ int main() {
     slots[0].connect(rests, {}, {65535});
     CHECK(slots[0].sample(0, 65535, span, 30, 960).percent == 0);
     CHECK(rests.size() == 2);
+    {   // A lever that sends nothing until it moves (issue #11): the middle is not a pull.
+        const Brake::Device c{3}, d{4}, e{5};
+        slots[0].connect(rests, c, {32768});
+        CHECK(!slots[0].sample(0, 32768, span, 50, 1000).active && slots[0].sample(0, 32768, span, 50, 5000).percent == 0);
+        CHECK(!slots[0].sample(0, 900, span, 50, 5010).active);
+        CHECK(slots[0].sample(0, 60000, span, 50, 5020).active);
+        CHECK(!slots[0].sample(0, 0, span, 50, 5100).active && slots[0].sample(0, 0, span, 50, 5100).percent == 0);
+        CHECK(slots[0].sample(0, 40000, span, 50, 5200).active);
+        CHECK(slots[0].sample(0, 32768, span, 50, 5210).active);   // a real middle, once it reports
+        slots[1].connect(rests, c, {32768});                       // plugged in again: still silent
+        CHECK(!slots[1].sample(0, 32768, span, 5, 6000).active);
+        CHECK(!slots[1].sample(0, 0, span, 50, 6010).active && !slots[1].sample(0, 0, span, 50, 6080).active);
+        CHECK(slots[1].sample(0, 60000, span, 50, 6100).active);
+        slots[0].connect(rests, d, {32767});                       // the same, reversed
+        CHECK(!slots[0].sample(0, 65000, span, 50, 7000).active && slots[0].sample(0, 5000, span, 50, 7010).active);
+        slots[0].connect(rests, e, {32767});                       // an axis that does rest in the middle
+        CHECK(!slots[0].sample(0, 33500, span, 30, 8000).active && slots[0].sample(0, 60000, span, 30, 8010).active);
+        CHECK(!slots[0].sample(0, 32767, span, 30, 8020).active);
+    }
     std::puts("Handbrake reconnect tests passed.");
 }

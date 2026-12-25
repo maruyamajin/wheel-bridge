@@ -139,6 +139,12 @@ Rig r; r.v = 18;                                     // thrown in: held at 120 d
         for (int i = 0; i < 40; ++i) { r.run(0.02); most = std::min(most, r.rim); }
         std::printf("tail %.0f degrees out, hands off: the rim goes from 120 to %.0f by itself\n", tail, most); assert(tail > 5 && most < -40);
     }
+    {   // When it is a slide, and how the other style's force comes in and goes.
+        assert(tailOut(0, 20, 0, 0) == 0 && tailOut(6, 15, 0, 20) > 0.95 && tailOut(-6, 15, 0, -20) > 0.95 && tailOut(1.2, 15, 0, 1) < 0.01);
+        assert(tailOut(-1.35 * 0.8, 5, 0.8, 5) < 0.01 && tailOut(3, 1, 0, 0) == 0 && tailOut(4, 20, 0, 40) == 0);   // a tight corner, parking, the front washing wide
+        SlideShare h; double was = 0; for (int i = 0; i < 100; ++i) { const double x = h.step(1, 0.004); assert(x >= was && x - was < 0.045); was = x; } assert(was > 0.95);
+        for (int i = 0; i < 50; ++i) was = h.step(0, 0.004); assert(was > 0.55); for (int i = 0; i < 1000; ++i) was = h.step(0, 0.004); assert(was < 0.001);
+    }
     if (measured > 0 || beyond > n / 20) { std::puts("the free rim does not settle"); return 1; }
     std::puts("true_steer ok");
 }
