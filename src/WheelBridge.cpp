@@ -42,8 +42,8 @@
 #include "TurboSound.h"
 #include "TrueSteer.h"
 #include "RecordViews.h"
-#if WB_RESEARCH
 #include "VehicleParts.h"
+#if WB_RESEARCH
 #include <set>
 #endif
 #include "CityClutch.h"
@@ -89,6 +89,7 @@
 #include "LookAround.h"
 #include "SlipControl.h"
 #include "DriverPose.h"
+#include "HiddenSteer.h"
 #include "InputWatch.h"
 #include "Cabin.h"
 #include "Drift2.h"
@@ -431,6 +432,8 @@ struct Config {
     bool driverStick = false;    // the hand goes to the gear stick for a shift
     bool driverFeet = false;     // the feet work the pedals
     double handLetGo = 90;       // degrees a hand goes with the wheel before it lets go
+    double rimSize = 18, rimDepth = 0;   // cm: where the hands hold it, from its middle and toward the driver
+    double undoHelp = 0;         // % of the game's hidden steering help taken out (HiddenSteer.h)
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
@@ -583,6 +586,10 @@ void applyCar(const Config& c, FfbConfig& f, wb::SteeringConfig& s, double rotat
 std::atomic<float> g_forwardMs{0};        // the car's speed along its own length, + = forward (script thread)
 std::atomic<uint64_t> g_forwardAt{0};
 // Direct input: what the wheel thread wants the car to get, for the script thread.
+// The game's hidden steering help (HiddenSteer.h): the car's angle and its front wheels', degrees + right.
+std::atomic<float> g_helpCar{0}, g_helpWheels{0}, g_helpAdd{0}, g_wantSteer{0};
+std::atomic<uint64_t> g_helpAt{0};
+std::atomic<uint32_t> g_helpSeq{0};
 std::atomic<float> g_directSteer{0}, g_directGas{0}, g_directBrake{0};
 std::atomic<uint64_t> g_directAt{0};
 // From the engine's own readings (EngineDash.inl), for the other threads.
@@ -1353,6 +1360,9 @@ void loadConfig(Config& c = g_cfg) {
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
     c.driverHands = iniBool(L"Cabin", L"DriverHands", false);
+    c.rimSize = std::clamp(iniDouble(L"Cabin", L"HandsRimSize", 18), 13.0, 23.0);
+    c.rimDepth = std::clamp(iniDouble(L"Cabin", L"HandsDepth", 0), -8.0, 8.0);
+    c.undoHelp = pct(L"Steering", L"UndoHiddenHelp", 0);
     c.driverStick = iniBool(L"Cabin", L"DriverShifts", false);
     c.driverFeet = iniBool(L"Cabin", L"DriverFeet", false);
     c.handLetGo = std::clamp(iniDouble(L"Cabin", L"HandsLetGoAt", 90), 40.0, 150.0);
@@ -1907,7 +1917,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         { std::lock_guard<std::mutex> lock(g_frontLock); front = g_front; at = g_frontAt; }
         const bool live = at && ageMs(now, at) < 150 && !g_airborne.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_hudBlocked.load();
         const double fwd = g_forwardMs.load(std::memory_order_relaxed);
-        const double want = g_directSteer.load() * wb::gameFrontLock(fwd);          // where the rim asks the front wheels to go
+        const double want = g_wantSteer.load() * wb::gameFrontLock(fwd);          // where the rim asks the front wheels to go
         const double rim = (static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0 * g_live.wheelRotation / 2.0;
         const double pull = torque.step(front, want, simDt, {f.tyreLimitLight / 100.0, f.torqueSteer / 100.0});
         const double calm = settle.step(g_live.steering.invert ? -rim : rim, fwd, simDt) ;
@@ -4048,6 +4058,23 @@ void runWheel() {
                         const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), lockDeg, steer.gain, steer.innerDeadzone, steer.centerSoftness);
                         const long targetRaw = static_cast<long>(std::lround(wb::kAxisCenter + frac * 32767.0 * (steer.invert ? -1.0 : 1.0)));
                         want = wb::counterSteerAssist(want, wb::steeringToStick(targetRaw, plain), csAmount, assist);
+                    }
+                    const double plainStick = want;
+                    g_wantSteer.store(static_cast<float>(want / 32767.0));
+                    static wb::hidden::Undo undo;
+                    static uint32_t seq = 0;
+                    static uint64_t undoAt = 0;
+                    const double amount = g_cfg.undoHelp / 100.0;
+                    if (amount <= 0 || ageMs(now, g_helpAt.load()) > 200) undo.reset();
+                    else if (const uint32_t s = g_helpSeq.load(); s != seq) {
+                        undo.step(g_helpCar.load(), g_helpWheels.load(), g_forwardMs.load(), amount, undoAt ? (now - undoAt) / 1000.0 : 0.0);
+                        seq = s; undoAt = now;
+                    }
+                    g_helpAdd.store(static_cast<float>(undo.add));
+                    if (undo.add != 0.0) {
+                        want = std::clamp(want + undo.add * 32767.0, -32767.0, 32767.0);     // Direct input takes the steering itself
+                        const double stick = undo.apply(plainStick / 32767.0), jump = std::clamp(steer.deadzoneComp, 0.0, 0.5);
+                        stickOut = std::fabs(stick) < 0.0005 ? 0.0 : std::copysign(jump + (1.0 - jump) * std::fabs(stick), stick) * 32767.0;
                     }
                     g_directSteer.store(static_cast<float>(want / 32767.0));
                 }
@@ -6664,7 +6691,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
-    {"Hands turn the wheel", "The driver's hands turn with your real wheel. On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Needs the 1:1 steering wheel. Stop once with the wheel straight, then turn it, to start it."},
+    {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one; the game's own arm animation is left out. On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
+    {"Hands: rim size", "How far from the wheel's middle the hands hold it. Change it while you look: the hands should close on the rim."},
+    {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim."},
+    {"Undo the game's steering help", "The game quietly turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, so the wheels go where you point them: sharper, and easier to spin. Try 50% first. 0 = the game's own."},
     {"Hands let go at", "How far a hand goes round with the wheel before it lets go and takes hold again. Lower: it lets go sooner."},
     {"Hand to the gear stick", "The hand nearest the gear stick goes to it when you press the clutch or change gear, then back to the wheel. Only in cars with a gear stick, with the manual gearbox."},
     {"Feet on the pedals", "The driver's right foot presses the gas and moves across to the brake; the left foot works the clutch."},
@@ -6758,7 +6788,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
     {"Field of view", "How wide the cockpit camera sees. Taking over the game's first person uses its own field of view (VODKA's slider)."},
     {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
-    {"Hide the driver's head", "Leaves out your own head (hair, cap, face) right in front of the camera. Your hands on the wheel stay."},
+    {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward."},
     {"Seat height", "Moves your eyes up or down."},
@@ -6987,6 +7017,7 @@ void buildMenu() {
         num("Small-turn boost", L"Steering", L"GameDeadzoneCompensation", &c.steering.deadzoneComp, 100, 0, 40, 1, "%", 0),
         num("High-speed steering boost", L"Steering", L"SpeedBoost", &c.steering.speedBoost, 100, 0, 300, 10, "%", 0),
         num("Boost complete at", L"Steering", L"BoostFullSpeedKmh", &c.steering.boostFullKmh, 1, 20, 250, 10, " km/h", 0),
+        num("Undo the game's steering help", L"Steering", L"UndoHiddenHelp", &c.undoHelp, 1, 0, 100, 10, "%", 0),
         tog("Real steering ratio", L"Steering", L"RealRatio", &c.steering.realRatio),
         num("Steering ratio", L"Steering", L"Ratio", &c.steering.ratio, 1, 5, 25, 0.5, " : 1", 1),
         tog("Direct input (test)", L"Steering", L"DirectInput", &c.directInput),
@@ -7192,6 +7223,8 @@ void buildMenu() {
         sub("Driver animation"),
         tog("Hands turn the wheel", L"Cabin", L"DriverHands", &c.driverHands),
         num("Hands let go at", L"Cabin", L"HandsLetGoAt", &c.handLetGo, 1, 40, 150, 10, " deg", 0),
+        num("Hands: rim size", L"Cabin", L"HandsRimSize", &c.rimSize, 1, 13, 23, 0.5, " cm", 1),
+        num("Hands: toward you", L"Cabin", L"HandsDepth", &c.rimDepth, 1, -8, 8, 0.5, " cm", 1),
         tog("Hand to the gear stick", L"Cabin", L"DriverShifts", &c.driverStick),
         tog("Feet on the pedals", L"Cabin", L"DriverFeet", &c.driverFeet),
         sub("Sounds"),
@@ -11583,6 +11616,7 @@ void* before = nullptr;    // what it called before
 bool tried = false;
 Entity veh;
 uint64_t vehAt = 0, report = 0;
+bool wheelSaved = false;       // this car model's learned wheel is in the ini
 int wheelBone = -1;            // for the driver animation: the steering wheel's bone,
 bool stickPlaced = false;      // and where the gear stick stands in the car
 wb::cam::Vec stickAt;
@@ -11590,6 +11624,7 @@ wb::cam::Vec stickAt;
 void cabinWheelStop() {
     using namespace cabin_state;
     for (auto& x : wb::probe::g_limbOn) x.store(false);
+    wb::probe::g_headHide.store(false);
     wb::probe::g_wheelRec = 0;
     if (call && wb::probe::restore(call, before)) call = nullptr;
 }
@@ -11795,6 +11830,12 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     }
     const uint64_t now = GetTickCount64();
     if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; wb::probe::stickClear(); return; }
+    if (!wheelSaved && g_carModel && wb::probe::g_wheelRec.load() && wb::probe::g_wheelReady.load(std::memory_order_acquire)) {
+        wheelSaved = true;
+        const auto& l = wb::probe::g_wheelPose;
+        iniWrite(L"Learned", fmt(L"CabinWheel.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(),
+                 fmt(L"%.6f %.6f %.6f %.6f %.6f %.6f %.6f", l.rest.x, l.rest.y, l.rest.z, l.rest.w, l.ax, l.ay, l.az).c_str(), iniFile().c_str());
+    }
     if (wb::probe::g_wheelRec.load() || now - vehAt < 1500 || vehAt == 0) {
         if (wb::probe::g_wheelRec.load() && now >= report) {
             report = now + 10000;
@@ -11822,6 +11863,23 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     wb::probe::g_wheelReady.store(false);
     wb::probe::g_wheelLock.clear(std::memory_order_release);
     wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
+    wheelSaved = false;
+    {   // this car model's wheel, learned before: right from the start
+        double v[7];
+        const std::wstring k = g_carModel ? iniString(L"Learned", fmt(L"CabinWheel.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(), L"") : std::wstring();
+        if (rec && swscanf(k.c_str(), L"%lf %lf %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]) == 7 &&
+            std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01 && std::fabs(v[4] * v[4] + v[5] * v[5] + v[6] * v[6] - 1) < 0.05) {
+            wb::cabin::Learner l;
+            l.rest = {v[0], v[1], v[2], v[3]}; l.ax = v[4]; l.ay = v[5]; l.az = v[6];
+            l.haveRest = l.haveAxis = true;
+            while (wb::probe::g_wheelLock.test_and_set(std::memory_order_acquire)) {}
+            wb::probe::g_wheelLearn = l; wb::probe::g_wheelPose = l;
+            wb::probe::g_wheelReady.store(true, std::memory_order_release);
+            wb::probe::g_wheelLock.clear(std::memory_order_release);
+            wheelSaved = true;
+            log(L"Cabin wheel: this car's wheel is known from before.");
+        }
+    }
     wb::probe::g_wheelRec = g_cfg.cabinWheel ? rec : 0;
     if (g_cfg.cabinStick) {
         uintptr_t recs[wb::probe::kStickRecs]{};
@@ -11835,8 +11893,8 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     report = now + 3000;
 }
 
-#include "DriverPose.inl"
 #include "RecordViews.inl"
+#include "DriverPose.inl"
 
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     {   // Brightness at speed (diagnostics): the game's screen effect (timecycle
@@ -12370,7 +12428,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
                 if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.spare), fcell(g_cfg.cam.motionBlur / 100.0)});
                 if (n.has(kSetCamNearClip))
-                    n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
+                    n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver || wb::probe::g_headHide.load() ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
                 // No easing: back-to-back glides then join into one steady movement.
                 n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 0, 0});
                 std::swap(c.cam, c.spare);
@@ -12399,7 +12457,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
         c.appliedFov = fovNow;
     }
-    const double clip = cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
+    const double clip = cfg.hideDriver || wb::probe::g_headHide.load() ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
     if ((!c.rendering || c.appliedClip != clip) && n.has(kSetCamNearClip)) {
         n.run(kSetCamNearClip, {icell(c.cam), fcell(clip)});
         c.appliedClip = clip;
@@ -13357,6 +13415,7 @@ struct ScriptNitroScan {
     }
 } g_scriptNitro;
 
+#include "FrontWheels.inl"
 #if WB_RESEARCH
 #include "CarResearch.inl"
 #include "SteerStudy.inl"
@@ -14036,6 +14095,7 @@ void scriptMain() {
                     }
                     tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
+                    frontwheels::tick(driving, speed);
                     g_slipSteer = g_gameCar.carOk ? g_gameCar.car.steer : 0.0;
                     engineDashTick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
@@ -14589,6 +14649,7 @@ void scriptMain() {
             const double camStart = hudSeconds();
             cockpitTick(natives, camVeh, ped);
             cabinWheelTick(natives, camVeh);
+            driverpose::headTick(natives, ped, driving);
             driverpose::tick(natives, camVeh, ped, driving);
             radarTick(natives, camVeh);
             simhubTick(natives, camVeh, speed);

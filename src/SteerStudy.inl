@@ -8,7 +8,6 @@
 // both parts recordings of 2026-12-23).
 namespace steerstudy {
 using wb::parts::Recorder;
-constexpr int kWheelsPart = 0x32;
 constexpr double kSeconds = 180;
 struct Run {
     int state = 0;                 // 0 waiting, 1 recording, 2 done
@@ -30,40 +29,15 @@ void flush() {
     run.flushAt = GetTickCount64();
 }
 bool wheels() {
-    const auto& m = g_link.mem;
-    static const auto find = proc<void* (*)(const char*, int*)>(GetModuleHandleW(L"ViceHook.dll"), "patternFind");
-    static wb::parts::Tables tables;
-    static bool have = false;
-    if (!have) {
-        int count = 0;
-        void* const getter = find ? find(wb::parts::kGetterPattern, &count) : nullptr;
-        have = getter && count == 1 && wb::parts::readTables(m, reinterpret_cast<uint64_t>(getter), tables);
-        if (!have) { log(L"Steering study: the game's part tables weren't found."); return false; }
-    }
+    uint64_t at[4]{};
     run.gearbox = g_playerGbPub.load();
-    auto rows = wb::parts::rowsOf(m, tables, wb::parts::kTransmission, reinterpret_cast<uint64_t>(run.gearbox) - wb::parts::kGearboxAt);
-    const auto withEngine = wb::parts::rowsOf(m, tables, wb::parts::kDrive, g_gameCar.engineAt - wb::gamecar::kDriveBack);
-    for (int r : rows) {
-        if (std::find(withEngine.begin(), withEngine.end(), r) == withEngine.end()) continue;
-        const auto v = wb::parts::all(m, tables, r);
-        if (v.size() <= static_cast<size_t>(kWheelsPart) || !v[kWheelsPart].ok()) continue;
-        uint32_t count = 0;
-        uint64_t at[4]{};
-        uint8_t probe[0x1000];
-        if (!m.get(v[kWheelsPart].at + 0x94, &count, 4) || count != 4 || !m.get(v[kWheelsPart].at + 0xA0, at, sizeof(at))) continue;
-        std::vector<Recorder::Block> blocks;
-        for (int w = 0; w < 4; ++w) {
-            if (!wb::link::plausiblePtr(at[w]) || !m.get(at[w], probe, sizeof(probe))) break;
-            blocks.push_back({5, w, at[w], 0x1400});
-        }
-        if (blocks.size() != 4) continue;
-        blocks.push_back({2, 0, g_gameCar.object - 0x200, 0x1400});
-        blocks.push_back({1, kWheelsPart, v[kWheelsPart].at, 0x400});
-        run.rec.setBlocks(blocks);
-        return true;
-    }
-    log(fmt(L"Steering study: this car's wheels weren't found (%d rows).", static_cast<int>(rows.size())));
-    return false;
+    if (!frontwheels::find(at)) { log(L"Steering study: this car's wheels weren't found."); return false; }
+    std::vector<Recorder::Block> blocks;
+    for (int w = 0; w < 4; ++w) blocks.push_back({5, w, at[w], 0x1400});
+    blocks.push_back({2, 0, g_gameCar.object - 0x200, 0x1400});
+    blocks.push_back({1, frontwheels::kWheelsPart, frontwheels::g_part, 0x400});
+    run.rec.setBlocks(blocks);
+    return true;
 }
 void finish(const wchar_t* why) {
     flush();
@@ -110,6 +84,7 @@ void tick(Natives& n, const Entity& veh, bool driving, double speed) {
                               car.car.handbrake ? 1.f : 0.f, wb::probe::g_wheelDeg.load(), g_wheelPaused.load() ? 1.f : 0.f};
     for (int w = 0; w < 4; ++w) sig.push_back(g_tyres.live ? float(g_tyres.latest.lat[w]) : 0.f);
     for (int w = 0; w < 4; ++w) sig.push_back(g_tyres.live ? float(g_tyres.latest.load[w]) : 0.f);
+    sig.push_back(g_helpAdd.load());
     r.rec.sample(g_link.mem, static_cast<uint32_t>(now - r.startAt), sig);
     ++r.samples;
     r.seconds += dt;

@@ -65,12 +65,45 @@ int main() {
         // the right hand on the stick: the left keeps the wheel and doesn't let go
         run(g, 0, 300, 90, both, jump, lets); lets = 0; run(g, 200, 300, 90, both, jump, lets, true); CHECK(lets == 0 && g.hand[0].state == Hand::kHold);
     }
-    {   // a hand's place on the rim, and a hand that isn't on it
-        const Rim r{{-0.37, 0.35, 0.55}, unit({0, -0.9, 0.4}), unit({0, -0.9, 0.4})}; const V rest{-0.55, 0.33, 0.57};
-        V at; Quat f; onRim(r, rest, {}, 0, 0, at, f); CHECK(len(at - rest) < 1e-9); CHECK(nearRim(r, rest));
-        onRim(r, rest, {}, 180, 0, at, f); CHECK(std::fabs(len(at - r.hub) - len(rest - r.hub)) < 1e-9 && at.x > -0.25);
-        onRim(r, rest, {}, 40, 1, at, f); CHECK(dot(at - r.hub, r.back) > dot(rest - r.hub, r.back) + 0.03);
-        CHECK(!nearRim(r, {-0.37, -0.1, 0.4})); CHECK(!nearRim(r, {0.0, 0.2, 0.3}));
+    {   // the grip: both hands, at any turn of the wheel
+        const V back = unit({0, -0.9, 0.4}); const Rim r{{0.03, 0.27, 0.39}, back, back, rimUp(back, {0, 0, 1}), 0.18};
+        for (bool left : {true, false}) {
+            const double m = left ? 1 : -1; const Quat odd = about({0.3, 0.8, -0.2}, 123);   // the hand bone's own axes are anything
+            // palm down, fingers forward: the left thumb is on the right
+            const V index = turn(odd, {0.025 * m, 0.095, 0}), middle = turn(odd, {0.003 * m, 0.098, 0}), little = turn(odd, {-0.04 * m, 0.08, 0});
+            const Shape h = shapeOf(index, middle, little, left); CHECK(h.ok());
+            CHECK(dot(h.palm, turn(odd, {0, 0, -1})) > 0.99);                                  // both palms face down there
+            V at; Quat f; holdRim(r, h, 0, 0, at, f);
+            const V side{left ? -1.0 : 1.0, 0, 0};
+            CHECK(dot(at - r.hub, side) > 0.17 && dot(at - r.hub, back) > 0.03);               // outside the rim, on the driver's side
+            CHECK(dot(turn(f, h.palm), side) < -0.7);                                          // the palm faces the hub
+            CHECK(dot(turn(f, h.dir), back) < -0.8 && dot(turn(f, h.across), r.up) > 0.8);      // fingers over the rim, thumb up
+            const V touch = at + turn(f, h.dir * (h.size * 0.88) + h.palm * 0.030);
+            CHECK(std::fabs(len(touch - r.hub) - 0.18) < 1e-9);
+            V at2; Quat f2; holdRim(r, h, 90, 0, at2, f2); const V touch2 = at2 + turn(f2, h.dir * (h.size * 0.88) + h.palm * 0.030);
+            CHECK(len(touch2 - (r.hub + turn(about(r.axis, 90), touch - r.hub))) < 1e-9);        // it goes round with the rim
+            V up3; holdRim(r, h, 0, 1, up3, f2); CHECK(dot(up3 - at, back) > 0.04);
+            // fingers: from a wild pose to closed round the rim
+            Quat o0, o1; const Quat q0 = about({1, 1, 0}, 80), q1 = about({0, 1, 1}, -50); const V n0{0.045, 0.004, 0}, n1{0.028, 0, 0.002};
+            curl(h, q0, n0, q1, n1, 60, 130, o0, o1);
+            const V d0 = unit(turn(o0, n0)), d1 = unit(turn(wb::cabin::mul(o0, o1), n1));
+            CHECK(std::fabs(dot(d0, h.dir) - 0.5) < 1e-6 && dot(d0, h.palm) > 0.8); CHECK(dot(d1, h.palm) > 0.7 && dot(d1, h.dir) < -0.6);
+            V k; Quat kf; holdKnob(h, {0.35, 0.2, 0.2}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, k, kf);
+            CHECK(dot(turn(kf, h.palm), {0, 0, -1}) > 0.9 && k.z > 0.2 && k.y < 0.2);
+            // the whole arm gets there, at every angle the hands go to
+            Limb l; l.parent = about({0.1, 0.2, 1}, 20); l.root = {0.18 * (left ? -1 : 1), -0.02, 0.56}; l.lower = {0.28, 0, 0.004}; l.end = {0.26, 0.003, 0};
+            l.q[0] = about({0.2, 1, 0.1}, 70); l.q[1] = about({0, 0.2, 1}, 45); l.q[2] = about({1, 0.1, 0}, 25);
+            const V bend = unit(V{0.6 * side.x, -0.15, -0.9});
+            Quat before[3]; double most = 0, roll = 0;
+            for (double deg = -90; deg <= 90; deg += 3) {
+                holdRim(r, h, deg, 0, at, f); Quat q[3]; reach(l, at, &f, q, &bend, &roll); Limb x = l; for (int i = 0; i < 3; ++i) x.q[i] = q[i];
+                const auto w = x.world(); CHECK(len(w.tip - at) < 1e-6); CHECK(degreesApart(w.r[2], f) < 0.01); CHECK(w.mid.z < w.tip.z + 0.05 || deg != 0);
+                if (deg > -90) for (int i = 0; i < 3; ++i) most = std::max(most, degreesApart(q[i], before[i]));
+                for (int i = 0; i < 3; ++i) before[i] = q[i];
+            }
+            if (most > 14) std::printf("most %.1f\n", most);
+            CHECK(most < 14);                                                                   // smooth: no joint flips
+        }
     }
     {   // the feet
         Feet f; for (int i = 0; i < 30; ++i) f.step(1, 0, 0, 0.016); CHECK(f.right.move.x == 0 && f.right.pitch > 12);
