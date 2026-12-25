@@ -500,6 +500,7 @@ struct Config {
         double turn = 100, move = 100, smooth = 30;   // %, %, ms
         bool invertYaw = false, invertPitch = false;
         bool hideHead = true;          // leave out the driver's own head (near clip)
+        bool gameView = true;         // First person: the game's own camera (GameFp.inl)
         bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
         double recordCut = 0;          // recording views: cut to the next one every so many seconds, 0 = stay
         bool recordHideHud = false;    // no Wheel Bridge HUD while a recording view shows
@@ -1492,6 +1493,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
+    c.cam.gameView = iniBool(L"Camera", L"GameCamera", true);
     c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
     c.cam.recordCut = std::clamp(iniDouble(L"Camera", L"RecordCut", 0.0), 0.0, 60.0);
     c.cam.recordHideHud = iniBool(L"Camera", L"RecordHideHud", false);
@@ -6799,6 +6801,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
     {"Field of view", "How wide the cockpit camera sees. Taking over the game's first person uses its own field of view (VODKA's slider)."},
     {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
+    {"Use the game's own camera", "First person uses the game's first-person camera: the light stays right at any speed. Its field of view is VODKA's (F10 > Display > Camera). Off: Wheel Bridge's own camera, with your seat, field of view and head swing, but the picture gets too bright at speed."},
     {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward. Kept for each car."},
@@ -7191,6 +7194,7 @@ void buildMenu() {
         head("Camera"),
         sub("Camera settings"),
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
+        tog("Use the game's own camera", L"Camera", L"GameCamera", &c.cam.gameView),
         sub("Driver"),
         tog("Hide the driver's head", L"Camera", L"HideHead", &c.cam.hideHead),
         num("Motion blur", L"Camera", L"MotionBlur", &c.cam.motionBlur, 1, 0, 100, 10, "%", 0),
@@ -9019,7 +9023,7 @@ bool basicItem(int page, const Item& it) {
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
-        "First person on / off", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
+        "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
@@ -10685,7 +10689,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.4-dev");
+        else std::snprintf(pos, sizeof(pos), "v0.9.4-beta");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -11520,6 +11524,13 @@ bool cockpitNatives(Natives& n) {
 // build also learned from the phone's camera (old "CockpitEye." keys are ignored).
 std::wstring cockpitEyeKey(uint64_t model) { return fmt(L"CockpitEyeFP.%016llX", static_cast<unsigned long long>(model)); }
 
+// The start of the game's pose pass, 19 bytes in (build 1.0.2.1: game+0x4DA5740).
+constexpr char kPosePattern[] =
+        "C5 78 29 9C 24 10 01 00 00 C5 78 29 94 24 00 01 00 00 C5 78 29 8C 24 F0 00 00 00 "
+        "C5 78 29 84 24 E0 00 00 00 C5 F8 29 BC 24 D0 00 00 00 C5 F8 29 B4 24 C0 00 00 00 8B 41 14 4C 89 44 24 68 48 89 94 24 80 00 00 00 "
+        "48 89 44 24 60 48 85 C0 0F 84 ? ? ? ? 8B 81 D8 01 00 00";
+#include "GameFp.inl"
+
 // Looking left or right in the game's own views. The game takes only a look
 // speed (the right stick), so the view's own angle is read back and held at the
 // aim; let go, it is brought back to straight ahead, then the stick is released.
@@ -11532,7 +11543,7 @@ void gameLookTick(Natives& n, const Entity& veh, double t) {
     const double dt = t - prev;
     prev = t;
     const wb::look::Held h{g_lookSide.load(), g_lookBack.load()};
-    const bool can = veh.valid() && g_camMode.load() == wb::cam::kGame && !g_cockpit.rendering && !g_hudBlocked.load() &&
+    const bool can = veh.valid() && (g_camMode.load() == wb::cam::kGame || gamefp::on()) && !g_cockpit.rendering && !g_hudBlocked.load() &&
                      !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() &&
                      dt > 0 && dt <= 0.15 && n.has(kRelHeading);
     if (h.side && can) { active = true; back = 0; }
@@ -11589,7 +11600,7 @@ void nativeSwingTick(Natives& n, const Entity& veh, double t) {
         return std::isfinite(out);
     };
     bool ok = cfg.enabled && cfg.holdFirstPerson && veh.valid() && veh == last &&
-        g_camMode.load() == wb::cam::kGame && !g_cockpit.rendering && !g_hudBlocked.load() &&
+        (g_camMode.load() == wb::cam::kGame || gamefp::on()) && !g_cockpit.rendering && !g_hudBlocked.load() &&
         !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() && !g_gameLook.load() &&
         !g_calibrating.load() && dt > 0 && dt <= 0.15 && !flag(kIsAimCamActive, {});
     last = veh;
@@ -11751,9 +11762,7 @@ bool cabinWheelHook() {
     if (!ref) { log(L"Cabin wheel: this ViceHook can't find the game's code; off."); return false; }
     int n1 = 0, n2 = 0;
     auto* body = wb::probe::findOnce(ref,
-        "C5 78 29 9C 24 10 01 00 00 C5 78 29 94 24 00 01 00 00 C5 78 29 8C 24 F0 00 00 00 "
-        "C5 78 29 84 24 E0 00 00 00 C5 F8 29 BC 24 D0 00 00 00 C5 F8 29 B4 24 C0 00 00 00 8B 41 14 4C 89 44 24 68 48 89 94 24 80 00 00 00 "
-        "48 89 44 24 60 48 85 C0 0F 84 ? ? ? ? 8B 81 D8 01 00 00", &n1);
+        kPosePattern, &n1);
     auto* fetch = wb::probe::findOnce(ref,
         "41 0F B7 40 02 C5 E1 76 DB 25 FF 7F 00 00 C5 F9 6F 04 82 41 0F B7 00 25 FF 7F 00 00 C5 F9 6F 0C 82 41 0F B7 40 04 C5 F9 76 E3 25 FF 7F 00 00", &n2);
     if (!body || !fetch) { log(fmt(L"Cabin wheel: the pose code isn't in this game build (%d and %d matches); off.", n1, n2)); return false; }
@@ -12072,6 +12081,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         usable = false;
     }
     if (!usable) {
+        gamefp::release();
         if (c.cam >= 0 || c.veh.valid()) cockpitOff(n);
         if (g_record.cam >= 0) recordHide(n);
         if (g_track.open()) trackClose();
@@ -12102,6 +12112,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         return r && (r[0] & 0xFF) != 0;
     };
     const int filming = recordWanted();
+    if (mode != wb::cam::kCockpit) gamefp::release();
     if (!filming && g_record.cam >= 0) recordHide(n);
     // With a saved calibration, native mode requires no camera calls.
     if (!filming && mode == wb::cam::kGame && !cfg.takeOverGameFp && c.learned) {
@@ -12282,6 +12293,11 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         log(takeover ? L"Cockpit camera: taking over the game's first person." : L"Cockpit camera: the game's first person back.");
     const int show = mode != wb::cam::kGame ? mode : (takeover ? (cfg.headTracking ? wb::cam::kTracked : wb::cam::kCockpit) : wb::cam::kGame);
     if (show != wb::cam::kTracked && g_track.open()) trackClose();
+    // First person by the game's own camera: right light at speed. Ours takes over
+    // where the game's doesn't come.
+    if (show == wb::cam::kCockpit && cfg.gameView && !g_lightTest) {
+        if (gamefp::hold(veh, driverpose::g_othersFp, aiming || phone || (!c.learned && !c.headEyeSet))) { if (c.cam >= 0) cockpitHide(n); return; }
+    } else gamefp::release();
     if (show == wb::cam::kGame) { if (c.cam >= 0) cockpitHide(n); return; }
     // Aiming (a drive-by) or the phone: the game's own camera, then back.
     if (aiming || phone) {
@@ -14133,7 +14149,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.4-dev starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.4-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -14189,6 +14205,7 @@ void scriptMain() {
             if (g_track.ws) trackShutdown();
             releaseKeyClaims();
             finishRoadCapture();
+            gamefp::release();
             if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
             waitMs(500);
             continue;
@@ -14331,7 +14348,7 @@ void scriptMain() {
                     }
                     if (driving && natives.has(kIsFirstPersonVehicleCam)) {
                         uint64_t* r = natives.run(kIsFirstPersonVehicleCam, {});
-                        const bool fp = (r && (r[0] & 0xFF) != 0) || g_cockpit.rendering;
+                        const bool fp = (r && (r[0] & 0xFF) != 0) || g_cockpit.rendering || gamefp::on();
                         if (fp != g_firstPerson.exchange(fp)) log(fp ? L"Camera: first person." : L"Camera: third person.");
                     }
                     if (driving && g_cfg.nitroScan) {
@@ -14921,7 +14938,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4-dev"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

@@ -277,12 +277,11 @@ void findWorn(Natives& n, const Entity& ped) {
         for (uint32_t i = p ? 0 : 1; i < s.parts.n[p] && s.things < wb::probe::kWorn; ++i) {
             const uintptr_t rec = s.parts.at[p] + static_cast<uintptr_t>(i) * 0x50;
             uint16_t up = 1;
-            // Hangs on the body's root, or on nothing in a part of its own (a watch's).
-            if (!g_link.mem.get(rec + 0x46, &up, 2) || !(up == 0 || (up == 0xFFFF && p > 0))) continue;
+            if (p || !g_link.mem.get(rec + 0x46, &up, 2) || up != 0) continue;    // in the body itself, on its root (clothes have parts of their own)
             wb::cam::Vec w; V at;
             const int all = first + static_cast<int>(i);
             if (!vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(all)}), w) || !inPed(n, ped, w, at)) continue;
-            int arm = -1; double best = 0.10;
+            int arm = -1; double best = 0.05;
             for (int h = 0; h < 2; ++h) {
                 const V fore = wrist[h] - elbow[h];
                 const double t = std::clamp(dot(at - elbow[h], fore) / dot(fore, fore), 0.4, 1.15), d = len(at - elbow[h] - fore * t);
