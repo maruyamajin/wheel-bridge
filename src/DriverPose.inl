@@ -17,7 +17,8 @@ constexpr int kFingerAt = kLimbs * 3;
 const char* const kBody[] = {"SKEL_Pelvis", "SKEL_Spine_Root", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Spine4", "SKEL_Spine5", "SKEL_Spine6",
                              "SKEL_Neck_1", "SKEL_Neck_2", "SKEL_Neck0", "SKEL_L_Clavicle", "SKEL_R_Clavicle"};
 constexpr int kBodyAt = kFingerAt + 32, kBodyCount = static_cast<int>(std::size(kBody));
-static_assert(kBodyAt + kBodyCount <= wb::probe::kLimbBones);
+constexpr int kThumbAt = kBodyAt + kBodyCount;
+static_assert(kThumbAt + 8 <= wb::probe::kLimbBones);
 constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 16 + finger * 4 + joint; }
 
 struct State {
@@ -30,14 +31,16 @@ struct State {
     Quat body[kBodyCount];
     int bodyN[kBodyCount]{};
     double bodyW = 0;
-    Finger finger[2][4];
+    Finger finger[2][4], thumb[2];
+    bool thumbs = false, natural[2]{};
+    Quat plain[2][3];                    // the arm in the skeleton's own pose: nothing twisted
     int fingerBones = 4;
     Shape shape[2];
     int place = 0;                       // samples of the car in the driver's frame
     V hub, right, fwd, up, stick, axis, nudged;
     Rim rim;
     bool rimOk = false;
-    double onStick = 0, seenRadius = 0, seenDepth = 0;
+    double onStick = 0, seenRadius = 0, seenDepth = 0, rimCm = 18.5, depthCm = 1.0;
     int seenN = 0, gear = -99, stickArm = kArmR, lets = 0;
     Grip grip;
     Feet feet;
@@ -168,6 +171,54 @@ bool resolve(Natives& n, const Entity& ped) {
             }
         log(L"Driver animation: the finger bones have other names here: hands off. Bones by the left hand (cm):" + near1);
     }
+    // The thumbs.
+    s.thumbs = true;
+    for (int h = 0; h < 2; ++h) for (int j = 0; j < 4; ++j) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "SKEL_%c_Finger0%d", h ? 'R' : 'L', j);
+        const uintptr_t rec = boneRecord(n, ped, name, parts, bones);
+        if (!rec && j < 3) s.thumbs = false;
+        wb::probe::g_limbSeen[kThumbAt + h * 4 + j].store(0);
+        wb::probe::g_limbRec[kThumbAt + h * 4 + j].store(rec);
+    }
+    // Each bone's record starts with its pose in the skeleton itself (turn, place, size).
+    for (int h = 0; h < 2; ++h) {
+        s.natural[h] = true;
+        for (int j = 0; j < 3; ++j) {
+            float v[12];
+            const auto rec = wb::probe::g_limbRec[h * 3 + j].load();
+            s.natural[h] = s.natural[h] && g_link.mem.get(rec, v, sizeof(v)) && std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01 &&
+                           std::fabs(std::sqrt(v[4] * v[4] + v[5] * v[5] + v[6] * v[6]) - 0.27) < (j ? 0.12 : 0.3) && std::fabs(v[8] - 1) < 0.2;
+            if (s.natural[h]) s.plain[h][j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+        }
+    }
+    {   // For the log, once: helper bones along the right forearm (they carry its twist).
+        static bool said = false;
+        constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
+        V elbow, wrist; Quat q;
+        if (!said && n.has(kBonePos) && bone(n, ped, boneTag("SKEL_R_Forearm"), {0, 0, 0}, elbow) && bone(n, ped, boneTag("SKEL_R_Hand"), {0, 0, 0}, wrist) &&
+            boneTurn(n, ped, boneTag("SKEL_R_Forearm"), q)) {
+            said = true;
+            std::wstring list;
+            for (int i = 0; i < bones && list.size() < 1200; ++i) {
+                wb::cam::Vec w; V p;
+                if (!vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(i)}), w) || !inPed(n, ped, w, p)) continue;
+                const V along = wrist - elbow;
+                const double t = dot(p - elbow, along) / dot(along, along);
+                if (t < -0.15 || t > 1.05 || len(p - elbow - along * t) > 0.05) continue;
+                p = turn(wb::cabin::conj(q), p - elbow) * 100;
+                list += fmt(L" %d(%.1f %.1f %.1f)", i, p.x, p.y, p.z);
+            }
+            std::wstring named;
+            for (const char* name : {"RB_R_ForeArmRoll", "RB_R_ForeArmRoll_1", "RB_R_ArmRoll", "RB_R_ArmRoll_1", "SKEL_R_ForearmRoll", "SKEL_R_ForearmTwist", "SKEL_R_Forearm_Twist", "MH_R_Elbow", "SKEL_R_UpperArmRoll", "MH_R_Wrist"}) {
+                const uint64_t* r = n.run(kGetPedBoneIndex, {ped.a, ped.b, static_cast<uint64_t>(boneTag(name))});
+                const int i = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
+                if (i >= 0) named += fmt(L" %hs=%d", name, i);
+            }
+            log(L"Driver animation: bones along the right forearm (cm from the elbow):" + list + L"; by name:" + (named.empty() ? L" none" : named) +
+                fmt(L"; the skeleton's own arm pose %ls.", s.natural[0] && s.natural[1] ? L"read" : L"not read"));
+        }
+    }
     int body = 0;
     for (int i = 0; i < kBodyCount; ++i) {
         const uintptr_t rec = boneRecord(n, ped, kBody[i], parts, bones);
@@ -283,6 +334,18 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
                  s.fwd.x, s.fwd.y, s.fwd.z, s.stick.x, s.stick.y, s.stick.z, s.axis.x, s.axis.y, s.axis.z).c_str(), iniFile().c_str());
 }
 
+// How big this car's rim is, from the game's own hands on it: kept per car.
+std::wstring rimKey() { return fmt(L"DriverRim.%016llX", static_cast<unsigned long long>(g_carModel)); }
+void rimMeasured() {
+    s.rimCm = s.seenRadius * 100; s.depthCm = s.seenDepth * 100;
+    if (g_carModel) iniWrite(L"Learned", rimKey().c_str(), fmt(L"%.1f %.1f", s.rimCm, s.depthCm).c_str(), iniFile().c_str());
+}
+void rimKnown() {
+    double r = 0, d = 0;
+    const std::wstring t = g_carModel ? iniString(L"Learned", rimKey().c_str(), L"") : std::wstring();
+    if (swscanf(t.c_str(), L"%lf %lf", &r, &d) == 2 && r > 13 && r < 24 && std::fabs(d) < 8) { s.rimCm = r; s.depthCm = d; s.seenN = 60; }
+}
+
 // Keep the pose the animation has right now; from here the limb is ours.
 bool freeze(int l, const Limb& now) {
     if (l <= kArmR) {
@@ -305,6 +368,17 @@ bool freeze(int l, const Limb& now) {
         if (!s.shape[l].ok()) { log(fmt(L"Driver animation: the %ls's hand doesn't look like one (%.3f m); hands off.", kNames[l], s.shape[l].size)); s.fingers = false; return false; }
     }
     s.pose[l] = now;
+    if (l <= kArmR) {
+        if (s.natural[l]) for (int j = 0; j < 3; ++j) s.pose[l].q[j] = s.plain[l][j];
+        Finger& t = s.thumb[l];
+        t.bones = wb::probe::g_limbRec[kThumbAt + l * 4 + 3].load() ? 4 : 3;
+        for (int j = 0; s.thumbs && j < t.bones; ++j) {
+            float v[7];
+            if (!wb::probe::limbBase(kThumbAt + l * 4 + j, v)) { s.thumbs = false; break; }
+            t.q[j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+            t.at[j] = {v[4], v[5], v[6]};
+        }
+    }
     s.frozen[l] = true;
     s.roll[l][0] = s.roll[l][1] = 0;
     return true;
@@ -318,6 +392,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     if (!(ped == s.ped) || !(veh == s.veh)) { forget(); s.ped = ped; s.veh = veh; s.since = now; }
     if (s.failed || now - s.since < 1500) return;      // the getting-in animation first
     if (!s.resolved) {
+        rimKnown();
         s.resolved = cabinWheelHook() && wb::probe::g_passOn.load() && resolve(n, ped);
         s.failed = !s.resolved;
         if (s.failed) log(L"Driver animation: off for this character and car.");
@@ -358,11 +433,12 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         // For the log: the size and depth of the rim, from the game's own hands on it.
         if (l <= kArmR && s.rimOk && s.seenN < 60) {
             const auto w = live.world();
-            const V grip = w.tip + turn(w.r[2], s.shape[l].dir * (s.shape[l].size * 0.88) + s.shape[l].palm * 0.030) - s.rim.hub;
+            const V grip = w.tip + turn(w.r[2], rimGrip(s.shape[l])) - s.hub;
             const double depth = dot(grip, s.rim.back), round = len(grip - s.rim.back * depth);
             if (round > 0.12 && round < 0.24 && std::fabs(depth) < 0.08) {
                 const double k = 1.0 / ++s.seenN;
                 s.seenRadius += (round - s.seenRadius) * k; s.seenDepth += (depth - s.seenDepth) * k;
+                if (s.seenN == 60) rimMeasured();
                 if (s.seenN == 60) log(fmt(L"Driver animation: the game's own hands hold the wheel %.1f cm from its middle, %.1f cm toward the driver.", s.seenRadius * 100, s.seenDepth * 100));
             }
         }
@@ -402,8 +478,8 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const bool busy[2] = {s.stickArm == kArmL && s.onStick > 0, s.stickArm == kArmR && s.onStick > 0};
     const Hand::State was[2] = {s.grip.hand[0].state, s.grip.hand[1].state};
     if (here && s.rimOk) s.grip.step(deg, c.handLetGo, dt, busy); else s.grip.reset();
-    s.rim.radius = c.rimSize / 100.0;
-    s.rim.hub = s.hub + s.rim.back * (c.rimDepth / 100.0);
+    s.rim.radius = (s.rimCm + c.rimSize) / 100.0;
+    s.rim.hub = s.hub + s.rim.back * ((s.depthCm + c.rimDepth) / 100.0);
     const double ahead = std::clamp(s.grip.rate * dt * 0.7, -25.0, 25.0);     // the wheel turns on until this is seen
     for (int i = 0; i < 2; ++i) {
         s.lets += was[i] == Hand::kHold && s.grip.hand[i].state != Hand::kHold;
@@ -412,21 +488,27 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         if (!have[i] || !s.rimOk) s.w[i] = 0;
         if (s.w[i] <= 0) continue;
         const Hand& h = s.grip.hand[i];
-        const V bend = unit(s.right * (i == kArmL ? -0.6 : 0.6) - s.fwd * 0.15 - s.up * 0.9);
-        V at; Quat facing, q[3];
-        holdRim(s.rim, s.shape[i], h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing);
-        reach(limb[i], at, &facing, q, &bend, &s.roll[i][0]);
+        const V hang = s.right * (i == kArmL ? -0.45 : 0.45) - s.fwd * 0.05 - s.up * 0.55;
+        V at, touch; Quat facing, q[3];
+        holdRim(s.rim, s.shape[i], h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing, &touch);
+        armTo(limb[i], s.shape[i], touch, rimGrip(s.shape[i]), facing, hang, q, &s.roll[i][0]);
         double first = 62 - 42 * h.lift, second = 128 - 88 * h.lift;           // closed round the rim, open off it
         const double k = stickHand ? ease(s.onStick) : 0;
         if (k > 0) {
             const V tilt = s.fwd * (0.13 * std::sin(wb::probe::g_stickForward.load() * 0.01745)) + s.right * (0.13 * std::sin(wb::probe::g_stickRight.load() * 0.01745));
             Quat q2[3];
-            holdKnob(s.shape[i], s.stick + s.up * 0.12 + tilt, s.fwd, s.right, s.up, at, facing);
-            reach(limb[i], at, &facing, q2, &bend, &s.roll[i][1]);
+            const V knob = s.stick + s.up * 0.12 + tilt;
+            holdKnob(s.shape[i], knob, s.fwd, s.right, s.up, at, facing);
+            armTo(limb[i], s.shape[i], knob, s.shape[i].dir * (s.shape[i].size * 0.80) + s.shape[i].palm * 0.035, facing, hang, q2, &s.roll[i][1]);
             for (int j = 0; j < 3; ++j) q[j] = blend(q[j], q2[j], k);
             first += (38 - first) * k; second += (85 - second) * k;
         }
         const double by = ease(s.w[i]);
+        if (s.thumbs) {
+            Quat a, b;
+            thumbOver(s.thumb[i], s.shape[i], std::max(h.lift, k), a, b);
+            for (int j = 0; j < s.thumb[i].bones; ++j) show(kThumbAt + i * 4 + j, j == 1 ? a : j == 2 ? b : s.thumb[i].q[j], by);
+        }
         for (int j = 0; j < 3; ++j) show(i * 3 + j, q[j], by);
         for (int f = 0; f < 4; ++f) {
             const Finger& g = s.finger[i][f];

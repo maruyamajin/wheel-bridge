@@ -74,7 +74,9 @@ struct Limb {
 };
 // New local poses that put the end at `to`, turned as `facing` (null: it keeps
 // its angle to the lower bone). The elbow or knee stays on the side it was, or
-// goes toward `bend`. Half of a hand's roll is taken by the forearm, as in a real arm.
+// goes toward `bend`. Most of a hand's roll is the forearm's, as in a real arm:
+// a wrist hardly twists.
+constexpr double kForearmRoll = 0.65;
 inline double rollAbout(const Quat& q, V axis) {   // degrees of a turn that go round this axis
     const double d = dot({q.x, q.y, q.z}, unit(axis));
     double a = 2 * std::atan2(d, q.w) * 180 / 3.14159265358979;
@@ -104,7 +106,7 @@ inline void reach(const Limb& limb, V to, const Quat* facing, Quat (&out)[3], co
         const Quat off = cabin::mul(cabin::mul(cabin::conj(r1), *facing), cabin::conj(limb.q[2]));
         double a = rollAbout(off, limb.end);
         if (roll) { a += 360 * std::round((*roll - a) / 360); *roll = a; }     // no jump past half a turn
-        r1 = cabin::normalized(cabin::mul(r1, about(limb.end, 0.5 * a)));
+        r1 = cabin::normalized(cabin::mul(r1, about(limb.end, kForearmRoll * a)));
     }
     out[0] = cabin::normalized(cabin::mul(cabin::conj(limb.parent), r0));
     out[1] = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
@@ -125,7 +127,7 @@ struct Grip {
     Hand hand[2];
     double last = 0, rate = 0, still = 0, fast = 0;
     bool started = false;
-    static constexpr double kMoveS = 0.30;
+    static constexpr double kMoveS = 0.30, kApart = 95;   // of the 180 degrees between them, 85 stay
 
     void reset() { *this = Grip{}; }
     // wheel: the real wheel, degrees. limit: how far a hand goes with it.
@@ -154,7 +156,8 @@ struct Grip {
                 const double want = wheel - h.grip;
                 if (std::fabs(want) > limit && !otherOff) {
                     h.state = Hand::kMove; h.t = 0; h.from = std::clamp(want, -limit, limit);
-                    h.to = want > 0 ? -limit * 0.45 : limit * 0.45;       // back past its place, ready to pull again
+                    h.to = want > 0 ? -limit * 0.45 : limit * 0.45;       // back past its place, ready to pull again,
+                    h.to = std::clamp(h.to, other.angle - kApart, other.angle + kApart);   // but never onto the other hand
                 } else if (still > 0.45 && std::fabs(wheel) < limit && std::fabs(want - wheel) > 20 && !otherOff) {
                     h.state = Hand::kMove; h.t = 0; h.from = want; h.to = std::clamp(wheel, -limit * 0.8, limit * 0.8);   // the wheel is back: so are the hands
                 } else {
@@ -197,7 +200,8 @@ inline Quat pointed(const Shape& h, V dir, V thumb) {
 }
 // A hand holding the rim at quarter to three, gone `deg` round with it and
 // `lift` (0..1) open: off the rim toward the driver. `at` is the wrist.
-inline void holdRim(const Rim& r, const Shape& h, double deg, double lift, V& at, Quat& facing) {
+inline V rimGrip(const Shape& h) { return h.dir * (h.size * 0.88) + h.palm * 0.030; }   // where the rim lies in the hand
+inline void holdRim(const Rim& r, const Shape& h, double deg, double lift, V& at, Quat& facing, V* touch = nullptr) {
     const V right = cross(r.up, r.back);                       // the driver's right (looking at the wheel)
     const double tilt = 8 * 3.14159265358979 / 180;
     const V out = right * ((h.left ? -1.0 : 1.0) * std::cos(tilt)) + r.up * std::sin(tilt);
@@ -207,9 +211,41 @@ inline void holdRim(const Rim& r, const Shape& h, double deg, double lift, V& at
     const Quat round = about(r.axis, deg);
     const V spoke = turn(round, out);
     facing = cabin::normalized(cabin::mul(about(r.axis, deg * 0.85), rest));   // the wrist gives a little
-    const V grip = h.dir * (h.size * 0.88) + h.palm * 0.030;   // where the rim lies in the hand
-    at = r.hub + spoke * r.radius + r.back * (0.045 * lift) + spoke * (0.020 * lift) - turn(facing, grip);
+    const V on = r.hub + spoke * r.radius + r.back * (0.045 * lift) + spoke * (0.020 * lift);
+    if (touch) *touch = on;
+    at = on - turn(facing, rimGrip(h));
 }
+// The whole arm for a hand on something. `rest` is how the hand would like to sit
+// (its turn), `touch` where its `grip` point has to be. The elbow comes up behind
+// the hand as far as an arm does, hanging down and out otherwise, and a wrist
+// bends 35 degrees; past that the hand gives way, turning on the spot it holds.
+constexpr double kWristBends = 35, kHandGives = 45;
+inline double wristBend(const Limb& l, const Quat (&q)[3], V dir) {
+    Limb x = l;
+    for (int i = 0; i < 3; ++i) x.q[i] = q[i];
+    const auto w = x.world();
+    return std::acos(std::clamp(dot(unit(w.tip - w.mid), turn(w.r[2], dir)), -1.0, 1.0)) * 180 / 3.14159265358979;
+}
+inline void armTo(const Limb& limb, const Shape& h, V touch, V grip, const Quat& rest, V hang, Quat (&q)[3], double* roll) {
+    Quat facing = rest;
+    for (int k = 0; k < 4; ++k) {
+        const V dir = turn(facing, h.dir), at = touch - turn(facing, grip);
+        const V bend = unit(dir * -0.75 + hang);
+        double keep = roll ? *roll : 0;
+        reach(limb, at, &facing, q, &bend, &keep);
+        Limb x = limb;
+        for (int i = 0; i < 3; ++i) x.q[i] = q[i];
+        const auto w = x.world();
+        const V fore = unit(w.tip - w.mid);
+        const double angle = std::acos(std::clamp(dot(fore, dir), -1.0, 1.0)) * 180 / 3.14159265358979;
+        const double given = degreesApart(facing, rest);
+        if (k == 3 || angle < kWristBends + 0.5 || given > kHandGives - 0.5) { if (roll) *roll = keep; return; }
+        const V axis = cross(dir, fore);
+        if (len(axis) < 1e-6) { if (roll) *roll = keep; return; }
+        facing = cabin::normalized(cabin::mul(about(axis, std::min(angle - kWristBends, kHandGives - given)), facing));
+    }
+}
+
 // A hand on top of the gear stick's knob.
 inline void holdKnob(const Shape& h, V knob, V fwd, V right, V up, V& at, Quat& facing) {
     facing = pointed(h, fwd * 0.90 - up * 0.32, right * (h.left ? 1.0 : -1.0));
@@ -243,6 +279,18 @@ struct Finger {
         out1 = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
     }
 };
+
+// The thumb along the rim, its end closing over it: turns for its second and
+// third bones, whatever pose it had.
+inline void thumbOver(const Finger& t, const Shape& h, double open, Quat& out1, Quat& out2) {
+    const V first = unit(h.across * 0.80 + h.dir * 0.40 + h.palm * (0.40 - 0.35 * open)), last = unit(h.across * 0.70 + h.dir * 0.25 + h.palm * (0.70 - 0.60 * open));
+    const Quat r = cabin::mul(t.q[0], t.q[1]);
+    const Quat r1 = cabin::normalized(cabin::mul(between(turn(r, t.at[2]), first), r));
+    const Quat was = cabin::mul(r1, t.q[2]);
+    const Quat r2 = cabin::normalized(cabin::mul(between(turn(was, t.bones > 3 ? t.at[3] : t.at[2]), last), was));
+    out1 = cabin::normalized(cabin::mul(cabin::conj(t.q[0]), r1));
+    out2 = cabin::normalized(cabin::mul(cabin::conj(r1), r2));
+}
 
 // The feet, from the pedals: how far to move (right, forward, up in metres) and
 // how far the toes go down (degrees).

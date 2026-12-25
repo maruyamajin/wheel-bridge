@@ -117,9 +117,9 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
 }
 
 // The driver's bones (DriverPose.inl): the animation's own local pose of the arms
-// and legs (12), the fingers (32) and the upper body (16), and the poses to show instead. And the head,
+// and legs (12), the fingers (32) the upper body (14) and the thumbs (8), and the poses to show instead. And the head,
 // drawn at nothing while the view is from inside it.
-constexpr int kLimbBones = 60;
+constexpr int kLimbBones = 68;
 inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
 inline std::atomic<float> g_limbBase[kLimbBones][7]{};
 inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};

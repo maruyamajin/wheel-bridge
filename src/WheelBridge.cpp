@@ -431,8 +431,8 @@ struct Config {
     bool driverHands = false;    // the driver's hands turn the wheel, let go and take hold again
     bool driverStick = false;    // the hand goes to the gear stick for a shift
     bool driverFeet = false;     // the feet work the pedals
-    double handLetGo = 90;       // degrees a hand goes with the wheel before it lets go
-    double rimSize = 18, rimDepth = 0;   // cm: where the hands hold it, from its middle and toward the driver
+    double handLetGo = 65;       // degrees a hand goes with the wheel before it lets go
+    double rimSize = 0, rimDepth = 0;    // cm added to where the hands hold it: from its middle, and toward the driver
     double undoHelp = 0;         // % of the game's hidden steering help taken out (HiddenSteer.h)
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
@@ -1360,12 +1360,12 @@ void loadConfig(Config& c = g_cfg) {
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
     c.driverHands = iniBool(L"Cabin", L"DriverHands", false);
-    c.rimSize = std::clamp(iniDouble(L"Cabin", L"HandsRimSize", 18), 13.0, 23.0);
-    c.rimDepth = std::clamp(iniDouble(L"Cabin", L"HandsDepth", 0), -8.0, 8.0);
+    c.rimSize = std::clamp(iniDouble(L"Cabin", L"HandsRimAdjust", 0), -5.0, 5.0);
+    c.rimDepth = std::clamp(iniDouble(L"Cabin", L"HandsDepthAdjust", 0), -8.0, 8.0);
     c.undoHelp = pct(L"Steering", L"UndoHiddenHelp", 0);
     c.driverStick = iniBool(L"Cabin", L"DriverShifts", false);
     c.driverFeet = iniBool(L"Cabin", L"DriverFeet", false);
-    c.handLetGo = std::clamp(iniDouble(L"Cabin", L"HandsLetGoAt", 90), 40.0, 150.0);
+    c.handLetGo = std::clamp(iniDouble(L"Cabin", L"HandsHoldFor", 65), 40.0, 90.0);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
     c.ffb.torqueSteer = pct(L"Simulation", L"TorqueSteer", 50);
@@ -6692,7 +6692,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one, and the body sits still: none of the game's own animation (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
-    {"Hands: rim size", "How far from the wheel's middle the hands hold it. Change it while you look: the hands should close on the rim."},
+    {"Hands: rim size", "Wheel Bridge measures each car's rim. This moves the hands further out (plus) or in (minus) if they don't close on it."},
     {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim."},
     {"Undo the game's steering help", "The game quietly turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, so the wheels go where you point them: sharper, and easier to spin. Try 50% first. 0 = the game's own."},
     {"Hands let go at", "How far a hand goes round with the wheel before it lets go and takes hold again. Lower: it lets go sooner."},
@@ -7222,9 +7222,9 @@ void buildMenu() {
         tog("Gear stick follows the gear", L"Cabin", L"GearStick", &c.cabinStick),
         sub("Driver animation"),
         tog("Hands turn the wheel", L"Cabin", L"DriverHands", &c.driverHands),
-        num("Hands let go at", L"Cabin", L"HandsLetGoAt", &c.handLetGo, 1, 40, 150, 10, " deg", 0),
-        num("Hands: rim size", L"Cabin", L"HandsRimSize", &c.rimSize, 1, 13, 23, 0.5, " cm", 1),
-        num("Hands: toward you", L"Cabin", L"HandsDepth", &c.rimDepth, 1, -8, 8, 0.5, " cm", 1),
+        num("Hands let go at", L"Cabin", L"HandsHoldFor", &c.handLetGo, 1, 40, 90, 5, " deg", 0),
+        num("Hands: rim size", L"Cabin", L"HandsRimAdjust", &c.rimSize, 1, -5, 5, 0.5, " cm", 1),
+        num("Hands: toward you", L"Cabin", L"HandsDepthAdjust", &c.rimDepth, 1, -8, 8, 0.5, " cm", 1),
         tog("Hand to the gear stick", L"Cabin", L"DriverShifts", &c.driverStick),
         tog("Feet on the pedals", L"Cabin", L"DriverFeet", &c.driverFeet),
         sub("Sounds"),

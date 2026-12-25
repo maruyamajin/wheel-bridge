@@ -54,6 +54,7 @@ int main() {
         // a big turn: they let go in turns and take hold again
         run(g, 430, 350, 90, both, jump, lets); CHECK(lets >= 3 && lets <= 12); CHECK(!both); CHECK(jump < 900);
         CHECK(g.hand[0].state == Hand::kHold && g.hand[1].state == Hand::kHold);
+        for (double at = 0; at < 2000; at += 7) { const bool b2[2] = {false, false}; Grip k = g; k.step(wheelNow + at, 65, 0.016, b2); }
         lets = 0; run(g, 0, 350, 90, both, jump, lets); CHECK(lets >= 3 && !both);
         CHECK(std::fabs(g.hand[0].angle) < 21 && std::fabs(g.hand[1].angle) < 21);         // home again
         // the wheel spins by itself: both let go, then take hold
@@ -97,6 +98,24 @@ int main() {
             }
             V k; Quat kf; holdKnob(h, {0.35, 0.2, 0.2}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, k, kf);
             CHECK(dot(turn(kf, h.palm), {0, 0, -1}) > 0.9 && k.z > 0.2 && k.y < 0.2);
+            {   // the whole arm on the rim: it touches where it should, the wrist stays natural, nothing jumps
+                Limb p; p.root = {0.19 * (left ? -1 : 1), -0.17, 0.45}; p.lower = {0.29, 0, 0}; p.end = {0.265, 0, 0};
+                p.q[0] = about({0.2, 1, 0.1}, 70); p.q[1] = about({0, 0.2, 1}, 45); p.q[2] = about({1, 0.1, 0}, 25);
+                const V hang{(left ? -1 : 1) * 0.45, -0.05, -0.55}; const V g = rimGrip(h); double roll = 0; Quat before[3]; double jump = 0;
+                for (int deg = -65; deg <= 65; ++deg) {
+                    V a1, touch; Quat f1, q[3]; holdRim(r, h, deg, 0, a1, f1, &touch); armTo(p, h, touch, g, f1, hang, q, &roll);
+                    Limb x = p; for (int i = 0; i < 3; ++i) x.q[i] = q[i];
+                    const auto w = x.world(); CHECK(len(w.tip + turn(w.r[2], g) - touch) < 0.002); CHECK(wristBend(p, q, h.dir) < 42); CHECK(degreesApart(w.r[2], f1) < 46);
+                    CHECK((w.mid.x - p.root.x) * (left ? -1 : 1) > -0.08);                          // the elbow never crosses the body
+                    if (deg > -65) for (int i = 0; i < 3; ++i) jump = std::max(jump, degreesApart(q[i], before[i]));
+                    for (int i = 0; i < 3; ++i) before[i] = q[i];
+                }
+                if (jump > 6) std::printf("jump %.1f\n", jump);
+                CHECK(jump < 6);
+                Finger t; t.at[0] = turn(odd, {0.02 * m, 0.03, -0.01}); t.at[1] = {0.04, 0, 0}; t.at[2] = {0.035, 0.002, 0}; t.at[3] = {0.03, 0, 0}; t.q[0] = about({1, 0, 1}, 40); t.q[1] = about({0, 1, 0}, -70); t.q[2] = about({0, 0, 1}, 33);
+                Quat t1, t2; thumbOver(t, h, 0, t1, t2); const Quat w1 = wb::cabin::mul(t.q[0], t1);
+                CHECK(dot(unit(turn(w1, t.at[2])), h.across) > 0.7); CHECK(dot(unit(turn(wb::cabin::mul(w1, t2), t.at[3])), h.palm) > 0.5);
+            }
             // the whole arm gets there, at every angle the hands go to
             Limb l; l.parent = about({0.1, 0.2, 1}, 20); l.root = {0.18 * (left ? -1 : 1), -0.02, 0.56}; l.lower = {0.28, 0, 0.004}; l.end = {0.26, 0.003, 0};
             l.q[0] = about({0.2, 1, 0.1}, 70); l.q[1] = about({0, 0.2, 1}, 45); l.q[2] = about({1, 0.1, 0}, 25);
