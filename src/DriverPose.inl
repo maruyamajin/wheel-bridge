@@ -17,7 +17,7 @@ constexpr int kFingerAt = kLimbs * 3;
 const char* const kBody[] = {"SKEL_Pelvis", "SKEL_Spine_Root", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Spine4", "SKEL_Spine5", "SKEL_Spine6",
                              "SKEL_Neck_1", "SKEL_Neck_2", "SKEL_Neck0", "SKEL_L_Clavicle", "SKEL_R_Clavicle"};
 constexpr int kBodyAt = kFingerAt + 32, kBodyCount = static_cast<int>(std::size(kBody));
-constexpr int kThumbAt = kBodyAt + kBodyCount, kHelperAt = kThumbAt + 8, kHelpers = 32;
+constexpr int kThumbAt = kBodyAt + kBodyCount, kHelperAt = kThumbAt + 8, kHelpers = 64;
 static_assert(kHelperAt + 2 * kHelpers <= wb::probe::kLimbBones);
 constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 16 + finger * 4 + joint; }
 
@@ -32,9 +32,10 @@ struct State {
     int bodyN[kBodyCount]{};
     double bodyW = 0;
     Finger finger[2][4], thumb[2];
-    // The small bones of each arm: whose child (0 upper arm, 1 forearm, 2 hand), how
-    // far along it, and its own pose.
-    struct Helper { int of = 0; double t = 0; Quat rest; };
+    // The small bones of each arm, parents first: the arm bone they are under (0
+    // upper arm, 1 forearm), how far along it, their pose there in the skeleton's own
+    // pose, and what they hang from (-1 the arm bone, else an earlier small bone).
+    struct Helper { int of = 0, parent = -1; double t = 0; Quat rest; };
     Helper helper[2][kHelpers];
     int helpers[2]{};
     bool thumbs = false, natural[2]{};
@@ -43,10 +44,11 @@ struct State {
     Shape shape[2];
     int place = 0;                       // samples of the car in the driver's frame
     V hub, right, fwd, up, stick, axis, nudged;
+    bool needStill = false;              // couldn't be measured on the move
     Rim rim;
     bool rimOk = false;
-    double onStick = 0, seenRadius = 0, seenDepth = 0, rimCm = 18.5, depthCm = 1.0;
-    int seenN = 0, gear = -99, stickArm = kArmR, lets = 0;
+    double onStick = 0, handRadius[2]{}, handDepth[2]{}, rimCm = 18.5, depthCm = 1.0;
+    int seenN = 0, handN[2]{}, gear = -99, stickArm = kArmR, lets = 0;
     Grip grip;
     Feet feet;
 } s;
@@ -114,7 +116,7 @@ void headTick(Natives& n, const Entity& ped, bool driving) {
     if (wb::probe::g_passOn.load()) wb::probe::g_pedSkeleton.store(driving ? skeletonFor(ped) : nullptr);
     // (once the eyes' place has been taken from the head, just after getting in)
     const bool want = driving && ped.valid() && g_cfg.cam.hideHead && !g_cfg.cam.hideDriver && (g_cockpit.rendering || g_record.cam >= 0) &&
-                      (g_cockpit.headLogged || now - g_cockpit.seatSince > 6000);
+                      (g_cockpit.headLogged || now - g_cockpit.seatSince > 8000);
     if (!want) { wb::probe::g_headHide.store(false); return; }
     if (!(forPed == ped) || !wb::probe::g_headRec.load()) {
         if (forPed == ped && now - tryAt < 5000) return;
@@ -198,52 +200,67 @@ bool resolve(Natives& n, const Entity& ped) {
         }
     }
     // The small bones along each arm: they carry its twist, its muscles and what is
-    // worn on it. A bone whose place in the skeleton is where it is seen from an arm
-    // bone hangs from that bone.
-    {
-        constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
-        std::vector<V> at(static_cast<size_t>(bones), V{99, 99, 99});
-        if (n.has(kBonePos)) for (int i = 0; i < bones; ++i) {
-            wb::cam::Vec w;
-            if (vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(i)}), w)) inPed(n, ped, w, at[static_cast<size_t>(i)]);
-        }
+    // worn on it. All that hangs, however far down, from the upper arm or the forearm
+    // and isn't the hand's.
+    for (int h = 0; h < 2; ++h) {
+        s.helpers[h] = 0;
+        for (int k = 0; k < kHelpers; ++k) { wb::probe::g_limbSeen[kHelperAt + h * kHelpers + k].store(0); wb::probe::g_limbRec[kHelperAt + h * kHelpers + k].store(0); }
+    }
+    std::wstring shape;
+    for (int p = 0; p < parts.count; ++p) shape += fmt(L" %u", parts.n[p]);
+    for (int p = 0; p < parts.count; ++p) {
+        auto local = [&](int slot) {                               // a bone we know, its number in this part
+            const uintptr_t rec = wb::probe::g_limbRec[slot].load();
+            return rec >= parts.at[p] && rec < parts.at[p] + static_cast<uintptr_t>(parts.n[p]) * 0x50 ? static_cast<int>((rec - parts.at[p]) / 0x50) : -1;
+        };
+        std::vector<std::pair<int, int>> pairs;
+        auto pair = [&](int child, int parent) { const int a = local(child), b = local(parent); if (a >= 0 && b >= 0) pairs.push_back({a, b}); };
+        for (int l = 0; l < kLimbs; ++l) { pair(l * 3 + 1, l * 3); pair(l * 3 + 2, l * 3 + 1); }
+        for (int h = 0; s.fingers && h < 2; ++h) for (int f = 0; f < 4; ++f) for (int j = 1; j < s.fingerBones; ++j) pair(fingerBone(h, f, j), fingerBone(h, f, j - 1));
+        if (local(0) < 0 || local(3) < 0) continue;
+        const wb::tree::Part part{parts.object[p], parts.at[p], parts.n[p]};
+        const auto where = wb::tree::find(g_link.mem, part, pairs);
+        if (!where) { log(fmt(L"Driver animation: who hangs from whom wasn't found (%d pairs; parts%ls): what is worn on the arms may sit wrong.", static_cast<int>(pairs.size()), shape.c_str())); break; }
+        const auto parent = wb::tree::parents(g_link.mem, part, where);
         for (int h = 0; h < 2; ++h) {
-            s.helpers[h] = 0;
-            for (int k = 0; k < kHelpers; ++k) { wb::probe::g_limbSeen[kHelperAt + h * kHelpers + k].store(0); wb::probe::g_limbRec[kHelperAt + h * kHelpers + k].store(0); }
             if (!s.natural[h]) continue;
-            V o[4]; Quat q[3];
-            bool seen = true;
-            for (int k = 0; k < 3; ++k) seen = seen && bone(n, ped, boneTag(kBones[h][k + 1]), {0, 0, 0}, o[k]) && boneTurn(n, ped, boneTag(kBones[h][k + 1]), q[k]);
-            if (!seen) continue;
-            const double lens[3] = {len(o[1] - o[0]), len(o[2] - o[1]), 0.1};
-            int counts[3]{};
+            const std::vector<int> arm = {local(h * 3), local(h * 3 + 1), local(h * 3 + 2)};
+            struct Own { Quat q; V at; bool ok = false; };
+            auto own = [&](int i) {                               // a bone's own pose in the skeleton
+                float v[8]; Own o;
+                o.ok = g_link.mem.get(parts.at[p] + static_cast<uintptr_t>(i) * 0x50, v, sizeof(v)) && std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01;
+                if (o.ok) { o.q = wb::cabin::normalized({v[0], v[1], v[2], v[3]}); o.at = {v[4], v[5], v[6]}; }
+                return o;
+            };
+            const V bone[2] = {own(arm[1]).at, own(arm[2]).at};     // along the upper arm, along the forearm
+            std::vector<int> slot(parent.size(), -1);
+            std::vector<V> at(parent.size());
+            int dropped = 0;
             std::wstring list;
-            int i = -1;
-            for (int p = 0; p < parts.count; ++p) for (uint32_t b = 0; b < parts.n[p]; ++b) {
-                ++i;
-                const uintptr_t rec = parts.at[p] + static_cast<uintptr_t>(b) * 0x50;
-                bool known = false;
-                for (int k = 0; k < kHelperAt; ++k) known = known || wb::probe::g_limbRec[k].load() == rec;
-                float v[12];
-                if (known || s.helpers[h] >= kHelpers || at[static_cast<size_t>(i)].x > 90 || len(at[static_cast<size_t>(i)] - o[1]) > 0.6 || !g_link.mem.get(rec, v, sizeof(v)) ||
-                    std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) > 0.01) continue;
-                const V place{v[4], v[5], v[6]};
-                if (len(place) < 0.002) continue;                  // (right on another bone: can't tell which)
-                for (int k = 0; k < 3; ++k) {
-                    if (len(turn(wb::cabin::conj(q[k]), at[static_cast<size_t>(i)] - o[k]) - place) > 0.004 || len(place) > lens[k] + 0.06) continue;
-                    auto& x = s.helper[h][s.helpers[h]];
-                    x.of = k;
-                    const V axis = k == 0 ? turn(wb::cabin::conj(q[0]), o[1] - o[0]) : turn(wb::cabin::conj(q[1]), o[2] - o[1]);
-                    x.t = k == 2 ? 1 : dot(place, unit(axis)) / lens[k];
-                    x.rest = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
-                    wb::probe::g_limbRec[kHelperAt + h * kHelpers + s.helpers[h]].store(rec);
-                    list += fmt(L" %d:%c%.0f%%", i, L"ufh"[k], x.t * 100);
-                    ++s.helpers[h]; ++counts[k];
-                    break;
-                }
+            for (int i = 0; i < static_cast<int>(parent.size()); ++i) {
+                if (i == arm[1] || i == arm[2]) continue;
+                const int under = wb::tree::upTo(parent, i, arm);
+                if (under != 0 && under != 1) continue;            // the hand's own go with it by themselves
+                const int up = parent[static_cast<size_t>(i)];
+                const bool first = up == arm[static_cast<size_t>(under)];
+                if (!first && slot[static_cast<size_t>(up)] < 0) { ++dropped; continue; }        // (parents come first in this game's lists)
+                const Own o = own(i);
+                if (!o.ok || s.helpers[h] >= kHelpers) { ++dropped; continue; }
+                auto& x = s.helper[h][s.helpers[h]];
+                x.of = under;
+                x.parent = first ? -1 : slot[static_cast<size_t>(up)];
+                const Quat base = first ? Quat{} : s.helper[h][x.parent].rest;
+                x.rest = wb::cabin::normalized(wb::cabin::mul(base, o.q));
+                at[static_cast<size_t>(i)] = (first ? V{} : at[static_cast<size_t>(up)]) + turn(base, o.at);
+                x.t = dot(at[static_cast<size_t>(i)], unit(bone[under])) / std::max(0.05, len(bone[under]));
+                slot[static_cast<size_t>(i)] = s.helpers[h];
+                wb::probe::g_limbRec[kHelperAt + h * kHelpers + s.helpers[h]].store(parts.at[p] + static_cast<uintptr_t>(i) * 0x50);
+                ++s.helpers[h];
+                if (list.size() < 700) list += fmt(L" %d<%d:%c%.0f%%", i, up, L"uf"[under], x.t * 100);
             }
-            log(fmt(L"Driver animation: %ls: %d small bones on the upper arm, %d on the forearm, %d on the hand:", kNames[h], counts[0], counts[1], counts[2]) + list);
+            log(fmt(L"Driver animation: %ls: %d small bones follow it (%d left out; parts%ls; found at stride %u):", kNames[h], s.helpers[h], dropped, shape.c_str(), where.stride) + list);
         }
+        break;
     }
     {   // For the log, once: helper bones along the right forearm (they carry its twist).
         static bool said = false;
@@ -333,7 +350,10 @@ bool placeKnown() {
 void place(Natives& n, const Entity& veh, const Entity& ped) {
     if (s.placed || !wb::probe::g_wheelReady.load() || cabin_state::wheelBone < 0) return;
     if (!s.looked) { s.looked = true; if (placeKnown()) { s.placed = true; rimFrom(L"known from before"); return; } }
-    if (std::fabs(g_speedMs.load()) > 0.5f) { wb::probe::g_wheelNudge.store(0); s.place = 0; return; }
+    // On the move too, as long as what is read holds together (within 6 mm).
+    const bool moving = std::fabs(g_speedMs.load()) > 0.5f;
+    auto again = [&] { wb::probe::g_wheelNudge.store(0); s.place = 0; };
+    if (moving && s.needStill) return again();
     constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
     auto carBone = [&](int i, V& out) {
         wb::cam::Vec w;
@@ -350,6 +370,7 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
     if (s.place <= kStill) {
         if (!carPoint({0, 0, 0}, p[0]) || !carPoint({1, 0, 0}, p[1]) || !carPoint({0, 1, 0}, p[2]) || !carPoint({0, 0, 1}, p[3]) ||
             (cabin_state::stickBone >= 0 && !carBone(cabin_state::stickBone, stick))) { --s.place; return; }
+        if (s.place > 1 && len(hub - s.hub) > 0.006) return again();
         const double k = 1.0 / s.place;
         auto mix = [&](V& a, V b) { a = a + (b - a) * k; };
         mix(s.hub, hub); mix(s.right, p[1] - p[0]); mix(s.fwd, p[2] - p[0]); mix(s.up, p[3] - p[0]); mix(s.stick, stick);
@@ -357,6 +378,7 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
         return;
     }
     if (s.place <= kStill + kSettle) return;
+    if (moving && std::fabs(len(hub - s.hub) - kNudge) > 0.008) { s.needStill = true; return again(); }
     s.nudged = s.nudged + hub * (1.0 / kNudged);
     if (s.place < kStill + kSettle + kNudged) return;
     wb::probe::g_wheelNudge.store(0);
@@ -376,6 +398,7 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
             cabin_state::wheelSaved = false;
             log(L"Cabin wheel: it was learned turning the wrong way; put right.");
         }
+        wb::probe::g_wheelGuessed.store(false);                    // seen for ourselves now
     }
     else {   // not shown in the bone's position: an ordinary column, 22 degrees up
         s.axis = unit(s.fwd * 0.927 - s.up * 0.375);
@@ -388,9 +411,17 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
 }
 
 // How big this car's rim is, from the game's own hands on it: kept per car.
-std::wstring rimKey() { return fmt(L"DriverRim.%016llX", static_cast<unsigned long long>(g_carModel)); }
+std::wstring rimKey() { return fmt(L"DriverRim2.%016llX", static_cast<unsigned long long>(g_carModel)); }
 void rimMeasured() {
-    s.rimCm = s.seenRadius * 100; s.depthCm = s.seenDepth * 100;
+    // Both hands must agree: one resting somewhere else says nothing about the rim.
+    const bool same = std::fabs(s.handRadius[0] - s.handRadius[1]) < 0.025 && std::fabs(s.handDepth[0] - s.handDepth[1]) < 0.025;
+    log(fmt(L"Driver animation: the game's own hands are %.1f / %.1f cm from the wheel's middle, %.1f / %.1f cm toward the driver.",
+            s.handRadius[0] * 100, s.handRadius[1] * 100, s.handDepth[0] * 100, s.handDepth[1] * 100));
+    // A hand resting in the spokes reads small and behind the wheel (16.4 cm and -3.9
+    // in a car once: ours then sat inside the rim). Rims are 34 to 41 cm across.
+    const double r = (s.handRadius[0] + s.handRadius[1]) * 50, d = (s.handDepth[0] + s.handDepth[1]) * 50;
+    if (!same || r < 17 || r > 20.5 || d < -1.5 || d > 4) { log(L"Driver animation: that isn't a rim: an ordinary one taken (18.5 cm). Hands: rim size and toward you move them."); return; }
+    s.rimCm = r; s.depthCm = d;
     if (g_carModel) iniWrite(L"Learned", rimKey().c_str(), fmt(L"%.1f %.1f", s.rimCm, s.depthCm).c_str(), iniFile().c_str());
 }
 void rimKnown() {
@@ -432,7 +463,7 @@ bool freeze(int l, const Limb& now) {
     if (l <= kArmR) {
         if (s.natural[l]) for (int j = 0; j < 3; ++j) s.pose[l].q[j] = s.plain[l][j];
         int along = 0;
-        for (int k = 0; k < s.helpers[l]; ++k) along += s.helper[l][k].of == 1 && s.helper[l][k].t > 0.15 && s.helper[l][k].t < 0.95;
+        for (int k = 0; k < s.helpers[l]; ++k) along += s.helper[l][k].of == 1 && s.helper[l][k].t > 0.2 && s.helper[l][k].t < 0.95;
         s.pose[l].foreRoll = along >= 2 ? 0.0 : 0.65;               // the forearm's own twist bones spread it
         Finger& t = s.thumb[l];
         t.bones = wb::probe::g_limbRec[kThumbAt + l * 4 + 3].load() ? 4 : 3;
@@ -455,7 +486,8 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     if (!wanted || !driving || !veh.valid() || !ped.valid()) { if (s.since) forget(); return; }
     const uint64_t now = GetTickCount64();
     if (!(ped == s.ped) || !(veh == s.veh)) { forget(); s.ped = ped; s.veh = veh; s.since = now; }
-    if (s.failed || now - s.since < 1500) return;      // the getting-in animation first
+    // Sitting down first: the pose to keep is the settled one.
+    if (s.failed || now - s.since < 800 || (!g_cockpit.headLogged && now - s.since < 7000)) return;
     if (!s.resolved) {
         rimKnown();
         s.resolved = cabinWheelHook() && wb::probe::g_passOn.load() && resolve(n, ped);
@@ -496,15 +528,14 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         limb[l].parent = live.parent; limb[l].root = live.root;    // it still hangs from the body as it is now
         have[l] = true;
         // For the log: the size and depth of the rim, from the game's own hands on it.
-        if (l <= kArmR && s.rimOk && s.seenN < 60) {
+        if (l <= kArmR && s.rimOk && s.seenN < 60 && s.handN[l] < 40) {
             const auto w = live.world();
             const V grip = w.tip + turn(w.r[2], rimGrip(s.shape[l])) - s.hub;
             const double depth = dot(grip, s.rim.back), round = len(grip - s.rim.back * depth);
             if (round > 0.12 && round < 0.24 && std::fabs(depth) < 0.08) {
-                const double k = 1.0 / ++s.seenN;
-                s.seenRadius += (round - s.seenRadius) * k; s.seenDepth += (depth - s.seenDepth) * k;
-                if (s.seenN == 60) rimMeasured();
-                if (s.seenN == 60) log(fmt(L"Driver animation: the game's own hands hold the wheel %.1f cm from its middle, %.1f cm toward the driver.", s.seenRadius * 100, s.seenDepth * 100));
+                const double k = 1.0 / ++s.handN[l];
+                s.handRadius[l] += (round - s.handRadius[l]) * k; s.handDepth[l] += (depth - s.handDepth[l]) * k;
+                if (s.handN[0] >= 40 && s.handN[1] >= 40) { s.seenN = 60; rimMeasured(); }
             }
         }
     }
@@ -580,11 +611,14 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
             g.curl(s.shape[i], bend, turned);
             for (int j = 0; j < g.bones; ++j) show(fingerBone(i, f, j), turned[j], by);
         }
-        // The small bones go with the arm as it is now.
+        // The small bones go with the arm as it is now: each one's turn against the arm
+        // bone, then against what it hangs from.
         const Limb& arm = limb[i];
+        Quat full[kHelpers];
         for (int j = 0; j < s.helpers[i]; ++j) {
             const auto& x = s.helper[i][j];
-            show(kHelperAt + i * kHelpers + j, x.of == 0 ? upperHelper(x.rest, x.t, q[0], arm.q[0], arm.lower) : x.of == 1 ? foreHelper(x.rest, x.t, q[2], arm.q[2], arm.end) : x.rest, by);
+            full[j] = x.of == 0 ? upperHelper(x.rest, x.t, q[0], arm.q[0], arm.lower) : foreHelper(x.rest, x.t, q[2], arm.q[2], arm.end);
+            show(kHelperAt + i * kHelpers + j, x.parent < 0 ? full[j] : wb::cabin::normalized(wb::cabin::mul(wb::cabin::conj(full[x.parent]), full[j])), by);
         }
     }
     // The feet.

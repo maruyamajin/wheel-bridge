@@ -7,6 +7,7 @@
 // centred, then the turn it shows when the wheel is turned. Pure math, tested
 // in tests/test_cabin_wheel.cpp.
 #pragma once
+#include <cstdint>
 #include <cmath>
 
 namespace wb::cabin {
@@ -89,6 +90,36 @@ inline Quat straight(const Quat& rest, double ax, double ay, double az) {
     if (2 * std::atan2(std::fabs(d), std::fabs(rest.w)) > 50 * 3.14159265358979 / 180) return rest;
     return normalized(mul(rest, conj(spin)));
 }
+
+// A car never driven before, until its wheel is learned: every car seen so far
+// turns its wheel bone about the bone's own y axis, from the pose the skeleton has.
+// Only used once the game itself is seen turning it that way.
+struct Guess {
+    Quat rest;
+    bool on = false;
+    int fits = 0;
+    bool observe(const Quat& game) {
+        if (!on) return false;
+        const Quat r = mul(conj(rest), normalized(game));
+        fits = std::fabs(r.x) < 0.02 && std::fabs(r.z) < 0.02 ? fits + 1 : 0;
+        return fits >= 30;
+    }
+    Learner wheel() const { Learner l; l.rest = rest; l.ay = 1; l.haveRest = l.haveAxis = true; return l; }
+};
+
+// Holds still: a place that has stayed within `near` of where it was for `ms`.
+struct Settle {
+    double x = 0, y = 0, z = 0, ax = 0, ay = 0, az = 0;   // the average, and where it started
+    int n = 0;
+    uint64_t since = 0;
+    bool step(double px, double py, double pz, uint64_t now, uint64_t ms, double nearBy) {
+        const double dx = px - ax, dy = py - ay, dz = pz - az;
+        if (!n || dx * dx + dy * dy + dz * dz > nearBy * nearBy) { *this = {}; ax = px; ay = py; az = pz; since = now; }
+        ++n;
+        x += (px - x) / n; y += (py - y) / n; z += (pz - z) / n;
+        return n >= 8 && now - since >= ms;
+    }
+};
 
 // Where an H-pattern stick sits for a gear: column (-1 left .. +1 right,
 // reverse beyond) and row (+1 forward, -1 back, 0 neutral). `gear`: -1 N,

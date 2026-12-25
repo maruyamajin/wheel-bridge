@@ -90,6 +90,7 @@
 #include "SlipControl.h"
 #include "DriverPose.h"
 #include "HiddenSteer.h"
+#include "BoneTree.h"
 #include "InputWatch.h"
 #include "Cabin.h"
 #include "Drift2.h"
@@ -4680,8 +4681,8 @@ DWORD WINAPI pauseWatch(void*) {
         const uint64_t age = GetTickCount64() - beat;
         sampleLight(age);
         if (g_pausedOverlays.empty()) {
-            // 1.5 s: a hitch or streaming stall is shorter; the pause menu stays.
-            if (age > 1500 && g_cfg.hud.hideOnPause) {
+            // 0.6 s: most hitches are shorter; after a longer one it is back at once.
+            if (age > 600 && g_cfg.hud.hideOnPause) {
                 EnumWindows(findOverlay, reinterpret_cast<LPARAM>(&g_pausedOverlays));
                 for (HWND w : g_pausedOverlays) ShowWindowAsync(w, SW_HIDE);
                 if (!g_pausedOverlays.empty()) log(L"Game paused: overlay hidden until it runs again.");
@@ -6698,8 +6699,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one, and the body sits still: none of the game's own animation (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
-    {"Hands: rim size", "Wheel Bridge measures each car's rim. This moves the hands further out (plus) or in (minus) if they don't close on it."},
-    {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim."},
+    {"Hands: rim size", "Wheel Bridge measures each car's rim. This moves the hands further out (plus) or in (minus) if they don't close on it. Kept for each car."},
+    {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim. Kept for each car."},
     {"Undo the game's steering help", "The game quietly turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, so the wheels go where you point them: sharper, and easier to spin. Try 50% first. 0 = the game's own."},
     {"Hands let go at", "How far a hand goes round with the wheel before it lets go and takes hold again. Lower: it lets go sooner."},
     {"Hand to the gear stick", "The hand nearest the gear stick goes to it when you press the clutch or change gear, then back to the wheel. Only in cars with a gear stick, with the manual gearbox."},
@@ -6796,9 +6797,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
     {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
-    {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward."},
-    {"Seat height", "Moves your eyes up or down."},
-    {"Seat left / right", "Moves your eyes sideways. + is to the right."},
+    {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward. Kept for each car."},
+    {"Seat height", "Moves your eyes up or down. Kept for each car."},
+    {"Seat left / right", "Moves your eyes sideways. + is to the right. Kept for each car."},
     {"Look down", "Tips the view down to see more of the dash. Negative looks up."},
     {"Look into the slide", "In a drift the head turns toward where the car is going."},
     {"Look into corners", "The head turns a little into the corner the car is turning into."},
@@ -7974,6 +7975,31 @@ void savePresetValues() {
     iniWrite(g_carSection, L"RealSteeringLock", g_cfg.car.realLock ? L"1" : L"0", ini.c_str());
 }
 
+// Kept for each car: where you sit in it and where its rim is. Until you change
+// one in a car, it has your general value ([Camera], [Cabin]).
+extern Config g_savedCfg;
+uint64_t g_ownModel = 0;
+double* ownValue(Config& c, int i) {
+    double* const v[] = {&c.cam.seatForward, &c.cam.seatHeight, &c.cam.seatSide, &c.rimSize, &c.rimDepth};
+    return i >= 0 && i < 5 ? v[i] : nullptr;
+}
+int ownIndex(const double* value) {
+    for (int i = 0; i < 5; ++i) if (value && value == ownValue(g_cfg, i)) return i;
+    return -1;
+}
+std::wstring ownKey(const wchar_t* key) { return fmt(L"%ls.%016llX", key, static_cast<unsigned long long>(g_ownModel)); }
+void ownLoad(uint64_t model) {
+    if (!model || model == g_ownModel) return;
+    static const struct { const wchar_t *section, *key; double lo, hi; } kOwn[5] = {
+        {L"Camera", L"SeatForward", -60, 60}, {L"Camera", L"SeatHeight", -40, 40}, {L"Camera", L"SeatSide", -40, 40},
+        {L"Cabin", L"HandsRimAdjust", -5, 5}, {L"Cabin", L"HandsDepthAdjust", -8, 8}};
+    g_ownModel = model;
+    double v[5];
+    for (int i = 0; i < 5; ++i) v[i] = std::clamp(iniDouble(L"Cars", ownKey(kOwn[i].key).c_str(), iniDouble(kOwn[i].section, kOwn[i].key, 0)), kOwn[i].lo, kOwn[i].hi);
+    std::lock_guard<std::mutex> lock(g_cfgLock);
+    for (int i = 0; i < 5; ++i) *ownValue(g_cfg, i) = *ownValue(g_savedCfg, i) = v[i];
+}
+
 void saveMenu() {
     const std::wstring ini = iniFile();
     const bool saveCar = carProfileWorthSaving();
@@ -7984,6 +8010,10 @@ void saveMenu() {
         wchar_t buf[64];
         if (it.kind == ItemKind::Toggle) swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
         else swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
+        if (const int own = it.kind == ItemKind::Number ? ownIndex(it.value) : -1; own >= 0 && g_ownModel) {
+            if (std::fabs(*it.value - *ownValue(g_savedCfg, own)) > 1e-6) iniWrite(L"Cars", ownKey(it.key).c_str(), buf, ini.c_str());
+            continue;
+        }
         iniWrite(it.section, it.key, buf, ini.c_str());
     }
     saveButtonLayout(g_loadedButtonSection.empty() ? buttonSection() : g_loadedButtonSection);
@@ -11397,7 +11427,8 @@ struct Cockpit {
     Entity veh;
     wb::cam::Vec seatEye;                 // eyes estimated from where the driver sits
     wb::cam::Vec headEye;                 // eyes from the driver's head bone (any car, no F7 needed)
-    int headSamples = 0;
+    wb::cabin::Settle headSettle;
+    bool headKnown = false;               // headEye is from an earlier drive of this car
     bool headEyeSet = false, headLogged = false;
     wb::cam::Vec learnedEye;              // this car's eyes, from the game's own first person
     double learnedFov = 0;
@@ -11464,7 +11495,7 @@ void cockpitOff(Natives& n) {
     c.veh = {};
     c.eyeSet = c.learned = c.seatLogged = c.fpLogged = false;
     c.headEyeSet = c.headLogged = false;
-    c.headSamples = 0;
+    c.headSettle = {}; c.headKnown = false;
     c.learner.reset();
     c.takeover.reset();
     c.lastT = 0;
@@ -11905,7 +11936,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     }
     const uint64_t now = GetTickCount64();
     if (!(veh == cabin_state::veh)) { cabin_state::veh = veh; vehAt = now; wb::probe::g_wheelRec = 0; wb::probe::stickClear(); return; }
-    if (!wheelSaved && g_carModel && wb::probe::g_wheelRec.load() && wb::probe::g_wheelReady.load(std::memory_order_acquire)) {
+    if (!wheelSaved && g_carModel && !wb::probe::g_wheelGuessed.load() && wb::probe::g_wheelRec.load() && wb::probe::g_wheelReady.load(std::memory_order_acquire)) {
         wheelSaved = true;
         const auto& l = wb::probe::g_wheelPose;
         iniWrite(L"Learned", fmt(L"CabinWheelPose.%016llX", static_cast<unsigned long long>(g_carModel)).c_str(),
@@ -11917,7 +11948,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
             const auto& l = wb::probe::g_wheelLearn;
             log(fmt(L"Cabin wheel: %llu poses seen, %llu set to the real wheel (%.0f deg now); %ls. Most turned: real wheel %.0f%% of its lock, the game's own wheel %.1f deg from rest.",
                     static_cast<unsigned long long>(wb::probe::g_wheelSeen.load()), static_cast<unsigned long long>(wb::probe::g_wheelSet.load()),
-                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : L"turn the wheel both ways to teach it",
+                    wb::probe::g_wheelDeg.load(), l.ready() ? L"learned" : wb::probe::g_wheelReady.load() ? L"set as in other cars" : L"turn the wheel both ways to teach it",
                     l.maxSteer * 100.0, l.maxGameTurnDeg));
             if (wb::probe::g_stickRecs[0].load())
                 log(fmt(L"Cabin gear stick: poses set %llu / %llu / %llu / %llu (0 = the game never poses that bone), tilt %.0f fwd %.0f right.",
@@ -11936,6 +11967,15 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     while (wb::probe::g_wheelLock.test_and_set(std::memory_order_acquire)) {}
     wb::probe::g_wheelLearn = {};
     wb::probe::g_wheelReady.store(false);
+    wb::probe::g_wheelGuessed.store(false);
+    wb::probe::g_wheelGuess = {};
+    {   // a car not driven before: its own pose of the wheel, to start from
+        float v[4];
+        if (rec && g_link.mem.get(rec, v, sizeof(v)) && std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01) {
+            wb::probe::g_wheelGuess.rest = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+            wb::probe::g_wheelGuess.on = true;
+        }
+    }
     wb::probe::g_wheelLock.clear(std::memory_order_release);
     wb::probe::g_wheelSeen = 0; wb::probe::g_wheelSet = 0;
     wheelSaved = false;
@@ -12086,10 +12126,11 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
         if (!c.eyeSet) return;
     }
-    // The driver's eyes from their head bone, averaged over the second after
-    // they sit down (the animation settles), then kept. The bone sits behind
-    // and below the eyes: that offset is measured once in a car whose eyes
-    // were learned from the game's own first person, and saved.
+    // The driver's eyes from their head bone, once it holds still after sitting
+    // down (ducking in and settling can take seconds), then kept, and saved for
+    // the next time in this car. The bone sits behind and below the eyes: that
+    // offset is measured once in a car whose eyes were learned from the game's own
+    // first person, and saved.
     {
         constexpr uint64_t kHeadBone = 21030;   // SKEL_HEAD in this game
         static wb::cam::Vec headToEye{0.0, 0.10, 0.07};
@@ -12102,17 +12143,30 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 headToEye = {x, y, z};
         }
         const uint64_t since = now - c.seatSince;
+        const std::wstring headKey = fmt(L"CockpitHead.%016llX", static_cast<unsigned long long>(g_carModel));
+        if (!c.learned && !c.headEyeSet && !c.headKnown && g_carModel) {
+            double x = 0, y = 0, z = 0;
+            c.headKnown = true;
+            if (swscanf(iniString(L"Learned", headKey.c_str(), L"").c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && wb::cam::cabinEye({x, y, z})) {
+                c.headEye = wb::cam::Vec{x, y, z} + headToEye; c.headEyeSet = true;
+            }
+        }
         if (!c.headLogged && since >= 500 && n.has(kGetPedBoneCoords)) {
             uint64_t oa, ob;
             vcells({0, 0, 0}, oa, ob);
             wb::cam::Vec w, local;
             if (vecOf(n.run(kGetPedBoneCoords, {ped.a, ped.b, kHeadBone, oa, ob}), w) && toCar(w, local) && wb::cam::cabinEye(local)) {
-                const wb::cam::Vec e = local + headToEye;
-                c.headEye = c.headSamples ? c.headEye + (e - c.headEye) * (1.0 / (c.headSamples + 1)) : e;
-                ++c.headSamples;
-                if (since >= 1500 && c.headSamples >= 3) {
-                    c.headEyeSet = c.headLogged = true;
-                    const wb::cam::Vec head = c.headEye - headToEye;
+                // (after 6 s: as good as it gets)
+                if (c.headSettle.step(local.x, local.y, local.z, now, 700, 0.012) || (since >= 6000 && c.headSettle.n >= 8)) {
+                    c.headLogged = true;
+                    const wb::cam::Vec head{c.headSettle.x, c.headSettle.y, c.headSettle.z}, eye = head + headToEye;
+                    if (!c.learned) {
+                        // Known from before: only a clearly higher head replaces it (nobody sits up by accident).
+                        const bool better = !c.headEyeSet || eye.z > c.headEye.z + 0.015;
+                        if (better) c.headEye = eye;
+                        c.headEyeSet = true;
+                        if (better && g_carModel) iniWrite(L"Learned", headKey.c_str(), fmt(L"%.3f %.3f %.3f", head.x, head.y, head.z).c_str(), iniFile().c_str());
+                    }
                     if (c.learned) {
                         // Measure the head-to-eyes offset here, for cars not learned.
                         const wb::cam::Vec d = c.learnedEye - head;
@@ -12123,8 +12177,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                         log(fmt(L"Cockpit camera: head bone at %.3f %.3f %.3f; learned eyes %.3f from it (%.3f %.3f %.3f), saved for other cars.",
                                 head.x, head.y, head.z, wb::cam::length(d), d.x, d.y, d.z));
                     } else {
-                        log(fmt(L"Cockpit camera: eyes from the driver's head at %.3f %.3f %.3f (no first-person calibration needed).",
-                                c.headEye.x, c.headEye.y, c.headEye.z));
+                        log(fmt(L"Cockpit camera: eyes from the driver's head at %.3f %.3f %.3f, still %.1f s after getting in (head now %.3f %.3f %.3f).",
+                                c.headEye.x, c.headEye.y, c.headEye.z, since / 1000.0, head.x, head.y, head.z));
                     }
                 }
             }
@@ -12217,7 +12271,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         return;
     }
     if (!c.learned && !c.headEyeSet) {
-        // Finding the driver's eyes takes a second and a half after sitting down.
+        // The driver's eyes are known once they sit still.
         if (pressed) log(L"Cockpit camera: finding the driver's eyes (a moment after sitting down).");
         if (c.cam >= 0) cockpitHide(n);
         return;
@@ -14155,6 +14209,7 @@ void scriptMain() {
                             if (r) model = r[0];
                         }
                         g_carModel = model;
+                        ownLoad(model);
                         constexpr uint64_t bike=0x94C74948338D2A83ull;
                         static const wb::cars::Catalog catalog(g_dir+L"Kerosene\\vehicles.txt");
                         const auto kind=catalog.lookup(model);

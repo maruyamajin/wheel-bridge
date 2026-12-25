@@ -75,7 +75,7 @@ inline bool isOurs(const std::atomic<const void*>& which) {
 inline bool isOurCar() { return !g_passOn.load(std::memory_order_relaxed) || isOurs(g_carSkeleton); }
 inline std::atomic<uintptr_t> g_carLo{0}, g_carHi{0}, g_pedLo{0}, g_pedHi{0};
 // Each part's records exactly: [start, start + count * 0x50), on a record's start.
-struct Parts { uintptr_t at[8]{}; uint32_t n[8]{}; int count = 0;
+struct Parts { uintptr_t at[8]{}, object[8]{}; uint32_t n[8]{}; int count = 0;
     bool has(uintptr_t r) const {
         for (int i = 0; i < count; ++i)
             if (r >= at[i] && r < at[i] + uintptr_t(n[i]) * 0x50 && (r - at[i]) % 0x50 == 0) return true;
@@ -93,6 +93,8 @@ inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
 inline wb::cabin::Learner g_wheelLearn;
 inline wb::cabin::Learner g_wheelPose;            // the learned rest and axis, once ready (fixed after that)
+inline wb::cabin::Guess g_wheelGuess;               // a new car, until learned or measured
+inline std::atomic<bool> g_wheelGuessed{false};
 inline std::atomic<bool> g_wheelReady{false};
 inline std::atomic<float> g_wheelNudge{0.0f};     // metres along its axis, for a moment: which way the column points
 inline std::atomic_flag g_wheelLock = ATOMIC_FLAG_INIT;
@@ -117,9 +119,9 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
 }
 
 // The driver's bones (DriverPose.inl): the animation's own local pose of the arms
-// and legs (12), the fingers (32) the upper body (14), the thumbs (8) and the small bones of the arms (64), and the poses to show instead. And the head,
+// and legs (12), the fingers (32) the upper body (14), the thumbs (8) and the small bones of the arms (128), and the poses to show instead. And the head,
 // drawn at nothing while the view is from inside it.
-constexpr int kLimbBones = 132;
+constexpr int kLimbBones = 196;
 inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
 inline std::atomic<float> g_limbBase[kLimbBones][7]{};
 inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
@@ -176,6 +178,13 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
             auto& l = g_wheelLearn;
             l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed));
             if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelPose.rest = wb::cabin::straight(l.rest, l.ax, l.ay, l.az); g_wheelReady.store(true, std::memory_order_release); }
+            else if (l.ready() && g_wheelGuessed.load(std::memory_order_relaxed)) {        // learned after all: right, or the other way round
+                if (l.ax * g_wheelPose.ax + l.ay * g_wheelPose.ay + l.az * g_wheelPose.az < 0) { g_wheelPose.ax = -g_wheelPose.ax; g_wheelPose.ay = -g_wheelPose.ay; g_wheelPose.az = -g_wheelPose.az; }
+                g_wheelGuessed.store(false, std::memory_order_release);
+            }
+            else if (!g_wheelReady.load(std::memory_order_relaxed) && g_wheelGuess.observe({out[0], out[1], out[2], out[3]})) {
+                g_wheelPose = g_wheelGuess.wheel(); g_wheelGuessed.store(true); g_wheelReady.store(true, std::memory_order_release);
+            }
             g_wheelLock.clear(std::memory_order_release);
         }
         // Set it every time the game poses it, even when another thread is
@@ -282,7 +291,7 @@ inline bool recordRange(const void* entity, uintptr_t& lo, uintptr_t& hi, int& b
         const auto rec = reinterpret_cast<uintptr_t>(*reinterpret_cast<const uint8_t* const*>(part + 0x28));
         if (!count || !rec) continue;
         lo = std::min(lo, rec); hi = std::max(hi, rec + static_cast<uintptr_t>(count) * 0x50);
-        if (parts_out && parts_out->count < 8) { parts_out->at[parts_out->count] = rec; parts_out->n[parts_out->count] = count; ++parts_out->count; }
+        if (parts_out && parts_out->count < 8) { parts_out->at[parts_out->count] = rec; parts_out->object[parts_out->count] = reinterpret_cast<uintptr_t>(part); parts_out->n[parts_out->count] = count; ++parts_out->count; }
         bones += count;
     }
     return bones > 0;

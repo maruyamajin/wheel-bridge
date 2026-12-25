@@ -60,5 +60,19 @@ int main() {
         const Quat big = axisAngle(0, 1, 0, 1.5), b = straight(big, 0, -1, 0);
         assert(near(b.y, big.y, 1e-12) && near(b.w, big.w, 1e-12));
     }
+    {   // a new car: right away when the game turns it as expected, never otherwise
+        Guess g; g.rest = normalized(axisAngle(1, 0, 0, 0.4)); g.on = true; bool ok = false;
+        for (int i = 0; i < 40; ++i) ok = g.observe(mul(g.rest, axisAngle(0, 1, 0, -0.3 + 0.01 * i)));
+        assert(ok && g.wheel().ready() && near(g.wheel().ay, 1, 1e-12));
+        g.fits = 0; ok = false;
+        for (int i = 0; i < 400; ++i) ok |= g.observe(mul(g.rest, axisAngle(1, 0, 0, 0.3)));
+        assert(!ok);
+        Settle s; int at = -1;                                     // sitting down for 2.5 s, then still with a little breathing
+        for (int i = 0; i < 300 && at < 0; ++i) {
+            const double t = i / 30.0, down = t < 2.5 ? 0.25 * (2.5 - t) / 2.5 : 0;
+            if (s.step(0, 0, 0.7 - down + 0.002 * std::sin(t * 2), static_cast<uint64_t>(1000 + t * 1000), 700, 0.012)) at = i;
+        }
+        assert(at >= 90 && at < 110 && near(s.z, 0.7, 0.004));
+    }
     std::puts("cabin wheel: all tests passed");
 }
