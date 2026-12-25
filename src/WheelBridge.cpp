@@ -6691,7 +6691,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
-    {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one; the game's own arm animation is left out. On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
+    {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one, and the body sits still: none of the game's own animation (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
     {"Hands: rim size", "How far from the wheel's middle the hands hold it. Change it while you look: the hands should close on the rim."},
     {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim."},
     {"Undo the game's steering help", "The game quietly turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, so the wheels go where you point them: sharper, and easier to spin. Try 50% first. 0 = the game's own."},
@@ -11628,6 +11628,73 @@ void cabinWheelStop() {
     wb::probe::g_wheelRec = 0;
     if (call && wb::probe::restore(call, before)) call = nullptr;
 }
+// The entry of the game's pose function: whose skeleton this one is (PoseProbe.h).
+// Put there once and kept, like the gearbox hook; a reloaded copy takes it over.
+extern "C" void poseBefore(wb::hook::Regs* r) { wb::probe::posing(reinterpret_cast<const void*>(r->rcx)); }
+void poseEntryHook(uint8_t* pass) {
+    using namespace wb::probe;
+    static const uint8_t kStart[8] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};   // four pushes
+    const auto entry = reinterpret_cast<uint64_t>(pass);
+    auto no = [](const std::wstring& why) { log(L"Driver animation: " + why + L"; hands, feet and hiding the head are off."); };
+    if (g_passSlot == TLS_OUT_OF_INDEXES) g_passSlot = TlsAlloc();
+    if (g_passSlot == TLS_OUT_OF_INDEXES || entry % 8) return no(L"the pose code can't be hooked");
+    HMODULE pinned{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&poseBefore), &pinned);
+    const uint64_t routine = reinterpret_cast<uint64_t>(&poseBefore);
+    uint8_t now[8];
+    std::memcpy(now, pass, 8);
+    std::vector<uint8_t> first(kStart, kStart + 8);
+    if (std::memcmp(now, kStart, 8) != 0) {
+        if (now[0] == 0xE9) {
+            int32_t back;
+            std::memcpy(&back, now + 1, 4);
+            const uint64_t target = entry + 5 + static_cast<int64_t>(back);
+            auto* block = reinterpret_cast<uint8_t*>(target - wb::hook::kBlockCodeOffset);
+            uint64_t magic = 0;
+            if (readable(block, 24)) std::memcpy(&magic, block, 8);
+            if (magic == wb::hook::kBlockMagic && wb::hook::thunkLayout(block + wb::hook::kBlockCodeOffset) == 2) {
+                reinterpret_cast<std::atomic<uint64_t>*>(block + wb::hook::kBlockRoutineOffset)->store(routine);
+                g_passOn.store(true);
+                return;
+            }
+        }
+        if (now[0] != 0xE9) return no(L"the pose code isn't what build 1.0.2.1 has");
+        // Another mod's jump (ViceHook's bone poses): ours goes first, then on to it.
+        int32_t rel;
+        std::memcpy(&rel, now + 1, 4);
+        const uint64_t on = entry + 5 + static_cast<int64_t>(rel);
+        first = {0xFF, 0x25, 0, 0, 0, 0};
+        wb::hook::put64(first, on);
+    }
+    uint8_t* block = allocateNear(entry, 4096);
+    uint8_t jump[8];
+    if (!block || !wb::hook::entryJump(entry, reinterpret_cast<uint64_t>(block + wb::hook::kBlockCodeOffset), jump)) return no(L"no memory near the pose code");
+    // Behind another hook: only the jump itself. Its moved copy of the start may
+    // come back to the bytes right after (three pushes moved: back at +6).
+    if (first.size() != 8) std::memcpy(jump + 5, now + 5, 3);
+    std::memcpy(block, &wb::hook::kBlockMagic, 8);
+    std::memcpy(block + wb::hook::kBlockRoutineOffset, &routine, 8);
+    const auto thunk = wb::hook::entryThunk(reinterpret_cast<uint64_t>(block), first.data(), first.size(), entry + 8);
+    std::memcpy(block + wb::hook::kBlockCodeOffset, thunk.data(), thunk.size());
+    FlushInstructionCache(GetCurrentProcess(), block, 4096);
+    DWORD old = 0;
+    if (!VirtualProtect(pass, 8, PAGE_EXECUTE_READWRITE, &old)) return no(L"the pose code can't be changed");
+    LONG64 value;
+    std::memcpy(&value, jump, 8);
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(pass), value);
+    VirtualProtect(pass, 8, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), pass, 8);
+    g_passOn.store(true);
+}
+// The entity behind a script reference, and its skeleton (null when it is gone).
+const void* skeletonFor(const Entity& e) {
+    static const auto gameFn = proc<void* (*)(const char*)>(GetModuleHandleW(L"ViceHook.dll"), "gameFn");
+    static auto* const ref = gameFn ? static_cast<uint8_t*>(gameFn("entity.ref")) : nullptr;
+    if (!e.valid() || !ref || ref[5] != 0xE8) return nullptr;
+    using RefFn = void*(__fastcall*)(const Entity*);
+    const void* ent = reinterpret_cast<RefFn>(ref + 10 + *reinterpret_cast<int32_t*>(ref + 6))(&e);
+    return ent ? wb::probe::skeletonOf(ent) : nullptr;
+}
 bool cabinWheelHook() {
     using namespace cabin_state;
     if (call) return true;
@@ -11651,6 +11718,7 @@ bool cabinWheelHook() {
     wb::probe::g_local = reinterpret_cast<wb::probe::LocalFn>(now0);
     if (!wb::probe::redirect(c, now0, reinterpret_cast<void*>(&wb::probe::hkLocal))) { log(L"Cabin wheel: couldn't hook the pose call; off."); return false; }
     call = c; before = now0;
+    poseEntryHook(body - 19);
     log(fmt(L"Cabin wheel: hooked the game's pose code%ls.", now0 == fetch ? L"" : L" (after ViceHook's own bone poses)"));
     return true;
 }
@@ -11820,6 +11888,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         }
     }
     wb::probe::g_wheelApply.store(g_cfg.cabinWheel, std::memory_order_relaxed);
+    if (wb::probe::g_passOn.load()) wb::probe::g_carSkeleton.store(skeletonFor(veh));
     if (!g_cfg.cabinStick) wb::probe::stickClear();
     else cabinStickTick();
     if ((!g_cfg.cabinWheel && !g_cfg.cabinStick) || !veh.valid()) {
@@ -12429,7 +12498,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 n.run(kSetCamFov, {icell(c.spare), fcell(fovNow)});
                 if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.spare), fcell(g_cfg.cam.motionBlur / 100.0)});
                 if (n.has(kSetCamNearClip))
-                    n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver || wb::probe::g_headHide.load() ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
+                    n.run(kSetCamNearClip, {icell(c.spare), fcell(cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw))});
                 // No easing: back-to-back glides then join into one steady movement.
                 n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), ms, 0, 0});
                 std::swap(c.cam, c.spare);
@@ -12458,7 +12527,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
         c.appliedFov = fovNow;
     }
-    const double clip = cfg.hideDriver || wb::probe::g_headHide.load() ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
+    const double clip = cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
     if ((!c.rendering || c.appliedClip != clip) && n.has(kSetCamNearClip)) {
         n.run(kSetCamNearClip, {icell(c.cam), fcell(clip)});
         c.appliedClip = clip;

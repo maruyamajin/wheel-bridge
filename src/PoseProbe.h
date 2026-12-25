@@ -7,6 +7,7 @@
 #pragma once
 #include <windows.h>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -53,6 +54,25 @@ inline uint8_t* findOnce(const void* inside, const char* text, int* count) {
 
 using LocalFn = void(__fastcall*)(float*, const void*, const uint16_t*, const float*);
 inline LocalFn g_local = nullptr;
+
+// Whose body is being posed. A bone's record belongs to its kind of skeleton, and
+// every person in the game shares one (every car of a model too): only the
+// skeleton says it is our driver or our car. The game's pose function gets it as
+// its first argument; our entry hook keeps it for this thread.
+inline DWORD g_passSlot = TLS_OUT_OF_INDEXES;
+inline std::atomic<bool> g_passOn{false};
+inline std::atomic<const void*> g_pedSkeleton{nullptr}, g_carSkeleton{nullptr};
+inline std::atomic<uint64_t> g_passes{0}, g_pedPasses{0};
+inline void posing(const void* skeleton) {
+    TlsSetValue(g_passSlot, const_cast<void*>(skeleton));
+    g_passes.fetch_add(1, std::memory_order_relaxed);
+    if (skeleton && skeleton == g_pedSkeleton.load(std::memory_order_relaxed)) g_pedPasses.fetch_add(1, std::memory_order_relaxed);
+}
+inline bool isOurs(const std::atomic<const void*>& which) {
+    const void* const want = which.load(std::memory_order_relaxed);
+    return g_passOn.load(std::memory_order_relaxed) && want && TlsGetValue(g_passSlot) == want;
+}
+inline bool isOurCar() { return !g_passOn.load(std::memory_order_relaxed) || isOurs(g_carSkeleton); }
 inline std::atomic<uintptr_t> g_carLo{0}, g_carHi{0}, g_pedLo{0}, g_pedHi{0};
 // Each part's records exactly: [start, start + count * 0x50), on a record's start.
 struct Parts { uintptr_t at[8]{}; uint32_t n[8]{}; int count = 0;
@@ -97,9 +117,9 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
 }
 
 // The driver's bones (DriverPose.inl): the animation's own local pose of the arms
-// and legs (12) and the fingers (32), and the poses to show instead. And the head,
+// and legs (12), the fingers (32) and the upper body (16), and the poses to show instead. And the head,
 // drawn at nothing while the view is from inside it.
-constexpr int kLimbBones = 44;
+constexpr int kLimbBones = 60;
 inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
 inline std::atomic<float> g_limbBase[kLimbBones][7]{};
 inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
@@ -125,13 +145,19 @@ inline void limbSet(const wb::cabin::Quat (&q)[kLimbBones], const bool (&on)[kLi
 }
 inline void limbBone(uintptr_t r, float* out) {
     if (r == g_headRec.load(std::memory_order_relaxed) && r && g_headHide.load(std::memory_order_relaxed)) {
-        out[8] *= 0.001f; out[9] *= 0.001f; out[10] *= 0.001f;     // its scale: hair, hat and face go with it
+        if (!isOurs(g_pedSkeleton)) return;
+        // Next to nothing in size, and down inside the chest: what doesn't shrink
+        // with it (hair) isn't in front of the eyes either.
+        out[8] *= 0.001f; out[9] *= 0.001f; out[10] *= 0.001f;
+        const float l = std::sqrt(out[4] * out[4] + out[5] * out[5] + out[6] * out[6]);
+        if (l > 0.001f) for (int i = 4; i < 7; ++i) out[i] *= -0.22f / l;
         g_headHidden.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     if (r < g_limbLo.load(std::memory_order_relaxed) || r >= g_limbHi.load(std::memory_order_relaxed)) return;
     for (int k = 0; k < kLimbBones; ++k) {
         if (r != g_limbRec[k].load(std::memory_order_relaxed)) continue;
+        if (!isOurs(g_pedSkeleton)) return;
         for (int i = 0; i < 7; ++i) g_limbBase[k][i].store(out[i], std::memory_order_relaxed);
         g_limbSeen[k].fetch_add(1, std::memory_order_release);
         if (g_limbOn[k].load(std::memory_order_acquire))
@@ -144,7 +170,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
     limbBone(r, out);
-    if (r && r == g_wheelRec.load(std::memory_order_relaxed)) {
+    if (r && r == g_wheelRec.load(std::memory_order_relaxed) && isOurCar()) {
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
@@ -167,6 +193,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
     }
     if (r) for (int k = 0; k < kStickRecs; ++k) {
         if (r != g_stickRecs[k].load(std::memory_order_relaxed)) continue;
+        if (!isOurCar()) break;
         if (!g_stickRestOk[k].load(std::memory_order_acquire)) {
             g_stickRest[k] = wb::cabin::normalized({out[0], out[1], out[2], out[3]});
             g_stickRestOk[k].store(true, std::memory_order_release);
@@ -227,6 +254,15 @@ inline bool redirect(uint8_t* call, void* expected, void* to) {
 inline bool restore(uint8_t* call, void* original) {
     if (call[0] != 0xE8 || !g_stub || call + 5 + *reinterpret_cast<int32_t*>(call + 1) != g_stub) return false;
     return setRel(call, static_cast<int32_t>(static_cast<uint8_t*>(original) - (call + 5)));
+}
+
+// An entity's skeleton, as the pose function gets it.
+inline const void* skeletonOf(const void* entity) {
+    if (!readable(entity, 8)) return nullptr;
+    void* const* vt = *static_cast<void* const* const*>(entity);
+    if (!readable(vt, 0xB0)) return nullptr;
+    using SkelFn = void*(__fastcall*)(const void*);
+    return reinterpret_cast<SkelFn>(vt[0xA8 / 8])(entity);
 }
 
 // An entity's skeleton records: [lo, hi) over its parts' bone records.

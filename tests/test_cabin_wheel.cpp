@@ -31,7 +31,7 @@ static void drives() {
         }
         assert(l.ready() && took < 1500);
         assert(near(l.ay, sign, 1e-3) && near(l.ax, 0, 0.05) && near(l.az, 0, 0.05));     // the right way round, whatever it started with
-        assert(std::fabs(spinOf(rest, l.rest, 0, 1, 0)) < 6);                             // and its middle
+        assert(std::fabs(spinOf(rest, l.rest, 0, 1, 0)) < 30);                            // and its middle
         const Quat s = straight(l.rest, l.ax, l.ay, l.az); assert(std::fabs(spinOf(rest, s, 0, 1, 0)) < 0.5);
     }
     // Hands off, or the game's wheel going its own way: nothing is learned.

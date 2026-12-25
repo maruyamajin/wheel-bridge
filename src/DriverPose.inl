@@ -13,6 +13,11 @@ const wchar_t* const kNames[kLimbs] = {L"left arm", L"right arm", L"left leg", L
 
 // Fingers: up to four bones of each, index to little, left hand then right.
 constexpr int kFingerAt = kLimbs * 3;
+// The upper body: held still while the hands are ours, so nothing leans or fidgets.
+const char* const kBody[] = {"SKEL_Pelvis", "SKEL_Spine_Root", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Spine4", "SKEL_Spine5", "SKEL_Spine6",
+                             "SKEL_Neck_1", "SKEL_Neck_2", "SKEL_Neck0", "SKEL_L_Clavicle", "SKEL_R_Clavicle"};
+constexpr int kBodyAt = kFingerAt + 32, kBodyCount = static_cast<int>(std::size(kBody));
+static_assert(kBodyAt + kBodyCount <= wb::probe::kLimbBones);
 constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 16 + finger * 4 + joint; }
 
 struct State {
@@ -22,6 +27,9 @@ struct State {
     double w[kLimbs]{}, roll[kLimbs][2]{};
     bool frozen[kLimbs]{};               // the animation's pose, kept from the moment we took over
     Limb pose[kLimbs];
+    Quat body[kBodyCount];
+    int bodyN[kBodyCount]{};
+    double bodyW = 0;
     Finger finger[2][4];
     int fingerBones = 4;
     Shape shape[2];
@@ -95,7 +103,10 @@ void headTick(Natives& n, const Entity& ped, bool driving) {
     static Entity forPed;
     static uint64_t tryAt = 0, report = 0;
     const uint64_t now = GetTickCount64();
-    const bool want = driving && ped.valid() && g_cfg.cam.hideHead && !g_cfg.cam.hideDriver && (g_cockpit.rendering || g_record.cam >= 0);
+    if (wb::probe::g_passOn.load()) wb::probe::g_pedSkeleton.store(driving ? skeletonFor(ped) : nullptr);
+    // (once the eyes' place has been taken from the head, just after getting in)
+    const bool want = driving && ped.valid() && g_cfg.cam.hideHead && !g_cfg.cam.hideDriver && (g_cockpit.rendering || g_record.cam >= 0) &&
+                      (g_cockpit.headLogged || now - g_cockpit.seatSince > 6000);
     if (!want) { wb::probe::g_headHide.store(false); return; }
     if (!(forPed == ped) || !wb::probe::g_headRec.load()) {
         if (forPed == ped && now - tryAt < 5000) return;
@@ -105,14 +116,15 @@ void headTick(Natives& n, const Entity& ped, bool driving) {
         uintptr_t lo, hi; int bones = 0;
         const uintptr_t rec = cabinWheelHook() && skeleton(ped, parts, lo, hi, bones) ? boneRecord(n, ped, "SKEL_Head", parts, bones) : 0;
         if (!rec) { log(L"Hide the driver's head: the head wasn't found."); return; }
-        wb::probe::g_headHidden.store(0);
+        wb::probe::g_headHidden.store(0); wb::probe::g_passes.store(0); wb::probe::g_pedPasses.store(0);
         wb::probe::g_headRec.store(rec);
         report = now + 3000;
     }
     wb::probe::g_headHide.store(true);
     if (report && now > report) {
         report = 0;
-        log(fmt(L"Hide the driver's head: hidden in %llu frames.", static_cast<unsigned long long>(wb::probe::g_headHidden.load())));
+        log(fmt(L"Hide the driver's head: hidden %llu times in 3 s; the game posed %llu bodies, %llu times ours.", static_cast<unsigned long long>(wb::probe::g_headHidden.load()),
+                static_cast<unsigned long long>(wb::probe::g_passes.load()), static_cast<unsigned long long>(wb::probe::g_pedPasses.load())));
     }
 }
 
@@ -156,7 +168,14 @@ bool resolve(Natives& n, const Entity& ped) {
             }
         log(L"Driver animation: the finger bones have other names here: hands off. Bones by the left hand (cm):" + near1);
     }
-    log(fmt(L"Driver animation: found the driver's arms, legs%ls (%d bones).", s.fingers ? L" and fingers" : L"", bones));
+    int body = 0;
+    for (int i = 0; i < kBodyCount; ++i) {
+        const uintptr_t rec = boneRecord(n, ped, kBody[i], parts, bones);
+        wb::probe::g_limbSeen[kBodyAt + i].store(0);
+        wb::probe::g_limbRec[kBodyAt + i].store(rec);
+        body += rec != 0;
+    }
+    log(fmt(L"Driver animation: found the driver's arms, legs%ls and %d bones of the upper body (%d bones in all).", s.fingers ? L", fingers" : L"", body, bones));
     return true;
 }
 
@@ -299,7 +318,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     if (!(ped == s.ped) || !(veh == s.veh)) { forget(); s.ped = ped; s.veh = veh; s.since = now; }
     if (s.failed || now - s.since < 1500) return;      // the getting-in animation first
     if (!s.resolved) {
-        s.resolved = cabinWheelHook() && resolve(n, ped);
+        s.resolved = cabinWheelHook() && wb::probe::g_passOn.load() && resolve(n, ped);
         s.failed = !s.resolved;
         if (s.failed) log(L"Driver animation: off for this character and car.");
         const uint64_t* r = n.has(kGetEntityModel) ? n.run(kGetEntityModel, {ped.a, ped.b}) : nullptr;
@@ -357,6 +376,17 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         out[k] = by >= 0.999 ? q : blend(wb::cabin::normalized({v[0], v[1], v[2], v[3]}), q, by);
         on[k] = by > 0;
     };
+
+    // The body: the middle of how the animation holds it, from the moments before
+    // it is ours (a lean or a look about barely counts), then kept there.
+    s.bodyW = toward(s.bodyW, here && c.driverHands && (have[kArmL] || have[kArmR]) ? 1 : 0, dt / 0.35);
+    for (int i = 0; i < kBodyCount; ++i) {
+        float v[7];
+        if (!wb::probe::g_limbRec[kBodyAt + i].load() || !wb::probe::limbBase(kBodyAt + i, v)) continue;
+        const Quat now1 = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+        if (s.bodyW <= 0 || s.bodyN[i] < 20) { s.bodyN[i] = std::min(s.bodyN[i] + 1, 300); s.body[i] = s.bodyN[i] == 1 ? now1 : blend(s.body[i], now1, 1.0 / s.bodyN[i]); }
+        if (s.bodyW > 0) show(kBodyAt + i, s.body[i], ease(s.bodyW));
+    }
 
     // The gear stick: from the clutch going down, or a gear change, to just after.
     int gear = g_heldGearNo.load();
