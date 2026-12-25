@@ -274,6 +274,7 @@ Set cruise control for a highway run, switch on a speed limiter in town or try l
 
 - **Launch control** · Stopped in first, hold the clutch (or the brake) and floor the throttle until **Launch control armed**, then let go. The default target is 65% of redline. Shifting to second, travelling above 60 km/h, lifting off or braking ends the launch.
 - **Cruise control and speed limiter** · Map a button for each under **Driving assists**. Cruise works from 20 km/h. The brake or the clutch cancels it and the throttle can always ask for more. The limiter caps you at 50 km/h by default.
+- **ABS and traction control** · Off, Sport or Street, for the wheel pedals. They keep the car steering when the tyres lock or spin. Locked tyres brake hardest in this game, so stops get a little longer with ABS. Leave traction control off to drift.
 - **Ignition cut** is on with the manual gearbox. **Auto-blip and launch control are off** since 0.9. Turn them on under **Driving assists**.
 
 **Counter-steer assist is off by default.** Idle creep is now on the [Stalls & hill starts](#stalls-and-hill-starts) page. Counter-steer assist adds steering input during a slide. Leave it off if you want to catch the drift yourself and just feel the rim guide you.

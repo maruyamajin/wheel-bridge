@@ -87,6 +87,8 @@
 #include "Camera.h"
 #include "CameraKeys.h"
 #include "LookAround.h"
+#include "SlipControl.h"
+#include "DriverPose.h"
 #include "InputWatch.h"
 #include "Cabin.h"
 #include "Drift2.h"
@@ -365,6 +367,7 @@ struct GearConfig {
     double driftMode = 0, weightFeel = 60, clutchLoad = 0;
     double engineBraking = 0, clutchInertia = 0;   // % (Simulation, off by default)
     bool tandem = false;
+    double abs = 0, tc = 0;       // SlipControl.h: off, sport, street
     double csAssist = 0;         // % of the way to opposite lock added to your steering in a slide
     double limiterKmh = 50;      // speed limiter (its button switches it on)
 };
@@ -424,6 +427,10 @@ struct Config {
     double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool cabinStick = true;      // the cabin's gear stick moves to the gear held
+    bool driverHands = false;    // the driver's hands turn the wheel, let go and take hold again
+    bool driverStick = false;    // the hand goes to the gear stick for a shift
+    bool driverFeet = false;     // the feet work the pedals
+    double handLetGo = 90;       // degrees a hand goes with the wheel before it lets go
     bool soundShift = false, soundGrind = true, soundTick = true, gameNotices = false;
     bool gearboxLog = false;     // once-a-second gearbox diagnostics
     bool wheelResearch = false;  // record the car's object for finding wheel data (changes nothing)
@@ -709,6 +716,11 @@ std::atomic<uint64_t> g_blipAt{0};       // a downshift was blipped (no shift ki
 // Tyre force feedback (0.9): the car's own tyre values (the script reads them,
 // the wheel thread and the telemetry use them).
 std::atomic<bool> g_tyreLive{false};
+// For ABS and traction control (SlipControl.h): the last reading, and what they do now.
+std::atomic<float> g_slipLock{0.0f}, g_slipSpin{0.0f}, g_slipTurn{0.0f};
+std::atomic<uint64_t> g_slipAt{0};
+std::atomic<uint32_t> g_slipSeq{0};
+std::atomic<uint64_t> g_absAt{0}, g_tcAt{0};   // last moment each one cut a pedal
 std::atomic<float> g_tyreLock{0.0f}, g_tyreSpin{0.0f}, g_tyreMu{0.0f};
 std::atomic<float> g_tyreUse[4]{}, g_tyreSlip[4]{};
 // Impact kick: 0..1 strength, signed by the steering direction the nose was shoved (right +).
@@ -1340,6 +1352,10 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
+    c.driverHands = iniBool(L"Cabin", L"DriverHands", false);
+    c.driverStick = iniBool(L"Cabin", L"DriverShifts", false);
+    c.driverFeet = iniBool(L"Cabin", L"DriverFeet", false);
+    c.handLetGo = std::clamp(iniDouble(L"Cabin", L"HandsLetGoAt", 90), 40.0, 150.0);
     c.ffb.rackInertia = pct(L"Simulation", L"RackInertia", 0);
     c.ffb.tyreScrub = pct(L"Simulation", L"TyreScrub", 0);
     c.ffb.torqueSteer = pct(L"Simulation", L"TorqueSteer", 50);
@@ -1524,6 +1540,8 @@ void loadConfig(Config& c = g_cfg) {
     if (!std::isfinite(c.gear.weightFeel)) c.gear.weightFeel=0;
     c.gear.clutchLoad = pct(L"Drift2",L"ClutchLoad",0);
     if (!std::isfinite(c.gear.clutchLoad)) c.gear.clutchLoad=0;
+    c.gear.abs = std::round(std::clamp(iniDouble(L"Assists", L"ABS", 0), 0.0, 2.0));
+    c.gear.tc = std::round(std::clamp(iniDouble(L"Assists", L"TractionControl", 0), 0.0, 2.0));
     c.gear.csAssist = std::clamp(iniDouble(L"Assists", L"CounterSteerAssist", 0), 0.0, 100.0);
     c.gear.limiterKmh = std::clamp(iniDouble(L"Assists", L"LimiterKmh", 50), 20.0, 250.0);
     c.clutchAxis = iniAxis(L"Gearbox", L"ClutchAxis", kSlider0);
@@ -2110,7 +2128,8 @@ void updateForces(bool renewDamper, bool refreshWaves) {
                                      : wb::absPulse(g_padBrake.load(std::memory_order_relaxed),
                                                     g_speedMs.load(std::memory_order_relaxed),
                                                     g_airborne.load(std::memory_order_relaxed));
-        const long fromAbs = wb::ffbMagnitude(f.absPulse, 0.5 * lockNow);
+        const double absNow = ageMs(roadNow, g_absAt.load()) < 100 ? std::max(lockNow, 0.6) : lockNow;   // ABS working: the pulse says so
+        const long fromAbs = wb::ffbMagnitude(f.absPulse, 0.5 * absNow);
         // Wheelspin (tyre data): a fine rumble while the tyres spin up.
         const long fromSpin = tyres ? wb::ffbMagnitude(f.wheelspinRumble, 0.4 * g_tyreSpin.load(std::memory_order_relaxed)) : 0;
         // One periodic effect. Leave the tyre cues readable on rough ground.
@@ -4183,6 +4202,39 @@ void runWheel() {
                 }
                 if (block) throttle = 0.0;  // Final authority after all assists, before trigger mapping.
                 g_driveThrottle.store(static_cast<float>(throttle), std::memory_order_relaxed);
+                // ABS and traction control, once per new reading of the tyres.
+                {
+                    static wb::slip::Cap absCap, tcCap;
+                    static uint32_t seq = 0;
+                    static uint64_t stepAt = 0, logAt = 0;
+                    static int cuts[2] = {};
+                    const bool fresh = ageMs(now, g_slipAt.load()) < 200 && !g_airborne.load() && !block &&
+                                       !shHandbrake && ageMs(now, g_handbrakeAt.load()) > 150;
+                    const double road = std::fabs(g_speedMs.load(std::memory_order_relaxed));
+                    const bool absOn = gc.abs > 0 && fresh && road > 3.0 && g_forwardMs.load() > 1.0f;
+                    const bool tcOn = gc.tc > 0 && fresh && brake < 0.3 && gearNo != -1;
+                    if (!absOn) absCap.reset();
+                    if (!tcOn) tcCap.reset();
+                    const uint32_t s = g_slipSeq.load();
+                    if (s != seq) {
+                        const double dt = stepAt ? (now - stepAt) / 1000.0 : 0.0;
+                        const bool was[2] = {absCap.active, tcCap.active};
+                        if (absOn) absCap.step(g_slipLock.load(), g_slipTurn.load(), wb::slip::absLimits(int(gc.abs)), brake, dt);
+                        if (tcOn) tcCap.step(g_slipSpin.load(), g_slipTurn.load(), wb::slip::tcLimits(int(gc.tc)), throttle, dt);
+                        cuts[0] += absCap.active && !was[0]; cuts[1] += tcCap.active && !was[1];
+                        seq = s; stepAt = now;
+                    }
+                    if (absOn) brake = absCap.apply(brake);
+                    if (tcOn) throttle = tcCap.apply(throttle);
+                    if (absOn && absCap.active) g_absAt.store(now);
+                    if (tcOn && tcCap.active) g_tcAt.store(now);
+                    if ((absOn && absCap.active) || (tcOn && tcCap.active)) if (now - logAt > 2000) {
+                        logAt = now;
+                        log(fmt(L"%ls working: %ls slip %.0f%%, pedal cut to %.0f%% (%.0f km/h, turning %.0f%%; ABS %d times, traction control %d).",
+                                absCap.active ? L"ABS" : L"Traction control", absCap.active ? L"brake" : L"drive", (absCap.active ? g_slipLock.load() : g_slipSpin.load()) * 100.0,
+                                (absCap.active ? absCap.cap : tcCap.cap) * 100.0, road * 3.6, g_slipTurn.load() * 100.0, cuts[0], cuts[1]));
+                    }
+                }
                 double rt = throttle, lt = brake;
                 bool handbrake = false;
                 if (g_manualActive.load(std::memory_order_relaxed) && !g_brakeReverses.load(std::memory_order_relaxed) &&
@@ -4234,7 +4286,7 @@ void runWheel() {
                     static uint64_t watchSession = 0;
                     const auto session = g_driverSession.load();
                     if (watchSession != session) { watch.reset(); watchSession = session; }
-                    const bool skip = timedGear <= 0 || block || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
+                    const bool skip = timedGear <= 0 || block || ageMs(now, g_absAt.load()) < 500 || ageMs(now, g_tcAt.load()) < 500 || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
                                       g_limiterOn.load() || g_launchState.load() != 0 || handbrake || g_airborne.load() ||
                                       g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02);
                     const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip);
@@ -6011,6 +6063,7 @@ struct TyreFeelState {
     bool live = false, loggedLive = false, loggedBad = false;
 };
 TyreFeelState g_tyres;
+double g_slipSteer = 0;   // the game's steering input (gameCarTick), script thread
 
 // Saved as three numbers: below 60 km/h, 60-110, above 110.
 void saveTyreGrip(TyreFeelState& t) {
@@ -6129,6 +6182,12 @@ void tyreTick(bool driving, double speed) {
     t.latest=smp;
     t.feel = t.model.step(smp, dt, speed, g_cfg.ffb.tyreLimitLight / 100.0);
     t.live = true;
+    {
+        const wb::slip::Now sl = wb::slip::measure(smp, g_slipSteer);
+        g_slipLock.store(static_cast<float>(sl.lock)); g_slipSpin.store(static_cast<float>(sl.spin)); g_slipTurn.store(static_cast<float>(sl.turn));
+        g_slipAt.store(now);
+        g_slipSeq.fetch_add(1);
+    }
     g_tyreLock.store(static_cast<float>(t.feel.lock));
     // Wheelspin rumble: as the tyres break loose, not through a drift
     // (spinning rears are what a drift is).
@@ -6605,6 +6664,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
+    {"Hands turn the wheel", "The driver's hands turn with your real wheel. On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Needs the 1:1 steering wheel. Stop once with the wheel straight, then turn it, to start it."},
+    {"Hands let go at", "How far a hand goes round with the wheel before it lets go and takes hold again. Lower: it lets go sooner."},
+    {"Hand to the gear stick", "The hand nearest the gear stick goes to it when you press the clutch or change gear, then back to the wheel. Only in cars with a gear stick, with the manual gearbox."},
+    {"Feet on the pedals", "The driver's right foot presses the gas and moves across to the brake; the left foot works the clutch."},
+    {"ABS", "Eases the brake when the tyres lock, so you can still steer. In this game a locked tyre brakes hardest, so stops get a little longer. Sport steps in late, Street early. Wheel pedals only; off with the handbrake."},
+    {"Traction control", "Eases the gas when the driven tyres spin, more while you corner. Sport allows some slide, Street very little. Switch it off to drift. Wheel pedals only."},
     {"Gear stick follows the gear", "The cabin's gear stick moves to the gear you hold: 1 forward-left, 2 back-left ... R right and back, N in the middle. Found by its bone name, or else by its place beside the seat (see the log)."},
     {"ABS pulse", "A fast pulse in the wheel while ABS works under hard braking."},
     {"Standstill weight", "How heavy the wheel feels when the car is stopped (tyres scrubbing on the ground)."},
@@ -7049,6 +7114,9 @@ void buildMenu() {
         num("Counter-steer assist", L"Assists", L"CounterSteerAssist", &c.gear.csAssist, 1, 0, 100, 5, "%", 0),
         num("Weight transfer", L"Drift2", L"WeightFeel", &c.gear.weightFeel, 1, 0, 100, 5, "%", 0),
         num("Clutch load", L"Drift2", L"ClutchLoad", &c.gear.clutchLoad, 1, 0, 100, 5, "%", 0),
+        sub("Pedals"),
+        num("ABS", L"Assists", L"ABS", &c.gear.abs, 1, 0, 2, 1, "", 0),
+        num("Traction control", L"Assists", L"TractionControl", &c.gear.tc, 1, 0, 2, 1, "", 0),
         sub("Gearbox"),
         tog("Auto-blip on downshifts", L"Assists", L"AutoBlip", &c.gear.autoBlip),
         tog("Ignition cut on upshifts", L"Assists", L"IgnitionCut", &c.gear.ignitionCut),
@@ -7121,6 +7189,12 @@ void buildMenu() {
         head("Cabin"),
         tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
         tog("Gear stick follows the gear", L"Cabin", L"GearStick", &c.cabinStick),
+        sub("Driver animation"),
+        tog("Hands turn the wheel", L"Cabin", L"DriverHands", &c.driverHands),
+        num("Hands let go at", L"Cabin", L"HandsLetGoAt", &c.handLetGo, 1, 40, 150, 10, " deg", 0),
+        tog("Hand to the gear stick", L"Cabin", L"DriverShifts", &c.driverStick),
+        tog("Feet on the pedals", L"Cabin", L"DriverFeet", &c.driverFeet),
+        sub("Sounds"),
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
         tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
         tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
@@ -7535,6 +7609,7 @@ std::string itemValue(const Item& it, bool learning) {
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
+    if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
     if (it.value == &g_cfg.povDpad) { static const char* const m[] = {"Off", "Game D-pad", "Look around"}; return m[std::clamp(int(g_cfg.povDpad), 0, 2)]; }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.hud.phoneMode) {
@@ -10169,7 +10244,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10354,7 +10429,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -11508,9 +11583,13 @@ void* before = nullptr;    // what it called before
 bool tried = false;
 Entity veh;
 uint64_t vehAt = 0, report = 0;
+int wheelBone = -1;            // for the driver animation: the steering wheel's bone,
+bool stickPlaced = false;      // and where the gear stick stands in the car
+wb::cam::Vec stickAt;
 }
 void cabinWheelStop() {
     using namespace cabin_state;
+    for (auto& x : wb::probe::g_limbOn) x.store(false);
     wb::probe::g_wheelRec = 0;
     if (call && wb::probe::restore(call, before)) call = nullptr;
 }
@@ -11584,6 +11663,7 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
     }
     if (index < 0) { log(L"Cabin wheel: no steering-wheel bone found in this car."); return 0; }
     const bool placed = local(index, at);
+    cabin_state::wheelBone = index;
     int i = index;
     for (int p = 0; p < parts.count; ++p) {
         if (i < static_cast<int>(parts.n[p])) {
@@ -11650,6 +11730,7 @@ int cabinStickRecords(Natives& n, const Entity& veh, const wb::cam::Vec& eye, ui
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
     const bool placed = local(index, at);
+    cabin_state::stickPlaced = placed; cabin_state::stickAt = at;
     // Every bone at the same spot (copies of the part) moves with it.
     std::wstring list;
     for (int i = 0; i < bones && i < 1000 && found < wb::probe::kStickRecs; ++i) {
@@ -11731,6 +11812,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         return;
     }
     vehAt = 0;   // one look per car
+    cabin_state::wheelBone = -1; cabin_state::stickPlaced = false;
     if (!cabinWheelHook()) return;
     const auto& c = g_cockpit;
     const wb::cam::Vec eye = c.learned ? c.learnedEye : wb::cam::Vec{-0.35, -0.15, 0.75};
@@ -11753,6 +11835,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
     report = now + 3000;
 }
 
+#include "DriverPose.inl"
 #include "RecordViews.inl"
 
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
@@ -12395,6 +12478,8 @@ double carLightValue(const std::string& v) {
     if (v == "engine_off") return (c.ignition.off || g_stalled.load()) ? 1 : 0;
     if (v == "cruise") return g_cruiseOn.load() ? 1 : 0;
     if (v == "limiter") return g_limiterOn.load() ? 1 : 0;
+    if (v == "abs") return ageMs(GetTickCount64(), g_absAt.load()) < 150 ? 1 : 0;
+    if (v == "tc") return ageMs(GetTickCount64(), g_tcAt.load()) < 150 ? 1 : 0;
     if (v == "launch") return g_launchState.load() != 0 ? 1 : 0;
     if (v == "hazards") return c.hazards ? 1 : 0;
     return 0;
@@ -13274,6 +13359,7 @@ struct ScriptNitroScan {
 
 #if WB_RESEARCH
 #include "CarResearch.inl"
+#include "SteerStudy.inl"
 #endif
 
 Natives loadNatives() {
@@ -13950,6 +14036,7 @@ void scriptMain() {
                     }
                     tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
+                    g_slipSteer = g_gameCar.carOk ? g_gameCar.car.steer : 0.0;
                     engineDashTick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
                     // guessing from shift timing or number of forward gears.
@@ -14469,6 +14556,7 @@ void scriptMain() {
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
 #if WB_RESEARCH
             carresearch::tick(natives,camVeh,driving,speed);
+            steerstudy::tick(natives,camVeh,driving,speed);
 #endif
             if (!driving && g_driving.load()) {
                 finishRoadCapture();
@@ -14501,6 +14589,7 @@ void scriptMain() {
             const double camStart = hudSeconds();
             cockpitTick(natives, camVeh, ped);
             cabinWheelTick(natives, camVeh);
+            driverpose::tick(natives, camVeh, ped, driving);
             radarTick(natives, camVeh);
             simhubTick(natives, camVeh, speed);
             nativeSwingTick(natives, camVeh, camStart);

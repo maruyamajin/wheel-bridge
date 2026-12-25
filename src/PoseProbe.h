@@ -95,9 +95,45 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
     return normalized(mul(axisAngle(1, 0, 0, -forwardDeg * k), mul(axisAngle(0, 1, 0, rightDeg * k), rest)));
 }
 
+// The driver's arms and legs (DriverPose.inl): the animation's own local pose of
+// twelve bones, and the poses to show instead, a limb (three bones) at a time.
+constexpr int kLimbBones = 12;
+inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
+inline std::atomic<float> g_limbBase[kLimbBones][7]{};
+inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
+inline std::atomic<bool> g_limbOn[kLimbBones / 3]{};
+inline float g_limbPose[4][kLimbBones][4]{};     // the last four sets; the hook reads the newest
+inline std::atomic<int> g_limbNewest{0};
+inline bool limbBase(int k, float (&v)[7]) {
+    if (!g_limbSeen[k].load(std::memory_order_acquire)) return false;
+    for (int i = 0; i < 7; ++i) v[i] = g_limbBase[k][i].load(std::memory_order_relaxed);
+    return true;
+}
+inline void limbSet(const wb::cabin::Quat (&q)[kLimbBones], const bool (&on)[kLimbBones / 3]) {
+    const int next = (g_limbNewest.load(std::memory_order_relaxed) + 1) & 3;
+    for (int k = 0; k < kLimbBones; ++k) {
+        g_limbPose[next][k][0] = float(q[k].x); g_limbPose[next][k][1] = float(q[k].y);
+        g_limbPose[next][k][2] = float(q[k].z); g_limbPose[next][k][3] = float(q[k].w);
+    }
+    g_limbNewest.store(next, std::memory_order_release);
+    for (int l = 0; l < kLimbBones / 3; ++l) g_limbOn[l].store(on[l], std::memory_order_release);
+}
+inline void limbBone(uintptr_t r, float* out) {
+    if (r < g_limbLo.load(std::memory_order_relaxed) || r >= g_limbHi.load(std::memory_order_relaxed)) return;
+    for (int k = 0; k < kLimbBones; ++k) {
+        if (r != g_limbRec[k].load(std::memory_order_relaxed)) continue;
+        for (int i = 0; i < 7; ++i) g_limbBase[k][i].store(out[i], std::memory_order_relaxed);
+        g_limbSeen[k].fetch_add(1, std::memory_order_release);
+        if (g_limbOn[k / 3].load(std::memory_order_acquire))
+            std::memcpy(out, g_limbPose[g_limbNewest.load(std::memory_order_acquire)][k], 16);
+        return;
+    }
+}
+
 inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* places, const float* record) {
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
+    limbBone(r, out);
     if (r && r == g_wheelRec.load(std::memory_order_relaxed)) {
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
