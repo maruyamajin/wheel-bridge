@@ -117,9 +117,9 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
 }
 
 // The driver's bones (DriverPose.inl): the animation's own local pose of the arms
-// and legs (12), the fingers (32) the upper body (14) and the thumbs (8), and the poses to show instead. And the head,
+// and legs (12), the fingers (32) the upper body (14), the thumbs (8) and the small bones of the arms (64), and the poses to show instead. And the head,
 // drawn at nothing while the view is from inside it.
-constexpr int kLimbBones = 68;
+constexpr int kLimbBones = 132;
 inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
 inline std::atomic<float> g_limbBase[kLimbBones][7]{};
 inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
@@ -155,9 +155,9 @@ inline void limbBone(uintptr_t r, float* out) {
         return;
     }
     if (r < g_limbLo.load(std::memory_order_relaxed) || r >= g_limbHi.load(std::memory_order_relaxed)) return;
+    if (!isOurs(g_pedSkeleton)) return;         // first: everybody's bones come by here
     for (int k = 0; k < kLimbBones; ++k) {
         if (r != g_limbRec[k].load(std::memory_order_relaxed)) continue;
-        if (!isOurs(g_pedSkeleton)) return;
         for (int i = 0; i < 7; ++i) g_limbBase[k][i].store(out[i], std::memory_order_relaxed);
         g_limbSeen[k].fetch_add(1, std::memory_order_release);
         if (g_limbOn[k].load(std::memory_order_acquire))

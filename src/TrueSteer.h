@@ -38,7 +38,6 @@ struct Front {                    // one reading; 0 left, 1 right
 struct Settings {
     double limitLight = 0.5;      // how light the rim goes at the limit, 0..1
     double pull = 0.5;            // torque steer and brake pull, 0..1
-    double catches = 0.35;        // Counter-steer pull, 0..1: how hard it turns into a slide
 };
 
 // How far the tail is out, 0..1: how much more the rear tyres slip than the front
@@ -52,6 +51,21 @@ inline double tailOut(double vRight, double vForward, double yawLeft, double whe
     const double t = rear < 6.0 ? 0.0 : std::clamp((rear - 0.8 * front - 2.0) / 8.0, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t) * std::clamp((vForward - 3.0) / 3.0, 0.0, 1.0);
 }
+
+// With the tail out the Realistic style's force takes over (its Counter-steer
+// pull is what players know and drift with); with the tyres gripping again it
+// hands back, slower, so a transition isn't chopped up. 0..1.
+class SlideShare {
+public:
+    void reset() { share_ = 0; }
+    double step(double tail, double dt) {
+        tail = std::clamp(tail, 0.0, 1.0);
+        if (dt > 0 && dt < 0.3) share_ += (tail - share_) * (1.0 - std::exp(-dt / (tail > share_ ? 0.10 : 0.45)));
+        return share_;
+    }
+private:
+    double share_ = 0;
+};
 
 constexpr double kStiffness = 0.13;   // force per load and degree of slip
 
@@ -98,17 +112,8 @@ public:
     // Every pass of the wheel thread: the latest reading, the front wheel angle
     // the rim asks for, seconds since the last pass. About -1.4..1.4; 1 is the
     // strongest pull at the load the car has at rest.
-    //
-    // `tail` (tailOut): in a slide the front tyres are past their peak all the
-    // time, and the lightness that warns of the front washing wide would leave the
-    // rim dead just when it should run to opposite lock (a drive on 2026-12-26: 0.1
-    // to 0.3 of the full pull). Then the steady trail counts in full, as with a
-    // drift car's extra caster, and Counter-steer pull adds to it. Which way it
-    // turns is still only the tyres' own force.
-    double step(const Front& r, double wantDeg, double dt, const Settings& s, double tail = 0.0) {
+    double step(const Front& r, double wantDeg, double dt, const Settings& s) {
         if (!valid(r) || !std::isfinite(wantDeg)) return 0.0;
-        tail_ += (std::clamp(tail, 0.0, 1.0) - tail_) * (dt > 0 && dt < 0.3 ? 1.0 - std::exp(-dt / (tail > tail_ ? 0.06 : 0.25)) : 1.0);
-        const double light = s.limitLight * (1.0 - tail_), gain = 1.0 + 2.0 * std::clamp(s.catches, 0.0, 1.0) * tail_;
         const double k = started_ && dt > 0 && dt < 0.3 ? 1.0 - std::exp(-dt / kSmooth) : 1.0;
         started_ = true;
         angle_ += (r.wheelDeg - angle_) * k;
@@ -126,13 +131,13 @@ public:
             // Driving and braking use up the same grip.
             const double side = std::fabs(now) / most, along = std::min(1.0, std::fabs(lon_[w]) / most);
             const double used = std::min(1.0, std::hypot(side, along));
-            const double pull = used > 1e-6 ? aligning(used, light) * side / used : 0.0;
+            const double pull = used > 1e-6 ? aligning(used, s.limitLight) * side / used : 0.0;
             align -= (now > 0 ? 1.0 : -1.0) * pull * load_[w] / r.restLoad;
         }
         lonDiff = (lon_[0] - lon_[1]) / r.restLoad;
         lonSum = std::max(0.0, lon_[0] + lon_[1]) / r.restLoad;
         const double tug = std::clamp(s.pull, 0.0, 1.0) * std::clamp(3.0 * lonDiff + 0.30 * lonSum, -0.6, 0.6);
-        return std::clamp(align * gain, -1.6 - tail_, 1.6 + tail_) + tug * (1.0 - 0.7 * tail_);
+        return std::clamp(align, -1.6, 1.6) + tug;
     }
 private:
     static constexpr double kSmooth = 0.025;
@@ -141,7 +146,7 @@ private:
         for (int w = 0; w < 2; ++w) ok = ok && std::isfinite(r.lat[w]) && std::isfinite(r.lon[w]) && std::isfinite(r.load[w]);
         return ok;
     }
-    double lat_[2] = {}, lon_[2] = {}, load_[2] = {}, angle_ = 0, tail_ = 0;
+    double lat_[2] = {}, lon_[2] = {}, load_[2] = {}, angle_ = 0;
     bool started_ = false;
 };
 

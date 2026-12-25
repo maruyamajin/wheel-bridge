@@ -17,8 +17,8 @@ constexpr int kFingerAt = kLimbs * 3;
 const char* const kBody[] = {"SKEL_Pelvis", "SKEL_Spine_Root", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Spine4", "SKEL_Spine5", "SKEL_Spine6",
                              "SKEL_Neck_1", "SKEL_Neck_2", "SKEL_Neck0", "SKEL_L_Clavicle", "SKEL_R_Clavicle"};
 constexpr int kBodyAt = kFingerAt + 32, kBodyCount = static_cast<int>(std::size(kBody));
-constexpr int kThumbAt = kBodyAt + kBodyCount;
-static_assert(kThumbAt + 8 <= wb::probe::kLimbBones);
+constexpr int kThumbAt = kBodyAt + kBodyCount, kHelperAt = kThumbAt + 8, kHelpers = 32;
+static_assert(kHelperAt + 2 * kHelpers <= wb::probe::kLimbBones);
 constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 16 + finger * 4 + joint; }
 
 struct State {
@@ -32,6 +32,11 @@ struct State {
     int bodyN[kBodyCount]{};
     double bodyW = 0;
     Finger finger[2][4], thumb[2];
+    // The small bones of each arm: whose child (0 upper arm, 1 forearm, 2 hand), how
+    // far along it, and its own pose.
+    struct Helper { int of = 0; double t = 0; Quat rest; };
+    Helper helper[2][kHelpers];
+    int helpers[2]{};
     bool thumbs = false, natural[2]{};
     Quat plain[2][3];                    // the arm in the skeleton's own pose: nothing twisted
     int fingerBones = 4;
@@ -192,6 +197,54 @@ bool resolve(Natives& n, const Entity& ped) {
             if (s.natural[h]) s.plain[h][j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
         }
     }
+    // The small bones along each arm: they carry its twist, its muscles and what is
+    // worn on it. A bone whose place in the skeleton is where it is seen from an arm
+    // bone hangs from that bone.
+    {
+        constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
+        std::vector<V> at(static_cast<size_t>(bones), V{99, 99, 99});
+        if (n.has(kBonePos)) for (int i = 0; i < bones; ++i) {
+            wb::cam::Vec w;
+            if (vecOf(n.run(kBonePos, {ped.a, ped.b, static_cast<uint64_t>(i)}), w)) inPed(n, ped, w, at[static_cast<size_t>(i)]);
+        }
+        for (int h = 0; h < 2; ++h) {
+            s.helpers[h] = 0;
+            for (int k = 0; k < kHelpers; ++k) { wb::probe::g_limbSeen[kHelperAt + h * kHelpers + k].store(0); wb::probe::g_limbRec[kHelperAt + h * kHelpers + k].store(0); }
+            if (!s.natural[h]) continue;
+            V o[4]; Quat q[3];
+            bool seen = true;
+            for (int k = 0; k < 3; ++k) seen = seen && bone(n, ped, boneTag(kBones[h][k + 1]), {0, 0, 0}, o[k]) && boneTurn(n, ped, boneTag(kBones[h][k + 1]), q[k]);
+            if (!seen) continue;
+            const double lens[3] = {len(o[1] - o[0]), len(o[2] - o[1]), 0.1};
+            int counts[3]{};
+            std::wstring list;
+            int i = -1;
+            for (int p = 0; p < parts.count; ++p) for (uint32_t b = 0; b < parts.n[p]; ++b) {
+                ++i;
+                const uintptr_t rec = parts.at[p] + static_cast<uintptr_t>(b) * 0x50;
+                bool known = false;
+                for (int k = 0; k < kHelperAt; ++k) known = known || wb::probe::g_limbRec[k].load() == rec;
+                float v[12];
+                if (known || s.helpers[h] >= kHelpers || at[static_cast<size_t>(i)].x > 90 || len(at[static_cast<size_t>(i)] - o[1]) > 0.6 || !g_link.mem.get(rec, v, sizeof(v)) ||
+                    std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) > 0.01) continue;
+                const V place{v[4], v[5], v[6]};
+                if (len(place) < 0.002) continue;                  // (right on another bone: can't tell which)
+                for (int k = 0; k < 3; ++k) {
+                    if (len(turn(wb::cabin::conj(q[k]), at[static_cast<size_t>(i)] - o[k]) - place) > 0.004 || len(place) > lens[k] + 0.06) continue;
+                    auto& x = s.helper[h][s.helpers[h]];
+                    x.of = k;
+                    const V axis = k == 0 ? turn(wb::cabin::conj(q[0]), o[1] - o[0]) : turn(wb::cabin::conj(q[1]), o[2] - o[1]);
+                    x.t = k == 2 ? 1 : dot(place, unit(axis)) / lens[k];
+                    x.rest = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+                    wb::probe::g_limbRec[kHelperAt + h * kHelpers + s.helpers[h]].store(rec);
+                    list += fmt(L" %d:%c%.0f%%", i, L"ufh"[k], x.t * 100);
+                    ++s.helpers[h]; ++counts[k];
+                    break;
+                }
+            }
+            log(fmt(L"Driver animation: %ls: %d small bones on the upper arm, %d on the forearm, %d on the hand:", kNames[h], counts[0], counts[1], counts[2]) + list);
+        }
+    }
     {   // For the log, once: helper bones along the right forearm (they carry its twist).
         static bool said = false;
         constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
@@ -346,6 +399,13 @@ void rimKnown() {
     if (swscanf(t.c_str(), L"%lf %lf", &r, &d) == 2 && r > 13 && r < 24 && std::fabs(d) < 8) { s.rimCm = r; s.depthCm = d; s.seenN = 60; }
 }
 
+// A bone's turn in the skeleton's own pose (an open, relaxed hand), if it reads.
+void ownPose(int k, Quat& q) {
+    float v[4];
+    const auto rec = wb::probe::g_limbRec[k].load();
+    if (rec && g_link.mem.get(rec, v, sizeof(v)) && std::fabs(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3] - 1) < 0.01) q = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+}
+
 // Keep the pose the animation has right now; from here the limb is ours.
 bool freeze(int l, const Limb& now) {
     if (l <= kArmR) {
@@ -358,6 +418,7 @@ bool freeze(int l, const Limb& now) {
                 if (!wb::probe::limbBase(fingerBone(l, f, j), v)) return false;
                 g.q[j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
                 g.at[j] = {v[4], v[5], v[6]};
+                ownPose(fingerBone(l, f, j), g.q[j]);
             }
             g.find();
         }
@@ -370,6 +431,9 @@ bool freeze(int l, const Limb& now) {
     s.pose[l] = now;
     if (l <= kArmR) {
         if (s.natural[l]) for (int j = 0; j < 3; ++j) s.pose[l].q[j] = s.plain[l][j];
+        int along = 0;
+        for (int k = 0; k < s.helpers[l]; ++k) along += s.helper[l][k].of == 1 && s.helper[l][k].t > 0.15 && s.helper[l][k].t < 0.95;
+        s.pose[l].foreRoll = along >= 2 ? 0.0 : 0.65;               // the forearm's own twist bones spread it
         Finger& t = s.thumb[l];
         t.bones = wb::probe::g_limbRec[kThumbAt + l * 4 + 3].load() ? 4 : 3;
         for (int j = 0; s.thumbs && j < t.bones; ++j) {
@@ -377,6 +441,7 @@ bool freeze(int l, const Limb& now) {
             if (!wb::probe::limbBase(kThumbAt + l * 4 + j, v)) { s.thumbs = false; break; }
             t.q[j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
             t.at[j] = {v[4], v[5], v[6]};
+            ownPose(kThumbAt + l * 4 + j, t.q[j]);
         }
     }
     s.frozen[l] = true;
@@ -492,7 +557,6 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         V at, touch; Quat facing, q[3];
         holdRim(s.rim, s.shape[i], h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing, &touch);
         armTo(limb[i], s.shape[i], touch, rimGrip(s.shape[i]), facing, hang, q, &s.roll[i][0]);
-        double first = 62 - 42 * h.lift, second = 128 - 88 * h.lift;           // closed round the rim, open off it
         const double k = stickHand ? ease(s.onStick) : 0;
         if (k > 0) {
             const V tilt = s.fwd * (0.13 * std::sin(wb::probe::g_stickForward.load() * 0.01745)) + s.right * (0.13 * std::sin(wb::probe::g_stickRight.load() * 0.01745));
@@ -501,20 +565,26 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
             holdKnob(s.shape[i], knob, s.fwd, s.right, s.up, at, facing);
             armTo(limb[i], s.shape[i], knob, s.shape[i].dir * (s.shape[i].size * 0.80) + s.shape[i].palm * 0.035, facing, hang, q2, &s.roll[i][1]);
             for (int j = 0; j < 3; ++j) q[j] = blend(q[j], q2[j], k);
-            first += (38 - first) * k; second += (85 - second) * k;
         }
         const double by = ease(s.w[i]);
+        Quat turned[4];
         if (s.thumbs) {
-            Quat a, b;
-            thumbOver(s.thumb[i], s.shape[i], std::max(h.lift, k), a, b);
-            for (int j = 0; j < s.thumb[i].bones; ++j) show(kThumbAt + i * 4 + j, j == 1 ? a : j == 2 ? b : s.thumb[i].q[j], by);
+            s.thumb[i].over(s.shape[i], std::max(h.open, 0.6 * k), turned);
+            for (int j = 0; j < s.thumb[i].bones; ++j) show(kThumbAt + i * 4 + j, turned[j], by);
         }
         for (int j = 0; j < 3; ++j) show(i * 3 + j, q[j], by);
         for (int f = 0; f < 4; ++f) {
             const Finger& g = s.finger[i][f];
-            Quat a, b;
-            g.curl(s.shape[i], first, second, a, b);
-            for (int j = 0; j < g.bones; ++j) show(fingerBone(i, f, j), j == g.knuckle ? a : j == g.knuckle + 1 ? b : g.q[j], by);
+            double bend[3];
+            fingerBends(f, h.open, k, bend);
+            g.curl(s.shape[i], bend, turned);
+            for (int j = 0; j < g.bones; ++j) show(fingerBone(i, f, j), turned[j], by);
+        }
+        // The small bones go with the arm as it is now.
+        const Limb& arm = limb[i];
+        for (int j = 0; j < s.helpers[i]; ++j) {
+            const auto& x = s.helper[i][j];
+            show(kHelperAt + i * kHelpers + j, x.of == 0 ? upperHelper(x.rest, x.t, q[0], arm.q[0], arm.lower) : x.of == 1 ? foreHelper(x.rest, x.t, q[2], arm.q[2], arm.end) : x.rest, by);
         }
     }
     // The feet.

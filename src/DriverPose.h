@@ -61,6 +61,7 @@ struct Limb {
     V root;
     Quat q[3];
     V lower, end;             // the lower bone's and the end's place in their parents
+    double foreRoll = 0.65;   // how much of a hand's roll the forearm bone takes (0 with twist bones: they spread it)
     struct World { Quat r[3]; V mid, tip; };
     World world() const {
         World w;
@@ -74,9 +75,8 @@ struct Limb {
 };
 // New local poses that put the end at `to`, turned as `facing` (null: it keeps
 // its angle to the lower bone). The elbow or knee stays on the side it was, or
-// goes toward `bend`. Most of a hand's roll is the forearm's, as in a real arm:
+// goes toward `bend`. A hand's roll is spread along the forearm, as in a real arm:
 // a wrist hardly twists.
-constexpr double kForearmRoll = 0.65;
 inline double rollAbout(const Quat& q, V axis) {   // degrees of a turn that go round this axis
     const double d = dot({q.x, q.y, q.z}, unit(axis));
     double a = 2 * std::atan2(d, q.w) * 180 / 3.14159265358979;
@@ -106,70 +106,104 @@ inline void reach(const Limb& limb, V to, const Quat* facing, Quat (&out)[3], co
         const Quat off = cabin::mul(cabin::mul(cabin::conj(r1), *facing), cabin::conj(limb.q[2]));
         double a = rollAbout(off, limb.end);
         if (roll) { a += 360 * std::round((*roll - a) / 360); *roll = a; }     // no jump past half a turn
-        r1 = cabin::normalized(cabin::mul(r1, about(limb.end, kForearmRoll * a)));
+        r1 = cabin::normalized(cabin::mul(r1, about(limb.end, limb.foreRoll * a)));
     }
     out[0] = cabin::normalized(cabin::mul(cabin::conj(limb.parent), r0));
     out[1] = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
     out[2] = facing ? cabin::normalized(cabin::mul(cabin::conj(r1), *facing)) : limb.q[2];
 }
 
+// The small bones along an arm that carry its twist and its muscles, and what is
+// worn there (a watch). `rest`: the bone's own pose in the skeleton; t: how far
+// along the arm bone it sits, 0..1. The arm's own pose decides theirs.
+inline double twistOf(const Quat& now, const Quat& rest, V axis) { return rollAbout(cabin::mul(now, cabin::conj(rest)), axis); }
+inline Quat foreHelper(const Quat& rest, double t, const Quat& hand, const Quat& handRest, V axis) {
+    const Quat off = cabin::normalized(cabin::mul(hand, cabin::conj(handRest)));          // what the wrist does, in the forearm's frame
+    const double roll = rollAbout(off, axis);
+    const Quat bend = cabin::mul(cabin::conj(about(axis, roll)), off);
+    t = std::clamp(t, 0.0, 1.0);
+    Quat q = about(axis, roll * t);
+    if (t > 0.9) q = cabin::mul(q, blend({}, bend, 0.5));                                  // at the wrist: half its bend too
+    return cabin::normalized(cabin::mul(q, rest));
+}
+inline Quat upperHelper(const Quat& rest, double t, const Quat& upper, const Quat& upperRest, V axis) {
+    const double roll = rollAbout(cabin::mul(cabin::conj(upperRest), upper), axis);
+    return cabin::normalized(cabin::mul(about(axis, -roll * (1 - std::clamp(t, 0.0, 1.0))), rest));
+}
+
 inline double ease(double k) { k = std::clamp(k, 0.0, 1.0); return k * k * (3 - 2 * k); }
 inline double toward(double v, double to, double step) { return v < to ? std::min(to, v + step) : std::max(to, v - step); }
 
+// Slow away, slow in, no jerk at either end.
+inline double glide(double k) { k = std::clamp(k, 0.0, 1.0); return k * k * k * (10 + k * (6 * k - 15)); }
+
 // One hand on the rim. angle: how far round from its resting place, degrees;
-// lift: 0 on the rim, 1 fully open and off it.
+// lift: 0 on the rim, 1 clear of it; open: 0 fingers closed round it, 1 open.
 struct Hand {
     enum State { kHold, kMove, kLoose } state = kHold;
-    double angle = 0, lift = 0, grip = 0;      // grip: the wheel's angle when this hand sits at rest
-    double from = 0, to = 0, t = 0;
+    double angle = 0, lift = 0, open = 0, grip = 0;      // grip: the wheel's angle when this hand sits at rest
+    double from = 0, to = 0, t = 0, held = 1, takes = 0.4;
 };
 struct Grip {
     Hand hand[2];
     double last = 0, rate = 0, still = 0, fast = 0;
     bool started = false;
-    static constexpr double kMoveS = 0.30, kApart = 95;   // of the 180 degrees between them, 85 stay
+    static constexpr double kApart = 95;        // of the 180 degrees between them, 85 stay
 
     void reset() { *this = Grip{}; }
     // wheel: the real wheel, degrees. limit: how far a hand goes with it.
-    // held[i]: that hand is busy elsewhere (the gear stick) and takes hold again after.
+    // busy[i]: that hand is elsewhere (the gear stick) and takes hold again after.
     void step(double wheel, double limit, double dt, const bool (&busy)[2]) {
         dt = std::clamp(dt, 0.0, 0.1);
         if (!started) { started = true; last = wheel; for (Hand& h : hand) h.grip = wheel - std::clamp(wheel, -limit * 0.5, limit * 0.5); }
         if (dt > 0) rate += ((wheel - last) / dt - rate) * (1 - std::exp(-dt / 0.05));
         last = wheel;
-        fast = std::fabs(rate) > 700 ? fast + dt : 0;
+        fast = std::fabs(rate) > 520 ? fast + dt : 0;
         still = std::fabs(rate) < 60 ? still + dt : 0;
+        auto start = [&](Hand& h, double from, double to) {
+            h.state = Hand::kMove; h.t = 0; h.from = from; h.to = to;
+            // A longer way takes longer; a quick wheel hurries it.
+            h.takes = std::clamp(0.30 + std::fabs(to - from) / 700.0 - std::fabs(rate) / 6000.0, 0.28, 0.50);
+        };
         for (int i = 0; i < 2; ++i) {
             Hand& h = hand[i];
             Hand& other = hand[1 - i];
             const bool otherOff = other.state == Hand::kMove || busy[1 - i];
-            if (busy[i]) { h.state = Hand::kHold; h.angle = toward(h.angle, 0, 400 * dt); h.lift = toward(h.lift, 0, dt / 0.12); h.grip = wheel - h.angle; continue; }
-            if (h.state != Hand::kLoose && fast > 0.06) { h.state = Hand::kLoose; }
+            if (busy[i]) { h.state = Hand::kHold; h.held = 0; h.angle = toward(h.angle, 0, 400 * dt); h.lift = toward(h.lift, 0, dt / 0.15); h.open = toward(h.open, 0, dt / 0.15); h.grip = wheel - h.angle; continue; }
+            if (h.state != Hand::kLoose && fast > 0.07) h.state = Hand::kLoose;
             if (h.state == Hand::kLoose) {
-                h.lift = toward(h.lift, 1, dt / 0.10);
-                h.angle = toward(h.angle, 0, 500 * dt);
-                if (std::fabs(rate) < 300) { h.state = Hand::kMove; h.from = h.angle; h.to = 0; h.t = 0.5; }
+                // The wheel runs through loose hands that stay round it.
+                h.open = toward(h.open, 0.55, dt / 0.12);
+                h.lift = toward(h.lift, 0.12, dt / 0.12);
+                h.angle += (0 - h.angle) * (1 - std::exp(-dt / 0.16));
+                if (std::fabs(rate) < 260) { h.state = Hand::kHold; h.held = 0; h.grip = wheel - h.angle; }
                 continue;
             }
             if (h.state == Hand::kHold) {
+                h.held += dt;
                 h.lift = toward(h.lift, 0, dt / 0.12);
+                h.open = toward(h.open, 0, dt / 0.16);
                 const double want = wheel - h.grip;
-                if (std::fabs(want) > limit && !otherOff) {
-                    h.state = Hand::kMove; h.t = 0; h.from = std::clamp(want, -limit, limit);
-                    h.to = want > 0 ? -limit * 0.45 : limit * 0.45;       // back past its place, ready to pull again,
-                    h.to = std::clamp(h.to, other.angle - kApart, other.angle + kApart);   // but never onto the other hand
-                } else if (still > 0.45 && std::fabs(wheel) < limit && std::fabs(want - wheel) > 20 && !otherOff) {
-                    h.state = Hand::kMove; h.t = 0; h.from = want; h.to = std::clamp(wheel, -limit * 0.8, limit * 0.8);   // the wheel is back: so are the hands
+                if (std::fabs(want) > limit && !otherOff && h.held > 0.15) {
+                    // Back past its place, ready to pull again, but never onto the other hand.
+                    double to = want > 0 ? -limit * 0.45 : limit * 0.45;
+                    to = std::clamp(to, other.angle - kApart, other.angle + kApart);
+                    start(h, std::clamp(want, -limit, limit), to);
+                } else if (still > 0.5 && std::fabs(wheel) < limit && std::fabs(want - wheel) > 20 && !otherOff) {
+                    start(h, std::clamp(want, -limit, limit), std::clamp(wheel, -limit * 0.8, limit * 0.8));   // the wheel is back: so are the hands
                 } else {
                     h.angle = std::clamp(want, -limit, limit);            // waiting its turn: the rim slides through
                     if (std::fabs(want) > limit) h.grip = wheel - h.angle;
                     continue;
                 }
             }
-            h.t = std::min(1.0, h.t + dt / kMoveS);
-            h.angle = h.from + (h.to - h.from) * ease(h.t);
-            h.lift = std::max(toward(h.lift, 0, dt / 0.12), std::sin(3.14159265358979 * h.t));
-            if (h.t >= 1) { h.state = Hand::kHold; h.grip = wheel - h.angle; }
+            // Fingers open, then the hand goes, then they close.
+            h.t = std::min(1.0, h.t + dt / h.takes);
+            const double way = glide((h.t - 0.14) / 0.72);
+            h.angle = h.from + (h.to - h.from) * way;
+            h.open = std::max(toward(h.open, 0, dt / 0.1), ease(std::min(h.t / 0.22, (1.0 - h.t) / 0.22)));
+            h.lift = std::max(toward(h.lift, 0, dt / 0.1), 0.75 * ease(std::min((h.t - 0.06) / 0.30, (0.94 - h.t) / 0.30)));
+            if (h.t >= 1) { h.state = Hand::kHold; h.held = 0; h.open = h.lift = 0; h.grip = wheel - h.angle; }
         }
     }
 };
@@ -211,7 +245,7 @@ inline void holdRim(const Rim& r, const Shape& h, double deg, double lift, V& at
     const Quat round = about(r.axis, deg);
     const V spoke = turn(round, out);
     facing = cabin::normalized(cabin::mul(about(r.axis, deg * 0.85), rest));   // the wrist gives a little
-    const V on = r.hub + spoke * r.radius + r.back * (0.045 * lift) + spoke * (0.020 * lift);
+    const V on = r.hub + spoke * r.radius + r.back * (0.050 * lift) + spoke * (0.022 * lift);
     if (touch) *touch = on;
     at = on - turn(facing, rimGrip(h));
 }
@@ -264,32 +298,45 @@ struct Finger {
         return p;
     }
     void find() { knuckle = 0; while (knuckle + 2 < bones && len(place(knuckle)) < 0.05) ++knuckle; }
-    // Curled `first` degrees at the knuckle and `second` in all at the next joint,
-    // from any pose: new turns for bones knuckle and knuckle + 1.
-    void curl(const Shape& h, double first, double second, Quat& out0, Quat& out1) const {
-        const V hinge = cross(h.dir, h.palm);                  // turns the fingers into the palm
+    // Each bone from the knuckle out pointed `bend[j]` degrees from straight into
+    // the palm, from any pose: its new turns.
+    void curl(const Shape& h, const double (&bend)[3], Quat (&out)[4]) const {
+        const V hinge = cross(h.dir, h.palm);
         Quat before;
+        for (int i = 0; i < 4; ++i) out[i] = q[i];
         for (int i = 0; i < knuckle; ++i) before = cabin::mul(before, q[i]);
-        const V next0 = at[knuckle + 1], next1 = knuckle + 2 < bones ? at[knuckle + 2] : next0;
-        const Quat r = cabin::mul(before, q[knuckle]);
-        const Quat r0 = cabin::normalized(cabin::mul(between(turn(r, next0), turn(about(hinge, first), h.dir)), r));
-        const Quat was = cabin::mul(r0, q[knuckle + 1]);
-        const Quat r1 = cabin::normalized(cabin::mul(between(turn(was, next1), turn(about(hinge, second), h.dir)), was));
-        out0 = cabin::normalized(cabin::mul(cabin::conj(before), r0));
-        out1 = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
+        for (int j = 0; knuckle + j < bones && j < 3; ++j) {
+            const int b = knuckle + j;
+            const V next = b + 1 < bones ? at[b + 1] : at[b];                               // the last bone runs on as the one before it
+            const Quat r = cabin::mul(before, q[b]);
+            const Quat to = cabin::normalized(cabin::mul(between(turn(r, next), turn(about(hinge, bend[j]), h.dir)), r));
+            out[b] = cabin::normalized(cabin::mul(cabin::conj(before), to));
+            before = to;
+        }
+    }
+    // The thumb over the near side of the rim: up along it and across, its end
+    // bent over. open 0..1: lifted off, beside the hand.
+    void over(const Shape& h, double open, Quat (&out)[4]) const {
+        const V closed[3] = {h.dir * 0.62 + h.across * 0.62 + h.palm * 0.34, h.dir * 0.26 + h.across * 0.72 + h.palm * 0.62, h.dir * 0.34 + h.across * 0.42 + h.palm * 0.84};
+        const V away[3] = {h.dir * 0.66 + h.across * 0.70 + h.palm * 0.10, h.dir * 0.52 + h.across * 0.82 + h.palm * 0.12, h.dir * 0.56 + h.across * 0.74 + h.palm * 0.28};
+        Quat before;
+        for (int i = 0; i < 4; ++i) out[i] = q[i];
+        for (int b = 0; b < bones && b < 3; ++b) {
+            const V next = b + 1 < bones ? at[b + 1] : at[b];
+            const Quat r = cabin::mul(before, q[b]);
+            const V aim = unit(unit(closed[b]) * (1 - open) + unit(away[b]) * open);
+            Quat to = cabin::normalized(cabin::mul(between(turn(r, next), aim), r));
+            if (b == 0) to = blend(r, to, 0.7);                                              // its root gives less: it is in the flesh of the hand
+            out[b] = cabin::normalized(cabin::mul(cabin::conj(before), to));
+            before = to;
+        }
     }
 };
-
-// The thumb along the rim, its end closing over it: turns for its second and
-// third bones, whatever pose it had.
-inline void thumbOver(const Finger& t, const Shape& h, double open, Quat& out1, Quat& out2) {
-    const V first = unit(h.across * 0.80 + h.dir * 0.40 + h.palm * (0.40 - 0.35 * open)), last = unit(h.across * 0.70 + h.dir * 0.25 + h.palm * (0.70 - 0.60 * open));
-    const Quat r = cabin::mul(t.q[0], t.q[1]);
-    const Quat r1 = cabin::normalized(cabin::mul(between(turn(r, t.at[2]), first), r));
-    const Quat was = cabin::mul(r1, t.q[2]);
-    const Quat r2 = cabin::normalized(cabin::mul(between(turn(was, t.bones > 3 ? t.at[3] : t.at[2]), last), was));
-    out1 = cabin::normalized(cabin::mul(cabin::conj(t.q[0]), r1));
-    out2 = cabin::normalized(cabin::mul(cabin::conj(r1), r2));
+// How far each joint of finger f (0 index .. 3 little) bends round a rim, and
+// round the gear stick's knob: the little finger closes most.
+inline void fingerBends(int f, double open, double knob, double (&bend)[3]) {
+    const double rim[3] = {56.0 + 3 * f, 130.0 + 5 * f, 178.0 + 7 * f}, loose[3] = {22.0 + 4 * f, 48.0 + 6 * f, 66.0 + 7 * f}, ball[3] = {34.0 + 3 * f, 76.0 + 4 * f, 104.0 + 4 * f};
+    for (int j = 0; j < 3; ++j) { bend[j] = rim[j] + (loose[j] - rim[j]) * open; bend[j] += (ball[j] - bend[j]) * knob; }
 }
 
 // The feet, from the pedals: how far to move (right, forward, up in metres) and

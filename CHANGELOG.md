@@ -13,7 +13,7 @@
 - **Undo the game's steering help** (Steering, off by default, new): the game turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, measured live from the front wheels; the game itself isn't changed. The hidden help was found by Martin (MT6).
 - **Hide the driver's head** now leaves out the head itself, so no hair or face shows in first person. Before, it only cut away what was closest to the camera.
 - **The 1:1 steering wheel** remembers each car model, so it works right away the next time you drive one. It can no longer learn to turn the wrong way, and other cars of the same model nearby don't turn their wheels with yours.
-- **True tyres in a slide:** with the tail out the wheel now runs to opposite lock by itself, as hard as **Counter-steer pull** is set, and its damping eases. Before, the lightness that warns of the front washing wide left the wheel almost dead in a drift.
+- **True tyres in a slide:** with the tail out it now uses the Realistic style's force and its **Counter-steer pull**, and goes back to the tyres' own force when they grip. Before, the wheel was almost dead in a drift.
 - **Center weight** (Force feedback > Pull back to center): for steering that feels floaty around center, the pull builds from the first degrees. Off (0) by default. Reported with a drive recording by a Simagic Alpha EVO owner.
 - **Pedals on a Simagic base:** gas, brake and clutch use the right axes without calibrating. Before, the brake could act as the gas.
 - **Simsonn Pro X Ultra pedals** are found by themselves next to a Simagic or other direct-drive base (#10).
