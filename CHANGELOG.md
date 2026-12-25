@@ -14,6 +14,7 @@
 - **Hide the driver's head** now leaves out the head itself, so no hair or face shows in first person. Before, it only cut away what was closest to the camera.
 - **Every car its own seat:** first person waits until the driver sits still before it takes the height of their eyes, and remembers it for that car. Before, it could be taken while they were still sitting down, so the view was too low. **Seat** and **Hands** positions you set are kept for each car too.
 - **Hide when paused** takes the speedometer away 0.6 s after the pause menu opens (was 1.5 s).
+- **Hands in any first person:** the driver animation and the hidden head also work in the game's own first person and in other mods' (Kerosene).
 - **Calmer hands:** they stay on the wheel in small and medium turns, roll round the rim instead of folding at the wrist, and move half open. A watch or bracelet stays on the driver's wrist.
 - **Shift paddles:** in a car with no gear stick, the driver's fingers pull a paddle when you shift: right hand up, left hand down (**Hands shift gears**).
 - **The 1:1 steering wheel** remembers each car model, so it works right away the next time you drive one. It can no longer learn to turn the wrong way, and other cars of the same model nearby don't turn their wheels with yours.

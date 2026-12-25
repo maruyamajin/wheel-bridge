@@ -119,6 +119,37 @@ uintptr_t boneRecord(Natives& n, const Entity& ped, const char* name, const wb::
     return 0;
 }
 
+// First person by someone else's camera (the game's own, Kerosene's): the picture is
+// taken from the driver's eyes and ours isn't on. Looked at ten times a second;
+// half a second to believe it, a quarter to give it up.
+bool g_othersFp = false;
+bool firstPerson() { return g_cockpit.rendering || g_record.cam >= 0 || g_othersFp; }
+void othersTick(Natives& n, const Entity& veh, bool driving) {
+    static uint64_t next = 0, since = 0, gone = 0;
+    const uint64_t now = GetTickCount64();
+    const auto& c = g_cockpit;
+    if (!driving || !veh.valid() || c.rendering || g_record.cam >= 0 || g_phoneUp.load() || !(c.veh == veh) || (!c.learned && !c.headEyeSet)) {
+        g_othersFp = false; since = 0; return;
+    }
+    if (now < next) return;
+    next = now + 100;
+    wb::cam::Vec w, l;
+    uint64_t a, b;
+    bool at = false;
+    if (n.has(kGetFinalCamCoord) && vecOf(n.run(kGetFinalCamCoord, {}), w)) {
+        vcells(w, a, b);
+        at = vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), l) && wb::cam::length(l - (c.learned ? c.learnedEye : c.headEye)) < 0.40;
+    }
+    if (at) { gone = now; if (!since) since = now; } else if (now - gone > 250) since = 0;
+    const bool is = since && now - since >= 500;
+    if (is != g_othersFp) {
+        g_othersFp = is;
+        static int said = 0;
+        if (said++ < 20) log(is ? fmt(L"Driver animation: another first person is on (camera at %.2f %.2f %.2f in the car): our hands there too.", l.x, l.y, l.z)
+                                : std::wstring(L"Driver animation: the other first person is off."));
+    }
+}
+
 // The driver's own head, in first person: drawn at nothing, so no hair or face in
 // the view. The game's own cameras show it again at once.
 void headTick(Natives& n, const Entity& ped, bool driving) {
@@ -127,7 +158,7 @@ void headTick(Natives& n, const Entity& ped, bool driving) {
     const uint64_t now = GetTickCount64();
     if (wb::probe::g_passOn.load()) wb::probe::g_pedSkeleton.store(driving ? skeletonFor(ped) : nullptr);
     // (once the eyes' place has been taken from the head, just after getting in)
-    const bool want = driving && ped.valid() && g_cfg.cam.hideHead && !g_cfg.cam.hideDriver && (g_cockpit.rendering || g_record.cam >= 0) &&
+    const bool want = driving && ped.valid() && g_cfg.cam.hideHead && !g_cfg.cam.hideDriver && firstPerson() &&
                       (g_cockpit.headLogged || now - g_cockpit.seatSince > 8000);
     if (!want) { wb::probe::g_headHide.store(false); return; }
     if (!(forPed == ped) || !wb::probe::g_headRec.load()) {
@@ -630,7 +661,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     s.last = now;
     place(n, veh, ped);
     // First person only: outside, the game animates its driver.
-    const bool here = (g_cockpit.rendering || g_record.cam >= 0) && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
+    const bool here = firstPerson() && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
     const double deg = wb::probe::g_wheelDeg.load();
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};

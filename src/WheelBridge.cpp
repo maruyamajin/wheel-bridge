@@ -14841,6 +14841,7 @@ void scriptMain() {
             const double camStart = hudSeconds();
             cockpitTick(natives, camVeh, ped);
             cabinWheelTick(natives, camVeh);
+            driverpose::othersTick(natives, camVeh, driving);
             driverpose::headTick(natives, ped, driving);
             driverpose::tick(natives, camVeh, ped, driving);
             radarTick(natives, camVeh);
