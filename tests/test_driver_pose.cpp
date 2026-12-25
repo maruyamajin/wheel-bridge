@@ -140,6 +140,12 @@ int main() {
         const Quat w = wb::cabin::mul(foreHelper(rest, 1, hand, handRest, axis), wb::cabin::conj(rest)); const double bend = std::acos(turn(w, axis).x) * 57.3; CHECK(bend > 10 && bend < 20);
         CHECK(degreesApart(foreHelper(rest, 0.5, handRest, handRest, axis), rest) < 1e-3);                                  // the skeleton's own pose: nothing moves
         const Quat upRest = about({0, 1, 0}, 20); CHECK(std::fabs(rollAbout(wb::cabin::mul(upperHelper(rest, 0, wb::cabin::mul(upRest, about(axis, 40)), upRest, axis), wb::cabin::conj(rest)), axis) + 40) < 0.5);
+        {   // paddles: up is the right hand, down the left, one pull each; neutral on the way is no shift
+            Paddles p; p.step(1, true, 0.01); CHECK(p.out(0, 0) == 0 && p.out(1, 0) == 0);
+            auto most = [&](int gear, int h) { double m = 0; for (int i = 0; i < 60; ++i) { p.step(gear, true, 0.01); m = std::max(m, p.out(h, 0)); CHECK(p.out(h, 2) == 0); } return m; };
+            CHECK(most(2, 1) > 0.9 && p.out(1, 0) == 0); CHECK(most(3, 0) == 0); CHECK(most(2, 0) > 0.9);
+            CHECK(most(-1, 0) == 0 && most(2, 0) == 0); p.step(3, false, 0.01); CHECK(p.out(1, 0) == 0);
+        }
         for (int f = 0; f < 4; ++f) { double a[3], b[3]; fingerBends(f, 0, 0, a); fingerBends(f, 1, 0, b); CHECK(a[0] < a[1] && a[1] < a[2] && b[2] < a[2] - 80); }
     }
     {   // a move: the fingers are open before the hand is far, and closed only when it is there

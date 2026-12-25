@@ -44,6 +44,7 @@ struct State {
     Shape shape[2];
     int place = 0;                       // samples of the car in the driver's frame
     V hub, right, fwd, up, stick, axis, nudged;
+    Paddles paddles;
     bool needStill = false;              // couldn't be measured on the move
     Rim rim;
     bool rimOk = false;
@@ -570,6 +571,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     if (placed && have[kArmL] && have[kArmR])
         s.stickArm = std::fabs(dot(limb[kArmL].root - s.stick, s.right)) < std::fabs(dot(limb[kArmR].root - s.stick, s.right)) ? kArmL : kArmR;
     s.onStick = toward(s.onStick, shifting ? 1 : 0, dt / 0.16);
+    s.paddles.step(gear, c.driverStick && placed && !s.haveStick && g_manualActive.load() && here, dt);
 
     const bool busy[2] = {s.stickArm == kArmL && s.onStick > 0, s.stickArm == kArmR && s.onStick > 0};
     const Hand::State was[2] = {s.grip.hand[0].state, s.grip.hand[1].state};
@@ -607,7 +609,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         for (int f = 0; f < 4; ++f) {
             const Finger& g = s.finger[i][f];
             double bend[3];
-            fingerBends(f, h.open, k, bend);
+            fingerBends(f, std::max(h.open, s.paddles.out(i, f)), k, bend);
             g.curl(s.shape[i], bend, turned);
             for (int j = 0; j < g.bones; ++j) show(fingerBone(i, f, j), turned[j], by);
         }

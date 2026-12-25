@@ -339,6 +339,26 @@ inline void fingerBends(int f, double open, double knob, double (&bend)[3]) {
     for (int j = 0; j < 3; ++j) { bend[j] = rim[j] + (loose[j] - rim[j]) * open; bend[j] += (ball[j] - bend[j]) * knob; }
 }
 
+// Shift paddles, for a car with no gear stick: the right hand's first fingers reach
+// for theirs and pull it on an upshift, the left hand's on a downshift. The hand
+// itself stays on the rim.
+struct Paddles {
+    double t[2] = {1, 1};
+    int gear = -1;                       // the last gear it was in (0 reverse); neutral in between doesn't count
+    static constexpr double kTakes = 0.32;
+    void step(int now, bool use, double dt) {
+        for (double& x : t) x = std::min(1.0, x + std::clamp(dt, 0.0, 0.1) / kTakes);
+        if (now < 0 || now == gear) return;
+        if (use && gear >= 0) t[now > gear ? 1 : 0] = 0;
+        gear = now;
+    }
+    // How far finger f (0 index) of a hand is stretched out: quickly there, then pulled back.
+    double out(int hand, int f) const {
+        const double x = t[hand];
+        return f > 1 || x >= 1 ? 0 : (f ? 0.75 : 1.0) * (x < 0.3 ? ease(x / 0.3) : 1 - ease((x - 0.3) / 0.7));
+    }
+};
+
 // The feet, from the pedals: how far to move (right, forward, up in metres) and
 // how far the toes go down (degrees).
 struct Foot { V move; double pitch = 0; };

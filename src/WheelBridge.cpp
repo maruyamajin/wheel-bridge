@@ -600,6 +600,10 @@ std::atomic<uint64_t> g_engineLoadAt{0};
 std::atomic<float> g_turboBoost{-1}, g_turboRevs{0}, g_turboBlow{0}, g_turboVolume{0};
 std::atomic<uint64_t> g_turboAt{0};      // last heard: a turbo car, driving, nothing in the way
 void resetTrip();                        // EngineDash.inl
+// Research: which part of our camera makes the view brighter with speed? One part
+// at a time, 6 s each above 90 km/h, its name on screen for the recording.
+bool g_lightTest = false;
+int g_lightStep = 0;
 extern double g_recordView;              // RecordViews.inl
 extern wb::cam::RecordAdjust g_recordAdjust;
 extern std::atomic<int> g_recordPresses;
@@ -6703,7 +6707,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim. Kept for each car."},
     {"Undo the game's steering help", "The game quietly turns the front wheels 20 to 40% less than you steer, and toward where the car slides. This adds back what it takes away, so the wheels go where you point them: sharper, and easier to spin. Try 50% first. 0 = the game's own."},
     {"Hands let go at", "How far a hand goes round with the wheel before it lets go and takes hold again. Lower: it lets go sooner."},
-    {"Hand to the gear stick", "The hand nearest the gear stick goes to it when you press the clutch or change gear, then back to the wheel. Only in cars with a gear stick, with the manual gearbox."},
+    {"Hands shift gears", "The hand nearest the gear stick goes to it when you press the clutch or change gear, then back to the wheel. In a car with no gear stick the fingers pull the shift paddles instead: right up, left down. With the manual gearbox."},
     {"Feet on the pedals", "The driver's right foot presses the gas and moves across to the brake; the left foot works the clutch."},
     {"ABS", "Eases the brake when the tyres lock, so you can still steer. In this game a locked tyre brakes hardest, so stops get a little longer. Sport steps in late, Street early. Wheel pedals only; off with the handbrake."},
     {"Traction control", "Eases the gas when the driven tyres spin, more while you corner. Sport allows some slide, Street very little. Switch it off to drift. Wheel pedals only."},
@@ -6798,6 +6802,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward. Kept for each car."},
+    {"Brightness test", "Changes one part of the first-person camera every 6 seconds above 90 km/h and shows its name. Record a video with it on, on a straight road at a steady speed."},
     {"Seat height", "Moves your eyes up or down. Kept for each car."},
     {"Seat left / right", "Moves your eyes sideways. + is to the right. Kept for each car."},
     {"Look down", "Tips the view down to see more of the dash. Negative looks up."},
@@ -7190,6 +7195,9 @@ void buildMenu() {
         tog("Hide the driver's head", L"Camera", L"HideHead", &c.cam.hideHead),
         num("Motion blur", L"Camera", L"MotionBlur", &c.cam.motionBlur, 1, 0, 100, 10, "%", 0),
         tog("Cabin lighting (test)", L"Camera", L"CabinLighting", &c.cam.insideHint),
+#if WB_RESEARCH
+        tog("Brightness test", L"", L"", &g_lightTest),
+#endif
         tog("Hide the driver", L"Camera", L"HideDriver", &c.cam.hideDriver),
         sub("First-person seat"),
         num("Field of view", L"Camera", L"Fov", &c.cam.fov, 1, 30, 110, 1, " deg", 0),
@@ -7232,7 +7240,7 @@ void buildMenu() {
         num("Hands let go at", L"Cabin", L"HandsHoldFor", &c.handLetGo, 1, 40, 90, 5, " deg", 0),
         num("Hands: rim size", L"Cabin", L"HandsRimAdjust", &c.rimSize, 1, -5, 5, 0.5, " cm", 1),
         num("Hands: toward you", L"Cabin", L"HandsDepthAdjust", &c.rimDepth, 1, -8, 8, 0.5, " cm", 1),
-        tog("Hand to the gear stick", L"Cabin", L"DriverShifts", &c.driverStick),
+        tog("Hands shift gears", L"Cabin", L"DriverShifts", &c.driverStick),
         tog("Feet on the pedals", L"Cabin", L"DriverFeet", &c.driverFeet),
         sub("Sounds"),
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
@@ -11232,6 +11240,7 @@ constexpr uint64_t kGetPedBoneCoords = 0xBF1794B1E83F8039ull;    // (ped, bone i
 constexpr uint64_t kPointCamAtPedBone = 0x631C84D85C0A271Full;   // (cam, ped, bone tag, offset, ?)
 constexpr uint64_t kPointCamAtEntity = 0xF8B2C59E03D79819ull;  // (cam, entity, local target, relative)
 constexpr uint64_t kSetCamFov = 0x77262BD6D89991A6ull;            // (cam, fov)
+constexpr uint64_t kSetCamCoord = 0x611B6219061182BEull;          // (cam, world)
 constexpr uint64_t kSetCamNearClip = 0x8D59EC9B56DBFD7Dull;       // (cam, metres)
 constexpr uint64_t kSetCamActive = 0x9EC7FF3778D6A435ull;         // (cam, on)
 constexpr uint64_t kRenderScriptCams = 0x1B6BD1B0CCD7EE98ull;     // (on, ease, ms, ?, ?, ?)
@@ -11245,12 +11254,12 @@ constexpr uint64_t kSetCamMotionBlur = 0x9BE7E061BA0276ECull;     // SET_CAM_MOT
 void cockpitCamHints(Natives& n, int cam) {
     if (cam < 0) return;
     // The blur at speed washed the view out (bright haze when speeding up).
-    if (n.has(kSetCamMotionBlur)) {
+    if (n.has(kSetCamMotionBlur) && g_lightStep != 2) {
         const float k = static_cast<float>(g_cfg.cam.motionBlur / 100.0);
         uint32_t bits; std::memcpy(&bits, &k, 4);
         n.run(kSetCamMotionBlur, {static_cast<uint64_t>(static_cast<uint32_t>(cam)), bits});
     }
-    if (!g_cfg.cam.insideHint || !n.has(kCamInsideVehicle)) return;
+    if ((!g_cfg.cam.insideHint && g_lightStep != 3) || !n.has(kCamInsideVehicle)) return;
     n.run(kCamInsideVehicle, {static_cast<uint64_t>(static_cast<uint32_t>(cam)), 1});
     static bool logged = false;
     if (!logged) { logged = true; log(L"Cockpit camera: marked as inside the car (Cabin lighting test)."); }
@@ -12276,6 +12285,24 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         if (c.cam >= 0) cockpitHide(n);
         return;
     }
+    {
+        static uint64_t stepAt = 0, seenAt = 0, ran = 0;
+        static const char* const kSteps[] = {"1 as now", "2 no near clip", "3 game's blur", "4 marked inside", "5 placed in the world", "6 turned by angle"};
+        const int was = g_lightStep;
+        if (!g_lightTest) { g_lightStep = 0; stepAt = 0; }
+        else if (g_speedMs.load() * 3.6f > 90) {
+            ran += seenAt && now - seenAt < 200 ? now - seenAt : 0;
+            if (!stepAt) { stepAt = now; ran = 0; g_lightStep = 0; toast("Brightness test: 1 as now"); log(L"Brightness test: 1 as now."); }
+            else if (ran >= 6000) {
+                ran = 0;
+                g_lightStep = (g_lightStep + 1) % 6;
+                char t[64]; std::snprintf(t, sizeof(t), "Brightness test: %s", kSteps[g_lightStep]);
+                toast(t); log(fmt(L"Brightness test: %hs, %.0f km/h.", kSteps[g_lightStep], g_speedMs.load() * 3.6f));
+            }
+        }
+        seenAt = now;
+        if (g_lightStep != was && c.cam >= 0) cockpitHide(n);           // a fresh camera for each
+    }
     // The camera itself.
     if (c.cam >= 0 && (c.rotMode != cfg.rotTest || c.boneMode != cfg.headBoneTest)) cockpitHide(n);
     c.boneMode = cfg.headBoneTest;   // a pointed camera keeps pointing: make it again
@@ -12494,7 +12521,15 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                         yawAim, pitchAim, lookYaw, lookPitch, c.yawFix, c.pitchFix, rots ? cr.z : 0.0, rots ? vr.z : 0.0));
             }
         }
-    } else if (cfg.rotTest) {
+    } else if (g_lightStep == 4) {
+        wb::cam::Vec w, g;                                              // not attached: put where the eyes are, every tick
+        vcells(eye, a, b);
+        if (vecOf(n.run(kGetOffsetInWorld, {veh.a, veh.b, a, b}), w) && n.has(kSetCamCoord)) { vcells(w, a, b); n.run(kSetCamCoord, {icell(c.cam), a, b}); }
+        if (n.has(kGetEntityRot) && vecOf(n.run(kGetEntityRot, {veh.a, veh.b, 2}), g)) {
+            vcells({g.x + headAngles.pitch, g.y + headAngles.roll, g.z + headAngles.yaw}, a, b);
+            n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
+        }
+    } else if (cfg.rotTest || g_lightStep == 5) {
         // Placed once (or when the sway moves it); turned by its angle, from
         // the game's own angles for the car, so no convention of ours.
         if (!c.rendering || wb::cam::length(eye - c.attachedEye) > 0.0001) {
@@ -12584,11 +12619,11 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     }
     if (!c.rendering || c.appliedFov != fovNow) {
         n.run(kSetCamFov, {icell(c.cam), fcell(fovNow)});
-        if (n.has(kSetCamMotionBlur)) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
+        if (n.has(kSetCamMotionBlur) && g_lightStep != 2) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
         c.appliedFov = fovNow;
     }
     const double clip = cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
-    if ((!c.rendering || c.appliedClip != clip) && n.has(kSetCamNearClip)) {
+    if ((!c.rendering || c.appliedClip != clip) && n.has(kSetCamNearClip) && g_lightStep != 1) {
         n.run(kSetCamNearClip, {icell(c.cam), fcell(clip)});
         c.appliedClip = clip;
         log(fmt(L"Cockpit camera: fixed near clip %.2f m, hide driver %d.", clip, int(cfg.hideDriver)));
