@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.9.4-beta (2026-12-26)
+## 0.9.4.1-beta (2026-12-26)
 
-0.9.4 puts a driver behind the wheel: hands, feet and a look around in first
-person, with right light at speed. More wheels and pedals work by themselves.
+0.9.4.1 puts a driver behind the wheel: hands, feet and a look around in first
+person. More wheels and pedals work by themselves.
 
-- **First person uses the game's own camera** (View > Camera > Use the game's own camera, on): over Wheel Bridge's own camera the game made the picture brighter the faster you went. The way to ask for it comes from VODKA. Its field of view is VODKA's setting. Turn it off for Wheel Bridge's camera with your seat, field of view and head swing; that one is still too bright at speed. Where the game's camera can't be had, Wheel Bridge's is used by itself.
+- **Use the game's own camera** (View > Camera, new, off by default): over Wheel Bridge's first-person camera the game makes the picture brighter the faster you go. With this on, first person uses the game's own camera, where the light stays right. The way to ask for it comes from VODKA, and its field of view is VODKA's setting. Seat, field of view and head swing are for Wheel Bridge's camera only. Where the game's camera can't be had, Wheel Bridge's is used by itself.
 
 - **PXN VD4:** recognised without any setting, and starts at 20% strength like the other direct-drive bases.
 - **More wheels recognised:** Logitech G Pro (PlayStation/PC), G923 and G29 in console mode, MOMO Racing, VRS R295 and PXN V900.

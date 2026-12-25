@@ -500,7 +500,7 @@ struct Config {
         double turn = 100, move = 100, smooth = 30;   // %, %, ms
         bool invertYaw = false, invertPitch = false;
         bool hideHead = true;          // leave out the driver's own head (near clip)
-        bool gameView = true;         // First person: the game's own camera (GameFp.inl)
+        bool gameView = false;        // First person: the game's own camera (GameFp.inl)
         bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
         double recordCut = 0;          // recording views: cut to the next one every so many seconds, 0 = stay
         bool recordHideHud = false;    // no Wheel Bridge HUD while a recording view shows
@@ -1493,7 +1493,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.invertYaw = iniBool(L"Camera", L"TrackInvertTurn", false);
     c.cam.invertPitch = iniBool(L"Camera", L"TrackInvertUpDown", false);
     c.cam.hideHead = iniBool(L"Camera", L"HideHead", true);
-    c.cam.gameView = iniBool(L"Camera", L"GameCamera", true);
+    c.cam.gameView = iniBool(L"Camera", L"GameCamera", false);
     c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
     c.cam.recordCut = std::clamp(iniDouble(L"Camera", L"RecordCut", 0.0), 0.0, 60.0);
     c.cam.recordHideHud = iniBool(L"Camera", L"RecordHideHud", false);
@@ -6801,7 +6801,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
     {"Field of view", "How wide the cockpit camera sees. Taking over the game's first person uses its own field of view (VODKA's slider)."},
     {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
-    {"Use the game's own camera", "First person uses the game's first-person camera: the light stays right at any speed. Its field of view is VODKA's (F10 > Display > Camera). Off: Wheel Bridge's own camera, with your seat, field of view and head swing, but the picture gets too bright at speed."},
+    {"Use the game's own camera", "New: first person uses the game's first-person camera: the light stays right at any speed. Its field of view is VODKA's (F10 > Display > Camera). Off: Wheel Bridge's own camera, with your seat, field of view and head swing, but the picture gets too bright at speed."},
     {"Hide the driver's head", "In first person your own head isn't drawn, so no hair, cap or face in the view. Your hands and body stay."},
     {"Hide the driver", "Hides the whole driver while the cockpit camera shows. Back when you leave it."},
     {"Seat forward / back", "Moves your eyes from where the driver sits. + is forward. Kept for each car."},
@@ -10689,7 +10689,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.4-beta");
+        else std::snprintf(pos, sizeof(pos), "v0.9.4.1-beta");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -12175,7 +12175,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             offsetRead = true;
             double x = 0, y = 0, z = 0;
             const std::wstring v = iniString(L"Learned", L"CockpitHeadToEye", L"");
-            if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && std::fabs(x) < 0.3 && std::fabs(y) < 0.3 && std::fabs(z) < 0.3)
+            if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && std::fabs(x) < 0.10 && std::fabs(y) < 0.20 && std::fabs(z) < 0.15)   // (more was measured on a hidden head)
                 headToEye = {x, y, z};
         }
         const uint64_t since = now - c.seatSince;
@@ -12187,7 +12187,10 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 c.headEye = wb::cam::Vec{x, y, z} + headToEye; c.headEyeSet = true;
             }
         }
-        if (!c.headLogged && since >= 500 && n.has(kGetPedBoneCoords)) {
+        if (wb::probe::g_headHide.load()) {      // hidden, the head is down in the chest: nothing to measure
+            c.headSettle = {};
+            if (c.learned || c.headEyeSet) c.headLogged = true;
+        } else if (!c.headLogged && since >= 500 && n.has(kGetPedBoneCoords)) {
             uint64_t oa, ob;
             vcells({0, 0, 0}, oa, ob);
             wb::cam::Vec w, local;
@@ -12206,11 +12209,11 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                     if (c.learned) {
                         // Measure the head-to-eyes offset here, for cars not learned.
                         const wb::cam::Vec d = c.learnedEye - head;
-                        if (std::fabs(d.x) < 0.3 && std::fabs(d.y) < 0.3 && std::fabs(d.z) < 0.3) {
+                        if (std::fabs(d.x) < 0.10 && std::fabs(d.y) < 0.20 && std::fabs(d.z) < 0.15) {
                             headToEye = d;
                             iniWrite(L"Learned", L"CockpitHeadToEye", fmt(L"%.3f %.3f %.3f", d.x, d.y, d.z).c_str(), iniFile().c_str());
                         }
-                        log(fmt(L"Cockpit camera: head bone at %.3f %.3f %.3f; learned eyes %.3f from it (%.3f %.3f %.3f), saved for other cars.",
+                        log(fmt(L"Cockpit camera: head bone at %.3f %.3f %.3f; learned eyes %.3f from it (%.3f %.3f %.3f).",
                                 head.x, head.y, head.z, wb::cam::length(d), d.x, d.y, d.z));
                     } else {
                         log(fmt(L"Cockpit camera: eyes from the driver's head at %.3f %.3f %.3f, still %.1f s after getting in (head now %.3f %.3f %.3f).",
@@ -14149,7 +14152,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.4-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.4.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -14938,7 +14941,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4.1-beta"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

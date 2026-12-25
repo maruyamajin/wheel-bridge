@@ -1,4 +1,4 @@
-Wheel Bridge 0.9.4-beta for Windows x64
+Wheel Bridge 0.9.4.1-beta for Windows x64
 =======================================
 
 Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
@@ -23,14 +23,13 @@ and merge the supplied WheelBridge folder. Keep your own INI (new settings use t
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
 
-NEW IN 0.9.4
+NEW IN 0.9.4.1
 - Driver animation (View > Cabin, experimental, off by default): in first
   person the driver's hands turn the wheel with you, shift, pull the paddles,
   and the feet work the pedals. Your own head stays out of the view.
-- First person uses the game's own camera, so it no longer gets too bright at
-  speed. Field of view: VODKA, F10 > Display > Camera. For Wheel Bridge's own
-  camera (seat, field of view, head swing) turn off View > Camera > Use the
-  game's own camera.
+- First person too bright at speed? Try View > Camera > Use the game's own
+  camera (new, off by default). Its field of view is in VODKA, F10 > Display >
+  Camera. Seat, field of view and head swing are for Wheel Bridge's own camera.
 - Look around with the wheel's D-pad (Button mapping > Camera buttons).
 - ABS and traction control (Driving > Assists), and Undo the game's steering
   help (Steering). All off by default.

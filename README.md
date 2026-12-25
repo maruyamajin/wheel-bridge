@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4-beta/WheelBridge-0.9.4-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.4_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.4-beta"><img alt="0.9.4 release notes" src="https://img.shields.io/badge/Release_notes-0.9.4-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.4.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.4.1-beta"><img alt="0.9.4.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.4.1-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -26,7 +26,7 @@ Open the drive report and see what happened in the second before the spin.
 
 </div>
 
-## 0.9.4 beta · Behind the wheel
+## 0.9.4.1 beta · Behind the wheel
 
 Look down in first person and there are your hands. They hold the rim, turn with your real wheel, let go one at a time on a big turn and take hold again. Pull a paddle and the fingers pull it too. The driver animation is new and still experimental, so it starts off: turn it on under **View → Cabin**.
 
@@ -46,7 +46,7 @@ Look down in first person and there are your hands. They hold the rim, turn with
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.4-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4-beta/WheelBridge-0.9.4-beta.zip).
+2. Download [WheelBridge-0.9.4.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip).
 3. Choose **Mods → Open folder**. Open the ZIP’s outer folder. Copy its contents directly into `mods` so that `WheelBridge.asi` sits beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -101,7 +101,7 @@ I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Park, open the menu, sel
 | Simulation | Steering rack friction **30%**, steering rack weight **20%**, braking weight **50%**, tyre scrub **40%**, kerb kicks **50%**, front thump **50%**, rear vibration **40%**, surface feel **50%** |
 | Gearbox & clutch | Manual **on**, clutch to shift **on** |
 | Stalls & hill starts | Engine can stall **on**, hill load **100%**, roll back on hills **on**, rough clutch shock **70%**, creep **off** |
-| Camera | Use the game's own camera **on**, Wheel D-pad **Look around** |
+| Camera | Head swing **on**, head turn limit **20°**, Wheel D-pad **Look around** |
 | Cabin | Hands turn the wheel **on**, hands shift gears **on**, feet on the pedals **on** |
 | Speedometer | **km/h**, size **24%**, position **79% / 84%**, shift light **92%** |
 
@@ -127,7 +127,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.4 beta's `WheelBridge.asi` that's `d44f2f75f484a8c0675c41172e5c24f9057d890314ef719f3203bdf156eeb3ef`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.4.1 beta's `WheelBridge.asi` that's `5c547d059b923340e9bd5ff94cc67fabc2255a33163f74244339e7e1eee76575`.
 
 ## Why
 
@@ -182,11 +182,12 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **Auto-tune force** and **Wheel type** settings suit gear, belt and direct-drive bases.
 
 ### 🎥 Cockpit
-- **First person from the driver's eyes** in any car. It uses the game's own first-person camera, so the light stays right at any speed. Set its field of view in VODKA (**F10 → Display → Camera**).
+- **First person from the driver's eyes** in any car, with your own field of view and a seat position kept for each car.
+- **The game's own camera** (new, off by default). Wheel Bridge's camera gets too bright at speed. Turn on **Use the game's own camera** and first person uses the game's instead, where the light stays right. Its field of view is VODKA's (**F10 → Display → Camera**).
 - **The driver's hands** (experimental, off by default) hold the wheel and turn with yours. They let go on big turns, go to the gear stick for a shift or pull a paddle in cars without one, and the feet work the pedals. They also work in another mod's first person.
 - **Your own head stays out of the view:** no hair, cap or face.
 - **Look around** from the wheel's D-pad or any button, by as many degrees as you like.
-- **Wheel Bridge's own camera** is there too: turn off **Use the game's own camera** to choose the field of view and a seat position for each car, and to use **head swing**, where the head looks into slides and corners and sways with G-force. In this one the picture gets too bright at speed.
+- **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. It needs Wheel Bridge's own camera.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
 - **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
@@ -331,12 +332,12 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 
 ## Building
 
-Build **0.9.4 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.4.1 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.4-beta
+git switch --detach 0.9.4.1-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
