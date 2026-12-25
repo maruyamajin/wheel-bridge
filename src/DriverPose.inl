@@ -11,22 +11,22 @@ const char* const kBones[kLimbs][4] = {   // what it hangs from, then its three 
     {"SKEL_Pelvis", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot"}, {"SKEL_Pelvis", "SKEL_R_Thigh", "SKEL_R_Calf", "SKEL_R_Foot"}};
 const wchar_t* const kNames[kLimbs] = {L"left arm", L"right arm", L"left leg", L"right leg"};
 
-// Fingers: the first three bones of each, index to little, left hand then right.
+// Fingers: up to four bones of each, index to little, left hand then right.
 constexpr int kFingerAt = kLimbs * 3;
-constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 12 + finger * 3 + joint; }
+constexpr int fingerBone(int hand, int finger, int joint) { return kFingerAt + hand * 16 + finger * 4 + joint; }
 
 struct State {
     Entity ped, veh;
     uint64_t since = 0, logAt = 0, gearAt = 0, last = 0;
-    bool resolved = false, failed = false, fingers = false, placed = false;
+    bool resolved = false, failed = false, fingers = false, placed = false, looked = false, haveStick = false;
     double w[kLimbs]{}, roll[kLimbs][2]{};
     bool frozen[kLimbs]{};               // the animation's pose, kept from the moment we took over
     Limb pose[kLimbs];
-    Quat finger[2][4][3];
-    V fingerNext[2][4][2];
+    Finger finger[2][4];
+    int fingerBones = 4;
     Shape shape[2];
     int place = 0;                       // samples of the car in the driver's frame
-    V hub, right, fwd, up, stick;
+    V hub, right, fwd, up, stick, axis, nudged;
     Rim rim;
     bool rimOk = false;
     double onStick = 0, seenRadius = 0, seenDepth = 0;
@@ -40,7 +40,7 @@ int g_good[kLimbs]{}, g_tries[kLimbs]{};
 double g_worst[kLimbs]{};
 bool g_ok[kLimbs]{}, g_bad[kLimbs]{};
 
-void off() { for (auto& x : wb::probe::g_limbOn) x.store(false); }
+void off() { wb::probe::g_wheelNudge.store(0); for (auto& x : wb::probe::g_limbOn) x.store(false); }
 void forget() {
     off();
     wb::probe::g_limbLo.store(1); wb::probe::g_limbHi.store(0);
@@ -133,11 +133,11 @@ bool resolve(Natives& n, const Entity& ped) {
     static const char* const kWays[] = {"SKEL_%c_Finger%d%d", "SKEL_%c_Finger%d_%d", "SKEL_%c_Finger_%d%d", "SKEL_%c_Finger_%d_%d"};
     for (const char* way : kWays) {
         s.fingers = true;
-        for (int h = 0; h < 2 && s.fingers; ++h) for (int f = 0; f < 4 && s.fingers; ++f) for (int j = 0; j < 3 && s.fingers; ++j) {
+        for (int h = 0; h < 2 && s.fingers; ++h) for (int f = 0; f < 4 && s.fingers; ++f) for (int j = 0; j < 4 && s.fingers; ++j) {
             char name[32];
             std::snprintf(name, sizeof(name), way, h ? 'R' : 'L', f + 1, j);
             const uintptr_t rec = boneRecord(n, ped, name, parts, bones);
-            s.fingers = rec != 0;
+            if (!rec && j == 3) s.fingerBones = 3; else s.fingers = rec != 0;
             wb::probe::g_limbSeen[fingerBone(h, f, j)].store(0);
             wb::probe::g_limbRec[fingerBone(h, f, j)].store(rec);
         }
@@ -181,35 +181,77 @@ double mismatch(Natives& n, const Entity& ped, int l, const Limb& limb) {
     return std::max(len(w.mid - mid), len(w.tip - tip)) * 100 + degreesApart(w.r[2], hand) * 0.1;
 }
 
-// Where the car's wheel and stick are for the driver: taken standing still, once.
+// Where the car's wheel and stick are for the driver, measured once standing still
+// and kept per car and character. Which way the column points: the cabin wheel is
+// moved 3 cm along it for a moment, and we see which way that was.
+constexpr int kStill = 10, kSettle = 4, kNudged = 10;
+constexpr double kNudge = 0.03;
+std::wstring placeKey() { return fmt(L"DriverSeat.%016llX.%08X", static_cast<unsigned long long>(g_carModel), static_cast<unsigned>(g_model ^ (g_model >> 32))); }
+void rimFrom(const wchar_t* how) {
+    const double facing = dot(s.axis, unit(s.fwd * -0.9 + s.up * 0.4));
+    const V back = s.axis * (facing < 0 ? -1.0 : 1.0);
+    s.rim = {s.hub, s.axis, back, rimUp(back, s.up), 0.18};
+    s.rimOk = std::fabs(facing) > 0.75 && len(s.hub) < 1.6;
+    s.haveStick = cabin_state::stickBone >= 0 && len(s.stick) > 0.05;
+    log(fmt(L"Driver animation: the steering wheel is at %.2f %.2f %.2f from the driver (%ls), tilted %.0f deg%ls; gear stick %ls.",
+            s.hub.x, s.hub.y, s.hub.z, how, std::asin(std::clamp(dot(back, s.up), -1.0, 1.0)) * 57.29578, s.rimOk ? L"" : L" (doesn't look right: hands off)",
+            s.haveStick ? L"found" : L"not found"));
+}
+bool placeKnown() {
+    double v[15];
+    const std::wstring t = g_carModel ? iniString(L"Learned", placeKey().c_str(), L"") : std::wstring();
+    if (swscanf(t.c_str(), L"%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8],
+                &v[9], &v[10], &v[11], &v[12], &v[13], &v[14]) != 15) return false;
+    s.hub = {v[0], v[1], v[2]}; s.right = {v[3], v[4], v[5]}; s.fwd = {v[6], v[7], v[8]}; s.stick = {v[9], v[10], v[11]}; s.axis = {v[12], v[13], v[14]};
+    s.up = cross(s.right, s.fwd);
+    auto isUnit = [](V a) { return std::fabs(len(a) - 1) < 0.05; };
+    return isUnit(s.right) && isUnit(s.fwd) && isUnit(s.axis) && std::fabs(dot(s.right, s.fwd)) < 0.05 && (cabin_state::stickBone < 0 || len(s.stick) > 0.05);
+}
 void place(Natives& n, const Entity& veh, const Entity& ped) {
-    if (s.place >= 10 || std::fabs(g_speedMs.load()) > 0.5f || !wb::probe::g_wheelReady.load() || cabin_state::wheelBone < 0) return;
+    if (s.placed || !wb::probe::g_wheelReady.load() || cabin_state::wheelBone < 0) return;
+    if (!s.looked) { s.looked = true; if (placeKnown()) { s.placed = true; rimFrom(L"known from before"); return; } }
+    if (std::fabs(g_speedMs.load()) > 0.5f) { wb::probe::g_wheelNudge.store(0); s.place = 0; return; }
     constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
-    wb::cam::Vec w;
-    V hub, p[4];
-    if (!n.has(kBonePos) || !vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(cabin_state::wheelBone)}), w) || !inPed(n, ped, w, hub)) return;
+    auto carBone = [&](int i, V& out) {
+        wb::cam::Vec w;
+        return n.has(kBonePos) && vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(i)}), w) && inPed(n, ped, w, out);
+    };
     auto carPoint = [&](const wb::cam::Vec& c, V& out) {
         uint64_t a, b; wb::cam::Vec world;
         vcells(c, a, b);
         return vecOf(n.run(kGetOffsetInWorld, {veh.a, veh.b, a, b}), world) && inPed(n, ped, world, out);
     };
-    if (!carPoint({0, 0, 0}, p[0]) || !carPoint({1, 0, 0}, p[1]) || !carPoint({0, 1, 0}, p[2]) || !carPoint({0, 0, 1}, p[3])) return;
-    V stick{};
-    if (cabin_state::stickPlaced && !carPoint(cabin_state::stickAt, stick)) return;
-    const double k = 1.0 / ++s.place;
-    auto mix = [&](V& a, V b) { a = a + (b - a) * k; };
-    mix(s.hub, hub); mix(s.right, p[1] - p[0]); mix(s.fwd, p[2] - p[0]); mix(s.up, p[3] - p[0]); mix(s.stick, stick);
-    if (s.place < 10) return;
-    const auto& l = wb::probe::g_wheelPose;
-    const V a = turn(l.rest, {l.ax, l.ay, l.az});     // in the car's frame
-    V axis = unit(s.right * a.x + s.fwd * a.y + s.up * a.z);
-    const double facing = dot(axis, unit(s.fwd * -0.9 + s.up * 0.4));
-    const V back = axis * (facing < 0 ? -1.0 : 1.0);
-    s.rim = {s.hub, axis, back, rimUp(back, s.up), 0.18};
-    s.rimOk = std::fabs(facing) > 0.75 && len(s.hub) < 1.6;
-    log(fmt(L"Driver animation: the steering wheel is at %.2f %.2f %.2f from the driver, its column %.0f%% toward them%ls; gear stick %ls.",
-            s.hub.x, s.hub.y, s.hub.z, std::fabs(facing) * 100, s.rimOk ? L"" : L" (doesn't look right: hands off)",
-            cabin_state::stickPlaced ? L"found" : L"not found"));
+    V hub, stick{}, p[4];
+    if (!carBone(cabin_state::wheelBone, hub)) return;
+    ++s.place;
+    if (s.place <= kStill) {
+        if (!carPoint({0, 0, 0}, p[0]) || !carPoint({1, 0, 0}, p[1]) || !carPoint({0, 1, 0}, p[2]) || !carPoint({0, 0, 1}, p[3]) ||
+            (cabin_state::stickBone >= 0 && !carBone(cabin_state::stickBone, stick))) { --s.place; return; }
+        const double k = 1.0 / s.place;
+        auto mix = [&](V& a, V b) { a = a + (b - a) * k; };
+        mix(s.hub, hub); mix(s.right, p[1] - p[0]); mix(s.fwd, p[2] - p[0]); mix(s.up, p[3] - p[0]); mix(s.stick, stick);
+        if (s.place == kStill) { wb::probe::g_wheelNudge.store(static_cast<float>(kNudge)); s.nudged = {}; }
+        return;
+    }
+    if (s.place <= kStill + kSettle) return;
+    s.nudged = s.nudged + hub * (1.0 / kNudged);
+    if (s.place < kStill + kSettle + kNudged) return;
+    wb::probe::g_wheelNudge.store(0);
+    s.placed = true;
+    s.right = unit(s.right); s.fwd = unit(s.fwd - s.right * dot(s.fwd, s.right)); s.up = cross(s.right, s.fwd);
+    const V moved = s.nudged - s.hub;
+    const bool seen = std::fabs(len(moved) - kNudge) < 0.008;
+    if (seen) s.axis = unit(moved);
+    else {   // not shown in the bone's position: an ordinary column, 22 degrees up
+        const auto& l = wb::probe::g_wheelPose;
+        const V a = turn(l.rest, {l.ax, l.ay, l.az});
+        s.axis = unit(s.fwd * -0.927 + s.up * 0.375) * (a.y > 0 ? -1.0 : 1.0);
+        log(fmt(L"Driver animation: the column's tilt couldn't be measured (moved %.1f cm of 3); 22 degrees taken.", len(moved) * 100));
+    }
+    rimFrom(seen ? L"measured" : L"measured, tilt guessed");
+    if (s.rimOk && seen && g_carModel)
+        iniWrite(L"Learned", placeKey().c_str(), fmt(L"%.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f", s.hub.x, s.hub.y, s.hub.z, s.right.x, s.right.y, s.right.z,
+                 s.fwd.x, s.fwd.y, s.fwd.z, s.stick.x, s.stick.y, s.stick.z, s.axis.x, s.axis.y, s.axis.z).c_str(), iniFile().c_str());
 }
 
 // Keep the pose the animation has right now; from here the limb is ours.
@@ -217,14 +259,20 @@ bool freeze(int l, const Limb& now) {
     if (l <= kArmR) {
         if (!s.fingers) return false;
         for (int f = 0; f < 4; ++f) {
-            float v[3][7];
-            for (int j = 0; j < 3; ++j) if (!wb::probe::limbBase(fingerBone(l, f, j), v[j])) return false;
-            for (int j = 0; j < 3; ++j) s.finger[l][f][j] = wb::cabin::normalized({v[j][0], v[j][1], v[j][2], v[j][3]});
-            for (int j = 0; j < 2; ++j) s.fingerNext[l][f][j] = {v[j + 1][4], v[j + 1][5], v[j + 1][6]};
+            Finger& g = s.finger[l][f];
+            g.bones = s.fingerBones;
+            for (int j = 0; j < g.bones; ++j) {
+                float v[7];
+                if (!wb::probe::limbBase(fingerBone(l, f, j), v)) return false;
+                g.q[j] = wb::cabin::normalized({v[0], v[1], v[2], v[3]});
+                g.at[j] = {v[4], v[5], v[6]};
+            }
+            g.find();
         }
-        V first[4];
-        for (int f = 0; f < 4; ++f) { float v[7]; wb::probe::limbBase(fingerBone(l, f, 0), v); first[f] = {v[4], v[5], v[6]}; }
-        s.shape[l] = shapeOf(first[0], first[1], first[3], l == kArmL);
+        auto knuckle = [&](int f) { return s.finger[l][f].place(s.finger[l][f].knuckle); };
+        s.shape[l] = shapeOf(knuckle(0), knuckle(1), knuckle(3), l == kArmL);
+        static bool said[2] = {};
+        if (!said[l]) { said[l] = true; log(fmt(L"Driver animation: %ls: knuckles %.1f cm from the wrist, fingers of %d bones, first %d in the palm.", l ? L"right hand" : L"left hand", s.shape[l].size * 100, s.fingerBones, s.finger[l][1].knuckle)); }
         if (!s.shape[l].ok()) { log(fmt(L"Driver animation: the %ls's hand doesn't look like one (%.3f m); hands off.", kNames[l], s.shape[l].size)); s.fingers = false; return false; }
     }
     s.pose[l] = now;
@@ -304,8 +352,8 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     int gear = g_heldGearNo.load();
     if (gear == -2) gear = g_gearShown.load();
     if (gear != s.gear) { if (s.gear != -99) s.gearAt = now; s.gear = gear; }
-    const bool placed = s.place >= 10;
-    const bool shifting = c.driverStick && cabin_state::stickPlaced && placed && g_manualActive.load() && here &&
+    const bool placed = s.placed;
+    const bool shifting = c.driverStick && s.haveStick && placed && g_manualActive.load() && here &&
                           (now - s.gearAt < 450 || g_clutchPct.load() > 50.0f);
     if (placed && have[kArmL] && have[kArmR])
         s.stickArm = std::fabs(dot(limb[kArmL].root - s.stick, s.right)) < std::fabs(dot(limb[kArmR].root - s.stick, s.right)) ? kArmL : kArmR;
@@ -341,9 +389,10 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         const double by = ease(s.w[i]);
         for (int j = 0; j < 3; ++j) show(i * 3 + j, q[j], by);
         for (int f = 0; f < 4; ++f) {
+            const Finger& g = s.finger[i][f];
             Quat a, b;
-            curl(s.shape[i], s.finger[i][f][0], s.fingerNext[i][f][0], s.finger[i][f][1], s.fingerNext[i][f][1], first, second, a, b);
-            show(fingerBone(i, f, 0), a, by); show(fingerBone(i, f, 1), b, by); show(fingerBone(i, f, 2), s.finger[i][f][2], by);
+            g.curl(s.shape[i], first, second, a, b);
+            for (int j = 0; j < g.bones; ++j) show(fingerBone(i, f, j), j == g.knuckle ? a : j == g.knuckle + 1 ? b : g.q[j], by);
         }
     }
     // The feet.

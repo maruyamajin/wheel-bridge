@@ -215,17 +215,34 @@ inline void holdKnob(const Shape& h, V knob, V fwd, V right, V up, V& at, Quat& 
     facing = pointed(h, fwd * 0.90 - up * 0.32, right * (h.left ? 1.0 : -1.0));
     at = knob - turn(facing, h.dir * (h.size * 0.80) + h.palm * 0.035);
 }
-// A finger curled `first` degrees at the knuckle and `second` in all at the next
-// joint, from any pose: q and next are its bones' own turns and the places of the
-// bones after them. New turns for its first two bones.
-inline void curl(const Shape& h, const Quat& q0, V next0, const Quat& q1, V next1, double first, double second, Quat& out0, Quat& out1) {
-    const V hinge = cross(h.dir, h.palm);                      // turns the fingers into the palm
-    const Quat r0 = cabin::normalized(cabin::mul(between(turn(q0, next0), turn(about(hinge, first), h.dir)), q0));
-    const Quat was = cabin::mul(r0, q1);
-    const Quat r1 = cabin::normalized(cabin::mul(between(turn(was, next1), turn(about(hinge, second), h.dir)), was));
-    out0 = r0;
-    out1 = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
-}
+// A finger as the animation has it: each bone's own turn and its place in the one
+// before. This game's fingers start with a bone inside the palm (2.5 cm from the
+// wrist, 2026-12-26), so the knuckle is the first bone at least 5 cm out.
+struct Finger {
+    Quat q[4];
+    V at[4];
+    int bones = 4, knuckle = 0;
+    V place(int j) const {                                     // where bone j starts, in the hand's frame
+        V p = at[0]; Quat r = q[0];
+        for (int i = 1; i <= j; ++i) { p = p + turn(r, at[i]); r = cabin::mul(r, q[i]); }
+        return p;
+    }
+    void find() { knuckle = 0; while (knuckle + 2 < bones && len(place(knuckle)) < 0.05) ++knuckle; }
+    // Curled `first` degrees at the knuckle and `second` in all at the next joint,
+    // from any pose: new turns for bones knuckle and knuckle + 1.
+    void curl(const Shape& h, double first, double second, Quat& out0, Quat& out1) const {
+        const V hinge = cross(h.dir, h.palm);                  // turns the fingers into the palm
+        Quat before;
+        for (int i = 0; i < knuckle; ++i) before = cabin::mul(before, q[i]);
+        const V next0 = at[knuckle + 1], next1 = knuckle + 2 < bones ? at[knuckle + 2] : next0;
+        const Quat r = cabin::mul(before, q[knuckle]);
+        const Quat r0 = cabin::normalized(cabin::mul(between(turn(r, next0), turn(about(hinge, first), h.dir)), r));
+        const Quat was = cabin::mul(r0, q[knuckle + 1]);
+        const Quat r1 = cabin::normalized(cabin::mul(between(turn(was, next1), turn(about(hinge, second), h.dir)), was));
+        out0 = cabin::normalized(cabin::mul(cabin::conj(before), r0));
+        out1 = cabin::normalized(cabin::mul(cabin::conj(r0), r1));
+    }
+};
 
 // The feet, from the pedals: how far to move (right, forward, up in metres) and
 // how far the toes go down (degrees).

@@ -46,5 +46,12 @@ int main() {
     for (int i = 0; i < 25; ++i) m.observe(rest, 0.0, true);
     m.observe(mul(rest, axisAngle(0, 1, 0, 0.03)), 0.5, false);
     assert(!m.haveAxis);
+    {   // learned 24 degrees off its centre: straightened; tilt and a big turn of the bone's own stay
+        const Quat tilt = axisAngle(1, 0, 0, 0.4), off = axisAngle(0, -1, 0, 24 * 3.14159265358979 / 180);
+        const Quat a = straight(mul(tilt, off), 0, -1, 0);
+        assert(near(std::fabs(a.x * tilt.x + a.y * tilt.y + a.z * tilt.z + a.w * tilt.w), 1, 1e-9));
+        const Quat big = axisAngle(0, 1, 0, 1.5), b = straight(big, 0, -1, 0);
+        assert(near(b.y, big.y, 1e-12) && near(b.w, big.w, 1e-12));
+    }
     std::puts("cabin wheel: all tests passed");
 }

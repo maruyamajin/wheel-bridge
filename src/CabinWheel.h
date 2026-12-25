@@ -74,6 +74,16 @@ struct Learner {
     Quat pose(double deg) const { return mul(rest, axisAngle(ax, ay, az, deg * 3.14159265358979 / 180.0)); }
 };
 
+// The wheel at rest, without what it was turned about its own axis when it was
+// learned: the game's wheel can still be off centre while the real one is
+// straight (24 degrees once). A bigger turn is the bone's own, and is kept.
+inline Quat straight(const Quat& rest, double ax, double ay, double az) {
+    const double d = rest.x * ax + rest.y * ay + rest.z * az;
+    const Quat spin = normalized({ax * d, ay * d, az * d, rest.w});
+    if (2 * std::atan2(std::fabs(d), std::fabs(rest.w)) > 50 * 3.14159265358979 / 180) return rest;
+    return normalized(mul(rest, conj(spin)));
+}
+
 // Where an H-pattern stick sits for a gear: column (-1 left .. +1 right,
 // reverse beyond) and row (+1 forward, -1 back, 0 neutral). `gear`: -1 N,
 // 0 R, 1.. forward gears; `gears`: how many forward gears the car has.

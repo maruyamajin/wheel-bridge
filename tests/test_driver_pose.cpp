@@ -84,10 +84,17 @@ int main() {
             CHECK(len(touch2 - (r.hub + turn(about(r.axis, 90), touch - r.hub))) < 1e-9);        // it goes round with the rim
             V up3; holdRim(r, h, 0, 1, up3, f2); CHECK(dot(up3 - at, back) > 0.04);
             // fingers: from a wild pose to closed round the rim
-            Quat o0, o1; const Quat q0 = about({1, 1, 0}, 80), q1 = about({0, 1, 1}, -50); const V n0{0.045, 0.004, 0}, n1{0.028, 0, 0.002};
-            curl(h, q0, n0, q1, n1, 60, 130, o0, o1);
-            const V d0 = unit(turn(o0, n0)), d1 = unit(turn(wb::cabin::mul(o0, o1), n1));
-            CHECK(std::fabs(dot(d0, h.dir) - 0.5) < 1e-6 && dot(d0, h.palm) > 0.8); CHECK(dot(d1, h.palm) > 0.7 && dot(d1, h.dir) < -0.6);
+            for (int palmBone : {0, 1}) {                                                       // with and without a bone inside the palm
+                Finger g; g.q[palmBone] = about({1, 1, 0}, 80); g.q[palmBone + 1] = about({0, 1, 1}, -50);
+                if (palmBone) { g.q[0] = about({0.2, 1, 0}, 30); g.at[0] = turn(odd, {0, 0.025, 0}); g.at[1] = turn(wb::cabin::conj(g.q[0]), middle - g.at[0]); }
+                else { g.at[0] = middle; g.bones = 3; }
+                g.at[palmBone + 1] = {0.045, 0.004, 0}; g.at[palmBone + 2] = {0.028, 0, 0.002};
+                g.find(); CHECK(g.knuckle == palmBone); CHECK(len(g.place(g.knuckle) - middle) < 1e-9);
+                Quat o0, o1; g.curl(h, 60, 130, o0, o1);
+                const Quat w0 = palmBone ? wb::cabin::mul(g.q[0], o0) : o0;
+                const V d0 = unit(turn(w0, g.at[palmBone + 1])), d1 = unit(turn(wb::cabin::mul(w0, o1), g.at[palmBone + 2]));
+                CHECK(std::fabs(dot(d0, h.dir) - 0.5) < 1e-6 && dot(d0, h.palm) > 0.8); CHECK(dot(d1, h.palm) > 0.7 && dot(d1, h.dir) < -0.6);
+            }
             V k; Quat kf; holdKnob(h, {0.35, 0.2, 0.2}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}, k, kf);
             CHECK(dot(turn(kf, h.palm), {0, 0, -1}) > 0.9 && k.z > 0.2 && k.y < 0.2);
             // the whole arm gets there, at every angle the hands go to

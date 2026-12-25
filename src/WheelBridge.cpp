@@ -11618,13 +11618,13 @@ Entity veh;
 uint64_t vehAt = 0, report = 0;
 bool wheelSaved = false;       // this car model's learned wheel is in the ini
 int wheelBone = -1;            // for the driver animation: the steering wheel's bone,
-bool stickPlaced = false;      // and where the gear stick stands in the car
-wb::cam::Vec stickAt;
+int stickBone = -1;            // and the gear stick's
 }
 void cabinWheelStop() {
     using namespace cabin_state;
     for (auto& x : wb::probe::g_limbOn) x.store(false);
     wb::probe::g_headHide.store(false);
+    wb::probe::g_wheelNudge.store(0);
     wb::probe::g_wheelRec = 0;
     if (call && wb::probe::restore(call, before)) call = nullptr;
 }
@@ -11751,7 +11751,7 @@ int cabinStickRecords(Natives& n, const Entity& veh, const wb::cam::Vec& eye, ui
     if (index < 0) {
         // Where a stick sits: the car's middle (x 0), about 0.3 m ahead of the eyes, 0.45 m down.
         const wb::cam::Vec guess{0.0, eye.y + 0.30, eye.z - 0.45};
-        double best = 0.20;
+        double best = 0.27;       // (the car can be moving: a few cm off then)
         std::wstring closeBy;   // for the log: every bone around the console, to find the stick in new cars
         for (int i = 0; i < bones && i < 1000; ++i) {
             wb::cam::Vec l;
@@ -11765,7 +11765,7 @@ int cabinStickRecords(Natives& n, const Entity& veh, const wb::cam::Vec& eye, ui
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
     const bool placed = local(index, at);
-    cabin_state::stickPlaced = placed; cabin_state::stickAt = at;
+    cabin_state::stickBone = index;
     // Every bone at the same spot (copies of the part) moves with it.
     std::wstring list;
     for (int i = 0; i < bones && i < 1000 && found < wb::probe::kStickRecs; ++i) {
@@ -11853,7 +11853,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         return;
     }
     vehAt = 0;   // one look per car
-    cabin_state::wheelBone = -1; cabin_state::stickPlaced = false;
+    cabin_state::wheelBone = -1; cabin_state::stickBone = -1;
     if (!cabinWheelHook()) return;
     const auto& c = g_cockpit;
     const wb::cam::Vec eye = c.learned ? c.learnedEye : wb::cam::Vec{-0.35, -0.15, 0.75};
@@ -11874,6 +11874,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
             l.haveRest = l.haveAxis = true;
             while (wb::probe::g_wheelLock.test_and_set(std::memory_order_acquire)) {}
             wb::probe::g_wheelLearn = l; wb::probe::g_wheelPose = l;
+            wb::probe::g_wheelPose.rest = wb::cabin::straight(l.rest, l.ax, l.ay, l.az);
             wb::probe::g_wheelReady.store(true, std::memory_order_release);
             wb::probe::g_wheelLock.clear(std::memory_order_release);
             wheelSaved = true;

@@ -74,6 +74,7 @@ inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
 inline wb::cabin::Learner g_wheelLearn;
 inline wb::cabin::Learner g_wheelPose;            // the learned rest and axis, once ready (fixed after that)
 inline std::atomic<bool> g_wheelReady{false};
+inline std::atomic<float> g_wheelNudge{0.0f};     // metres along its axis, for a moment: which way the column points
 inline std::atomic_flag g_wheelLock = ATOMIC_FLAG_INIT;
 inline std::atomic<bool> g_probing{false};
 
@@ -96,9 +97,9 @@ inline wb::cabin::Quat stickPose(const wb::cabin::Quat& rest, double forwardDeg,
 }
 
 // The driver's bones (DriverPose.inl): the animation's own local pose of the arms
-// and legs (12) and the fingers (24), and the poses to show instead. And the head,
+// and legs (12) and the fingers (32), and the poses to show instead. And the head,
 // drawn at nothing while the view is from inside it.
-constexpr int kLimbBones = 36;
+constexpr int kLimbBones = 44;
 inline std::atomic<uintptr_t> g_limbLo{1}, g_limbHi{0}, g_limbRec[kLimbBones]{};
 inline std::atomic<float> g_limbBase[kLimbBones][7]{};
 inline std::atomic<uint32_t> g_limbSeen[kLimbBones]{};
@@ -148,7 +149,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
             l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed), g_wheelCentred.load(std::memory_order_relaxed));
-            if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelReady.store(true, std::memory_order_release); }
+            if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelPose.rest = wb::cabin::straight(l.rest, l.ax, l.ay, l.az); g_wheelReady.store(true, std::memory_order_release); }
             g_wheelLock.clear(std::memory_order_release);
         }
         // Set it every time the game poses it, even when another thread is
@@ -157,6 +158,11 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
             const auto q = g_wheelPose.pose(g_wheelDeg.load(std::memory_order_relaxed));
             out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
             g_wheelSet.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (const float by = g_wheelNudge.load(std::memory_order_relaxed); by != 0.0f && g_wheelReady.load(std::memory_order_acquire)) {
+            const auto& w = g_wheelPose;
+            const auto a = wb::cabin::mul(wb::cabin::mul(w.rest, {w.ax, w.ay, w.az, 0}), wb::cabin::conj(w.rest));
+            out[4] += float(a.x) * by; out[5] += float(a.y) * by; out[6] += float(a.z) * by;
         }
     }
     if (r) for (int k = 0; k < kStickRecs; ++k) {
