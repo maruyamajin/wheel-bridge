@@ -263,6 +263,7 @@ struct FfbConfig {
     double centering = 50;       // % self-centering force at full speed
     double standstill = 30;      // % of centering kept at a standstill
     double fullSpeedKmh = 60;    // speed where centering reaches 100 %
+    double centerWeight = 0;      // 0..100: how early that force builds from center
     double fullForceAngle = 120;  // degrees from center where centering is at full force
     double damper = 50;          // %
     double rumble = 60;          // % of the game's rumble as vibration
@@ -1308,6 +1309,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.caster = pct(L"ForceFeedback", L"RollingReturn", 55);
     c.ffb.standstill = pct(L"ForceFeedback", L"CenteringAtStandstill", 30);
     c.ffb.fullSpeedKmh = std::clamp(iniDouble(L"ForceFeedback", L"FullCenteringSpeedKmh", 60), 1.0, 400.0);
+    c.ffb.centerWeight = pct(L"ForceFeedback", L"CenterWeight", 0);
     c.ffb.fullForceAngle = std::clamp(iniDouble(L"ForceFeedback", L"FullForceAngle", 120), 5.0, 450.0);
     c.ffb.damper = pct(L"ForceFeedback", L"Damper", 50);
     c.ffb.rumble = pct(L"ForceFeedback", L"Rumble", 60);
@@ -1809,7 +1811,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         const double frac = wb::wheelForSteer(g_csTarget.load(std::memory_order_relaxed), lockDeg, gain, sc.innerDeadzone, sc.centerSoftness);
         targetRaw = frac * 32767.0 * (sc.invert ? -1.0 : 1.0) * std::clamp(cs, 0.0, 1.0);
     }
-    double dir = wb::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle);
+    double dir = wb::centeringForce(static_cast<long>(std::lround(steeringRaw - targetRaw)), g_live.wheelRotation, f.fullForceAngle, f.centerWeight / 100.0);
     if (f.invert) dir = -dir;
     double strength = f.centering / 100.0 * centeringScale() * std::clamp(fade, 0.0, 1.0);
     // In a slide the pull guides the rim toward opposite lock but does not
@@ -2269,9 +2271,12 @@ void loadPedalSetup(const std::wstring& profile, bool reconnect = true) {
         const std::wstring sec = L"Profile." + profile;
         p.usbPedals = wb::simWheelProfile(profile) && !iniBool(sec.c_str(), L"PedalsOnBase", false);
         p.ownDevice = p.usbPedals && profile == L"Simucube";
-        p.throttleAxis = iniAxis(sec.c_str(), L"ThrottleAxis", kY);
-        p.brakeAxis = iniAxis(sec.c_str(), L"BrakeAxis", kRz);
-        p.clutchAxis = iniAxis(sec.c_str(), L"ClutchAxis", kSlider0);
+        // Pedals plugged into a Simagic base: as an Alpha EVO owner's calibration
+        // found them (its Y is the brake, so the usual layout drove with it).
+        const bool simagicBase = profile == L"Simagic" && !g_pedals;
+        p.throttleAxis = iniAxis(sec.c_str(), L"ThrottleAxis", simagicBase ? kSlider0 : kY);
+        p.brakeAxis = iniAxis(sec.c_str(), L"BrakeAxis", simagicBase ? kY : kRz);
+        p.clutchAxis = iniAxis(sec.c_str(), L"ClutchAxis", simagicBase ? kRx : kSlider0);
         p.clutchEnabled = iniBool(sec.c_str(), L"ClutchEnabled", true);
         auto cal = [&sec](const wchar_t* restKey, const wchar_t* fullKey, double deadzone) {
             wb::PedalConfig c;
@@ -2620,6 +2625,7 @@ bool openDevices(bool verbose) {
         releaseDevices();
         return false;
     }
+    if (g_pedals && g_setup.profile == L"Simagic") loadPedalSetup(L"Simagic", false);   // a USB set: not the base's axes
     g_wheelGuid = wheel->instance;
     g_wheel->Acquire();
     if (g_pedals) g_pedals->Acquire();
@@ -2674,6 +2680,7 @@ bool scanOptionalDevices(bool needPad) {
     if (!g_wheel) { if (needPad) openGamepad(all, window); return true; }   // no wheel: the controller alone
     if (pedalsWanted() && openPedals(all, g_wheelGuid, window)) {   // plugged in later, or silent until now
         g_pedals->Acquire();
+        if (g_setup.profile == L"Simagic") loadPedalSetup(L"Simagic", false);
         g_throttle = {}; g_brake = {}; g_clutchPedal = {};
         invalidateSample();
     }
@@ -6769,6 +6776,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Centering at standstill", "Part of the centering kept when stopped: lower = lighter parking."},
     {"Full centering at", "Speed where centering reaches full strength."},
     {"Full force at angle", "Wheel angle where centering is strongest. Lower = firmer around center."},
+    {"Center weight", "Steering feels floaty around center? Raise this: the pull builds from the first degrees. Full force stays the same. If the wheel shakes by itself, lower it or raise Damper."},
     {"Spring stiffness", "How rigidly the centering holds. Lower gives under your hands; higher feels tighter."},
     {"Damper (anti-bounce)", "Resists fast wheel movement: stops bouncing and oscillation."},
     {"Cornering weight", "How much of the weight only comes in corners. Higher = light straights, heavy corners."},
@@ -6904,6 +6912,7 @@ void buildMenu() {
         num("Centering at standstill", L"ForceFeedback", L"CenteringAtStandstill", &c.ffb.standstill, 1, 0, 100, 5, "%", 0),
         num("Full centering at", L"ForceFeedback", L"FullCenteringSpeedKmh", &c.ffb.fullSpeedKmh, 1, 10, 200, 5, " km/h", 0),
         num("Full force at angle", L"ForceFeedback", L"FullForceAngle", &c.ffb.fullForceAngle, 1, 20, 300, 5, " deg", 0),
+        num("Center weight", L"ForceFeedback", L"CenterWeight", &c.ffb.centerWeight, 1, 0, 100, 5, "%", 0),
         num("Spring stiffness", L"ForceFeedback", L"Stiffness", &c.ffb.stiffness, 1, 5, 100, 5, "%", 0),
         num("Damper (anti-bounce)", L"ForceFeedback", L"Damper", &c.ffb.damper, 1, 0, 100, 5, "%", 0),
         sub("Limits"),

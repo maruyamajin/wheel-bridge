@@ -121,6 +121,12 @@ int main() {
     CHECK(centeringForce(32768 + 328, 900, 45) < -0.05);      // 4.5 deg: ~6.4 %, gentle near center
     CHECK(centeringForce(32768 + 328, 900, 45) > -0.08);
     CHECK(std::fabs(centeringForce(32768 + 1638, 900, 45) + 0.5) < 0.01); // half way: half force
+    {   // Center weight: more pull near center, the same full force, never the other way.
+        const auto at = [](double deg, double w) { return -centeringForce(32768 + long(deg / 450 * 32767), 900, 90, w); };
+        CHECK(at(5, 0.5) > 2.5 * at(5, 0) && at(10, 0.5) > 2 * at(10, 0) && at(5, 1) > at(5, 0.5));
+        CHECK(std::fabs(at(90, 1) - at(90, 0)) < 0.01 && centeringForce(65535, 900, 90, 1) == -1.0 && centeringForce(32768, 900, 90, 1) == 0.0);
+        for (double w = 0; w <= 1; w += 0.25) for (double d = 1; d < 100; ++d) CHECK(at(d, w) >= at(d - 1, w) && at(d, w) >= at(d, 0) - 1e-3);
+    }
     CHECK(centeringForce(40000, 900, 0) == 0.0);              // degenerate config
 
     // The spring center always sits on the center side of the wheel.

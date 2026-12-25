@@ -154,14 +154,18 @@ inline double centeringFactor(double speed, double fullSpeed, double standstill)
 // rotation, and the force reaches full strength at `fullAngleDeg` from
 // center. Builds smoothly from center, like a car's self-aligning torque,
 // instead of a spring spread over the whole rotation.
-inline double centeringForce(long raw, double rotationDeg, double fullAngleDeg) {
+// `centerWeight` (0..1) moves the pull toward center: 0 = that gentle start,
+// 1 = steep from the first degree. Full force and its angle stay the same.
+inline double centeringForce(long raw, double rotationDeg, double fullAngleDeg, double centerWeight = 0.0) {
     const double norm = std::clamp((static_cast<double>(raw) - kAxisCenter) / 32767.0, -1.0, 1.0);
     const double angle = norm * rotationDeg / 2.0;
     if (!(fullAngleDeg > 0.0)) return 0.0;
     const double x = std::clamp(std::fabs(angle) / fullAngleDeg, 0.0, 1.0);
     // Half linear, half smoothstep: gentle around center (no hard edge to
     // bounce off), firm further out, flat at full force.
-    const double shaped = 0.5 * x + 0.5 * x * x * (3.0 - 2.0 * x);
+    const double gentle = 0.5 * x + 0.5 * x * x * (3.0 - 2.0 * x);
+    const double w = std::clamp(centerWeight, 0.0, 1.0);
+    const double shaped = gentle + w * ((1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x)) - gentle);
     return angle > 0 ? -shaped : (angle < 0 ? shaped : 0.0);
 }
 
