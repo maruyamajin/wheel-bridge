@@ -115,7 +115,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 
 | Runtime | Mods folder | SDL3 |
 |---|---|---|
-| **larp, larp-more-better and other larp forks** | `mods` beside `larp.exe`, or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH` |
+| **larp-more-better (LMB) and larp** | `mods` in the main folder, the one that holds `bin` (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe` (LMB: in `bin`), or its folder in `LARP_SDL_PATH` |
 | **Project ReVIve** | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
