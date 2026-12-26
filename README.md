@@ -33,7 +33,7 @@ Look down in first person and there are your hands. They hold the rim, turn with
 | Try this | Where to find it |
 |---|---|
 | **Drive with hands.** They follow your wheel, reach for the gear stick and work the paddles. The feet use the pedals, and the driver's own head stays out of the view. | **View → Cabin → Driver animation** |
-| **Look around without a mouse.** Hold the D-pad on your wheel to look left, right or back. Up switches first person. | **Button mapping → Camera buttons → Wheel D-pad** |
+| **Look around without a mouse.** Hold the D-pad on your wheel to look left, right, back or to the corners. Tap up for first person. | **Button mapping → Camera buttons → Wheel D-pad** |
 | **Keep the car steering.** ABS and traction control in Sport or Street, read from the game's own wheel speeds. | **Driving → Assists** |
 | **Take the hidden help out.** The game turns the front wheels 20 to 40% less than you steer, and into the slide for you. You decide how much of that stays. | **Wheel & force feedback → Steering** |
 | **Hear the turbo, watch the tank.** Torque, boost, fuel and nitro come from your car's real engine in the game. | **HUD** and **View → Cabin** |
@@ -195,6 +195,8 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 
 ### 🎮 DualSense
 - **DualSense effects** (coming in 0.9.5, off by default). Driving with the controller, the triggers push back like pedals, shake as the tyres lock or spin, buzz on the rev limiter and kick on a gear change. The light bar is a shift light. Use a USB cable; Bluetooth is a test.
+- **Gyro steering** (coming in 0.9.5, off by default). Tilt the DualSense like a steering wheel.
+- **Look around in first person** with the right stick (coming in 0.9.5).
 - **Manual gears with the DualSense** (coming in 0.9.5, off by default). Shift with two buttons, or a single one if you prefer. Automatic clutch, no stalling.
 - The speedometer, telemetry, car radar, cameras, look around, cabin sounds, SimHub and profiles work with a controller too.
 

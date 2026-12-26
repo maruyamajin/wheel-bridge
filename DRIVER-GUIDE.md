@@ -345,6 +345,8 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 - The game's own rumble isn't changed.
 - **USB cable:** meant to work in every runtime (VODKA, larp and larp-more-better, ReVIve, Kelvaroq, VIctory). If the runtime has trigger effects of its own and they get in the way, turn those off in its controller settings.
 - **Manual gears with the DualSense** is on the same page, off by default. **Shift with** picks the buttons: Touchpad + R1 / L1 (nothing else happens in the game), or R1 / L1, Circle / Square, the D-pad or R3 / L3, which also do their usual job. The clutch works by itself. To reverse, stop and hold the brake. A car set to automatic under **This car gearbox** stays automatic.
+- **Gyro steering** (same page, off by default): tilt the DualSense like a steering wheel. Level is straight ahead. **Full steering at** sets how far you tilt for full lock. If it steers the wrong way, turn on **Gyro the other way round**. Use a USB cable. The left stick still works and adds to it.
+- **Looking around in first person:** the right stick turns the view, R3 looks back, and the view is ahead again as soon as you let go. Turn it off under **Button mapping > Camera buttons > Right stick looks around**.
 - **Bluetooth** is a test, off by default. The effects switch the controller to another report format, and in some runtimes its buttons then stop working in Wheel Bridge's menu. The cable brings them back.
 
 ### Profiles

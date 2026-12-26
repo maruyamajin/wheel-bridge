@@ -75,6 +75,7 @@
 #include "Profiles.h"
 #include "DualSense.h"
 #include "PadGears.h"
+#include "GyroSteer.h"
 #include "PngLite.h"
 #include "SkinKit.h"
 #include "Downshift.h"
@@ -489,6 +490,7 @@ struct Config {
         double triggers = 60;          // % strength, 0 off
         bool lights = true, bluetooth = false;
         bool manual = false;           // manual gears while it drives (PadGears.h)
+        bool gyro = false, gyroInvert = false; double gyroFull = 35;   // steer by tilting it (GyroSteer.h); full steering at so many degrees
         double shiftWith = 0;          // wb::padgears::kChoice
     } dualsense;
     struct Telemetry {
@@ -506,6 +508,7 @@ struct Config {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
         double gameViews = 3;          // car cameras the game cycles through before ours
         double lookAngle = 70;      // look left / right, degrees
+        bool stickLook = true;      // first person: a controller's right stick turns the view
         double fov = 55;               // first-person field of view (deg)
         double seatForward = 0, seatHeight = 0, seatSide = 0;   // cm from where the driver's eyes are
         double lookDown = 0;           // deg the view tips down (to see the dash)
@@ -733,7 +736,9 @@ std::atomic<int> g_nativeLookY{0};
 std::atomic<uint64_t> g_nativeLookUntil{0};
 std::atomic<int> g_camMode{0};             // wheel thread -> script: 0 the game's cameras, 1 cockpit, 2 head-tracked
 std::atomic<int> g_lookSide{0};          // looking around: +1 left, -1 right (LookAround.h)
-std::atomic<bool> g_lookBack{false};
+std::atomic<bool> g_lookBack{false}, g_lookFront{false};
+std::atomic<float> g_lookStickX{0}, g_lookStickY{0};   // a controller's right stick while it drives, right and up +
+std::atomic<uint64_t> g_lookStickAt{0};
 std::atomic<bool> g_camLookBehind{false};  // the look-behind button is held
 std::atomic<int> g_camPresses{0};          // change camera presses (wheel thread counts, script reads)
 // Driving assists (wheel thread; the script shows their messages).
@@ -1474,6 +1479,9 @@ void loadConfig(Config& c = g_cfg) {
     c.dualsense.lights = iniBool(L"DualSense", L"ShiftLight", true);
     c.dualsense.bluetooth = iniBool(L"DualSense", L"Bluetooth", false);
     c.dualsense.manual = iniBool(L"DualSense", L"ManualGears", false);
+    c.dualsense.gyro = iniBool(L"DualSense", L"GyroSteering", false);
+    c.dualsense.gyroInvert = iniBool(L"DualSense", L"GyroInvert", false);
+    c.dualsense.gyroFull = std::clamp(iniDouble(L"DualSense", L"GyroFullAt", 35), 10.0, 80.0);
     c.dualsense.shiftWith = std::clamp(std::round(iniDouble(L"DualSense", L"ShiftWith", 0)), 0.0, double(wb::padgears::kChoices - 1));
     c.tele.enabled = iniBool(L"Telemetry", L"Enabled", true);
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", false);
@@ -1506,6 +1514,7 @@ void loadConfig(Config& c = g_cfg) {
     }
     c.cam.enabled = iniBool(L"Camera", L"Enabled", true);
     c.cam.gameViews = std::clamp(iniDouble(L"Camera", L"GameViews", 3.0), 1.0, 6.0);
+    c.cam.stickLook = iniBool(L"Camera", L"StickLook", true);
     c.cam.lookAngle = std::clamp(iniDouble(L"Camera", L"LookAngle", 70.0), 20.0, 120.0);
     c.cam.fov = std::clamp(iniDouble(L"Camera", L"Fov", 55.0), 30.0, 110.0);
     c.cam.seatForward = std::clamp(iniDouble(L"Camera", L"SeatForward", 0.0), -60.0, 60.0);
@@ -1616,6 +1625,11 @@ void loadConfig(Config& c = g_cfg) {
         log(fmt(L"Config: force feedback strength %.0f%%, centering %.0f%% (%.0f%% at standstill, full at %.0f km/h and %.0f deg of a %.0f deg wheel%ls), damper %.0f%%, rumble %.0f%%.",
                 c.ffb.strength, c.ffb.centering, c.ffb.standstill, c.ffb.fullSpeedKmh, c.ffb.fullForceAngle, c.wheelRotation,
                 c.ffb.invert ? L", inverted" : L"", c.ffb.damper, c.ffb.rumble));
+    if (c.ffb.enabled) {
+        static const wchar_t* const kStyle[] = {L"Realistic", L"Classic spring", L"Off", L"True tyres"};
+        const int style = std::clamp(static_cast<int>(c.ffb.style), 0, 3);
+        log(fmt(L"Config: centering style %ls, center weight %.0f%%%ls.", kStyle[style], c.ffb.centerWeight, style == 3 && c.ffb.centerWeight > 0 ? L" (True tyres uses it only in a slide)" : L""));
+    }
     if (c.ffb.enabled)
         log(fmt(L"Config: %.0f%% of centering comes with cornering load; %.0f%% lighter when sliding; road texture %.0f%%.",
                 c.ffb.cornering, c.ffb.gripLoss, c.ffb.roadTexture));
@@ -1650,18 +1664,26 @@ void writeNeutral() {
 // wheel thread, copied into the virtual pad while the wheel isn't driving it.
 // VODKA reads one SDL pad at a time and may pick ours after a reload; then the
 // controller reaches the game only through it. Wheel thread only.
+std::atomic<bool> g_gameLook{false};   // gameLookTick has the right stick (nativeSwingTick waits)
 DIJOYSTATE2 g_mirrorPad{};
 uint64_t g_mirrorAt = 0;
+namespace gyrosteer {
+std::atomic<float> stick{0};                   // what the game gets, -1..1, with the left stick
+std::atomic<uint64_t> stickAt{0};
+}
 bool mirrorControllerToPad(uint64_t now) {
     if (!g_pad || !g_mirrorAt || now - g_mirrorAt > 200 || g_menuUiNow.load()) return false;
     const uint16_t vid = g_padVid.load();
     if (vid != 0x054C) return false;   // only the Sony layout is known here
     const DIJOYSTATE2& p = g_mirrorPad;
     auto axis = [](long v) { return static_cast<int16_t>(std::clamp(v - 32768L, -32768L, 32767L)); };
-    g_sdl.setAxis(g_pad, kLeftX, axis(p.lX));
+    long left = p.lX;
+    if (ageMs(now, gyrosteer::stickAt.load()) < 100) left = std::lround(gyrosteer::stick.load() * 32767.0f) + 32768L;
+    g_sdl.setAxis(g_pad, kLeftX, axis(left));
     g_sdl.setAxis(g_pad, kLeftY, axis(p.lY));
-    g_sdl.setAxis(g_pad, kRightX, axis(p.lZ));
-    g_sdl.setAxis(g_pad, kRightY, axis(p.lRz));
+    const bool look = g_gameLook.load() && now < g_nativeLookUntil.load();   // Look left / right in the game's own views
+    g_sdl.setAxis(g_pad, kRightX, look ? static_cast<int16_t>(g_nativeLookX.load()) : axis(p.lZ));
+    g_sdl.setAxis(g_pad, kRightY, look ? static_cast<int16_t>(0) : axis(p.lRz));
     g_sdl.setAxis(g_pad, kLeftTrigger, axis(p.lRx));    // L2
     g_sdl.setAxis(g_pad, kRightTrigger, axis(p.lRy));   // R2
     // SDL order: south, east, west, north, back, guide, start, L3, R3, L1, R1, d-pad up/down/left/right.
@@ -3102,6 +3124,7 @@ void logiApply(uint32_t want, uint64_t now) {
 }
 
 #include "DualSenseOut.inl"
+#include "DualSenseIn.inl"
 
 // Wheel thread: what the LEDs should show now (no I/O here).
 HANDLE g_ledEvent{};
@@ -3953,6 +3976,9 @@ void runWheel() {
         cameraSession=g_inputSession;
         const bool allowCamera=ok && sameDevice && driving && !g_menuUiNow.load() &&
             !g_menuOpenNow.load() && !g_wheelPaused.load() && !g_hudBlocked.load();
+        // The same for a controller that drives, with no wheel or a paused one.
+        const bool padCamera=!allowCamera && live && !calibrating && g_driving.load() && !g_menuUiNow.load() && !g_menuOpenNow.load() &&
+            !g_hudBlocked.load() && (!g_wheel || g_wheelPaused.load());
         // Keyboard, controller combos and second buttons: one bit per function.
         auto rawDown=[&](int src)->bool {
             if (src<0 || src>=kButtonLimit) return false;
@@ -3983,16 +4009,32 @@ void runWheel() {
         const bool lookPad=g_live.povDpad==wb::look::kDpadLook;
         {
             wb::look::Held h;
+            static wb::look::UpTap upTap;
+            if (allowCamera && lookPad && upTap.step(ws.rgdwPOV[0], now)) vHeld|=1u<<wb::bind::kCamNext;
+            if (!padCamera && !allowCamera) g_camLookBehind.store(false);
+            if (padCamera) {
+                // A controller drives: keys and button pairs, and its right stick.
+                h.side=int((vHeld>>wb::bind::kLookLeft)&1)-int((vHeld>>wb::bind::kLookRight)&1);
+                h.back=(vHeld>>wb::bind::kLookBack)&1;
+                if (g_mirrorAt && ageMs(now,g_mirrorAt)<200) {
+                    const bool sony=g_padVid.load()==0x054C;
+                    const long sx=sony?g_mirrorPad.lZ:g_mirrorPad.lRx, sy=sony?g_mirrorPad.lRz:g_mirrorPad.lRy;
+                    g_lookStickX.store(float(std::clamp((sx-32768)/32767.0,-1.0,1.0)));
+                    g_lookStickY.store(float(std::clamp((32768-sy)/32767.0,-1.0,1.0)));
+                    g_lookStickAt.store(now);
+                    g_camLookBehind.store(sony && (g_mirrorPad.rgbButtons[11]&0x80) && !(g_padGears.load() && g_cfg.dualsense.shiftWith==4));
+                }
+            }
             if (allowCamera) {
                 const bool l=rawDown(g_live.lookButton[0]) || ((vHeld>>wb::bind::kLookLeft)&1);
                 const bool r=rawDown(g_live.lookButton[1]) || ((vHeld>>wb::bind::kLookRight)&1);
                 h.side=int(l)-int(r);
                 h.back=rawDown(g_live.lookButton[2]) || ((vHeld>>wb::bind::kLookBack)&1);
                 if (lookPad && !h.any()) h=wb::look::fromHat(ws.rgdwPOV[0]);
-                if (lookPad && wb::look::hatUp(ws.rgdwPOV[0])) vHeld|=1u<<wb::bind::kCamNext;
             }
             g_lookSide.store(h.side);
             g_lookBack.store(h.back);
+            g_lookFront.store(h.front);
         }
         if (rawDown(g_live.profileButton)) vHeld|=1u<<wb::bind::kProfileNext;
         static uint32_t vLast=0;
@@ -4007,9 +4049,10 @@ void runWheel() {
         wb::cam::Bindings camKeys=g_live.cameraKeys;
         int* camField[5]={&camKeys.next,&camKeys.cockpit,&camKeys.tracked,&camKeys.game,&camKeys.record};
         for (int i=0;i<5;++i) if (*camField[i]<0 && (g_live.binds.any(wb::bind::kCamNext+i) || (i==0 && lookPad))) *camField[i]=kVirt+wb::bind::kCamNext+i;
+        if (padCamera) for (int i=0;i<5;++i) if (g_live.binds.any(wb::bind::kCamNext+i)) *camField[i]=kVirt+wb::bind::kCamNext+i;
         const auto cameraOut=camera.step(g_live.cameraCycle,camKeys,
-            g_live.buttonSource[4],g_live.buttonSource[6],allowCamera,[&](int src)->int {
-                if (!allowCamera || src<0) return -1;
+            g_live.buttonSource[4],g_live.buttonSource[6],allowCamera||padCamera,[&](int src)->int {
+                if (src<0 || (!allowCamera && src<kVirt)) return -1;
                 if (src>=kVirt) return (vHeld>>(src-kVirt))&1;
                 if (src>=kButtonLimit) return -1;
                 int level;
@@ -4676,6 +4719,16 @@ void runWheel() {
         ensureSimThread();
         ensureTurboThread();
         updateLeds(driving, now);
+        {   // Gyro steering: a DualSense drives and is tilted like a wheel.
+            const bool gyro = g_cfg.dualsense.gyro && live && g_driving.load() && !g_menuUiNow.load() && g_padVid.load() == wb::dualsense::kVid &&
+                              (!g_wheelConnected.load() || g_wheelPaused.load()) && g_mirrorAt && ageMs(now, g_mirrorAt) < 200;
+            if (gyro && gyrosteer::want(now)) {
+                const double turn = wb::gyro::steer(gyrosteer::lean.load(), g_cfg.dualsense.gyroFull, g_cfg.dualsense.gyroInvert), gap = std::clamp(g_live.steering.deadzoneComp, 0.0, 0.5);
+                const double out = wb::gyro::join(turn, (g_mirrorPad.lX - 32768) / 32767.0);
+                gyrosteer::stick.store(static_cast<float>(std::fabs(out) < 0.002 ? 0.0 : std::copysign(gap + (1 - gap) * std::fabs(out), out)));
+                gyrosteer::stickAt.store(now);
+            }
+        }
         dsout::update(live && g_driving.load(), now);      // (driving is false once the controller has paused the wheel)
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
@@ -6793,6 +6846,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"DualSense effects", "The triggers push back like pedals: the brake shakes as the tyres lock or ABS works, the gas shakes while they spin, buzzes on the rev limiter and kicks on a gear change. The game's own rumble stays. If the runtime's own trigger effects get in the way, turn those off in its controller settings."},
     {"Manual gears with the DualSense", "You shift while the DualSense drives, with or without a wheel. The clutch works by itself, so no stalling. For reverse, stop and hold the brake as usual. Off by default. A car you set to automatic (This car gearbox) stays automatic."},
     {"Shift with", "Up / down. Two buttons together don't set off anything in the game. A single button also does its usual job: R1 / L1 aim and holster, Circle / Square, and so on. Shift up and Shift down under Button mapping always work too."},
+    {"Gyro steering", "Tilt the DualSense like a steering wheel. The left stick still works and adds to it. Level is straight ahead, so nothing has to be set and nothing drifts. For driving only. Use a USB cable. Off by default."},
+    {"Full steering at", "How far you tilt for full lock. Lower is quicker, higher is finer."},
+    {"Gyro the other way round", "Turn this on if the car steers left when you tilt right."},
     {"Trigger strength", "How hard the triggers push back and shake. 0 = only the shift light."},
     {"Shift light on the controller", "The light bar and the five small lights fill up with the revs, green to red, and flash when it is time to shift."},
     {"Over Bluetooth (test)", "Effects over Bluetooth. In some runtimes the controller's buttons then stop working in this menu; plug in the cable to get them back. A USB cable needs none of this."},
@@ -7101,10 +7157,11 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift down", "Wheel button for the next gear down (1 - N - R)."},
     {"Reverse button", "Wheel button straight into reverse when stopped (sequential shifting); press it again for neutral."},
     {"Manual / auto gearbox", "Wheel button that switches manual and automatic."},
-    {"Wheel D-pad", "What the D-pad on your wheel does. Game D-pad: phone, radar and menus, as on a controller. Look around: hold left, right or down to look there; up switches first person. If nothing happens, your wheel sends its D-pad as buttons: set the ones below."},
+    {"Wheel D-pad", "What the D-pad on your wheel does. Game D-pad: phone, radar and menus, as on a controller. Look around: hold left, right or down to look there, or a corner: up + left is 10 to 11 o'clock, down + left 7 to 8. Tapping up switches first person. If nothing happens, your wheel sends its D-pad as buttons: set the ones below."},
     {"Look left", "Hold to look left; let go to look ahead again. Works in first person and in the game's own views."},
     {"Look right", "Hold to look right; let go to look ahead again. Works in first person and in the game's own views."},
     {"Look back", "Hold to look behind the car. Together with Look left or Look right: over that shoulder."},
+    {"Right stick looks around", "In first person, a controller's right stick turns the view, also with Head swing on. Let go and it looks ahead again at once. R3 looks back."},
     {"Look angle", "How far Look left and Look right turn the view. 90 is straight out of the side window."},
     {"Button profile (per wheel)", "Up to 3 button layouts per wheel brand. The current one is saved before switching."},
     {"Save", "Settings save by themselves a moment after each change; this saves right away."},
@@ -7225,6 +7282,10 @@ void buildMenu() {
         sub("Gears"),
         tog("Manual gears with the DualSense", L"DualSense", L"ManualGears", &c.dualsense.manual),
         num("Shift with", L"DualSense", L"ShiftWith", &c.dualsense.shiftWith, 1, 0, wb::padgears::kChoices - 1, 1, "", 0),
+        sub("Steering"),
+        tog("Gyro steering", L"DualSense", L"GyroSteering", &c.dualsense.gyro),
+        num("Full steering at", L"DualSense", L"GyroFullAt", &c.dualsense.gyroFull, 1, 10, 80, 5, " deg", 0),
+        tog("Gyro the other way round", L"DualSense", L"GyroInvert", &c.dualsense.gyroInvert),
         sub("Connection"),
         tog("Over Bluetooth (test)", L"DualSense", L"Bluetooth", &c.dualsense.bluetooth),
         head(g_carHeader),
@@ -7492,6 +7553,7 @@ void buildMenu() {
         btn("Look right", L"LookRight", &c.lookButton[1], L"Buttons"),
         btn("Look back", L"LookBack", &c.lookButton[2], L"Buttons"),
         num("Look angle", L"Camera", L"LookAngle", &c.cam.lookAngle, 1, 20, 120, 5, " deg", 0),
+        tog("Right stick looks around", L"Camera", L"StickLook", &c.cam.stickLook),
         head("Controller buttons"),
         btn("A - handbrake", L"a", &c.buttonSource[0], L"Buttons"),
         btn("B - smash window / melee", L"b", &c.buttonSource[1], L"Buttons"),
@@ -7737,6 +7799,10 @@ void startShifterWizard() {
 
 std::string itemValue(const Item& it, bool learning) {
     char buf[96];
+    if ((it.value == &g_cfg.ffb.centerWeight || it.value == &g_cfg.ffb.fullForceAngle) && static_cast<int>(g_cfg.ffb.style) == 3 && !learning) {
+        std::snprintf(buf, sizeof(buf), it.value == &g_cfg.ffb.centerWeight ? "slides only  %.0f%%" : "slides only  %.0f deg", *it.value * it.scale);
+        return buf;                              // True tyres has no spring to shape
+    }
     if (it.kind == ItemKind::Run) {
         if (it.action == kActTune && g_tuning.load()) {
             std::lock_guard<std::mutex> lock(g_tuneLock);
@@ -8175,6 +8241,13 @@ void saveMenu() {
         iniWrite(L"Telemetry", (n + L"Size").c_str(), pt.x >= 0 ? bs : nullptr, ini.c_str());
     }
     log(L"Settings saved from the in-game menu.");
+    {   // What was set, for whoever reads the log: the force settings that change the feel most.
+        static std::wstring said;
+        const auto& f = g_cfg.ffb;
+        const std::wstring s = fmt(L"Force feedback now: style %.0f, strength %.0f%%, centering %.0f%%, center weight %.0f%%, full force at %.0f deg, damper %.0f%%, tyre data %d.", f.style, f.strength, f.centering, f.centerWeight, f.fullForceAngle, f.damper, int(f.tyreData));
+        if (s != said) log(s);
+        said = s;
+    }
 }
 
 // Undo: the settings as last saved (or as loaded).
@@ -10397,7 +10470,7 @@ std::string categorySummary(int header) {
         return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
                                                     static_cast<int>(g_skinNames.size()) - 1)].c_str());
     }
-    if (name == "DualSense") return std::string(c.dualsense.enabled ? "Effects on" : "Effects off") + (c.dualsense.manual ? ", manual gears" : "");
+    if (name == "DualSense") return std::string(c.dualsense.enabled ? "Effects on" : "Effects off") + (c.dualsense.manual ? ", manual gears" : "") + (c.dualsense.gyro ? ", gyro" : "");
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
     if (name == "Assists") {
         static const char* modes[]={"Custom","Off","Street","Training"};
@@ -11507,7 +11580,8 @@ struct Cockpit {
     wb::cam::FpTakeover takeover;
     wb::cam::Vec camWorld;                // where ours was put last frame (world)
     wb::cam::ForwardAccel accel;
-    double lastT = 0, behind = 0, sameAsOurs = 0, fpFor = 0;
+    wb::look::Glides glides;
+    double lastT = 0, behind = 0, lookPitch = 0, sameAsOurs = 0, fpFor = 0;
     int pressesSeen = 0;
     bool f7Was = false, underBlind = false, fpLogged = false;
     Entity hidPed;                        // the driver we hid (Hide the driver)
@@ -11550,6 +11624,7 @@ void cockpitHide(Natives& n) {
     c.track = {};
     c.accel = {};
     c.underBlind = false;
+    c.glides.reset(); c.lookPitch = 0;
     c.behind = c.sameAsOurs = c.fpFor = 0;
 }
 
@@ -11587,7 +11662,6 @@ constexpr char kPosePattern[] =
 // Looking left or right in the game's own views. The game takes only a look
 // speed (the right stick), so the view's own angle is read back and held at the
 // aim; let go, it is brought back to straight ahead, then the stick is released.
-std::atomic<bool> g_gameLook{false};   // it has the stick (nativeSwingTick waits)
 void gameLookTick(Natives& n, const Entity& veh, double t) {
     constexpr uint64_t kRelHeading = 0xFB7667553B540AC9ull;
     static wb::cam::AxisHold hold;
@@ -11595,9 +11669,9 @@ void gameLookTick(Natives& n, const Entity& veh, double t) {
     static bool active = false, logged = false;
     const double dt = t - prev;
     prev = t;
-    const wb::look::Held h{g_lookSide.load(), g_lookBack.load()};
+    const wb::look::Held h{g_lookSide.load(), g_lookBack.load(), g_lookFront.load()};
     const bool can = veh.valid() && (g_camMode.load() == wb::cam::kGame || gamefp::on()) && !g_cockpit.rendering && !g_hudBlocked.load() &&
-                     !g_phoneUp.load() && !g_menuUiNow.load() && !g_wheelPaused.load() && !g_camLookBehind.load() &&
+                     !g_phoneUp.load() && !g_menuUiNow.load() && !g_camLookBehind.load() &&
                      dt > 0 && dt <= 0.15 && n.has(kRelHeading);
     if (h.side && can) { active = true; back = 0; }
     if (!active) return;
@@ -11606,14 +11680,15 @@ void gameLookTick(Natives& n, const Entity& veh, double t) {
     if (r) std::memcpy(&now, r, sizeof(now));
     const double err = h.side ? wb::look::target(h, g_cfg.cam.lookAngle, now) - now : -wb::cam::wrap180(now);
     if (!h.side) back += std::max(dt, 0.0);
-    if (!r || !std::isfinite(now) || (!h.side && (std::fabs(err) < 3.0 || back > 1.2))) {
+    if (!r || !std::isfinite(now) || (!h.side && (std::fabs(err) < 8.0 || back > 0.8))) {
         active = false;
         hold.reset();
         g_nativeLookX.store(0); g_nativeLookY.store(0); g_nativeLookUntil.store(0);
         g_gameLook.store(false);
         return;
     }
-    const double out = hold.step(-err, dt, 2.0, 0.22, 30.0);
+    // Let go: nearly full stick almost all the way, the game centres the rest itself.
+    const double out = h.side ? hold.step(-err, dt, 2.0, 0.22, 22.0) : hold.step(-err, dt, 6.0, 0.45, 14.0);
     g_gameLook.store(true);
     g_nativeLookX.store(int(std::lround(out * 32767)));
     g_nativeLookY.store(0);
@@ -12440,9 +12515,22 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                                    cfg.returnSpeed / 100.0, cfg.maxYaw};
     wb::cam::HeadPose hp = !cfg.headSwing ? wb::cam::HeadPose{} : c.head.step(in, mc);
     if (cfg.turnOnlyTest) hp.x = hp.y = hp.z = 0;
+    bool looking = false, stick = false, gliding = false;
+    wb::look::Glides::Next look;
     {
-        const wb::look::Held h{g_lookSide.load(), g_lookBack.load() || g_camLookBehind.load()};
-        c.behind = wb::look::ease(c.behind, wb::look::target(h, cfg.lookAngle, c.behind), dt);   // degrees
+        const wb::look::Held h{g_lookSide.load(), g_lookBack.load() || g_camLookBehind.load(), g_lookFront.load()};
+        const double sx = g_lookStickX.load(), sy = g_lookStickY.load();
+        stick = cfg.stickLook && ageMs(now, g_lookStickAt.load()) < 200 && wb::look::stickHeld(sx, sy) && !h.any();
+        looking = stick || h.any();
+        const wb::look::Gaze want = stick ? wb::look::fromStick(sx, sy) : wb::look::Gaze{wb::look::target(h, cfg.lookAngle, c.glides.sent.yaw), 0};
+        gliding = c.rendering && n.has(kSetCamActiveWithInterp) && !cfg.headBoneTest && !cfg.rotTest;
+        look = c.glides.next(want, looking, stick, now, std::max(50.0, (show == wb::cam::kTracked && cfg.headTracking) ? std::min(cfg.swingGlide, 100.0) : cfg.swingGlide), std::clamp(c.tickMs * 0.6, 5.0, 40.0));
+        if (gliding) { c.behind = look.look.yaw; c.lookPitch = look.look.pitch; }
+        else {
+            c.behind = wb::look::ease(c.behind, want.yaw, dt); c.lookPitch = wb::look::ease(c.lookPitch, want.pitch, dt);
+            c.glides.sent = {c.behind, c.lookPitch}; look.quick = false;
+        }
+        if (looking) hp.yaw = hp.pitch = 0;     // you look, not the head's own swing
     }
     wb::cam::HeadPose tp;
     if (show == wb::cam::kTracked && cfg.headTracking) {
@@ -12455,7 +12543,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         c.track = {};
     }
     const double yaw = hp.yaw + tp.yaw + c.behind;
-    const wb::cam::Euler headAngles{hp.pitch + tp.pitch - cfg.lookDown, hp.roll + tp.roll, yaw};
+    const wb::cam::Euler headAngles{hp.pitch + tp.pitch + c.lookPitch - cfg.lookDown, hp.roll + tp.roll, yaw};
     const wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
                              wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z + (g_lightStep == 4 ? 1.1 : 0.0)};
     if (needWorld) c.camWorld = pos + wb::cam::apply(car, eye);
@@ -12631,8 +12719,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             vcells({g.x + headAngles.pitch, g.y + headAngles.roll, g.z + headAngles.yaw}, a, b);
             n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
         }
-    } else if ((cfg.headSwing || (show == wb::cam::kTracked && cfg.headTracking)) && cfg.swingGlide >= 50 && c.rendering &&
-               n.has(kSetCamActiveWithInterp)) {
+    } else if (gliding && (look.quick || ((cfg.headSwing || (show == wb::cam::kTracked && cfg.headTracking)) && cfg.swingGlide >= 50))) {
         // Glide: set the spare camera up where the head is now (off screen, so
         // nothing on screen moves), then let the game glide to it. One glide
         // at a time; small changes wait for the next.
@@ -12641,7 +12728,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         // Turning back to the road: shorter glides, so the camera adds little delay.
         // One glide length throughout: changing it as the head turns back made a
         // hitch at the switch (the aim-ahead already keeps the return quick).
-        const double glide = tracking ? std::min(cfg.swingGlide, 100.0) : cfg.swingGlide;
+        const double glide = look.ms;            // Glides: short while you look around and on the way back
+        if (look.quick) { c.haveLast = false; c.eyeVel = c.targetVel = {}; }
         const uint64_t ms = static_cast<uint64_t>(std::lround(glide));
         // The head's speed, smoothed over about a tenth of a second.
         if (c.haveLast && dt > 0.001) {
@@ -12664,8 +12752,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         // The next glide starts just before this one ends (half a script tick
         // early), so there is no pause between them; the jump that leaves is
         // a few hundredths of a degree.
-        const double early = std::clamp(c.tickMs * 0.6, 5.0, 40.0);
-        if (moved && (!c.glideAt || static_cast<double>(now - c.glideAt) + early >= static_cast<double>(ms))) {
+        if (moved && look.go) {
             if (c.spare < 0) {
                 vcells(pos, a, b);
                 static const uint32_t kScriptedCam = joaat("DEFAULT_SCRIPTED_CAMERA");
@@ -12689,6 +12776,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                 c.attachedEye = aimEye;
                 c.aimedTarget = aimTarget;
                 c.glideAt = now;
+                c.glides.went(look, now);
                 if (!c.glideLogged) { c.glideLogged = true; log(fmt(L"Cockpit camera: %ls glides between two cameras (%llu ms).", tracking ? L"head tracking" : L"head swing", static_cast<unsigned long long>(ms))); }
             }
         }
@@ -14140,6 +14228,28 @@ void directTick(Natives& n, bool driving) {
     if (!said && took[0] && took[1] && took[2]) { said = true; log(L"Direct input: the game accepts steering, throttle and brake."); }
 }
 
+// Gyro steering reaches the game as the virtual controller's left stick. A game
+// that listens to the real controller instead is asked by its own function, each
+// script tick; if the car still doesn't follow, say so once.
+void gyroTick(Natives& n, bool driving) {
+    constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
+    static wb::gamecar::Follows follows; static int bad = 0; static double was = 0; static bool said = false, good = false;
+    if (gyrosteer::needCable.exchange(false)) toast("Gyro steering needs the USB cable here");
+    const uint64_t now = GetTickCount64();
+    if (!driving || ageMs(now, gyrosteer::stickAt.load()) > 100) { follows.reset(); bad = 0; return; }
+    const double s = gyrosteer::stick.load(), wants = std::copysign(std::pow(std::fabs(s), 1.2), s);
+    if (g_gameCar.fresh(now) && g_gameCar.carOk && std::fabs(s - was) < 0.03 && std::fabs(g_speedMs.load()) > 1) {
+        const int f = follows.step(wants, g_gameCar.car.steer);
+        if (f > 0) { bad = 0; if (!good) { good = true; log(L"Gyro steering: the car follows."); } }
+        else if (f < 0 && ++bad == 3 && !said) { said = true; log(fmt(L"Gyro steering: the car doesn't follow (off by %.2f on average).", follows.error)); toast("Gyro steering: the car didn't follow - see WheelBridge.log"); }
+    }
+    was = s;
+    if (s == 0.0 || !n.has(kSetNext)) return;
+    static const uint32_t steerId = joaat("INPUT_VEH_MOVE_LR");
+    const float f = static_cast<float>(s); uint64_t cell = 0; std::memcpy(&cell, &f, sizeof(f));
+    n.run(kSetNext, {0, steerId, cell});
+}
+
 void clearSlide(bool resetBest) {
     g_tandemDistance=0;
     const double best=resetBest ? 0. : g_sessionDrift.best;
@@ -14884,6 +14994,7 @@ void scriptMain() {
                 }
             }
             directTick(natives, driving);
+            gyroTick(natives, driving);
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
 #if WB_RESEARCH
             carresearch::tick(natives,camVeh,driving,speed);

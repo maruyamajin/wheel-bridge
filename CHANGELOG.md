@@ -16,6 +16,10 @@
   - The light bar and the five small lights are a shift light, set by each car's own shift point.
   - The game's own rumble is left alone. Works over a USB cable in every runtime; Bluetooth is a separate test switch.
 - **Manual gears with the DualSense** (Wheel & force feedback > DualSense, new, off by default): shift with Touchpad + R1 and Touchpad + L1, or pick single buttons. The clutch works by itself, a downshift that would over-rev is refused, and reverse stays as in the game: stop, then hold the brake. Works without a wheel and when the controller takes over from one.
+- **Gyro steering with the DualSense** (Wheel & force feedback > DualSense, new, off by default): tilt the controller like a steering wheel. Level is straight ahead and it doesn't drift. The left stick still works. Use a USB cable.
+- **Looking around is quick now:** the view goes there in about a tenth of a second and is back just as fast when you let go, also with Head swing on. Before, it waited for the head's slow swing to finish first.
+- **Look at the corners:** on the wheel's D-pad, up + left looks to 10-11 o'clock and up + right to 1-2 o'clock. First person now switches when you tap up and let go, so rolling over up doesn't change the view.
+- **First person with a controller:** the right stick turns the view and R3 looks back, with Head swing on or off. The camera and look keys you mapped to keys or button pairs work with a controller too.
 - **Make your own speedometer:** a skin no longer needs pictures.
   - **New step-by-step guide:** [Make your own speedometer](docs/MAKE-A-SPEEDOMETER.md), for people who don't code. Two new skins, **starter** and **starter-digital**, are there to copy.
   - **Shapes:** needles, arcs, bars, rows of lights, dial marks, boxes, lines and circles, all from a few lines of text. A picture can also fill up with a value.
@@ -26,6 +30,7 @@
 - **Smoother menu:** its letters were loaded from the disk again on every redraw. They are kept ready now. The mouse pointer moves at your monitor's rate instead of the game's script rate.
 - **Throttle, brake and steering on the speedometer** follow the controller too, not only the wheel.
 - **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
+- **Center weight and Full force at angle say "slides only" with True tyres,** which has no spring for them to shape. The log now names the centering style and each force setting you change.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 
 ## 0.9.4.1-beta (2026-12-26)
