@@ -112,3 +112,11 @@ Either would let Wheel Bridge steer without a virtual controller.
 - Nothing that was recorded warms up in a 34 s burnout but the engine, so no tyre
   temperature in the car's parts. The four wheel objects weren't among them; how
   the game finds them is next.
+
+## Automatic or manual (open)
+
+Not known yet. Ruled out: the number at +0x60 of the transmission part (gearbox
++0x50). It is 1 on the Elegy and 3 on the Furia when parked, but it changes
+between 1 and 3 on the Elegy while driving, so it is a state, not a type.
+The research build saves each car model seen in traffic to
+`research\traffic.txt` to look for a value that never changes within a model.

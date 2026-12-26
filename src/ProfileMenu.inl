@@ -280,6 +280,12 @@ std::string rowText(const Item& it) {
     return "";
 }
 
+// The button: the next one in the list, after the last the first again.
+void next() {
+    const int i = active.empty() ? -1 : find(active);
+    use((i + 1) % count());
+}
+
 // Before each draw: new rows when they changed, and manual gears once there is
 // something to shift with.
 void tick() {

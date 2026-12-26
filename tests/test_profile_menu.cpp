@@ -112,6 +112,16 @@ int main(int argc, char** argv) {
     assert(g_profileActive == "Easy drive" && !g_cfg.gear.manual && g_cfg.gear.abs == 2 && g_cfg.gear.tc == 2 && g_cfg.ffb.strength == 42);
     runAction(kActUndo); draw(); assert(g_profileActive.empty() && g_cfg.ffb.kerbKicks == 10 && g_cfg.gear.manual);
     go("My profile 3"); tap(VK_RETURN); draw(); tap(VK_OEM_5); saveMenu();
+    {   // The button: the next one each press, not while moving or with the menu open, round to the first.
+        assert(!g_menuOpen);
+        const int from = profiles::find(g_profileActive);
+        g_profilePresses = 1; draw(); assert(g_profileActive == profiles::nameOf(from + 1));
+        g_speedMs = 20; g_profilePresses = 1; draw(); assert(g_profileActive == profiles::nameOf(from + 1)); g_speedMs = 0;
+        g_menuOpen = true; g_profilePresses = 1; draw(); assert(g_profileActive == profiles::nameOf(from + 1)); g_menuOpen = false;
+        assert(profiles::use(profiles::count() - 1)); g_profilePresses = 1; draw(); assert(g_profileActive == "Easy drive");
+        const int row = itemIndex("Next profile"); assert(row >= 0 && bindIdOf(g_items[row]) == wb::bind::kProfileNext);
+        assert(profiles::use(profiles::find("My profile 3"))); saveMenu();
+    }
     { std::ofstream bad(d / "WheelBridge/profiles/Bad.ini"); bad << "hello"; std::ofstream bob(d / "WheelBridge/profiles/From Bob.ini"); bob << "Profile=1\nName=Easy drive\nForceFeedback.Strength=100\nSimulation.KerbKicks=900\n"; }
     forgetIniCache(); profiles::load(); buildMenu();
     assert(g_profileActive == "My profile 3" && profiles::mine.size() == 42 && profiles::find("From Bob") >= 0);

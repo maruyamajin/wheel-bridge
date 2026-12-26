@@ -345,6 +345,7 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 - **Make your own:** set everything as you like, then **Save my settings as a new profile** and type a name. There is no limit.
 - **Change one:** use it, change what you like (it shows **In use, changed**), then **Save changes to it**. **Rename it** and **Delete it** are below.
 - **Share one:** each is a file in `mods\WheelBridge\profiles`. Put one you got there and reload (Insert). Only the settings a profile can hold are read from it.
+- **Switch without the menu:** map **Next profile** under **Button mapping → Car buttons**. It takes the next one in the list while the car stands still.
 - **Manual gears** wait until shift buttons or an H-pattern are mapped; until then you drive automatic.
 - **Damper** and **Spring stiffness** suit your wheel base, so the ready-made ones leave them alone. Your own keep them.
 

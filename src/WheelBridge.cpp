@@ -390,7 +390,7 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
     L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
     L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
     L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord",
-    L"LookLeft", L"LookRight", L"LookBack"};
+    L"LookLeft", L"LookRight", L"LookBack", L"ProfileNext"};
 
 struct Config {
     GearConfig gear;
@@ -424,6 +424,7 @@ struct Config {
     bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
     double povDpad = 0;          // the wheel's D-pad (POV hat): wb::look::DpadMode
     int lookButton[3] = {-1, -1, -1};   // look left, right, back while held
+    int profileButton = -1;             // Next profile
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
     FfbConfig ffb;
@@ -543,6 +544,7 @@ struct Live {
     int carButton[kCarFnCount];
     int povDpad = 0;
     int lookButton[3] = {-1, -1, -1};
+    int profileButton = -1;
     int shifterGear[8];
     int shifterHbAxis = 0;
     int shifterHbDevice = 0;
@@ -789,6 +791,7 @@ std::atomic<int> g_reverseReq{0};         // Reverse button presses (sequential:
 // Keyboard and controller bindings (wb::bind::Fn bits).
 std::atomic<uint32_t> g_vKeyHeld{0}, g_vKeyLatch{0};   // keys held / pressed since the wheel thread looked
 std::atomic<uint32_t> g_vPadHeld{0};                   // controller combos held
+std::atomic<int> g_profilePresses{0};                   // the Next profile button (wheel thread -> script)
 std::atomic<bool> g_padLearnWanted{false};             // the menu waits for a controller combo
 std::atomic<int> g_padLearnGot{-1};                    // a learned combo (or -2 - button: one button alone)
 std::atomic<int> g_toggleReq{0};          // pending manual/auto toggles
@@ -994,6 +997,9 @@ std::atomic<bool> g_sideslipValid{false};
 struct SlideSummary { double entry=0, exit=0, peak=0, lo=0, hi=0, held=0, points=0; int links=0; wb::drift::Outcome outcome{}; uint64_t at=0; bool record=false; };
 SlideSummary g_lastSlide;
 std::atomic<uint64_t> g_driftEndAt{0};
+std::atomic<float> g_gotGas{-1}, g_gotBrake{-1};   // the car's own throttle and brake, as the game has them
+std::atomic<uint64_t> g_gotAt{0};
+std::atomic<uint64_t> g_loadingAt{0};      // when a loading screen or fade was last seen
 std::atomic<bool> g_hudBlocked{false};    // a loading screen, a fade to black or a character switch
 std::atomic<bool> g_phoneUp{false};       // the player has the phone out (a call, a message)
 std::atomic<int> g_shAxisDev{0};          // Button test: the extra device whose axis moved last
@@ -1339,6 +1345,10 @@ void loadConfig(Config& c = g_cfg) {
     for (int k = 0; k < 3; ++k) {
         const long v = iniLong(L"Buttons", kBindKey[wb::bind::kLookLeft + k], -1);
         c.lookButton[k] = v >= 0 && v < kButtonLimit ? static_cast<int>(v) : -1;
+    }
+    {
+        const long v = iniLong(L"Buttons", kBindKey[wb::bind::kProfileNext], -1);
+        c.profileButton = v >= 0 && v < kButtonLimit ? static_cast<int>(v) : -1;
     }
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
     c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
@@ -3528,6 +3538,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = static_cast<int>(g_cfg.povDpad);
             std::copy(std::begin(g_cfg.lookButton), std::end(g_cfg.lookButton), std::begin(g_live.lookButton));
+            g_live.profileButton = g_cfg.profileButton;
             g_live.cameraKeys=g_cfg.cameraKeys;
             g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
@@ -3949,8 +3960,10 @@ void runWheel() {
             g_lookSide.store(h.side);
             g_lookBack.store(h.back);
         }
+        if (rawDown(g_live.profileButton)) vHeld|=1u<<wb::bind::kProfileNext;
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
+        if (((vPressed>>wb::bind::kProfileNext)&1) && !calibrating && !g_menuOpenNow.load()) g_profilePresses.fetch_add(1);
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
         wb::cam::Bindings camKeys=g_live.cameraKeys;
@@ -4331,8 +4344,10 @@ void runWheel() {
                     if (watchSession != session) { watch.reset(); watchSession = session; }
                     const bool skip = timedGear <= 0 || block || ageMs(now, g_absAt.load()) < 500 || ageMs(now, g_tcAt.load()) < 500 || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
                                       g_limiterOn.load() || g_launchState.load() != 0 || handbrake || g_airborne.load() ||
-                                      g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02);
-                    const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip);
+                                      g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02) || ageMs(now, g_loadingAt.load()) < 3000;
+                    const bool got = ageMs(now, g_gotAt.load()) < 250;
+                    const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip,
+                                                                got ? g_gotGas.load() : -1.0, got ? g_gotBrake.load() : -1.0, timedGear);
                     if (problem != wb::InputProblem::None) {
                         const bool thr = problem == wb::InputProblem::Throttle;
                         log(fmt(L"Input state: gas %.2f brake %.2f clutch %.2f coupling %.2f RT %.2f LT %.2f gear %d linked %d ignition gate %d",
@@ -6357,7 +6372,10 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
             g.object = L.snapRegs[reg];
             g.carOk = true;
         }
-        if (g.carOk) g.engineAt = g.car.engine;
+        if (g.carOk) {
+            g.engineAt = g.car.engine;
+            g_gotGas.store(static_cast<float>(g.car.throttle)); g_gotBrake.store(static_cast<float>(g.car.brake)); g_gotAt.store(now);
+        }
     }
     if (g.named && g.engineAt) {
         uint8_t block[wb::gamecar::kEngineLen];
@@ -6638,6 +6656,7 @@ int bindIdOf(const Item& it) {
     if (it.button == &c.cameraKeys.game) return wb::bind::kCamGame;
     if (it.button == &c.cameraKeys.record) return wb::bind::kCamRecord;
     for (int k = 0; k < 3; ++k) if (it.button == &c.lookButton[k]) return wb::bind::kLookLeft + k;
+    if (it.button == &c.profileButton) return wb::bind::kProfileNext;
     return -1;
 }
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
@@ -6683,6 +6702,7 @@ uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already
 
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Profiles", "Switch how everything drives and feels in one go: Easy drive, Drift ready, Racing ready, or your own. What you had is kept first."},
+    {"Next profile", "Uses the next profile in the list while the car stands still: Easy drive, Drift ready, Racing ready, then your own."},
     {"Damage feel", "A hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side (more with speed) and the wheel wobbles once per turn; a burst front tyre pulls hard. Lasts until the car is repaired or you change car. 0 = off."},
     {"Motion blur", "Motion blur on the first-person camera. The game's own blur turns the view hazy and too bright as you speed up; 0 (default) keeps it sharp."},
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
@@ -7355,6 +7375,8 @@ void buildMenu() {
         btn("Cruise control button", L"CarCruise", &c.carButton[kFnCruise], L"Buttons"),
         btn("Speed limiter button", L"CarLimiter", &c.carButton[kFnLimiter], L"Buttons"),
         tog("Swap indicators", L"CarFunctions", L"SwapIndicators", &c.swapIndicators),
+        sub("Profiles"),
+        btn("Next profile", L"ProfileNext", &c.profileButton, L"Buttons"),
         head("Camera buttons"),
         btn("First person on / off", L"CameraCycle", &c.cameraKeys.next, L"Buttons"),
         btn("Go to cockpit", L"CameraCockpit", &c.cameraKeys.cockpit, L"Buttons"),
@@ -10994,6 +11016,7 @@ void processPadKeys() {
 void drawMenu() {
     processPadKeys();
     handbrakeDetectTick();
+    if (g_profilePresses.exchange(0) && !g_menuOpen) profiles::next();
     profiles::tick();
     g_menuOpenNow.store(g_menuOpen);
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
@@ -14379,6 +14402,7 @@ void scriptMain() {
                     movingBlockedSince = 0;
                 }
                 if (ignoreBlocked) blocked = false;
+                if (blocked) g_loadingAt.store(tnow);
                 if (blocked != g_hudBlocked.exchange(blocked))
                     log(blocked ? L"Loading or fade: speedometer hidden." : L"Loading over: speedometer back.");
                 bool phone = false;
@@ -14397,6 +14421,9 @@ void scriptMain() {
                 loadCarLink(); // include first entry in the read-only diagnostic trace
                 engineProbe(natives, ped, sat ? natives.vehicleUsing(ped) : Entity{});
             }
+#if WB_RESEARCH
+            if (ped.valid()) frontwheels::trafficFacts(natives, ped);
+#endif
             if (sat && !natives.flag(kIsPedOnFoot, ped)) {
                 const Entity veh = natives.vehicleUsing(ped);
                 if (veh.valid()) {

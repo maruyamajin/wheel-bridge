@@ -21,6 +21,7 @@ enum Fn {
     kCarLast = kCarFirst + 14,
     kCamNext, kCamCockpit, kCamTracked, kCamGame, kCamRecord,
     kLookLeft, kLookRight, kLookBack,   // held, not pressed
+    kProfileNext,
     kCount
 };
 static_assert(kCount <= 32, "one bit per function");
