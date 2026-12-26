@@ -3792,8 +3792,15 @@ void runWheel() {
                         {   // A stick well over half way for a moment: no drifting stick gets there.
                             static uint64_t pushedAt = 0;
                             const bool sony = g_padVid.load() == 0x054C;
-                            auto wide = [&](long x, long y) { return std::hypot((x - 32768) / 32767.0, (y - 32768) / 32767.0) > 0.6; };
-                            const bool pushed = wide(gs.lX, gs.lY) || (sony ? wide(gs.lZ, gs.lRz) : wide(gs.lRx, gs.lRy));
+                            // Only a stick seen at rest before: axes a controller doesn't have can sit at an end.
+                            static bool rested[2] = {}; static IDirectInputDevice8W* whose = nullptr;
+                            if (whose != g_gamepadDev || padReads <= 7) { whose = g_gamepadDev; rested[0] = rested[1] = false; }
+                            auto wide = [&](int k, long x, long y) {
+                                const double r = std::hypot((x - 32768) / 32767.0, (y - 32768) / 32767.0);
+                                if (r < 0.3) rested[k] = true;
+                                return rested[k] && r > 0.6;
+                            };
+                            const bool left = wide(0, gs.lX, gs.lY), right = sony ? wide(1, gs.lZ, gs.lRz) : wide(1, gs.lRx, gs.lRy), pushed = left || right;
                             if (!pushed) pushedAt = 0;
                             else if (!pushedAt) pushedAt = now;
                             else if (!padUsed && now - pushedAt > 60) { padUsed = true; padSource = 33; }
