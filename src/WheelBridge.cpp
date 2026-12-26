@@ -300,6 +300,8 @@ struct FfbConfig {
     double absPulse = 30;        // % pulse through the rim when braking hard at speed
     double standstillWeight = 30; // % extra damping when stopped (tyres scrubbing), gone by 3.5 m/s
     bool tyreData = true;        // the feel from the game's own tyre forces (menu: Force feedback > Tyre force feedback)
+    // True tyres is made of those readings, so it takes them with that switch off too.
+    bool readTyres() const { return tyreData || static_cast<int>(style) == 3; }
     double tyreLimitLight = 50;  // % lighter as the front tyres reach their grip limit
     double wheelspinRumble = 10; // % rumble as the tyres break loose (tyre data)
     double softClip = 80;        // % of the limit where strong forces start to bend instead of clipping (0 = off)
@@ -6128,7 +6130,7 @@ void tyreTick(bool driving, double speed) {
     };
     uint8_t* const mine = g_playerGbPub.load();
     const int oreg = g_ownerReg.load();
-    if (!driving || !g_cfg.ffb.tyreData || !mine || oreg < 0 || !g_thunkRegs.load()) {
+    if (!driving || !g_cfg.ffb.readTyres() || !mine || oreg < 0 || !g_thunkRegs.load()) {
         if (!driving) {
             saveTyreGrip(t);
             t.obj = t.carObj = 0;     // the next car starts clean, even at the same address
@@ -6494,7 +6496,7 @@ void updateGearMode(bool driving) {
     // The RPM LEDs and the engine vibration need the revs too.
     // Tyre force feedback finds the car through the same hook (read only).
     if (!hudHooked && driving && (gearSlot.enabled.load() || g_cfg.hud.enabled || g_cfg.leds.enabled || g_cfg.simhub.enabled || g_cfg.ffb.engineVib > 0.0 ||
-                                  g_cfg.carButton[kFnEngine] >= 0 || (g_cfg.ffb.enabled && g_cfg.ffb.tyreData)) && !want) {
+                                  g_cfg.carButton[kFnEngine] >= 0 || (g_cfg.ffb.enabled && g_cfg.ffb.readTyres())) && !want) {
         hudHooked = true;
         if (!installGearHook()) log(L"Engine revs: not available on this game build (no rev needle, RPM LEDs, engine vibration or tyre force feedback).");
     }
@@ -6823,7 +6825,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Back / View - change camera", "The game's camera button. With Wheel Bridge cameras on it also goes through the cockpit and head-tracked cameras."},
     {"Soft clipping from", "Strong forces bend smoothly from this share of the limit instead of hitting a flat wall, and leave room for road and kerb shakes. 0 = off."},
     {"Steering lock endstop", "Past the car's full steering lock, turning further does nothing; the rim pushes back here like a rack at its end. 0 = off."},
-    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none. True tyres: no spring; the pull is the force on your car's two front tyres as the game has it. It builds in a corner, goes light just before the front slides, and in a slide it is the Realistic style, with its Counter-steer pull. Needs Tyre force feedback."},
+    {"Centering style", "Realistic: no pull at a standstill, weight from cornering. Classic spring: always pulls to center. Off: none. True tyres: no spring; the pull is the force on your car's two front tyres as the game has it. It builds in a corner, goes light just before the front slides, and in a slide it is the Realistic style, with its Counter-steer pull. Center weight and Full force at angle don't change it."},
     {"Torque steer and brake pull", "Centering style True tyres: a difference between the left and right front tyre tugs the rim (one wheel on grass, uneven braking), and driven front wheels pull under power. 0 = off."},
     {"Parking twist", "Centering style True tyres: parked, the tyres twist before they slide on the ground, and spring the rim back when you let go. 0 = off."},
     {"Return when rolling", "Realistic style: how strongly the wheel unwinds to center once the car rolls (caster); none at a standstill."},
@@ -6917,7 +6919,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Centering at standstill", "Part of the centering kept when stopped: lower = lighter parking."},
     {"Full centering at", "Speed where centering reaches full strength."},
     {"Full force at angle", "Wheel angle where centering is strongest. Lower = firmer around center."},
-    {"Center weight", "Steering feels floaty around center? Raise this: the pull builds from the first degrees. Full force stays the same. If the wheel shakes by itself, lower it or raise Damper."},
+    {"Center weight", "Steering feels floaty around center? Raise this: the pull builds from the first degrees. Full force stays the same. If the wheel shakes by itself, lower it or raise Damper. Not for True tyres, except in a slide."},
     {"Spring stiffness", "How rigidly the centering holds. Lower gives under your hands; higher feels tighter."},
     {"Damper (anti-bounce)", "Resists fast wheel movement: stops bouncing and oscillation."},
     {"Cornering weight", "How much of the weight only comes in corners. Higher = light straights, heavy corners."},
@@ -8543,7 +8545,7 @@ void captureRoad(double t,float speed,float vz,double yaw,const double* loads,bo
         frame={};
         auto* const mine=g_playerGbPub.load();
         const uint64_t owner=g_tyres.obj;
-        if (!blocked && g_cfg.ffb.tyreData) {
+        if (!blocked && g_cfg.ffb.readTyres()) {
             frame.status=wb::susp::unverified;
             if (mine && owner && g_ownerOkGb.load()==mine && g_mineOwner.load()==owner) {
                 frame=wb::susp::sample(g_link.mem,owner,reinterpret_cast<uint64_t>(mine),g_ownerOff.load());
@@ -14659,7 +14661,7 @@ void scriptMain() {
                                 auto* const mine=g_playerGbPub.load();
                                 const uint64_t owner=g_tyres.obj;
                                 if (owner && owner!=suspCar) { suspCar=owner; suspFeel.newCar(); }
-                                if (g_cfg.ffb.tyreData && !roadBlocked &&
+                                if (g_cfg.ffb.readTyres() && !roadBlocked &&
                                     mine && owner && g_ownerOkGb.load()==mine && g_mineOwner.load()==owner) {
                                     const auto fr=wb::susp::sample(g_link.mem,owner,reinterpret_cast<uint64_t>(mine),g_ownerOff.load());
                                     if (fr.status==wb::susp::sampled && mine==g_playerGbPub.load() && owner==g_mineOwner.load()) {
@@ -14694,7 +14696,7 @@ void scriptMain() {
                                     static double maxKick=0;
                                     if (speed>1.0 && !roadBlocked) {
                                         ++ticks; if (ok) ++reads;
-                                        else if (!g_cfg.ffb.tyreData) ++why[0];
+                                        else if (!g_cfg.ffb.readTyres()) ++why[0];
                                         else if (!mine || !owner) ++why[1];
                                         else if (g_ownerOkGb.load()!=mine || g_mineOwner.load()!=owner) ++why[2];
                                         else ++why[3];
@@ -14776,7 +14778,9 @@ void scriptMain() {
                                 const auto& sm = g_tyres.latest;
                                 double all = 0;
                                 for (double l : sm.load) all += std::max(l, 0.0);
-                                // At rest: this car's weight, and the share of it on the fronts.
+                                // This car's weight, and the share of it on the fronts. Averaged at any
+                                // speed on purpose: without that, downforce makes the rim up to a third
+                                // heavier when fast, and a free rim on a less stable car starts to swing.
                                 const double weight = all * g_tyres.model.restShare;
                                 if (rest <= 0) rest = weight;
                                 else rest += (weight - rest) * (1.0 - std::exp(-std::min(since, 0.3) / 4.0));

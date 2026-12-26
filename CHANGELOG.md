@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5 (not released)
+
+- **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
+
 ## 0.9.4.1-beta (2026-12-26)
 
 0.9.4.1 puts a driver behind the wheel: hands, feet and a look around in first
