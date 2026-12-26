@@ -2,6 +2,14 @@
 
 ## 0.9.5 (not released)
 
+- **Profiles** (new, first page of the menu): switch how everything drives and feels in one go.
+  - **Easy drive:** for the city. Automatic gears, light and calm steering, ABS and traction control, with kerbs, bumps, tyres and wet roads still felt.
+  - **Drift ready:** a wheel that spins freely into opposite lock, manual gears, no assists.
+  - **Racing ready:** a direct steering ratio worked out from your wheel's rotation, True tyres, manual gears with auto-blip.
+  - **Your own:** save as many as you like, name, change and delete them. Each is a small file in `mods\WheelBridge\profiles` you can share.
+  - Wheel strength, rotation, directions, pedals and buttons are never part of a profile. What you had before a switch is kept as **My last settings**.
+  - Manual gears wait until there is something to shift with, so a profile never leaves you stuck in neutral.
+- **Setup guide:** picks a profile for you to start from, and has three pages to map your buttons (shifting, car functions, view and game). All of it can be skipped, and run again from Setup & tools.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 
 ## 0.9.4.1-beta (2026-12-26)

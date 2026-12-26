@@ -201,7 +201,8 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - Cruise control and a speed limiter.
 
 ### 🧰 Setup and sharing
-- **Setup guide** on first start: pedals, clutch, rotation and force direction, step by step.
+- **Profiles** (coming in 0.9.5): switch how everything drives and feels in one go. **Easy drive** for the city, **Drift ready**, **Racing ready**, and as many of your own as you like. Each of yours is one small file you can share.
+- **Setup guide** on first start: rotation, how you want to drive, force, pedals and gears, step by step. In 0.9.5 it also maps your buttons. Skip any of it.
 - **Auto-tune force** sets your force level by driving for 45 s. **Wheel type** picks starting settings for gear, belt or direct-drive bases.
 - **Setup codes:** copy your tuning as a WB1 code and paste someone else's. It never includes bindings, strength or calibration, and **Undo changes** brings yours back.
 - **Button layouts** are saved per wheel brand, up to 3 each, and the controller can take over at any time (the wheel pauses and comes back).

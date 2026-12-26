@@ -72,6 +72,7 @@
 #include "WheelLink.h"
 #include "Latency.h"
 #include "WheelMapping.h"
+#include "Profiles.h"
 #include "Downshift.h"
 #include "PedalLearn.h"
 #include "Handbrake.h"
@@ -6650,6 +6651,8 @@ std::wstring buttonSection() {
     return fmt(L"Buttons.%ls.%d", deviceName(g_wheelBrand).c_str(), static_cast<int>(g_buttonSlot));
 }
 bool g_menuOpen = false, g_menuDirty = false;
+std::string g_profileActive, g_profileSaved;   // the profile in use (ProfileMenu.inl), and when the menu opened
+bool g_profileRows = false;                     // the Profiles page needs its rows made again
 int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
 int g_group = -1;                // -1: the first page; else the open folder's item
@@ -6679,6 +6682,7 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Profiles", "Switch how everything drives and feels in one go: Easy drive, Drift ready, Racing ready, or your own. What you had is kept first."},
     {"Damage feel", "A hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side (more with speed) and the wheel wobbles once per turn; a burst front tyre pulls hard. Lasts until the car is repaired or you change car. 0 = off."},
     {"Motion blur", "Motion blur on the first-person camera. The game's own blur turns the view hazy and too bright as you speed up; 0 (default) keeps it sharp."},
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
@@ -7007,12 +7011,13 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Ride the driver's head (test)", "Test: the camera sits on the driver's head and moves with it, moved by the game itself."},
     {"Freeze camera (flicker test)", "Test only: the cockpit camera keeps still in the car (no swing), to see whether the swing causes the flicker."},
     {"Change menu key", "Press Enter, then the key that should open this menu. Default: backslash."},
-    {"Setup guide", "The step-by-step setup from the first start: wheel, steering, force feedback, feel, pedals, gears, speedometer."},
+    {"Setup guide", "The step-by-step setup from the first start: wheel, how you want to drive, force feedback, pedals, your buttons, gears and speedometer. Every page can be skipped."},
     {"Calibrate pedals", "Park first. View live inputs and teach throttle, brake and optional clutch. Only confirmed assignments are saved."},
     {"Close without saving", "Put everything back as it was when you opened the menu, and close it."},
 };
 
 extern std::vector<std::wstring> g_skinNames;
+namespace profiles { void addRows(); std::string rowText(const Item& it); }
 void buildMenu() {
     Config& c = g_cfg;
     auto num = [](const char* label, const wchar_t* sec, const wchar_t* key, double* v, double scale,
@@ -7403,6 +7408,7 @@ void buildMenu() {
         Item{ItemKind::Action, "Create local report ZIP", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReport},
         Item{ItemKind::Action, "Change menu key", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActMenuKey},
     };
+    profiles::addRows();
     // Folders on the first page; each holds a few pages (see kGroups).
     g_groupFirst = static_cast<int>(g_items.size());
     for (const auto& gr : kGroups) g_items.push_back(head(gr.name));
@@ -7614,6 +7620,7 @@ std::string itemValue(const Item& it, bool learning) {
         }
         if (it.action == kActShifterWizard && g_wizardStep >= 0) return "Shift as asked...";
         if (it.action == kActDetectHandbrake && g_hbDetectAt) return "Pull it all the way...";
+        if (it.action >= 900) return profiles::rowText(it);   // the Profiles page
         return "Enter to start";
     }
     if (it.value == &g_cfg.ffb.wheelType) {
@@ -8051,12 +8058,18 @@ void rememberSaved() {
     std::lock_guard<std::mutex> lock(g_cfgLock);
     g_savedCfg = g_cfg;
     g_savedSlot = g_buttonSlot;
+    g_profileSaved = g_profileActive;
     g_previousTransmission=g_transmission;
 }
 void undoToSaved() {
     std::lock_guard<std::mutex> lock(g_cfgLock);
     g_cfg = g_savedCfg;
     g_buttonSlot = g_savedSlot;
+    if (g_profileActive != g_profileSaved) {
+        g_profileActive = g_profileSaved;
+        iniWrite(L"Menu", L"Profile", g_profileActive.empty() ? nullptr : widen(g_profileActive.c_str()).c_str(), iniFile().c_str());
+        g_profileRows = true;
+    }
     if(g_profileModel&&g_previousTransmission!=g_transmission)storeTransmission(g_previousTransmission);
     g_loadedButtonSection = buttonSection();
     const int preset = static_cast<int>(g_cfg.feelPreset);
@@ -8117,6 +8130,8 @@ void toast(const char* text) {
     g_toastAt = GetTickCount64();
 }
 
+#include "ProfileMenu.inl"
+
 // ---------------------------------------------------------------------------
 // First-run setup guide: the settings that matter most, one step at a time,
 // shown the first time the menu opens (again from the menu: Setup guide).
@@ -8124,32 +8139,45 @@ struct GuideStep {
     const char* title;
     const char* lines[3];
     const char* item;   // the menu setting this step adjusts (Left / Right), or none
-    int live;           // 0 none, 1 wheel position, 2 pedals, 3 shifter
+    int live;           // 0 none, 1 wheel position, 2 pedals, 3 shifter, 4 profile, 5 map buttons or not, 6 buttons
+    const char* rows[6] = {};   // live 6: the buttons this page maps (menu labels)
 };
 const GuideStep kGuide[] = {
-    {"Welcome to Wheel Bridge", {"A one-minute setup for your wheel and pedals.",
+    {"Welcome to Wheel Bridge", {"A short setup for your wheel, pedals and buttons.",
         "Each step changes one setting; everything saves by itself.",
         "Skip with Esc. Run it again any time: menu > Setup guide."}, nullptr, 0},
     {"Wheel software", {"In your wheel's own software (MOZA Pit House, G HUB...):",
         "rotation 900 degrees, its own centering spring OFF.",
         "Set the same rotation here. Turn the wheel to check."}, "Wheel rotation (Pit House)", 1},
+    {"How do you want to drive?", {"Left / Right picks one. Everything can be changed later.",
+        "Your own profiles: menu > Profiles.",
+        ""}, nullptr, 4},
     {"Steering speed", {"How quickly the car steers for how far you turn.",
         "1.0x: full lock at the end of the wheel. Higher: quicker.",
         "Turn the wheel: the bar shows where the car's lock is."}, "Steering speed (gain)", 1},
     {"Force feedback", {"How hard the wheel pushes back. 70-100% suits most wheels.",
         "Too strong or rattly? Lower it here or later in",
         "Force feedback, where every effect has its own setting."}, "Overall strength", 0},
-    {"Driving feel", {"A feel preset for every car (customise it later in the menu).",
-        "Elegy grip AWD,  Futo drift,  City easy manual,  Muscle V8,",
-        "Supercar,  Rally,  SUV.   Off: your settings as they are."}, "Preset", 0},
     {"Pedals", {"Check the bars. Driving inputs are muted on this page.",
         "To remap, release all pedals and press Right.",
         "Enter keeps the current settings."}, nullptr, 2},
-    {"Gears", {"Manual: you shift (paddles, or a shifter mapped in menu > Shifter).",
-        "Paddles: menu > Button mapping > Gear buttons > Shift up / Shift down.",
+    {"Your buttons", {"Shifting, lights, indicators, engine, camera and more can",
+        "each have a wheel or shifter button. Three short pages.",
+        "Later: menu > Button mapping."}, nullptr, 5},
+    {"Buttons: shifting", {"Right, then press the wheel or shifter button for it.",
+        "H-pattern: the last row asks for each gear in turn."}, nullptr, 6,
+        {"Shift up", "Shift down", "Reverse button", "Manual / auto gearbox", "Map gears with the shifter"}},
+    {"Buttons: car functions", {"Right, then press a button. Only map what you want.",
+        "Doors, windows and more: menu > Button mapping."}, nullptr, 6,
+        {"Headlights", "Left indicator", "Right indicator", "Hazard lights", "Engine on / off", "Cruise control button"}},
+    {"Buttons: view and game", {"Right, then press a button. Only map what you want.",
+        "All of the game's buttons: menu > Button mapping."}, nullptr, 6,
+        {"First person on / off", "Look back", "A - handbrake", "Left stick - horn / nitro", "Y - exit vehicle", "Start / Menu - pause"}},
+    {"Gears", {"Manual: you shift, with paddles, buttons or a shifter.",
+        "Map them first: menu > Button mapping > Gear buttons.",
         "Automatic: leave this off."}, "Manual gearbox", 3},
     {"Speedometer", {"A racing speedometer with skins, shift light and warning lights.",
-        "Skins, size and position: menu > Speedometer.",
+        "Skins, size and position: menu > HUD > Speedometer.",
         ""}, "Speedometer on", 0},
     {"All set!", {"\\ opens the menu any time. Settings save by themselves.",
         "Problems? Send WheelBridge.log from the mods folder.",
@@ -8158,6 +8186,9 @@ const GuideStep kGuide[] = {
 constexpr int kGuideSteps = static_cast<int>(sizeof(kGuide) / sizeof(kGuide[0]));
 int g_guideStep = -1;   // -1: not showing
 bool g_pedalsOnly = false;
+int g_guideProfile = 0;     // the ready-made profile picked in the guide, -1: keep the settings
+bool g_guideMap = true;     // the guide's button pages: now or later
+int g_guideRow = 0;         // the chosen row of a button page
 
 bool onPedalPage() {
     return g_guideStep >= 0 && g_guideStep < kGuideSteps && kGuide[g_guideStep].live == 2;
@@ -8176,6 +8207,11 @@ struct GuidePreview {
         std::copy(std::begin(page.lines), std::end(page.lines), lines);
         const SetupSample s = setupSample();
         steer = s.wheel;
+        if (page.live == 4) {
+            keys = "Left / Right pick     Enter use it, next     Backspace back     Esc skip";
+            lines[2] = g_guideProfile < 0 ? "Nothing changes: your settings as they are." : wb::profile::kReady[g_guideProfile].line;
+        } else if (page.live == 5) keys = "Left / Right choose     Enter next     Backspace back     Esc skip";
+        else if (page.live == 6) keys = g_learning >= 0 ? "Press the button now     Esc cancels" : "Up / Down move     Right map     Left clear     Enter next page";
         if (page.live == 1 && !s.at) lines[2] = "Waiting for wheel input. Check the connection.";
         if (page.live != 2) return;
         if (g_pedalsOnly) {
@@ -8229,9 +8265,37 @@ int itemIndex(const char* label) {
     return -1;
 }
 
+// The row a guide page offers: a setting of the menu, or one of its own two choices.
+bool guideRow(const GuideStep& page, std::string& label, std::string& value) {
+    if (page.live == 4) {
+        label = "Profile";
+        value = g_guideProfile < 0 ? "Keep my settings" : wb::profile::kReady[g_guideProfile].name;
+        return true;
+    }
+    if (page.live == 5) { label = "Map them"; value = g_guideMap ? "Now" : "Later, skip this"; return true; }
+    const int i = itemIndex(page.item);
+    if (i < 0) return false;
+    label = g_items[i].label; value = itemValue(g_items[i], false);
+    return true;
+}
+// A button page's row: Right starts it there (Enter turns the page).
+std::string guideButton(int i) {
+    const std::string v = itemValue(g_items[i], i == g_learning);
+    return v == "Enter to start" ? "Right to start" : v;
+}
+int guideRowCount(const GuideStep& page) { int n = 0; while (n < 6 && page.rows[n]) ++n; return n; }
+// Pages that don't apply are passed over: the buttons when left for later, and
+// Steering speed with a real steering ratio (which doesn't use it).
+bool guideSkips(int step) {
+    const GuideStep& page = kGuide[step];
+    return (page.live == 6 && !g_guideMap) || (g_cfg.steering.realRatio && page.item && std::strcmp(page.item, "Steering speed (gain)") == 0);
+}
+
 void startGuide() {
     rememberSaved();
     g_pedalsOnly = false;
+    g_guideProfile = iniBool(L"Menu", L"GuideDone", false) ? -1 : 0;   // again: nothing changes unless you pick
+    g_guideMap = true; g_guideRow = 0;
     g_guideStep = 0;
     g_menuOpen = true;
 }
@@ -8239,6 +8303,7 @@ void startGuide() {
 void endGuide(const char* message) {
     finishPedals("");
     g_calibrating.store(false);
+    g_learning = -1; g_wizardStep = -1;
     g_guideStep = -1;
     if (g_pedalsOnly) { g_pedalsOnly = false; return; }
     g_menuOpen = false;
@@ -8271,12 +8336,45 @@ void guideKey(DWORD key) {
             return;
         }
     }
-    if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
-    if (key == VK_RETURN) {
-        if (++g_guideStep >= kGuideSteps) endGuide("All set");
+    const GuideStep& page = kGuide[g_guideStep];
+    if (page.live == 6 && g_learning >= 0) {              // waiting for a button: only Esc and Backspace mean something
+        if (key == VK_ESCAPE || key == VK_BACK) { g_learning = -1; g_wizardStep = -1; toast("Not changed"); }
         return;
     }
-    if (key == VK_BACK) { if (g_guideStep > 0) --g_guideStep; return; }
+    if (g_keyRepeats && (key == VK_RETURN || key == VK_BACK || page.live >= 4)) return;
+    if (key == VK_ESCAPE) { endGuide("Setup guide skipped (menu > Setup guide)"); return; }
+    if (key == VK_RETURN) {
+        if (page.live == 4 && g_guideProfile >= 0 && !profiles::use(g_guideProfile, iniBool(L"Menu", L"GuideDone", false))) return;
+        g_guideRow = 0;
+        do ++g_guideStep; while (g_guideStep < kGuideSteps && guideSkips(g_guideStep));
+        if (g_guideStep >= kGuideSteps) endGuide("All set");
+        return;
+    }
+    if (key == VK_BACK) {
+        int to = g_guideStep - 1;
+        while (to > 0 && guideSkips(to)) --to;
+        g_guideRow = 0;
+        if (to >= 0) g_guideStep = to;
+        return;
+    }
+    if (page.live == 4) {
+        const int n = wb::profile::kReadyCount + 1, step = key == VK_RIGHT ? 1 : key == VK_LEFT ? n - 1 : 0;
+        g_guideProfile = (g_guideProfile + 1 + step) % n - 1;
+        return;
+    }
+    if (page.live == 5) { if (key == VK_LEFT || key == VK_RIGHT) g_guideMap = !g_guideMap; return; }
+    if (page.live == 6) {
+        const int n = guideRowCount(page);
+        if (key == VK_UP || key == VK_DOWN) { g_guideRow = (g_guideRow + (key == VK_DOWN ? 1 : n - 1)) % n; return; }
+        const int i = itemIndex(page.rows[g_guideRow]);
+        if (i < 0 || (key != VK_LEFT && key != VK_RIGHT)) return;
+        const int keep = g_menuSel;
+        g_menuSel = i;
+        changeItem(key == VK_RIGHT ? 1 : -1);
+        g_menuSel = keep;
+        return;
+    }
+    if (page.item && std::strcmp(page.item, "Manual gearbox") == 0) profiles::manualWaits = false;   // you decide here
     if (key == VK_LEFT || key == VK_RIGHT) {
         const int i = itemIndex(kGuide[g_guideStep].item);
         if (i < 0) return;
@@ -8638,6 +8736,7 @@ namespace carresearch { void toggle(); }
 
 void runAction(int action) {
     log(fmt(L"Menu action %d.", action));
+    if (profiles::run(action)) return;
     switch (action) {
         case kActSave:
             saveMenu(); rememberSaved(); g_menuDirty = false;
@@ -9014,7 +9113,7 @@ void learnButton() {
 // Advanced settings: off, each page shows only its main settings (these
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
-    static const char* const kPages[] = {"Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
+    static const char* const kPages[] = {"Profiles", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
                                          "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
@@ -9053,9 +9152,12 @@ std::vector<int> visibleItems() {
     const int n = static_cast<int>(g_items.size());
     auto topLevel = [&](int i) { return g_items[i].kind == ItemKind::Header || g_items[i].kind == ItemKind::Action; };
     if (g_category < 0 && g_group < 0) {
-        for (int i = g_groupFirst; i < n; ++i) rows.push_back(i);   // folders first
+        int profilesPage = -1;
+        for (int i = 0; i < std::min(n, g_groupFirst); ++i) if (g_items[i].kind == ItemKind::Header && std::strcmp(g_items[i].label, "Profiles") == 0) profilesPage = i;
+        if (profilesPage >= 0) rows.push_back(profilesPage);        // profiles, then the folders
+        for (int i = g_groupFirst; i < n; ++i) rows.push_back(i);
         for (int i = 0; i < std::min(n, g_groupFirst); ++i)
-            if (topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
+            if (i != profilesPage && topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
     } else if (g_category < 0) {
         const MenuGroup& gr = kGroups[g_group - g_groupFirst];
         for (const char* m : gr.members)                             // in the folder's own order
@@ -9142,6 +9244,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
         if (const int fn = bindIdOf(g_items[g_learning]); fn >= 0) { learnKey(fn, key); return; }
     }
     g_keyRepeats = wasDownBefore ? g_keyRepeats + 1 : 0;
+    if (g_menuOpen && profiles::naming) { profiles::key(key); return; }   // typing a profile's name
     // Menu key: backslash. VK_OEM_5 is \ on US / UK keyboards (and the yen key
     // on Japanese ones); VK_OEM_102 is the \ key beside right Shift on
     // Japanese and ISO keyboards. [Menu] Key= picks another (virtual-key code).
@@ -9178,7 +9281,11 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     if (g_guideStep >= 0) { guideKey(key); return; }
     if (menuKey) {
         g_menuOpen = !g_menuOpen;
-        if (g_menuOpen) rememberSaved();   // Undo returns to how things were when the menu opened
+        if (g_menuOpen) {
+            rememberSaved();   // Undo returns to how things were when the menu opened
+            const std::vector<int> rows = visibleItems();   // the first opening: the first row is the one chosen
+            if (!rows.empty() && std::find(rows.begin(), rows.end(), g_menuSel) == rows.end()) g_menuSel = rows.front();
+        }
         if (!g_menuOpen && g_menuDirty) {
             saveMenu();
             rememberSaved();
@@ -10255,7 +10362,8 @@ void drawGuide() {
     const int step = std::clamp(g_guideStep, 0, kGuideSteps - 1);
     const GuideStep& gs = kGuide[step];
     const GuidePreview preview(gs);
-    const float w = 0.48f, x = 0.5f - w / 2, top = 0.22f, h = 0.40f;
+    const bool list = gs.live == 6;
+    const float w = 0.48f, x = 0.5f - w / 2, top = 0.22f, h = list ? 0.47f : 0.40f;
     g_ui.rect(x, top, w, h, 0x0E1116F0);
     g_ui.rect(x, top, w, 0.045f, 0xD9502AFF);
     g_ui.text(gs.title, x + 0.014f, top + 0.010f, 0.024f, 0xFFFFFFFF, 0);
@@ -10265,16 +10373,25 @@ void drawGuide() {
     g_ui.text(buf, x + w - 0.014f, top + 0.013f, 0.017f, 0xFFE2D0FF, 2);
     float y = top + 0.065f;
     for (const char* line : preview.lines) {
+        if (list && !line) continue;
         if (line && *line) g_ui.text(line, x + 0.018f, y, 0.019f, 0xE8ECF2FF, 0);
         y += 0.032f;
     }
     y += 0.008f;
     // The setting this step changes.
-    const int idx = itemIndex(gs.item);
-    if (idx >= 0) {
+    std::string rowLabel, rowValue;
+    for (int k = 0; list && k < guideRowCount(gs); ++k) {
+        const int i = itemIndex(gs.rows[k]);
+        if (i < 0) continue;
+        if (k == g_guideRow) g_ui.rect(x + 0.018f, y, w - 0.036f, 0.034f, 0x2F3642FF);
+        g_ui.text(g_items[i].label, x + 0.03f, y + 0.008f, 0.018f, 0xFFFFFFFF, 0);
+        g_ui.text(guideButton(i).c_str(), x + w - 0.03f, y + 0.008f, 0.018f, i == g_learning ? 0xFFD040FF : 0x1AEBE6FF, 2);
+        y += 0.036f;
+    }
+    if (guideRow(gs, rowLabel, rowValue)) {
         g_ui.rect(x + 0.018f, y, w - 0.036f, 0.045f, 0x1F242DFF);
-        g_ui.text(g_items[idx].label, x + 0.03f, y + 0.012f, 0.019f, 0xFFFFFFFF, 0);
-        const std::string v = "<  " + itemValue(g_items[idx], false) + "  >";
+        g_ui.text(rowLabel.c_str(), x + 0.03f, y + 0.012f, 0.019f, 0xFFFFFFFF, 0);
+        const std::string v = "<  " + rowValue + "  >";
         g_ui.text(v.c_str(), x + w - 0.03f, y + 0.011f, 0.021f, 0x1AEBE6FF, 2);
         y += 0.06f;
     }
@@ -10299,7 +10416,7 @@ void drawGuide() {
     } else if (gs.live == 3) {
         const std::string found = connectedExtras();
         const bool shifter = !found.empty();
-        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Shifter)"
+        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Button mapping)"
                                          : std::string("No shifter connected (plug it in any time).");
         g_ui.text(line.c_str(), x + 0.03f, y, 0.017f, shifter ? 0x2EE66BFF : 0xC8CCD4FF, 0);
     }
@@ -10354,6 +10471,7 @@ std::string categorySummary(int header) {
         return std::string(b);
     };
     char b[64];
+    if (name == "Profiles") return g_profileActive.empty() ? "None" : g_profileActive;
     if (name == "Steering") {
         if (c.steering.realRatio) std::snprintf(b, sizeof(b), "%.1f : 1, %.0f deg", c.steering.ratio, c.wheelRotation);
         else std::snprintf(b, sizeof(b), "%.2fx, %.0f deg", c.steering.gain, c.wheelRotation);
@@ -10487,7 +10605,7 @@ const char* pageIcon(const char* label) {
     for (const auto& gr : kGroups) if (l == gr.name) return gr.icon;
     if (l == "Steering") return "steering";
     if (l == "Force feedback") return "force";
-    if (label == g_carHeader) return "preset";
+    if (label == g_carHeader || l == "Profiles") return "preset";
     if (l == "Handbrake" || l == "Gear buttons") return "shifter";
     if (l == "Car buttons") return "carfn";
     if (l == "Camera buttons") return "camera";
@@ -10567,7 +10685,8 @@ bool drawGuideStyled() {
     };
     const float w = 0.48f, x = 0.5f - w / 2, top = 0.20f;
     const float hh = w * a * 104.0f / 800.0f;
-    const float bodyH = 0.36f, botH = w * a * 40.0f / 800.0f;
+    const bool list = gs.live == 6;
+    const float bodyH = list ? 0.41f : 0.36f, botH = w * a * 40.0f / 800.0f;
     g_hudApi.image(art.body, x, top + hh - 0.002f, w, bodyH + 0.004f, 1.0f);
     g_hudApi.image(art.bottom, x, top + hh + bodyH, w, botH, 1.0f);
     g_hudApi.image(art.header, x, top, w, hh, 1.0f);
@@ -10585,17 +10704,28 @@ bool drawGuideStyled() {
     }
     float y = top + hh + 0.018f;
     for (const char* line : preview.lines) {
+        if (list && !line) continue;
         if (line && *line) text(art.text, line, x + 0.026f, y, 0.0205f, 0, 0.9f);
         y += 0.033f;
     }
     y += 0.008f;
     const float row = 0.044f;
-    const int idx = itemIndex(gs.item);
-    if (idx >= 0) {
+    std::string rowLabel, rowValue;
+    for (int k = 0; list && k < guideRowCount(gs); ++k) {
+        const int i = itemIndex(gs.rows[k]);
+        if (i < 0) continue;
+        const float rh = 0.040f, ty = y + (rh - 0.020f) / 2;
+        const bool learning = i == g_learning;
+        if (k == g_guideRow) g_hudApi.image(art.select, x + 0.010f, y, w - 0.020f, rh, 1.0f);
+        text(art.text, g_items[i].label, x + 0.032f, ty, 0.020f, 0, k == g_guideRow ? 1.0f : 0.85f);
+        text(learning ? art.accent : art.value, guideButton(i), x + w - 0.032f, ty, 0.020f, 2);
+        y += rh;
+    }
+    if (guideRow(gs, rowLabel, rowValue)) {
         g_hudApi.image(art.select, x + 0.010f, y, w - 0.020f, row, 1.0f);
         const float ty = y + (row - 0.022f) / 2;
-        text(art.text, g_items[idx].label, x + 0.032f, ty, 0.022f, 0);
-        text(art.value, "<  " + itemValue(g_items[idx], false) + "  >", x + w - 0.032f, ty, 0.022f, 2);
+        text(art.text, rowLabel, x + 0.032f, ty, 0.022f, 0);
+        text(art.value, "<  " + rowValue + "  >", x + w - 0.032f, ty, 0.022f, 2);
         y += row + 0.016f;
     }
     if (gs.live == 1) {
@@ -10617,7 +10747,7 @@ bool drawGuideStyled() {
     } else if (gs.live == 3) {
         const std::string found = connectedExtras();
         const bool shifter = !found.empty();
-        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Shifter)"
+        const std::string line = shifter ? "Found: " + found + "  (map it: menu > Button mapping)"
                                          : std::string("No shifter connected (plug it in any time).");
         text(shifter ? art.value : art.dim, line, x + 0.03f, y, 0.019f, 0);
     }
@@ -10691,7 +10821,7 @@ void drawMenuStyled(MenuArt& art) {
             if (g_items[rows[k]].kind != ItemKind::Sub) { ++selectable; if (rows[k] == g_menuSel) at = selectable; }
         char pos[24];
         if (g_category >= 0 && selectable > 1) std::snprintf(pos, sizeof(pos), "%d / %d", at, selectable);
-        else std::snprintf(pos, sizeof(pos), "v0.9.4.1-beta");
+        else std::snprintf(pos, sizeof(pos), "v0.9.5-dev");
         text(art.title ? art.text : art.dim, pos, x + w - 0.022f, art.title ? top + 0.020f : top + hh * 0.58f, 0.018f, 2, 0.85f);
     }
 
@@ -10803,8 +10933,10 @@ void drawMenuStyled(MenuArt& art) {
     if (art.divider >= 0) g_hudApi.image(art.divider, x + 0.022f, fy - 0.006f, w - 0.044f, 0.004f, 0.5f * alpha);
     std::string keys;
     if (g_keyLearning) keys = "Press the new menu key now   (Esc cancels)";
+    else if (profiles::naming) keys = "Type a name    Enter keeps it    Esc cancels";
     else if (g_learning >= 0) keys = bindIdOf(g_items[g_learning]) >= 0 ? "Press a button, a key, or 2 pad buttons together   (Esc cancels)" : "Press a wheel or shifter button   (Esc cancels)";
     else if (g_category < 0) keys = "Up/Down move    Enter open    " + keyName(g_menuKey) + " or Esc save & close";
+    else if (std::strcmp(g_items[g_category].label, "Profiles") == 0) keys = "Up/Down move    Enter use    Bksp back";
     else keys = "Left/Right change    Enter set    Del default    Bksp back";
     text((g_keyLearning || g_learning >= 0) ? art.accent : art.text, keys, x + 0.024f, fy + 0.028f, 0.016f, 0,
          (g_keyLearning || g_learning >= 0) ? 1.0f : 0.6f);
@@ -10851,7 +10983,7 @@ void processPadKeys() {
             case kLeft: vk = VK_LEFT; break;
             case kRight: vk = VK_RIGHT; break;
             case kConfirm: vk = VK_RETURN; break;
-            case kBack: vk = (g_menuOpen && g_category < 0 && g_group < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
+            case kBack: vk = profiles::naming ? VK_ESCAPE : (g_menuOpen && g_category < 0 && g_group < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
             case kToggle: vk = g_menuKey ? g_menuKey : VK_OEM_5; break;
             default: break;
         }
@@ -10862,6 +10994,7 @@ void processPadKeys() {
 void drawMenu() {
     processPadKeys();
     handbrakeDetectTick();
+    profiles::tick();
     g_menuOpenNow.store(g_menuOpen);
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
@@ -10910,6 +11043,10 @@ void drawMenu() {
         for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE, VK_DELETE, VK_OEM_5, VK_OEM_102})
             g_blockKey(vk);
         if (g_menuKey) g_blockKey(static_cast<int>(g_menuKey));
+        if (profiles::naming) {
+            for (int vk = '0'; vk <= 'Z'; ++vk) if (vk <= '9' || vk >= 'A') g_blockKey(vk);
+            for (int vk : {VK_SPACE, VK_SHIFT, VK_OEM_MINUS, VK_OEM_COMMA, VK_OEM_PERIOD}) g_blockKey(vk);
+        }
     }
     if (g_guideStep >= 0) { drawGuide(); return; }
     if(g_edit.active) return;
@@ -11127,6 +11264,7 @@ void loadUi() {
     log(fmt(L"Speedometer: %d skin(s) found in %ls.", static_cast<int>(g_skinNames.size()), skinsDir().c_str()));
     if (!g_ui.ok) { log(L"In-game menu unavailable in this ViceHook version."); return; }
     loadDefaults();
+    profiles::load();
     buildMenu();
     g_buttonSlot = std::clamp(static_cast<double>(iniLong(L"Buttons", L"ActiveProfile", 1)), 1.0, 3.0);
     {
@@ -14154,7 +14292,7 @@ void gearboxTick(Natives& n,Entity veh,float speed,int64_t t=qpcNow()) {
 #include "HudMouse.inl"
 void scriptMain() {
     takeGeneration();
-    log(fmt(L"Wheel Bridge 0.9.4.1-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
+    log(fmt(L"Wheel Bridge 0.9.5-dev starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
@@ -14945,7 +15083,7 @@ void scriptMain() {
 
 // Marks this build, so a copy can tell its own kind from the older,
 // MOZA-named plugin files.
-extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.4.1-beta"; }
+extern "C" __declspec(dllexport) const char* WheelBridgeBuild() { return "0.9.5-dev"; }
 
 // File names went brand-neutral (WheelBridge.asi / .ini / .log). Old files:
 // - this build under an old name (MozaWheelBridge*.asi): renamed to

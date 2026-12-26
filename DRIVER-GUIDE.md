@@ -331,6 +331,23 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 
 **A proper hill start:** hold the brake, bring the clutch up to the bite with some throttle, release the brake, then let the clutch out.
 
+### Profiles
+
+*(0.9.5)* The first page of the menu. A profile holds how the car drives and feels: steering, force feedback, simulation, assists, gearbox mode, the driving feel preset, head swing and which telemetry shows. It never holds your wheel's strength, rotation or directions, your pedals or your buttons, so those stay the same in all of them.
+
+| Ready-made | What it is |
+|---|---|
+| **Easy drive** | City driving: automatic gears, light and calm around centre, Street ABS and traction control, Street steering assist. Kerbs, bumps, tyres and wet roads are all felt. |
+| **Drift ready** | The Futo's feel, a free-spinning wheel, strong counter-steer pull, manual gears, no assists. |
+| **Racing ready** | Real steering ratio worked out so full lock on your rim turns the front wheels about 40°, True tyres, manual gears with auto-blip, no ABS or traction control. |
+
+- **Use one:** stop the car, open **Profiles**, choose it, Enter. If your settings weren't saved in a profile, they are kept as **My last settings** first.
+- **Make your own:** set everything as you like, then **Save my settings as a new profile** and type a name. There is no limit.
+- **Change one:** use it, change what you like (it shows **In use, changed**), then **Save changes to it**. **Rename it** and **Delete it** are below.
+- **Share one:** each is a file in `mods\WheelBridge\profiles`. Put one you got there and reload (Insert). Only the settings a profile can hold are read from it.
+- **Manual gears** wait until shift buttons or an H-pattern are mapped; until then you drive automatic.
+- **Damper** and **Spring stiffness** suit your wheel base, so the ready-made ones leave them alone. Your own keep them.
+
 ### Driving feel presets
 
 [Compare all seven presets](#find-your-driving-feel). Tune a preset's steering ratio, damping, return, road texture, counter-steer, shift point and other settings, and it remembers those changes. Choose **Off** to use your base settings.
