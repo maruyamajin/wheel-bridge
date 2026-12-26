@@ -15,6 +15,16 @@
   - The brake trigger gets heavier the further you press and shakes as the tyres lock. The gas trigger shakes while they spin, buzzes on the rev limiter and kicks on a gear change.
   - The light bar and the five small lights are a shift light, set by each car's own shift point.
   - The game's own rumble is left alone. Works over a USB cable in every runtime; Bluetooth is a separate test switch.
+- **Manual gears with the DualSense** (Wheel & force feedback > DualSense, new, off by default): shift with Touchpad + R1 and Touchpad + L1, or pick single buttons. The clutch works by itself, a downshift that would over-rev is refused, and reverse stays as in the game: stop, then hold the brake. Works without a wheel and when the controller takes over from one.
+- **Make your own speedometer:** a skin no longer needs pictures.
+  - **New step-by-step guide:** [Make your own speedometer](docs/MAKE-A-SPEEDOMETER.md), for people who don't code. Two new skins, **starter** and **starter-digital**, are there to copy.
+  - **Shapes:** needles, arcs, bars, rows of lights, dial marks, boxes, lines and circles, all from a few lines of text. A picture can also fill up with a value.
+  - **Many more values:** power, torque, boost, steering, handbrake, g-forces, drift angle, trip, range, clock, profile and more.
+  - **Rules and sums** such as `speed_kmh > 200` or `engine_temp * 1.8 + 32`, several values in one text, and your own font files.
+  - **Changes show at once** while the Speedometer page is open. Mistakes are listed on the screen in plain words.
+  - Skins made before this look exactly the same.
+- **Smoother menu:** its letters were loaded from the disk again on every redraw. They are kept ready now. The mouse pointer moves at your monitor's rate instead of the game's script rate.
+- **Throttle, brake and steering on the speedometer** follow the controller too, not only the wheel.
 - **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 

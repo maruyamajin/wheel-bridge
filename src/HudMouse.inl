@@ -110,6 +110,7 @@ void finishLayout(bool save){
     g_edit.active=false;g_edit.drag=-1;mousehud::reset();
     toast(save?"HUD layout saved":"HUD layout cancelled");
 }
+#include "MousePointer.inl"
 namespace mousehud {
 void clickKey(UINT vk){onKey(vk,0,0,FALSE,FALSE,FALSE,FALSE);}
 void sliderAt(const MouseRow& row,float x){
@@ -236,6 +237,7 @@ void frame() {
     if(!m.inside || !std::isfinite(m.x) || !std::isfinite(m.y)) {reset();g_edit.drag=-1;return;}
     if(!sampled) input.sample(m.buttons,m.wheel);
     if(g_edit.active)layout(m); else menu(m);
+    if(pointer::want()) {sampled=false;return;}   // in a window of its own, at the monitor's rate
     const float d=.002f/windowAspect();
     g_ui.rect(m.x-d,m.y-.002f,4*d,.025f,0x091322FF);
     g_ui.rect(m.x-d,m.y-.002f,12*d,.008f,0x091322FF);

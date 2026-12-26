@@ -74,6 +74,9 @@
 #include "WheelMapping.h"
 #include "Profiles.h"
 #include "DualSense.h"
+#include "PadGears.h"
+#include "PngLite.h"
+#include "SkinKit.h"
 #include "Downshift.h"
 #include "PedalLearn.h"
 #include "Handbrake.h"
@@ -485,6 +488,8 @@ struct Config {
         bool enabled = false;          // triggers and lights of a DualSense that drives
         double triggers = 60;          // % strength, 0 off
         bool lights = true, bluetooth = false;
+        bool manual = false;           // manual gears while it drives (PadGears.h)
+        double shiftWith = 0;          // wb::padgears::kChoice
     } dualsense;
     struct Telemetry {
         bool enabled = false;
@@ -792,6 +797,10 @@ double steerSpeed(const wb::SteeringConfig& s) {
 
 void log(const std::wstring& message);
 std::wstring fmt(const wchar_t* format, ...);
+std::atomic<bool> g_padGears{false};      // a DualSense drives with manual gears (PadGears.h)
+std::atomic<int> g_padShift{0};           // its shift steps waiting
+std::atomic<float> g_padR2{0}, g_padL2{0};   // its own triggers, 0..1
+std::atomic<uint64_t> g_padReadAt{0};
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_reverseReq{0};         // Reverse button presses (sequential: R, again N)
 // Keyboard and controller bindings (wb::bind::Fn bits).
@@ -1464,6 +1473,8 @@ void loadConfig(Config& c = g_cfg) {
     c.dualsense.triggers = pct(L"DualSense", L"Triggers", 60);
     c.dualsense.lights = iniBool(L"DualSense", L"ShiftLight", true);
     c.dualsense.bluetooth = iniBool(L"DualSense", L"Bluetooth", false);
+    c.dualsense.manual = iniBool(L"DualSense", L"ManualGears", false);
+    c.dualsense.shiftWith = std::clamp(std::round(iniDouble(L"DualSense", L"ShiftWith", 0)), 0.0, double(wb::padgears::kChoices - 1));
     c.tele.enabled = iniBool(L"Telemetry", L"Enabled", true);
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", false);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", false);
@@ -3718,7 +3729,16 @@ void runWheel() {
                 g_studyFace=mask;
             }
             g_studyPadAt.store(padRead ? now : 0);
-            if (padRead) { g_mirrorPad = gs; g_mirrorAt = now; }
+            if (padRead) {
+                g_mirrorPad = gs; g_mirrorAt = now;
+                static wb::padgears::Buttons shift;
+                const bool sony = g_padVid.load() == 0x054C;
+                g_padL2.store(sony ? std::clamp(gs.lRx / 65535.0f, 0.0f, 1.0f) : 0.0f);
+                g_padR2.store(sony ? std::clamp(gs.lRy / 65535.0f, 0.0f, 1.0f) : 0.0f);
+                g_padReadAt.store(now);
+                if (!g_padGears.load() || g_menuUiNow.load()) shift.reset();
+                else if (const int s = shift.step(wb::bind::padMask(gs.rgbButtons, gs.rgdwPOV[0]), static_cast<int>(g_cfg.dualsense.shiftWith))) g_padShift.fetch_add(s);
+            }
             padMenuTick(padRead ? &gs : nullptr, now);
             if (!g_cfg.pauseForController) {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
@@ -3977,6 +3997,10 @@ void runWheel() {
         if (rawDown(g_live.profileButton)) vHeld|=1u<<wb::bind::kProfileNext;
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
+        if (g_padGears.load() && !g_menuOpenNow.load()) {      // Shift up / down mapped to two controller buttons or a key
+            if ((vPressed>>wb::bind::kShiftUp)&1) g_padShift.fetch_add(1);
+            if ((vPressed>>wb::bind::kShiftDown)&1) g_padShift.fetch_sub(1);
+        }
         if (((vPressed>>wb::bind::kProfileNext)&1) && !calibrating && !g_menuOpenNow.load()) g_profilePresses.fetch_add(1);
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
@@ -5125,7 +5149,40 @@ void publishRevs(const wb::hook::Regs* r, uint8_t* gb) {
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
     g_gearShown.store(wb::gamecar::gearToShow(engaged, gbInt(gb, kGbWanted), count, first, reverse), std::memory_order_relaxed);
 }
+std::atomic<bool> g_padFresh{false};       // pad gears just switched on: take the gear the car is in
 std::atomic<bool> g_gearFromGame{false};   // the controller drove: its gear is taken over with the wheel
+
+// A DualSense drives with manual gears: the player's gearbox is kept in the gear
+// it chose, by the same limits as with the wheel. No clutch, no neutral.
+int g_padHeld = -1;      // game thread
+void padGearCore(wb::hook::Regs* r, uint8_t* gb) {
+    static std::atomic<uint8_t*> was{nullptr};
+    const bool fresh = g_padFresh.exchange(false);
+    if (was.exchange(gb) != gb || fresh) { g_padHeld = -1; g_padShift.store(0); }
+    wb::padgears::In in;
+    const int count = gbInt(gb, kGbCount), hi = gbInt(gb, kGbHighest), lo = gbInt(gb, kGbLowest);
+    in.engaged = gbInt(gb, kGbEngaged); in.first = gbInt(gb, kGbFirst); in.reverse = gbInt(gb, kGbReverse); in.highest = hi;
+    if (count < 2 || count > 16 || in.first < 0 || in.first >= count || in.engaged < 0 || in.engaged >= count || hi < 0 || hi >= count || lo < 0 || lo >= count) return;
+    float engine = 0.0f;
+    std::memcpy(&engine, wb::hook::stackArg(r, 4), sizeof(engine));
+    in.ratios = *reinterpret_cast<float* const*>(gb + kGbRatios);
+    in.engine = engine; in.top = wb::hook::savedXmm(r, 3); in.overRev = g_overRevLimit.load(std::memory_order_relaxed);
+    in.speed = g_speedMs.load(std::memory_order_relaxed);
+    in.gas = g_padR2.load(std::memory_order_relaxed); in.brake = g_padL2.load(std::memory_order_relaxed);
+    g_gearFromGame.store(true, std::memory_order_relaxed);          // the wheel goes on in the gear the car is in
+    const auto o = wb::padgears::step(g_padHeld, g_padShift.exchange(0), in);
+    g_padHeld = o.held;
+    if (o.refused) g_refusedAt.store(GetTickCount64());
+    g_gearShown.store(o.shown, std::memory_order_relaxed);
+    CallSlot* slot = mySlot();
+    if (!slot || !g_afterStub) return;
+    int newLo = 0, newHi = 0;
+    wb::heldLimits(o.held, in.first, lo, true, newLo, newHi);       // 1st keeps the game's reverse: stop, then hold the brake
+    slot->cut = false; slot->ret = r->ret; slot->gb = gb; slot->hi = hi; slot->lo = lo;
+    gbInt(gb, kGbHighest) = newHi;
+    gbInt(gb, kGbLowest) = newLo;
+    r->ret = g_afterStub;
+}
 
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
@@ -5153,7 +5210,10 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         if (uint8_t* mine = g_playerGbPub.load(std::memory_order_relaxed)) {
             const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
             if(regs && gb==mine)noteRegs(gb,regs,true);
-            if (followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64())) publishRevs(r, gb);
+            if (followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64())) {
+                publishRevs(r, gb);
+                if (g_padGears.load(std::memory_order_relaxed)) padGearCore(r, gb);
+            }
         } else if(regs && g_roadCar.load(std::memory_order_relaxed)){
             const int count=gbInt(gb,kGbCount),first=gbInt(gb,kGbFirst),engaged=gbInt(gb,kGbEngaged);
             if(count>=2&&count<=16&&first>=0&&first<count&&engaged>=0&&engaged<count)
@@ -5179,6 +5239,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     g_topRadS.store(top, std::memory_order_relaxed);
     g_revsAt.store(GetTickCount64(), std::memory_order_relaxed);
 
+    if (g_padGears.load(std::memory_order_relaxed)) { padGearCore(r, gb); return; }   // (no wheel connected)
     if (!g_manualActive.load(std::memory_order_relaxed)) {
         g_gearShown.store(wb::gamecar::gearToShow(engaged, wanted, count, first, reverse), std::memory_order_relaxed);
         return;
@@ -5326,6 +5387,7 @@ uint64_t gearAfter() {
     gbInt(gb, kGbLowest) = slot->lo;
     if ((g_clutchIn.load(std::memory_order_relaxed) || g_neutral.load(std::memory_order_relaxed) ||
          g_stalled.load(std::memory_order_relaxed) || slot->cut) &&
+        !g_padGears.load(std::memory_order_relaxed) &&
         g_manualActive.load(std::memory_order_relaxed)) {
         // Never remember our own "no drive" as the game's value.
         const int32_t current = gbInt(gb, kGbDrive);
@@ -6554,9 +6616,18 @@ void updateGearMode(bool driving) {
     }
     {   // Said once each time it applies.
         static bool noWheelSaid = false;
-        const bool say = driving && noWheel && manualForModel(g_cfg.gear.manual);
+        const bool say = driving && noWheel && manualForModel(g_cfg.gear.manual) && !g_cfg.dualsense.manual;
         if (say && !noWheelSaid) log(L"Gearbox: no wheel connected, so the manual gearbox is off (the game's own gearbox) until a wheel is.");
         noWheelSaid = say || (noWheelSaid && noWheel);
+    }
+    {   // Manual gears with the DualSense: while it drives, in a car that isn't set to automatic.
+        const bool pad = g_cfg.dualsense.manual && driving && g_padVid.load() == wb::dualsense::kVid && ageMs(tNow, g_padReadAt.load()) < 1000 &&
+                         (noWheel || (g_wheelConnected.load() && g_wheelPaused.load())) && manualForModel(true);
+        if (pad && !g_padGears.load() && installGearHook()) {
+            g_padShift.store(0); g_padFresh.store(true);
+            g_padGears.store(true);
+            log(fmt(L"Gearbox: manual with the DualSense, shifting with %hs.", wb::padgears::kChoice[static_cast<int>(g_cfg.dualsense.shiftWith)].name));
+        } else if (!pad && g_padGears.exchange(false)) log(L"Gearbox: manual with the DualSense ended.");
     }
     static uint64_t lastDiag = 0;
     const uint64_t now = GetTickCount64();
@@ -6720,6 +6791,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Next profile", "Uses the next profile in the list while the car stands still: Easy drive, Drift ready, Racing ready, then your own."},
     {"DualSense", "What you feel and see on a DualSense while it drives, with or without a wheel connected: triggers with the car in them and a shift light."},
     {"DualSense effects", "The triggers push back like pedals: the brake shakes as the tyres lock or ABS works, the gas shakes while they spin, buzzes on the rev limiter and kicks on a gear change. The game's own rumble stays. If the runtime's own trigger effects get in the way, turn those off in its controller settings."},
+    {"Manual gears with the DualSense", "You shift while the DualSense drives, with or without a wheel. The clutch works by itself, so no stalling. For reverse, stop and hold the brake as usual. Off by default. A car you set to automatic (This car gearbox) stays automatic."},
+    {"Shift with", "Up / down. Two buttons together don't set off anything in the game. A single button also does its usual job: R1 / L1 aim and holster, Circle / Square, and so on. Shift up and Shift down under Button mapping always work too."},
     {"Trigger strength", "How hard the triggers push back and shake. 0 = only the shift light."},
     {"Shift light on the controller", "The light bar and the five small lights fill up with the revs, green to red, and flash when it is time to shift."},
     {"Over Bluetooth (test)", "Effects over Bluetooth. In some runtimes the controller's buttons then stop working in this menu; plug in the cable to get them back. A USB cable needs none of this."},
@@ -6815,7 +6888,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Apply setup code", "Use the same preset. Applies the code you just read. Undo restores your menu-open settings."},
     {"Speedometer", "Speed, revs, gear and shift light on screen while driving, with skins."},
     {"Speedometer on", "Shows the speedometer while driving, with your gear (M/A, R, N, 1, 2 ...)."},
-    {"Skin", "The look of the speedometer. Skins are folders in mods\\WheelBridge\\skins."},
+    {"Skin", "The look of the speedometer. Make your own: copy the folder 'starter' in mods\\WheelBridge\\skins and change its skin.ini. While this page is open, saved changes show at once. The guide is on GitHub: MAKE-A-SPEEDOMETER."},
     {"Show mph", "Speed in miles per hour instead of km/h."},
     {"Size", "Height of the speedometer, in % of the screen."},
     {"Position left / right", "Where its centre sits across the screen."},
@@ -7145,9 +7218,14 @@ void buildMenu() {
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head("DualSense"),
+        sub("Triggers and lights"),
         tog("DualSense effects", L"DualSense", L"Enabled", &c.dualsense.enabled),
         num("Trigger strength", L"DualSense", L"Triggers", &c.dualsense.triggers, 1, 0, 100, 10, "%", 0),
         tog("Shift light on the controller", L"DualSense", L"ShiftLight", &c.dualsense.lights),
+        sub("Gears"),
+        tog("Manual gears with the DualSense", L"DualSense", L"ManualGears", &c.dualsense.manual),
+        num("Shift with", L"DualSense", L"ShiftWith", &c.dualsense.shiftWith, 1, 0, wb::padgears::kChoices - 1, 1, "", 0),
+        sub("Connection"),
         tog("Over Bluetooth (test)", L"DualSense", L"Bluetooth", &c.dualsense.bluetooth),
         head(g_carHeader),
         num("Preset", L"Feel", L"Preset", &c.feelPreset, 1, 0, kPresetCount - 1, 1, "", 0),
@@ -7718,6 +7796,7 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
+    if (it.value == &g_cfg.dualsense.shiftWith) return wb::padgears::kChoice[std::clamp(int(g_cfg.dualsense.shiftWith), 0, wb::padgears::kChoices - 1)].name;
     if (it.value == &g_cfg.povDpad) { static const char* const m[] = {"Off", "Game D-pad", "Look around"}; return m[std::clamp(int(g_cfg.povDpad), 0, 2)]; }
     if (it.value == &g_cfg.menuTheme) return g_cfg.menuTheme > 0.5 ? "Neon" : "Racing";
     if (it.value == &g_cfg.hud.phoneMode) {
@@ -9544,21 +9623,9 @@ bool hudVisible();
 
 // ---------------------------------------------------------------------------
 // Speedometer HUD. A skin is a folder under WheelBridge\skins\ with a
-// skin.ini and its images. The ini names a canvas size and layers, drawn in
-// order:
-//   [Skin]    Name=, Width=400, Height=400
-//   [Layer1]  Image=dial.png                 a fixed image
-//             Frames=needle_%03d.png         one image per step of a value,
-//               Count=101 Value=rpm_frac Scale=100 Offset=0
-//             Frames=gear_%s.png Names=R,N,1,2,3  one image per name (index = value)
-//             Text=%.0f Value=speed          text (drawn by ViceHook)
-//               or Names=KM/H,MPH            text by index
-//             Size=48 Color=FFFFFFFF Align=center AltColor=FF4020FF AltWhen=shift
-//             X= Y= W= H=                    in canvas pixels (text: X,Y is the anchor)
-//             Visible=shift                  drawn only while that value is above 0.5
-// Values: speed, rpm, rpm_frac (0..1 of redline), redline, gear (R 0, N 1,
-// 1st 2 ...), shift (blinking), shift_on, nitro, mph, kmh, throttle, brake,
-// clutch, manual, stalled.
+// skin.ini: layers drawn in order, pictures or shapes, each following a value.
+// The format: docs/MAKE-A-SPEEDOMETER.md. Reading it: SkinFile.inl; drawing it:
+// SkinDraw.inl; formulas, shapes and the list of values: SkinKit.h.
 using HudCreateTexture = VhCreateTexture;
 struct HudApi { VhCreateTexture create{}; VhDrawImage image{}; bool ok = false; } g_hudApi;
 
@@ -9570,162 +9637,19 @@ std::string utf8(const std::wstring& w) {
     return out;
 }
 
-struct HudLayer {
-    enum Kind { kImage, kFrames, kText } kind = kImage;
-    std::string value, visible, altWhen, format;
-    bool optional = false;                   // a missing image is fine (e.g. a portrait you add yourself)
-    bool blend = true;                       // numbered frames: cross-fade the two nearest (smooth needles)
-    bool portrait = false;                   // SeeThrough=1: drawn at the portrait opacity setting
-    float bob = 0, hop = 0, shake = 0, pulse = 0;  // motion (canvas px / % size), see drawHud
-    float opacity = 1.0f;                    // the layer's own opacity (Opacity= in skin.ini, 0..100)
-    std::wstring font, altFont;              // glyph-image fonts for text (folders), empty = ViceHook's text
-    std::vector<std::string> names;          // frame or text names by index
-    std::vector<std::wstring> paths;         // image files (kImage: 1, kFrames: Count or names)
-    std::vector<int> tex;                    // -2 not loaded yet, -1 missing
-    double scale = 1.0, offset = 0.0;
-    float x = 0, y = 0, w = 0, h = 0, size = 32;
-    uint32_t color = 0xFFFFFFFF, altColor = 0xFF3020FF;
-    int align = 1;
+// A glyph-image font: a folder with font.ini ([Widths] hex code = width /
+// height) and one PNG per character, named by its hex code (0041.png). The
+// images are all one line high; text is drawn as a row of them, so a skin
+// can use any font (ViceHook's drawText has only its own).
+struct GlyphFont {
+    std::map<uint32_t, float> width;         // advance / line height
+    std::map<uint32_t, int> tex;             // -2 not loaded, -1 missing
+    bool ok = false;
 };
-struct HudSkin {
-    std::wstring name, dir;
-    float width = 400, height = 400;
-    std::vector<HudLayer> layers;
-    size_t loadCursor = 0;                   // textures are loaded a few per tick
-    bool loaded = false;
-};
-HudSkin g_skin;
-std::vector<std::wstring> g_skinNames;       // folders found under WheelBridge\skins
-
-std::wstring skinsDir() { return g_dir + L"WheelBridge\\skins\\"; }
-
-void findSkins() {
-    g_skinNames.clear();
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((skinsDir() + L"*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
-        const std::wstring ini = skinsDir() + fd.cFileName + L"\\skin.ini";
-        // Hidden=1 in [Skin]: kept on disk (other skins may use its images) but not offered in the menu.
-        if (GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetPrivateProfileIntW(L"Skin", L"Hidden", 0, ini.c_str()) == 0)
-            g_skinNames.push_back(fd.cFileName);
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    std::sort(g_skinNames.begin(), g_skinNames.end());
-}
-
-std::wstring skinString(const std::wstring& ini, const std::wstring& sec, const wchar_t* key, const wchar_t* def = L"") {
-    wchar_t buf[1024];
-    GetPrivateProfileStringW(sec.c_str(), key, def, buf, 1024, ini.c_str());
-    return buf;
-}
-double skinNumber(const std::wstring& ini, const std::wstring& sec, const wchar_t* key, double def) {
-    const std::wstring v = skinString(ini, sec, key);
-    if (v.empty()) return def;
-    wchar_t* end = nullptr;
-    const double d = wcstod(v.c_str(), &end);
-    return end != v.c_str() ? d : def;
-}
-std::vector<std::string> splitNames(const std::wstring& v) {
-    std::vector<std::string> out;
-    std::string cur, all = utf8(v);
-    for (char ch : all) {
-        if (ch == ',') { out.push_back(cur); cur.clear(); }
-        else if (ch != ' ' || !cur.empty()) cur += ch;
-    }
-    if (!all.empty()) out.push_back(cur);
-    return out;
-}
-
-void loadSkin(const std::wstring& name) {
-    g_skin = {};
-    g_skin.name = name;
-    g_skin.dir = skinsDir() + name + L"\\";
-    const std::wstring ini = g_skin.dir + L"skin.ini";
-    if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        log(L"Speedometer: skin '" + name + L"' not found (" + ini + L").");
-        return;
-    }
-    g_skin.width = static_cast<float>(skinNumber(ini, L"Skin", L"Width", 400));
-    g_skin.height = static_cast<float>(skinNumber(ini, L"Skin", L"Height", 400));
-    for (int i = 1; i <= 64; ++i) {
-        const std::wstring sec = L"Layer" + std::to_wstring(i);
-        const std::wstring image = skinString(ini, sec, L"Image"), frames = skinString(ini, sec, L"Frames"),
-                           text = skinString(ini, sec, L"Text"), names = skinString(ini, sec, L"Names");
-        if (image.empty() && frames.empty() && text.empty() && names.empty()) continue;
-        HudLayer L;
-        L.value = utf8(skinString(ini, sec, L"Value"));
-        L.visible = utf8(skinString(ini, sec, L"Visible"));
-        L.altWhen = utf8(skinString(ini, sec, L"AltWhen"));
-        L.optional = skinNumber(ini, sec, L"Optional", 0) != 0;
-        L.blend = skinNumber(ini, sec, L"Blend", 1) != 0;
-        L.opacity = static_cast<float>(std::clamp(skinNumber(ini, sec, L"Opacity", 100.0), 0.0, 100.0) / 100.0);
-        L.portrait = skinNumber(ini, sec, L"SeeThrough", 0) != 0;
-        L.bob = static_cast<float>(skinNumber(ini, sec, L"Bob", 0));
-        L.hop = static_cast<float>(skinNumber(ini, sec, L"Hop", 0));
-        L.shake = static_cast<float>(skinNumber(ini, sec, L"Shake", 0));
-        L.pulse = static_cast<float>(skinNumber(ini, sec, L"Pulse", 0));
-        if (const std::wstring f = skinString(ini, sec, L"Font"); !f.empty()) L.font = g_skin.dir + f + L"\\";
-        if (const std::wstring f = skinString(ini, sec, L"AltFont"); !f.empty()) L.altFont = g_skin.dir + f + L"\\";
-        L.names = splitNames(names);
-        L.scale = skinNumber(ini, sec, L"Scale", 1.0);
-        L.offset = skinNumber(ini, sec, L"Offset", 0.0);
-        L.x = static_cast<float>(skinNumber(ini, sec, L"X", 0));
-        L.y = static_cast<float>(skinNumber(ini, sec, L"Y", 0));
-        L.w = static_cast<float>(skinNumber(ini, sec, L"W", g_skin.width));
-        L.h = static_cast<float>(skinNumber(ini, sec, L"H", g_skin.height));
-        L.size = static_cast<float>(skinNumber(ini, sec, L"Size", 32));
-        L.color = static_cast<uint32_t>(std::wcstoul(skinString(ini, sec, L"Color", L"FFFFFFFF").c_str(), nullptr, 16));
-        L.altColor = static_cast<uint32_t>(std::wcstoul(skinString(ini, sec, L"AltColor", L"FF3020FF").c_str(), nullptr, 16));
-        const std::wstring align = skinString(ini, sec, L"Align", L"center");
-        L.align = align == L"left" ? 0 : align == L"right" ? 2 : 1;
-        if (!image.empty()) {
-            L.kind = HudLayer::kImage;
-            L.paths.push_back(g_skin.dir + image);
-        } else if (!frames.empty()) {
-            L.kind = HudLayer::kFrames;
-            const std::string pattern = utf8(frames);
-            const int count = static_cast<int>(skinNumber(ini, sec, L"Count", static_cast<double>(L.names.size())));
-            for (int f = 0; f < std::clamp(count, 0, 2000); ++f) {
-                char file[512];
-                if (!L.names.empty() && f < static_cast<int>(L.names.size()))
-                    std::snprintf(file, sizeof(file), pattern.c_str(), L.names[f].c_str());
-                else
-                    std::snprintf(file, sizeof(file), pattern.c_str(), f);
-                wchar_t wfile[512];
-                MultiByteToWideChar(CP_UTF8, 0, file, -1, wfile, 512);
-                L.paths.push_back(g_skin.dir + wfile);
-            }
-        } else {
-            L.kind = HudLayer::kText;
-            L.format = utf8(text.empty() ? std::wstring(L"%.0f") : text);
-        }
-        L.tex.assign(L.paths.size(), -2);
-        g_skin.layers.push_back(std::move(L));
-    }
-    size_t images = 0;
-    for (const auto& L : g_skin.layers) images += L.paths.size();
-    log(fmt(L"Speedometer: skin '%ls', %d layer(s), %d image(s).", name.c_str(), static_cast<int>(g_skin.layers.size()),
-            static_cast<int>(images)));
-}
-
-// Loads up to n textures (a few per tick, so a big skin does not stall the game).
-void loadSkinTextures(int n) {
-    if (g_skin.loaded || !g_hudApi.ok) return;
-    size_t k = 0;
-    for (auto& L : g_skin.layers) {
-        for (size_t f = 0; f < L.tex.size(); ++f, ++k) {
-            if (k < g_skin.loadCursor) continue;
-            if (n-- <= 0) return;
-            L.tex[f] = g_hudApi.create(utf8(L.paths[f]).c_str());
-            if (L.tex[f] < 0 && f == 0 && !L.optional) log(L"Speedometer: image missing: " + L.paths[f]);
-            ++g_skin.loadCursor;
-        }
-    }
-    g_skin.loaded = true;
-}
+std::map<std::wstring, GlyphFont> g_fonts;
+double hudSeconds();
+#include "SkinText.inl"
+#include "SkinFile.inl"
 
 // The game window's width / height (the overlay is 0..1 in both directions).
 float windowAspect() {
@@ -9749,17 +9673,6 @@ float windowAspect() {
     if (f.best && GetClientRect(f.best, &r) && r.bottom > r.top) aspect = float(r.right - r.left) / float(r.bottom - r.top);
     return aspect;
 }
-
-// A glyph-image font: a folder with font.ini ([Widths] hex code = width /
-// height) and one PNG per character, named by its hex code (0041.png). The
-// images are all one line high; text is drawn as a row of them, so a skin
-// can use any font (ViceHook's drawText has only its own).
-struct GlyphFont {
-    std::map<uint32_t, float> width;         // advance / line height
-    std::map<uint32_t, int> tex;             // -2 not loaded, -1 missing
-    bool ok = false;
-};
-std::map<std::wstring, GlyphFont> g_fonts;
 
 GlyphFont& glyphFont(const std::wstring& dir) {
     auto it = g_fonts.find(dir);
@@ -9797,6 +9710,7 @@ void drawGlyphText(GlyphFont& f, const std::string& text, float x, float y, floa
         auto w = f.width.find(cp);
         const float adv = (w != f.width.end() ? w->second : 0.3f) * sizeX;
         if (w != f.width.end()) {
+            if (glyphs::draw(f, cp, pen, y, adv, size, alpha)) { pen += adv; continue; }
             int& t = f.tex[cp];
             if (t == -2) {
                 wchar_t name[16]; swprintf_s(name, L"%04X.png", cp);
@@ -9843,10 +9757,12 @@ int demoGear(double t) { return 1+static_cast<int>(t/4.054)%5; }
 double carLightValue(const std::string& v);  // dashboard lights, from the car functions (below)
 double hudSeconds();
 #include "EngineDash.inl"
+double hudValue(const std::string& v);
+#include "SkinDraw.inl"
 double hudValue(const std::string& v) {
     const Config& c = g_cfg;
     const HudState& h = g_hudState;
-    if (double own = 0; engineDashValue(v, h.demo, own)) return own;
+    if (double own = 0; skinValue(v, own) || engineDashValue(v, h.demo, own)) return own;
     const double kmh = h.demo ? h.kmh : g_speedMs.load() * 3.6;
     if (v == "speed") return h.shownSpeed;
     if (v == "speed_kmh") return kmh;
@@ -9873,10 +9789,7 @@ double hudValue(const std::string& v) {
     if (v == "nitro_level") return h.nitro;
     if (v == "mph") return c.hud.mph ? 1 : 0;
     if (v == "kmh") return c.hud.mph ? 0 : 1;
-    if (v == "throttle") return g_padThrottle.load();
-    if (v == "brake") return g_padBrake.load();
-    if (v == "clutch") return g_clutchPct.load() / 100.0;
-    if (v == "manual") return g_manualActive.load() ? 1 : 0;
+    if (v == "manual") return g_padGears.load() || (g_manualActive.load() && !g_wheelPaused.load()) ? 1 : 0;
     if (v == "stalled") return g_stalled.load() ? 1 : 0;
     // Reaction slots for portrait pictures (e.g. portrait_blink.png).
     if (v == "blink") return h.time < h.blinkUntil ? 1 : 0;
@@ -9910,8 +9823,10 @@ void drawHud() {
     }
     if (g_skin.name != c.skin) loadSkin(c.skin);
     HudState& hs = g_hudState;
+    double frameDt = 0;
     const bool page=g_menuOpen && g_category>=0 && g_category<int(g_items.size()) &&
         std::strcmp(g_items[g_category].label,"Speedometer")==0;
+    if (page && !g_edit.active) watchSkins();
     const bool demo=wb::dash::preview(page || g_edit.active,c.preview || g_edit.active,g_hudBlocked.load(),g_phoneUp.load(),g_speedMs.load());
     const double lightT=hudSeconds();
     if(hs.demo!=demo) {
@@ -9934,8 +9849,9 @@ void drawHud() {
         char line[90];
         std::snprintf(line,sizeof(line),"HUD PREVIEW   |   %s   |   %d%% opacity",
             !c.autoDim?"Manual":ambient<0?"Measuring / unavailable":"Auto",int(std::lround(c.opacity*hs.dim)));
-        g_ui.text(line,.68f,.10f,.019f,0x65E4DAFF,1);
+        g_ui.text(line,.30f,.10f,.019f,0x65E4DAFF,1);
     }
+    if (page && !g_edit.active) drawSkinProblems();
     // Fade in and out (~0.2 s) instead of popping on and off.
     {
         const double t = hudSeconds();
@@ -9960,7 +9876,7 @@ void drawHud() {
     {
         const double t = hudSeconds();
         const double dt = hs.lastDraw > 0 && t > hs.lastDraw ? std::min(t - hs.lastDraw, 0.1) : 0.0;
-        hs.lastDraw = t;
+        hs.lastDraw = t; frameDt = dt;
         const double kNeedle = dt > 0 ? 1.0 - std::exp(-dt / 0.07) : 1.0;
         hs.rpmFrac += (frac - hs.rpmFrac) * kNeedle;
         const double kmhNow = demo ? 25.*demoGear(t)+45.*frac : g_speedMs.load() * 3.6;
@@ -10021,67 +9937,7 @@ void drawHud() {
     const float sh=bounds.h,sw=bounds.w,ox=bounds.x,oy=bounds.y;
     const float kx = sw / g_skin.width, ky = sh / g_skin.height;
     const float alpha = static_cast<float>(hs.dim * c.opacity / 100.0 * hs.fade * hs.fade * (3.0 - 2.0 * hs.fade));
-    for (const HudLayer& L : g_skin.layers) {
-        if (!L.visible.empty() && hudValue(L.visible) <= 0.5) continue;
-        if (L.kind == HudLayer::kText) {
-            std::string text;
-            const double v = L.value.empty() ? 0.0 : hudValue(L.value);
-            if (!L.names.empty()) {
-                const int i = std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(L.names.size()) - 1);
-                text = L.names[i];
-            } else {
-                char buf[64]; std::snprintf(buf, sizeof(buf), L.format.c_str(), v * L.scale + L.offset); text = buf;
-            }
-            const bool alt = !L.altWhen.empty() && hudValue(L.altWhen) > 0.5;
-            const std::wstring& fontDir = (alt && !L.altFont.empty()) ? L.altFont : L.font;
-            if (!fontDir.empty()) {
-                GlyphFont& gf = glyphFont(fontDir);
-                if (gf.ok) {
-                    // Size is the line height in canvas pixels; widths scale with the canvas x scale.
-                    drawGlyphText(gf, text, ox + L.x * kx, oy + L.y * ky, L.size * ky, L.size * kx, L.align, alpha);
-                    continue;
-                }
-            }
-            uint32_t color = alt ? L.altColor : L.color;
-            const uint32_t a = static_cast<uint32_t>((color & 0xFF) * alpha);
-            color = (color & 0xFFFFFF00) | std::max<uint32_t>(a, 1);
-            g_ui.text(text.c_str(), ox + L.x * kx, oy + L.y * ky, L.size * ky, color, L.align);
-            continue;
-        }
-        int f = 0;
-        if (L.kind == HudLayer::kFrames) {
-            const double v = L.value.empty() ? 0.0 : hudValue(L.value);
-            const int last = static_cast<int>(L.tex.size()) - 1;
-            const double pos = std::clamp(v * L.scale + L.offset, 0.0, static_cast<double>(last));
-            if (L.blend && L.names.empty() && last > 0) {
-                // Between two frames: draw both, faded by how close each is,
-                // so a needle glides instead of stepping.
-                const int f0 = static_cast<int>(std::floor(pos)), f1 = std::min(f0 + 1, last);
-                const float t = static_cast<float>(pos - f0);
-                const float x = ox + L.x * kx, y = oy + L.y * ky, w = L.w * kx, h = L.h * ky;
-                if (t < 0.02f || f1 == f0) { if (L.tex[f0] >= 0) g_hudApi.image(L.tex[f0], x, y, w, h, alpha); }
-                else if (t > 0.98f) { if (L.tex[f1] >= 0) g_hudApi.image(L.tex[f1], x, y, w, h, alpha); }
-                else {
-                    if (L.tex[f0] >= 0) g_hudApi.image(L.tex[f0], x, y, w, h, alpha * (1.0f - t));
-                    if (L.tex[f1] >= 0) g_hudApi.image(L.tex[f1], x, y, w, h, alpha * t);
-                }
-                continue;
-            }
-            f = static_cast<int>(std::lround(pos));
-        }
-        if (f < 0 || f >= static_cast<int>(L.tex.size()) || L.tex[f] < 0) continue;
-        float a = alpha * L.opacity;
-        if (L.portrait) a *= static_cast<float>(c.portraitOpacity / 100.0);
-        if (a <= 0.01f) continue;
-        float lx = L.x, ly = L.y, lw = L.w, lh = L.h;
-        if (c.animatePortrait && (L.bob || L.hop || L.shake || L.pulse)) {
-            const float g = 1.0f + (hs.grow - 1.0f) * L.pulse / 100.0f;
-            lx -= lw * (g - 1) / 2; ly -= lh * (g - 1) / 2; lw *= g; lh *= g;
-            lx += hs.dx * L.shake;
-            ly += hs.dy * L.bob + hs.hopDy * L.hop + hs.shakeY * L.shake;
-        }
-        g_hudApi.image(L.tex[f], ox + lx * kx, oy + ly * ky, lw * kx, lh * ky, a);
-    }
+    drawSkin({ox, oy, kx, ky, alpha, frameDt});
 }
 
 // ---------------------------------------------------------------------------
@@ -10491,7 +10347,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10541,7 +10397,7 @@ std::string categorySummary(int header) {
         return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
                                                     static_cast<int>(g_skinNames.size()) - 1)].c_str());
     }
-    if (name == "DualSense") return c.dualsense.enabled ? "On" : "Off";
+    if (name == "DualSense") return std::string(c.dualsense.enabled ? "Effects on" : "Effects off") + (c.dualsense.manual ? ", manual gears" : "");
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
     if (name == "Assists") {
         static const char* modes[]={"Custom","Off","Street","Training"};
@@ -10678,7 +10534,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_recordView || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -11306,6 +11162,14 @@ void loadUi() {
     g_hudApi.create = proc<VhCreateTexture>(hook, "createTexture");
     g_hudApi.image = proc<VhDrawImage>(hook, "drawImage");
     g_hudApi.ok = g_hudApi.create && g_hudApi.image;
+    glyphs::fromPixels = proc<glyphs::FromPixels>(hook, "createTextureFromPixels");
+    glyphs::imagePart = proc<glyphs::ImagePart>(hook, "drawImagePart");
+    g_skinApi.poly = proc<decltype(g_skinApi.poly)>(hook, "drawPoly");
+    g_skinApi.textFont = proc<decltype(g_skinApi.textFont)>(hook, "drawTextFont");
+    g_skinApi.createFont = proc<decltype(g_skinApi.createFont)>(hook, "createFont");
+    g_skinApi.release = proc<decltype(g_skinApi.release)>(hook, "releaseTexture");
+    g_skinApi.clipBegin = proc<decltype(g_skinApi.clipBegin)>(hook, "clipBegin");
+    g_skinApi.clipEnd = proc<decltype(g_skinApi.clipEnd)>(hook, "clipEnd");
     if (!g_hudApi.ok) log(L"Speedometer unavailable: this ViceHook cannot draw images.");
     findSkins();
     for (size_t i = 0; i < g_skinNames.size(); ++i)
@@ -15104,6 +14968,7 @@ void scriptMain() {
         updateGearMode(g_driving.load());
         if(g_edit.active && !mousehud::canEdit()) finishLayout(false);
         mousehud::early();
+        glyphs::tick();
         drawHud();
         drawTelemetry();
 #if WB_RESEARCH

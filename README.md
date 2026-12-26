@@ -195,6 +195,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 
 ### 🎮 DualSense
 - **DualSense effects** (coming in 0.9.5, off by default). Driving with the controller, the triggers push back like pedals, shake as the tyres lock or spin, buzz on the rev limiter and kick on a gear change. The light bar is a shift light. Use a USB cable; Bluetooth is a test.
+- **Manual gears with the DualSense** (coming in 0.9.5, off by default). Shift with two buttons, or a single one if you prefer. Automatic clutch, no stalling.
 - The speedometer, telemetry, car radar, cameras, look around, cabin sounds, SimHub and profiles work with a controller too.
 
 ### 🛟 Optional assists
@@ -250,6 +251,7 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 ## HUD and telemetry
 
+- **Make your own speedometer** without coding (coming in 0.9.5): needles, arcs, bars and lights from a few lines of text, live in the game while you edit. [Step-by-step guide](docs/MAKE-A-SPEEDOMETER.md).
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
 - **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.

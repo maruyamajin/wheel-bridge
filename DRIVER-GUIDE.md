@@ -344,6 +344,7 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 - **Trigger strength** sets how hard, 0 leaves only the lights. **Shift light on the controller** switches the lights.
 - The game's own rumble isn't changed.
 - **USB cable:** meant to work in every runtime (VODKA, larp and larp-more-better, ReVIve, Kelvaroq, VIctory). If the runtime has trigger effects of its own and they get in the way, turn those off in its controller settings.
+- **Manual gears with the DualSense** is on the same page, off by default. **Shift with** picks the buttons: Touchpad + R1 / L1 (nothing else happens in the game), or R1 / L1, Circle / Square, the D-pad or R3 / L3, which also do their usual job. The clutch works by itself. To reverse, stop and hold the brake. A car set to automatic under **This car gearbox** stays automatic.
 - **Bluetooth** is a test, off by default. The effects switch the controller to another report format, and in some runtimes its buttons then stop working in Wheel Bridge's menu. The cable brings them back.
 
 ### Profiles
@@ -394,7 +395,7 @@ With a controller, bind a key or a button combo. It works with no wheel connecte
 <details>
 <summary>Dial styles, custom portraits and nitro</summary>
 
-Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or Classic. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
+Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round, Classic, Starter or Starter digital. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
 
 **Fuel, temperature and the shift light**
 
@@ -404,7 +405,7 @@ The fuel gauge is the car's own tank; the pump turns red below 12%. A thermomete
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. For your own skin, `fuel_on`, `fuel_level` (0 to 1), `fuel_low`, `fuel_litres`, `overheat`, `engine_temp` and `boost` (-1 to 1) are new values, and `tools/fuel_gauge.py` draws a gauge. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
+To make your own speedometer, follow the [step-by-step guide](docs/MAKE-A-SPEEDOMETER.md). You need no pictures and no code. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
 
 </details>
 
