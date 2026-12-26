@@ -11,6 +11,10 @@
   - Wheel strength, rotation, directions, pedals and buttons are never part of a profile. What you had before a switch is kept as **My last settings**.
   - Manual gears wait until there is something to shift with, so a profile never leaves you stuck in neutral.
 - **Setup guide:** picks a profile for you to start from, and has three pages to map your buttons (shifting, car functions, view and game). All of it can be skipped, and run again from Setup & tools.
+- **DualSense effects** (Wheel & force feedback > DualSense, new, off by default): for driving with the controller, with or without a wheel connected.
+  - The brake trigger gets heavier the further you press and shakes as the tyres lock. The gas trigger shakes while they spin, buzzes on the rev limiter and kicks on a gear change.
+  - The light bar and the five small lights are a shift light, set by each car's own shift point.
+  - The game's own rumble is left alone. Works over a USB cable in every runtime; Bluetooth is a separate test switch.
 - **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 

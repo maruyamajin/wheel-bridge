@@ -73,6 +73,7 @@
 #include "Latency.h"
 #include "WheelMapping.h"
 #include "Profiles.h"
+#include "DualSense.h"
 #include "Downshift.h"
 #include "PedalLearn.h"
 #include "Handbrake.h"
@@ -480,6 +481,11 @@ struct Config {
         double protocol = 0;           // 0 both, 1 older firmware (base), 2 newer firmware (wheel)
         bool logitech = false;         // Logitech G27 / G29 / G923 (PlayStation/PC) rev lights (opt-in test)
     } leds;
+    struct DualSense {
+        bool enabled = false;          // triggers and lights of a DualSense that drives
+        double triggers = 60;          // % strength, 0 off
+        bool lights = true, bluetooth = false;
+    } dualsense;
     struct Telemetry {
         bool enabled = false;
         bool inputs = false, gmeter = false, graph = false, drift = true, tyres = false, radar = true, engine = false, trip = false, dyno = false;
@@ -1454,6 +1460,10 @@ void loadConfig(Config& c = g_cfg) {
     c.leds.flash = iniBool(L"RpmLeds", L"Flash", true);
     c.leds.protocol = std::clamp(iniDouble(L"RpmLeds", L"Protocol", 0.0), 0.0, 2.0);
     c.leds.logitech = iniBool(L"RpmLeds", L"Logitech", false);
+    c.dualsense.enabled = iniBool(L"DualSense", L"Enabled", false);
+    c.dualsense.triggers = pct(L"DualSense", L"Triggers", 60);
+    c.dualsense.lights = iniBool(L"DualSense", L"ShiftLight", true);
+    c.dualsense.bluetooth = iniBool(L"DualSense", L"Bluetooth", false);
     c.tele.enabled = iniBool(L"Telemetry", L"Enabled", true);
     c.tele.inputs = iniBool(L"Telemetry", L"Inputs", false);
     c.tele.gmeter = iniBool(L"Telemetry", L"GMeter", false);
@@ -3080,6 +3090,8 @@ void logiApply(uint32_t want, uint64_t now) {
     g_logi.lastSend = now;
 }
 
+#include "DualSenseOut.inl"
+
 // Wheel thread: what the LEDs should show now (no I/O here).
 HANDLE g_ledEvent{};
 void updateLeds(bool driving, uint64_t now) {
@@ -3153,6 +3165,7 @@ DWORD WINAPI ledThread(void* module) {
     while (!g_ledStop.load()) {
         WaitForSingleObject(g_ledEvent, 40);
         ledsApply(GetTickCount64());
+        dsout::apply(GetTickCount64());
     }
     if (g_leds.port != INVALID_HANDLE_VALUE) {   // off when the wheel thread ends (reload, game paused)
         if (g_leds.lastMask) ledsSend(0, static_cast<int>((g_ledWant.load() >> 28) & 3));
@@ -3162,6 +3175,7 @@ DWORD WINAPI ledThread(void* module) {
         if (g_logi.lastMask > 0) logiSend(0);
         logiClose();
     }
+    dsout::end();
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 
@@ -4353,11 +4367,11 @@ void runWheel() {
                         log(fmt(L"Input state: gas %.2f brake %.2f clutch %.2f coupling %.2f RT %.2f LT %.2f gear %d linked %d ignition gate %d",
                             double(g_padThrottle.load()),double(g_padBrake.load()),double(clutch),coupling,rt,lt,gearNo,int(g_playerGbPub.load()!=nullptr),int(block)));
                         log(fmt(L"Input check: the %ls goes to the game at %.0f%%, but %ls. The game is probably taking its "
-                                L"triggers from another controller: check VODKA > Settings > Controls (PlayStation controller "
-                                L"input), and close other wheel or controller tools (another wheel mod, Steam Input, DS4Windows, "
+                                L"triggers from another controller: check %ls, and close other wheel or controller tools (another wheel mod, Steam Input, DS4Windows, "
                                 L"a G HUB game profile). Steering and clutch can still work, as they don't use the triggers.",
                                 thr ? L"throttle" : L"brake", (thr ? rt : lt) * 100.0,
-                                thr ? L"the engine and the car don't respond" : L"the car doesn't slow down"));
+                                thr ? L"the engine and the car don't respond" : L"the car doesn't slow down",
+                                g_runtime == Runtime::Vodka ? L"VODKA > Settings > Controls (PlayStation controller input)" : L"your runtime's controller settings"));
                         g_inputProblem.store(thr ? 1 : 2);
                     }
                 }
@@ -4638,6 +4652,7 @@ void runWheel() {
         ensureSimThread();
         ensureTurboThread();
         updateLeds(driving, now);
+        dsout::update(live && g_driving.load(), now);      // (driving is false once the controller has paused the wheel)
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
         // active polled inputs or a driver that refused event notification.
@@ -6681,7 +6696,7 @@ int g_groupFirst = 1 << 30;      // the folders' items sit at the end of g_items
 struct MenuGroup { const char* name; const char* icon; const char* help; std::vector<const char*> members; };
 const MenuGroup kGroups[] = {
     {"Wheel & force feedback", "steering", "How the wheel steers and what it makes you feel: steering, force feedback, the per-car feel preset and simulation detail.",
-     {"Steering", "Force feedback", "*preset", "Simulation"}},
+     {"Steering", "Force feedback", "*preset", "Simulation", "DualSense"}},
     {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists and the handbrake.",
      {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake"}},
     {"View", "camera", "First-person camera, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Camera", "Cabin"}},
@@ -6703,6 +6718,11 @@ uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Profiles", "Switch how everything drives and feels in one go: Easy drive, Drift ready, Racing ready, or your own. What you had is kept first."},
     {"Next profile", "Uses the next profile in the list while the car stands still: Easy drive, Drift ready, Racing ready, then your own."},
+    {"DualSense", "What you feel and see on a DualSense while it drives, with or without a wheel connected: triggers with the car in them and a shift light."},
+    {"DualSense effects", "The triggers push back like pedals: the brake shakes as the tyres lock or ABS works, the gas shakes while they spin, buzzes on the rev limiter and kicks on a gear change. The game's own rumble stays. If the runtime's own trigger effects get in the way, turn those off in its controller settings."},
+    {"Trigger strength", "How hard the triggers push back and shake. 0 = only the shift light."},
+    {"Shift light on the controller", "The light bar and the five small lights fill up with the revs, green to red, and flash when it is time to shift."},
+    {"Over Bluetooth (test)", "Effects over Bluetooth. In some runtimes the controller's buttons then stop working in this menu; plug in the cable to get them back. A USB cable needs none of this."},
     {"Damage feel", "A hard hit bends the corner it lands on. A bent front corner pulls the steering toward its side (more with speed) and the wheel wobbles once per turn; a burst front tyre pulls hard. Lasts until the car is repaired or you change car. 0 = off."},
     {"Motion blur", "Motion blur on the first-person camera. The game's own blur turns the view hazy and too bright as you speed up; 0 (default) keeps it sharp."},
     {"Cabin lighting (test)", "Tells the game the first-person camera is inside the car, as its own first person is, so the cabin is lit like the game's (less glare and haze). A test: turn it off if anything looks wrong. Applies the next time the cockpit camera starts."},
@@ -7124,6 +7144,11 @@ void buildMenu() {
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
+        head("DualSense"),
+        tog("DualSense effects", L"DualSense", L"Enabled", &c.dualsense.enabled),
+        num("Trigger strength", L"DualSense", L"Triggers", &c.dualsense.triggers, 1, 0, 100, 10, "%", 0),
+        tog("Shift light on the controller", L"DualSense", L"ShiftLight", &c.dualsense.lights),
+        tog("Over Bluetooth (test)", L"DualSense", L"Bluetooth", &c.dualsense.bluetooth),
         head(g_carHeader),
         num("Preset", L"Feel", L"Preset", &c.feelPreset, 1, 0, kPresetCount - 1, 1, "", 0),
         sub("Wheel weight"),
@@ -9135,7 +9160,7 @@ void learnButton() {
 // Advanced settings: off, each page shows only its main settings (these
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
-    static const char* const kPages[] = {"Profiles", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
+    static const char* const kPages[] = {"Profiles", "DualSense", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
                                          "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
@@ -10516,6 +10541,7 @@ std::string categorySummary(int header) {
         return g_skinNames.empty() ? "On" : narrow(g_skinNames[std::clamp(static_cast<int>(c.hud.skinIndex), 0,
                                                     static_cast<int>(g_skinNames.size()) - 1)].c_str());
     }
+    if (name == "DualSense") return c.dualsense.enabled ? "On" : "Off";
     if (name == "RPM LEDs") return c.leds.enabled ? "On" : "Off";
     if (name == "Assists") {
         static const char* modes[]={"Custom","Off","Street","Training"};
@@ -10631,7 +10657,7 @@ const char* pageIcon(const char* label) {
     if (l == "Handbrake" || l == "Gear buttons") return "shifter";
     if (l == "Car buttons") return "carfn";
     if (l == "Camera buttons") return "camera";
-    if (l == "Controller buttons") return "buttons";
+    if (l == "Controller buttons" || l == "DualSense") return "buttons";
     if (l == "Assists") return "assist";
     if (l == "Gearbox & clutch") return "gearbox";
     if (l == "Stalls & hill starts") return "hill";

@@ -126,6 +126,18 @@ int main(int argc, char** argv) {
     forgetIniCache(); profiles::load(); buildMenu();
     assert(g_profileActive == "My profile 3" && profiles::mine.size() == 42 && profiles::find("From Bob") >= 0);
     assert(profiles::use(profiles::find("From Bob"))); assert(g_cfg.ffb.kerbKicks == 100 && g_cfg.ffb.strength == 42);
+    {   // DualSense effects: only while a DualSense drives, with the game running.
+        const uint64_t t = GetTickCount64();
+        auto wants = [&] { dsout::update(true, t); return dsout::wanted; };
+        g_cfg.dualsense.enabled = true; g_padVid = 0x054C; g_wheelConnected = false; g_hudBlocked = false; g_revsAt = t; g_topRadS = 700; g_engineRadS = 300; g_gearShown = 2;
+        assert(wants() && dsout::look.left[0] == 0x21);
+        g_wheelConnected = true; g_wheelPaused = false; assert(!wants()); g_wheelPaused = true; assert(wants());
+        g_tyreLive = true; g_tyreLock = 0.8f; assert(wants() && dsout::look.left[0] == 0x26); g_tyreLive = false;
+        g_revsAt = t - 800; assert(!wants()); g_revsAt = t; g_padVid = 0x045E; assert(!wants()); g_padVid = 0x054C;
+        g_cfg.dualsense.enabled = false; assert(!wants());
+        dsout::update(false, t); assert(!dsout::wanted); dsout::apply(t);
+        assert(itemIndex("DualSense effects") >= 0 && groupIndexOf(itemIndex("DualSense")) == 0);
+    }
     std::puts("profile menu and guide ok");
     std::error_code ec; fs::remove_all(d, ec);
 }

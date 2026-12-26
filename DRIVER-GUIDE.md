@@ -331,6 +331,21 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 
 **A proper hill start:** hold the brake, bring the clutch up to the bite with some throttle, release the brake, then let the clutch out.
 
+### DualSense effects
+
+*(0.9.5)* **Wheel & force feedback → DualSense → DualSense effects**, off by default. It works while the DualSense drives: without a wheel, or while the controller has paused it.
+
+| Where | What you feel or see |
+|---|---|
+| **L2, brake** | Heavier the further you press. Shakes as the tyres lock. |
+| **R2, gas** | Light. Shakes while the tyres spin, buzzes on the rev limiter, kicks on a gear change. |
+| **Light bar and small lights** | Fill up green to red with the revs and flash when it's time to shift. |
+
+- **Trigger strength** sets how hard, 0 leaves only the lights. **Shift light on the controller** switches the lights.
+- The game's own rumble isn't changed.
+- **USB cable:** meant to work in every runtime (VODKA, larp and larp-more-better, ReVIve, Kelvaroq, VIctory). If the runtime has trigger effects of its own and they get in the way, turn those off in its controller settings.
+- **Bluetooth** is a test, off by default. The effects switch the controller to another report format, and in some runtimes its buttons then stop working in Wheel Bridge's menu. The cable brings them back.
+
 ### Profiles
 
 *(0.9.5)* The first page of the menu. A profile holds how the car drives and feels: steering, force feedback, simulation, assists, gearbox mode, the driving feel preset, head swing and which telemetry shows. It never holds your wheel's strength, rotation or directions, your pedals or your buttons, so those stay the same in all of them.

@@ -193,6 +193,10 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
+### 🎮 DualSense
+- **DualSense effects** (coming in 0.9.5, off by default). Driving with the controller, the triggers push back like pedals, shake as the tyres lock or spin, buzz on the rev limiter and kick on a gear change. The light bar is a shift light. Use a USB cable; Bluetooth is a test.
+- The speedometer, telemetry, car radar, cameras, look around, cabin sounds, SimHub and profiles work with a controller too.
+
 ### 🛟 Optional assists
 - **ABS and traction control**, Sport or Street. In this game a locked or spinning tyre still has the most force, so they keep the car steering; they don't stop it sooner.
 - Steering assist modes: Custom, Off, Street, Training.
