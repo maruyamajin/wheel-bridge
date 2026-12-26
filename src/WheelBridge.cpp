@@ -405,6 +405,7 @@ struct Config {
     bool separatePedals = false;
     std::vector<std::wstring> extraNames;   // more devices whose buttons count, by name (a rim with its own USB cable)
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
+    bool wheelWaits = false;         // once a controller paused it, only a wheel button takes over again
     bool padButtonsOnly = true;      // only its buttons and D-pad do: a drifting stick never takes over (0.9)
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     bool drivingTips = false;        // on-screen driving tips (clutch in to start, stall, lugging)
@@ -1328,6 +1329,7 @@ void loadConfig(Config& c = g_cfg) {
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
     c.padButtonsOnly = iniBool(L"Wheel", L"ControllerButtonsOnly", true);
+    c.wheelWaits = iniBool(L"Wheel", L"WheelWaitsForButton", false);
     c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
     c.drivingTips = iniBool(L"Cabin", L"DrivingTips", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
@@ -3766,7 +3768,7 @@ void runWheel() {
             if (!g_cfg.pauseForController) {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
             } else if (g_wheel && ok) {
-                bool padUsed = false;
+                bool padUsed = false, padSure = false;   // sure: a button, or a stick pushed far on purpose
                 int padSource = -1;
                 if (padRead) {
                     // The menu's own use of the pad (on screen, or the toggle
@@ -3787,6 +3789,16 @@ void runWheel() {
                             }
                         }
                         if (!padUsed && !(reserved >> wb::bind::kPovUp) && LOWORD(gs.rgdwPOV[0]) != 0xFFFF && gs.rgdwPOV[0] != padLast.rgdwPOV[0]) { padUsed = true; padSource = 32; }
+                        {   // A stick well over half way for a moment: no drifting stick gets there.
+                            static uint64_t pushedAt = 0;
+                            const bool sony = g_padVid.load() == 0x054C;
+                            auto wide = [&](long x, long y) { return std::hypot((x - 32768) / 32767.0, (y - 32768) / 32767.0) > 0.6; };
+                            const bool pushed = wide(gs.lX, gs.lY) || (sony ? wide(gs.lZ, gs.lRz) : wide(gs.lRx, gs.lRy));
+                            if (!pushed) pushedAt = 0;
+                            else if (!pushedAt) pushedAt = now;
+                            else if (!padUsed && now - pushedAt > 60) { padUsed = true; padSource = 33; }
+                        }
+                        padSure = padUsed;
                         for (int ax = 0; ax < kAxisIdCount && !padUsed && !g_cfg.padButtonsOnly; ++ax)
                             if (std::labs(axisValue(gs, static_cast<AxisId>(ax)) - axisValue(padLast, static_cast<AxisId>(ax))) > 0.12 * span) { padUsed = true; padSource = 33 + ax; }
                     }
@@ -3837,8 +3849,11 @@ void runWheel() {
                     // up to half a second ago: force feedback (centering, road
                     // texture, rumble) jiggles the rim, which must not count as
                     // you using it, or the controller could never take over.
-                    static uint64_t baseAt = 0;
-                    if ((paused && !wasPaused) || (!paused && now - baseAt > 500)) {
+                    static uint64_t baseAt = 0, pausedAt = 0;
+                    if (paused && !wasPaused) pausedAt = now;
+                    // Just let go: the rim and the pedals still settle for a second.
+                    if ((paused && now - pausedAt < 1000) || (!paused && now - baseAt > 500)) {
+                        if (paused && (buttons & ~prevButtons)) why = L"a wheel button";
                         baseSteer = steer; baseThr = thr; baseBrk = brk; baseClutch = clu; baseAt = now;
                     } else {
                         const double rot = std::max(90.0, static_cast<double>(g_live.wheelRotation));
@@ -3852,6 +3867,8 @@ void runWheel() {
                         else if (g_setup.clutchEnabled && pressed(clu, baseClutch)) why = L"clutch";
                         else if (buttons & ~prevButtons) why = L"a wheel button";
                         else if (shifter != prevShifter) why = L"the shifter";
+                        if (paused && g_cfg.wheelWaits && !(buttons & ~prevButtons)) why = nullptr;
+                        else if (paused && g_cfg.wheelWaits) why = L"a wheel button";
                     }
                     wasPaused = paused;
                     prevButtons = buttons;
@@ -3864,9 +3881,9 @@ void runWheel() {
                 static const wchar_t* lastWhy = L"";
                 if (why) { wheelUsedAt = now; lastWhy = why; }
                 if (!g_wheelPaused.load()) {
-                    // Pause when the pad is used and the wheel has not been used
-                    // on purpose for a second.
-                    if (padUsed && g_driving.load() && now - wheelUsedAt > 1000) {
+                    // A controller button or a stick pushed far: at once. A small stick
+                    // movement only when the wheel has been left alone for a second.
+                    if (padUsed && g_driving.load() && (padSure || now - wheelUsedAt > 1000)) {
                         g_wheelPaused.store(true);
                         g_pauseNotice.store(1);
                         log(fmt(L"Controller picked up: wheel paused by %ls %d (zero-based).", padSource < 32 ? L"button" : padSource == 32 ? L"D-pad" : L"axis", padSource < 32 ? padSource : padSource == 32 ? 0 : padSource-33));
@@ -7044,6 +7061,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Windows", "Rolls all windows down, or back up."},
     {"Engine on / off", "Tap to start. To stop just after entering or when taking over from a gamepad, hold for half a second."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
+    {"Wheel waits for a button", "After you picked up a controller, the wheel stays off until you press a button on it. A bumped rim or pedal does nothing."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Kerb kicks", "A kerb or pothole under one front wheel turns the rim toward that side for a moment, from each wheel's suspension. Needs Tyre force feedback. 0 = off."},
     {"Front thump", "Both front wheels hitting at once (a dip, a speed bump): a short thump with no pull either way. Needs Tyre force feedback. 0 = off."},
@@ -7053,7 +7071,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Surface feel", "Each surface gets its own feel: chatter on cobbles and broken tarmac, a soft wobble and lighter steering on grass and sand, crunch on gravel and dirt. It learns each surface in about 2 s of driving on it. Needs Tyre force feedback. 0 = off."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
-    {"Only controller buttons", "On: only a controller's buttons and D-pad pause the wheel; its sticks and triggers never do (a drifting stick can't take over). Off: sticks count too."},
+    {"Only controller buttons", "On: a controller's buttons, D-pad and a stick pushed more than half way pause the wheel, so a drifting stick can't. Off: any stick movement counts."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
     {"Braking weight", "Simulation: braking loads the front tyres (heavier steering), accelerating unloads them (lighter). Try 50%. 0 = off."},
@@ -7219,6 +7237,7 @@ void buildMenu() {
         num("Wheel rotation (Pit House)", L"Steering", L"WheelRotation", &c.wheelRotation, 1, 180, 1800, 10, " deg", 0),
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
         tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
+        tog("Wheel waits for a button", L"Wheel", L"WheelWaitsForButton", &c.wheelWaits),
         tog("Only controller buttons", L"Wheel", L"ControllerButtonsOnly", &c.padButtonsOnly),
         tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
         head("Force feedback"),

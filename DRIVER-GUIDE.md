@@ -475,6 +475,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Centering style | Realistic | The wheel starts unwinding as the car rolls |
 | Engine only with its button | On | Block wheel pedal starts when parked and confirmed off |
 | Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
+| Wheel waits for a button | Off | After that, only a button on the wheel takes over again |
 | Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
 | Full throttle at | 90% | Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly full throttle |
