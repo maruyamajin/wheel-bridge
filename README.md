@@ -187,6 +187,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **First person from the driver's eyes** in any car, with your own field of view and a seat position kept for each car.
 - **The game's own camera** (new, off by default). Wheel Bridge's camera gets too bright at speed. Turn on **Use the game's own camera** and first person uses the game's instead, where the light stays right. Its field of view is VODKA's (**F10 → Display → Camera**).
 - **The driver's hands** (experimental, off by default) hold the wheel and turn with yours. They let go on big turns, go to the gear stick for a shift or pull a paddle in cars without one, and the feet work the pedals. They also work in another mod's first person.
+- **Driver sits still** (off by default): no driver animation at all, the game's own included. Both hands stay on the wheel, in every view.
 - **Your own head stays out of the view:** no hair, cap or face.
 - **Look around** from the wheel's D-pad or any button, by as many degrees as you like.
 - **Head swing.** The head looks into the slide and into corners and sways with G-force. It turns back to the road faster than it turned away. It needs Wheel Bridge's own camera.

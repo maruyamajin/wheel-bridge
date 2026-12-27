@@ -643,9 +643,61 @@ bool freeze(int l, const Limb& now) {
     return true;
 }
 
+// Driver sits still: once both hands are on the wheel, the whole body keeps that
+// pose, in every view. The game's own again while the phone is out, while aiming,
+// and as soon as the driver leaves the seat.
+void stillTick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
+    static Entity forPed, forVeh;
+    static uint64_t since = 0, partsAt = 0, clearAt = 0;
+    static bool failed = false;
+    static wb::cam::Vec seat;
+    auto& body = wb::probe::g_still;
+    const uint64_t now = GetTickCount64();
+    if (!g_cfg.driverStill || !driving || !veh.valid() || !ped.valid()) { if (since) { body.clear(); since = 0; forPed = {}; } return; }
+    if (!(ped == forPed) || !(veh == forVeh) || !since) { body.clear(); forPed = ped; forVeh = veh; since = now; failed = false; partsAt = 0; }
+    // Sitting down first, and the eyes' place is taken from the moving head.
+    if (failed || now - since < 1500 || (!g_cockpit.headLogged && now - since < 7000)) return;
+    if (!partsAt || now - partsAt > 2000) {               // other clothes: other bone lists
+        partsAt = now;
+        wb::probe::Parts parts; uintptr_t lo, hi; int bones = 0;
+        if (!n.has(kGetPedBoneCoords) || !n.has(kGetOffsetGivenWorld) || !cabinWheelHook() || !wb::probe::g_passOn.load() || !skeleton(ped, parts, lo, hi, bones)) {
+            failed = true; body.clear(); log(L"Driver sits still: not possible for this character or game build."); return;
+        }
+        if (!body.on() || !body.same(parts.at, parts.n, parts.count)) body.begin(parts.at, parts.n, parts.count);
+    }
+    auto seatNow = [&](wb::cam::Vec& out) {
+        uint64_t a, b; wb::cam::Vec w;
+        vcells({0, 0, 0}, a, b);
+        if (!vecOf(n.run(kGetOffsetInWorld, {ped.a, ped.b, a, b}), w)) return false;
+        vcells(w, a, b);
+        return vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), out);
+    };
+    const uint64_t* aim = n.has(kIsAimCamActive) ? n.run(kIsAimCamActive, {}) : nullptr;
+    if (g_phoneUp.load() || (aim && (aim[0] & 0xFF))) clearAt = now;
+    const bool busy = clearAt && now - clearAt < 700;
+    if (!body.have()) {
+        if (busy) { body.again(); return; }
+        constexpr uint64_t kBonePos = 0xCB97E35A7D305AF1ull;
+        V l, r, hub; wb::cam::Vec w;
+        const bool hands = bone(n, ped, boneTag("SKEL_L_Hand"), {0, 0, 0}, l) && bone(n, ped, boneTag("SKEL_R_Hand"), {0, 0, 0}, r);
+        const bool wheel = hands && cabin_state::wheelBone >= 0 && cabin_state::veh == veh && n.has(kBonePos) &&
+                           vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(cabin_state::wheelBone)}), w) && inPed(n, ped, w, hub);
+        const bool good = wheel && wb::still::handsOnWheel({hub.x, hub.y, hub.z}, {l.x, l.y, l.z}, {r.x, r.y, r.z});
+        // A car where they never both hold it (or its wheel isn't known): after 20 s, any quiet moment.
+        if (!good && now - since < 20000) { body.again(); return; }
+        if (!body.take() || !seatNow(seat)) return;
+        log(fmt(L"Driver sits still: held from now on (%ls; hands %.0f and %.0f cm from the wheel's middle).", good ? L"hands on the wheel" : L"the hands were never both on the wheel",
+                wheel ? len(l - hub) * 100 : -1.0, wheel ? len(r - hub) * 100 : -1.0));
+    }
+    wb::cam::Vec here;
+    const bool seated = seatNow(here) && std::fabs(here.x - seat.x) < 0.10 && std::fabs(here.y - seat.y) < 0.10 && std::fabs(here.z - seat.z) < 0.10;
+    body.hold(!busy && seated);
+}
+
 void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const auto& c = g_cfg;
-    const bool wanted = c.driverHands || c.driverStick || c.driverFeet;
+    stillTick(n, veh, ped, driving);
+    const bool wanted = !c.driverStill && (c.driverHands || c.driverStick || c.driverFeet);
     if (!wanted || !driving || !veh.valid() || !ped.valid()) { if (s.since) forget(); return; }
     const uint64_t now = GetTickCount64();
     if (!(ped == s.ped) || !(veh == s.veh)) { forget(); s.ped = ped; s.veh = veh; s.since = now; }

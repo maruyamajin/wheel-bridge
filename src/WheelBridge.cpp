@@ -445,6 +445,7 @@ struct Config {
     double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool cabinStick = true;      // the cabin's gear stick moves to the gear held
+    bool driverStill = false;    // the driver holds one pose: no animation at all (DriverStill.h)
     bool driverHands = false;    // the driver's hands turn the wheel, let go and take hold again
     bool driverStick = false;    // the hand goes to the gear stick for a shift
     bool driverFeet = false;     // the feet work the pedals
@@ -1416,6 +1417,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
+    c.driverStill = iniBool(L"Cabin", L"DriverStill", false);
     c.driverHands = iniBool(L"Cabin", L"DriverHands", false);
     c.rimSize = std::clamp(iniDouble(L"Cabin", L"HandsRimAdjust", 0), -5.0, 5.0);
     c.rimDepth = std::clamp(iniDouble(L"Cabin", L"HandsDepthAdjust", 0), -8.0, 8.0);
@@ -7058,6 +7060,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
+    {"Driver sits still", "No driver animation at all: the driver keeps both hands on the wheel and never moves. No arm on the window, no leaning, no looking about, in every view. It starts a few seconds after you get in, once both hands are on the wheel. The hands and feet settings below do nothing while this is on."},
     {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one, and the body sits still: none of the game's own animation (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
     {"Hands: rim size", "Wheel Bridge measures each car's rim. This moves the hands further out (plus) or in (minus) if they don't close on it. Kept for each car."},
     {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim. Kept for each car."},
@@ -7620,6 +7623,7 @@ void buildMenu() {
         tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
         tog("Gear stick follows the gear", L"Cabin", L"GearStick", &c.cabinStick),
         sub("Driver animation"),
+        tog("Driver sits still", L"Cabin", L"DriverStill", &c.driverStill),
         tog("Hands turn the wheel", L"Cabin", L"DriverHands", &c.driverHands),
         num("Hands let go at", L"Cabin", L"HandsHoldFor", &c.handLetGo, 1, 40, 90, 5, " deg", 0),
         num("Hands: rim size", L"Cabin", L"HandsRimAdjust", &c.rimSize, 1, -5, 5, 0.5, " cm", 1),
