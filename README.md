@@ -326,6 +326,7 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 | First person is too bright at speed | Turn on **View → Camera → Use the game's own camera**. |
 | The driver's hands sit beside the rim | Move them with **Hands: rim size** and **Hands: toward you** under **View → Cabin**. Each car keeps its own. |
 | Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)**. |
+| The centering feels weak or floaty whatever I set | Some bases ignore the way the pull is sent. Set **Force feedback > Centering sent as** to **Direct force** (coming in 0.9.5; automatic for Simagic), then stand still with your hands off the wheel for three seconds. |
 | The wheel pauses when I touch the controller | That's on purpose (the controller takes over). Turn it off with **Controller pauses the wheel** under Steering. |
 
 [Full driver guide](DRIVER-GUIDE.md) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)

@@ -31,6 +31,11 @@
 - **Throttle, brake and steering on the speedometer** follow the controller too, not only the wheel.
 - **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
 - **Picking up a controller turns the wheel off at once:** any button, the D-pad or a stick pushed more than half way. Before, it was ignored for a second after you last used the wheel, and sticks never counted. The wheel also no longer comes straight back while the rim or a pedal settles. New **Wheel waits for a button** (off by default): the wheel stays off until you press a button on it.
+- **Simagic bases: the centering really works now.** Their firmware ignores the centre point of a spring ([found by the simagic-ff project](https://github.com/JacKeTUs/simagic-ff)), and that is how Wheel Bridge sent its force. The wheel felt floaty, and strength, style and Center weight changed almost nothing. These bases now get a direct force.
+  - The first time you sit in a parked car, the wheel nudges itself to find which way it turns. Take your hands off for three seconds.
+  - Overall strength then starts at 35% at most, because you'll really feel it. Raise it step by step.
+  - Other wheels work as before. **Centering sent as** (Force feedback) lets you try the direct force on any wheel.
+  - Reported with drive recordings by Sphainktaire.
 - **Center weight and Full force at angle say "slides only" with True tyres,** which has no spring for them to shape. The log now names the centering style and each force setting you change.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 

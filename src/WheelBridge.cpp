@@ -75,6 +75,7 @@
 #include "Profiles.h"
 #include "DualSense.h"
 #include "PadGears.h"
+#include "DirectForce.h"
 #include "GyroSteer.h"
 #include "PngLite.h"
 #include "SkinKit.h"
@@ -297,6 +298,7 @@ struct FfbConfig {
     double jolts = 60;           // % thump from bumps, kerbs and landings
     double shiftKick = 30;       // % kick through the rim on a gear change
     double nitroKick = 30;       // % kick through the rim as nitro fires (the game's own state)
+    double sendAs = 0;           // centering: 0 automatic, 1 the wheel's own spring, 2 a direct force (DirectForce.h)
     bool airLight = true;        // the wheel goes light while the car is in the air
     double selfSteer = 35;       // % pull toward opposite lock in a slide (front tyres aligning with the travel)
     double frontLock = 40;       // degrees: the front wheels' full lock in the game (for the counter-steer angle)
@@ -1062,6 +1064,7 @@ std::atomic<int> g_devAxis[kDevPanels][8]{};
 std::atomic<uint64_t> g_pedalButtons{0};
 std::atomic<uint32_t> g_devPresent{0};
 wchar_t g_pedalsName[128] = L"Pedals";
+std::atomic<uint16_t> g_wheelPid{0};
 std::atomic<uint16_t> g_wheelVid{0};      // the wheel in use (RPM LEDs: MOZA only)
 
 // Copy names under the lock; hot-plug must not change a string mid-draw.
@@ -1092,6 +1095,11 @@ IDirectInputEffect* g_jolt{};        // bumps, landings, shift kicks (one-shot)
 bool g_ffbRunning = false;
 bool g_ffbAvailable = false;
 const wchar_t* g_gentleProfile{};  // a strong base whose low first strength is not yet settled (beginGently)
+bool g_direct = false;             // centering goes out as a direct force (wheel thread)
+int g_directSign = 0;              // +1 / -1: which way a positive force turns this wheel, 0 not known yet
+uint64_t g_directSince = 0; std::wstring g_directProfile;
+std::atomic<int> g_directSay{0};   // for a message: 1 checking, 2 found, 3 no answer, 4 found and strength lowered
+std::atomic<bool> g_directAsk{false};   // the menu: check the direction again
 bool g_smoothG920 = false;         // selected on wheel open, wheel thread only
 
 // ---------------------------------------------------------------------------
@@ -1424,6 +1432,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.jolts = pct(L"ForceFeedback", L"BumpsAndLandings", 60);
     c.ffb.shiftKick = pct(L"ForceFeedback", L"ShiftKick", 30);
     c.ffb.nitroKick = pct(L"ForceFeedback", L"NitroKick", 30);
+    c.ffb.sendAs = std::clamp(std::round(iniDouble(L"ForceFeedback", L"CenteringForce", 0)), 0.0, 2.0);
     c.ffb.airLight = iniBool(L"ForceFeedback", L"LightWhenAirborne", true);
     c.ffb.selfSteer = pct(L"ForceFeedback", L"CounterSteer", 35);
     c.ffb.frontLock = std::clamp(iniDouble(L"ForceFeedback", L"FrontWheelLock", 40.0), 20.0, 70.0);
@@ -1831,6 +1840,12 @@ bool createEffects() {
     if (FAILED(hr)) { log(L"Force feedback: centering spring unavailable, " + hresult(hr) + L"."); g_spring = nullptr; }
     hr = g_wheel->CreateEffect(GUID_Damper, &e, &g_damper, nullptr);
     if (FAILED(hr)) { log(L"Force feedback: damper unavailable, " + hresult(hr) + L"."); g_damper = nullptr; }
+    if (g_direct) {
+        DICONSTANTFORCE push{};
+        DIEFFECT c = makeEffect(&axis, &direction, &push, sizeof(push));
+        hr = g_wheel->CreateEffect(GUID_ConstantForce, &c, &g_constant, nullptr);
+        if (FAILED(hr)) { log(L"Force feedback: direct force unavailable, " + hresult(hr) + L"; the wheel's own spring is used."); g_constant = nullptr; }
+    }
     DIPERIODIC wave{};
     wave.dwPeriod = 40000;  // 25 Hz
     DIEFFECT v = makeEffect(&axis, &direction, &wave, sizeof(wave));
@@ -1900,8 +1915,65 @@ double centeringScale() {
 // Self-centering from the wheel angle, at up to 250 Hz. `refresh` restarts
 // the effect so its short lifetime keeps running while driving.
 // Returns the centering pull now applied, 0..1 of full force.
+// The spring of a wheel that gets a direct force instead: none.
+void quietSpring(bool refresh) {
+    if (!g_spring || !refresh) return;
+    DWORD axis = kAxisOffsets[g_cfg.steeringAxis]; LONG direction = 0; DICONDITION c{};
+    DIEFFECT e = makeEffect(&axis, &direction, &c, sizeof(c));
+    g_spring->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_START);
+}
+void sendDirect(double force, uint64_t now, bool refresh) {
+    const long level = std::lround(std::clamp(force, -1.0, 1.0) * DI_FFNOMINALMAX);
+    static long sent = 0;
+    if (!refresh && (now - g_constantSentAt < 4 || std::labs(level - sent) < 15)) return;
+    DWORD axis = kAxisOffsets[g_cfg.steeringAxis]; LONG direction = 0; DICONSTANTFORCE push{level};
+    DIEFFECT e = makeEffect(&axis, &direction, &push, sizeof(push));
+    const HRESULT hr = g_constant->SetParameters(&e, refresh ? (DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_START) : (DIEP_TYPESPECIFICPARAMS | DIEP_NORESTART));
+    static bool said = false;
+    if (FAILED(hr) && !said) { said = true; log(L"Force feedback: the direct force was refused, " + hresult(hr) + L"."); }
+    sent = level; g_constantSentAt = now;
+}
+// Which way this wheel turns: nudged while parked (DirectForce.h). True while it has the wheel.
+bool directCheck(long steeringRaw, uint64_t now, bool refresh, double fade) {
+    static wb::direct::Check check; static bool told = false;
+    const double deg = (static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0 * g_live.wheelRotation / 2.0;
+    const auto o = check.step(now, deg, fade >= 1.0 && g_speedMs.load() < 0.3f && std::fabs(deg) < g_live.wheelRotation * 0.4);
+    if (o.result == wb::direct::Check::kWaiting) { told = false; return false; }
+    if (o.result == wb::direct::Check::kRunning) {
+        if (!told) { told = true; g_directSay.store(1); }
+        quietSpring(refresh); sendDirect(o.force, now, true);
+        return true;
+    }
+    sendDirect(0, now, true); told = false;
+    if (o.result == wb::direct::Check::kNothing) { g_directSay.store(3); log(L"Force feedback: the direction check felt no answer from the wheel (hands on it, or its force is off in its own software). It tries again when the car stands."); return true; }
+    g_directSign = o.result == wb::direct::Check::kPlus ? 1 : -1; g_directSince = now;
+    const std::wstring sec = L"Profile." + g_directProfile, ini = iniFile();
+    const bool first = iniDouble(sec.c_str(), L"ForceDirection", 0) == 0;
+    iniWrite(sec.c_str(), L"ForceDirection", std::to_wstring(g_directSign).c_str(), ini.c_str());
+    log(fmt(L"Force feedback: a positive force turns this wheel %ls (%.1f deg in the check). Centering now goes out as a direct force.", g_directSign > 0 ? L"the way its axis counts" : L"the other way", check.moved));
+    // Whoever turned it up because nothing was felt gets a gentle start.
+    constexpr double kGentle = 35;
+    if (first && g_live.ffb.strength > kGentle) {
+        log(fmt(L"Force feedback: overall strength %.0f%% lowered to %.0f%%, as the force is really felt from now on. Raise it in the menu.", g_live.ffb.strength, kGentle));
+        g_cfg.ffb.strength = kGentle; g_live.ffb.strength = kGentle;
+        iniWrite(L"ForceFeedback", L"Strength", std::to_wstring(std::lround(kGentle)).c_str(), ini.c_str());
+        g_directSay.store(4);
+    } else g_directSay.store(2);
+    return true;
+}
 double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade) {
-    if (!g_spring || g_centeringDisabled) return 0.0;
+    if ((!g_spring && !g_constant) || g_centeringDisabled) return 0.0;
+    const long rimNow = steeringRaw;
+    static wb::direct::Lead lead; static int64_t leadAt = 0;
+    const bool direct = g_direct && g_constant;
+    if (direct && !g_directSign && directCheck(steeringRaw, now, refresh, fade)) return 0.0;
+    if (direct && g_directSign) {      // the force comes late: aim at where the rim will be
+        LARGE_INTEGER t, hz; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&hz);
+        const double dt = leadAt ? static_cast<double>(t.QuadPart - leadAt) / static_cast<double>(hz.QuadPart) : 1.0;
+        leadAt = t.QuadPart;
+        steeringRaw = std::lround(std::clamp(lead.step(static_cast<double>(steeringRaw), dt), 0.0, 65535.0));
+        fade *= std::clamp(static_cast<double>(now - g_directSince) / 1500.0, 0.0, 1.0);
+    } else leadAt = 0;
     const FfbConfig& f = g_live.ffb;
     // In a slide the wheel pulls toward where the front wheels point along
     // the car's travel (opposite lock) instead of toward centre.
@@ -2123,7 +2195,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
                                            steerSpeed(g_live.steering) * 3.6)), limitDt);
     if (f.endstop > 0.0 && g_live.wheelRotation > 1.0) {
         const double pos = std::clamp((static_cast<double>(steeringRaw) - wb::kAxisCenter) / 32767.0, -1.0, 1.0);
-        double stop = wb::endstopForce(pos, lock, 6.0 / (g_live.wheelRotation / 2.0), f.endstop / 100.0) * std::clamp(fade, 0.0, 1.0);
+        double stop = wb::endstopForce(pos, lock, (direct && g_directSign ? 18.0 : 6.0) / (g_live.wheelRotation / 2.0), f.endstop / 100.0) * std::clamp(fade, 0.0, 1.0);
         if (f.invert) stop = -stop;                                               // same device rule as centering
         force = std::clamp(force + stop, -1.0, 1.0);
     }
@@ -2134,7 +2206,19 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     // stepping; steps feel like grain and feed oscillation.
     static double smoothed = 0.0;
     static uint64_t smoothedAt = 0;
-    const double target = static_cast<double>(wb::springOffset(steeringRaw, dir, strength, f.stiffness / 100.0));
+    if (direct && g_directSign) {
+        // Invert is for the old way: the check found the direction.
+        g_studyRimTarget.store(float(targetRaw*g_live.wheelRotation/65534.*(g_live.steering.invert?-1.:1.)));
+        g_studyForce.store(float(force));
+        g_ffbPull.store(static_cast<float>(strength), std::memory_order_relaxed);
+        g_ffbClip.store(clipping, std::memory_order_relaxed);
+        g_pullAt.store(now);
+        quietSpring(refresh);
+        sendDirect((f.invert ? -force : force) * g_directSign, now, refresh);
+        return strength;
+    }
+    if (!g_spring) return 0.0;
+    const double target = static_cast<double>(wb::springOffset(rimNow, dir, strength, f.stiffness / 100.0));
     const double dt = smoothedAt ? static_cast<double>(now - smoothedAt) : 1000.0;
     smoothed += (target - smoothed) * (1.0 - std::exp(-dt / 30.0));
     smoothedAt = now;
@@ -2728,6 +2812,7 @@ bool openDevices(bool verbose) {
         log(L"G920 smooth FFB: 16 ms spring updates, 160-224 ms target renewal, 300 ms effect duration.");
     loadPedalSetup(known ? known->profile : L"MOZA");
     g_wheelVid.store(wheel->vid);
+    g_wheelPid.store(wheel->pid);
     log(fmt(L"Wheel: '%ls' VID=0x%04X PID=0x%04X, %ls.", wheel->name.c_str(), wheel->vid, wheel->pid,
             g_ffbAvailable ? L"force feedback on" : L"no force feedback"));
 
@@ -3592,6 +3677,17 @@ void runWheel() {
             g_live.cameraKeys=g_cfg.cameraKeys;
             g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
+        }
+        if (g_wheel && g_ffbAvailable) {       // spring or direct force, for this wheel
+            const bool want = g_live.ffb.sendAs >= 2 || (g_live.ffb.sendAs < 1 && wb::direct::ignoresSpringCentre(g_wheelVid.load(), g_wheelPid.load()));
+            
+            if (want != g_direct || (want && g_directProfile != g_setup.profile)) {
+                releaseEffects(); g_direct = want; g_directProfile = g_setup.profile; g_centeringDisabled = false;
+                g_directSign = want ? static_cast<int>(std::clamp(iniDouble((L"Profile." + g_setup.profile).c_str(), L"ForceDirection", 0), -1.0, 1.0)) : 0;
+                g_directSince = GetTickCount64();
+                if (want) log(g_directSign ? L"Force feedback: centering goes out as a direct force." : L"Force feedback: this base needs a direct force. Its direction is checked when the car stands and the wheel is left alone for a second.");
+            }
+            if (g_directAsk.exchange(false) && g_direct) { g_directSign = 0; log(L"Force feedback: direction check asked for."); }
         }
         if (g_wheel && g_ffbAvailable && g_live.ffb.strength != appliedStrength) {
             DIPROPDWORD p{};
@@ -4720,13 +4816,19 @@ void runWheel() {
                     // Runaway guard: a wheel pinned at full lock for 3 s
                     // while centering pulls noticeably means the force is
                     // not doing what it should: switch centering off.
+                    static bool directTurned = false;
                     const bool pinned = (steer < 1000 || steer > 64535) && pull > 0.15 && !g_centeringDisabled &&
                                         g_csAmount.load() < 0.2;   // full opposite lock in a slide is fine
                     if (!pinned) pinnedSince = 0;
                     else if (!pinnedSince) pinnedSince = now;
-                    else if (now - pinnedSince > 3000) {
+                    else if (now - pinnedSince > (g_direct ? 1200 : 3000) && g_direct && g_directSign && !directTurned) {
+                        directTurned = true; g_directSign = -g_directSign; g_directSince = now; pinnedSince = 0;
+                        iniWrite((L"Profile." + g_setup.profile).c_str(), L"ForceDirection", std::to_wstring(g_directSign).c_str(), iniFile().c_str());
+                        log(L"Force feedback: the direct force held the wheel at full lock, so its direction is turned round.");
+                    } else if (now - pinnedSince > 3000) {
                         g_centeringDisabled = true;
                         if (g_spring) g_spring->Stop();
+                        if (g_constant) g_constant->Stop();
                         log(L"Force feedback: the wheel stayed at full lock against the centering force; centering "
                             L"switched off. If the wheel pulled away from center, set Invert=1 in [ForceFeedback].");
                     }
@@ -6772,7 +6874,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7163,7 +7265,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift kick", "The preset's kick on gear changes, % of your normal."},
     {"Shift light", "The preset's shift point: speedometer shift light and RPM LEDs, % of the redline."},
     {"Game rumble", "The game's controller rumble (crashes, impacts) as vibration."},
-    {"Invert force direction", "Only if the wheel pulls AWAY from center."},
+    {"Centering sent as", "How the pull reaches your wheel. Automatic is right for known wheels: Simagic bases get a direct force, the others their own spring. Try Direct force if the centering feels weak whatever you set. The wheel then nudges itself once to find its direction."},
+    {"Check force direction", "For the direct force: finds again which way your wheel turns. Stand still and take your hands off the wheel."},
+    {"Invert force direction", "Only if the wheel pulls AWAY from center. Not used with a direct force, which finds its direction itself."},
     {"Manual gearbox", "R - N - 1 - 2 ... with your shift buttons. Off = the game shifts."},
     {"Full throttle at", "Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly 100% throttle, so keep this a little below what your foot holds. 100 = the very end of the pedal."},
     {"Clutch bite point", "Clutch travel where the engine disconnects."},
@@ -7299,6 +7403,8 @@ void buildMenu() {
         num("Game rumble", L"ForceFeedback", L"Rumble", &c.ffb.rumble, 1, 0, 100, 5, "%", 0),
         tog("Mute rumble when hurt", L"ForceFeedback", L"MuteRumbleWhenHurt", &c.ffb.muteHurt),
         num("Hurt below", L"ForceFeedback", L"HurtBelow", &c.ffb.hurtBelow, 1, 5, 100, 5, "% health", 0),
+        num("Centering sent as", L"ForceFeedback", L"CenteringForce", &c.ffb.sendAs, 1, 0, 2, 1, "", 0),
+        Item{ItemKind::Run, "Check force direction", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActForceCheck},
         tog("Invert force direction", L"ForceFeedback", L"Invert", &c.ffb.invert),
         head("DualSense"),
         sub("Triggers and lights"),
@@ -7895,6 +8001,7 @@ std::string itemValue(const Item& it, bool learning) {
         const int m = static_cast<int>(g_cfg.hud.phoneMode);
         return m == 0 ? "Stays" : m == 1 ? "Dimmed" : "Hidden";
     }
+    if (it.value == &g_cfg.ffb.sendAs) return g_cfg.ffb.sendAs < 1 ? (g_direct ? "Automatic (direct)" : "Automatic (spring)") : g_cfg.ffb.sendAs < 2 ? "Wheel's own spring" : "Direct force";
     if (it.value == &g_cfg.ffb.style) {
         const int st = static_cast<int>(g_cfg.ffb.style);
         return st == 1 ? "Classic spring" : st == 2 ? "Off" : st == 3 ? "True tyres" : "Realistic";
@@ -8966,6 +9073,10 @@ void runAction(int action) {
         case kActSave:
             saveMenu(); rememberSaved(); g_menuDirty = false;
             toast("Wheel settings saved");
+            break;
+        case kActForceCheck:
+            if (!g_direct) toast("Only needed when Centering is sent as a direct force");
+            else { g_directAsk.store(true); toast("Close the menu, stand still, hands off the wheel"); }
             break;
         case kActUndo:
             undoToSaved(); saveMenu(); g_menuDirty = false;
@@ -10446,7 +10557,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10633,7 +10744,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -14260,6 +14371,8 @@ void directTick(Natives& n, bool driving) {
 void gyroTick(Natives& n, bool driving) {
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
     static wb::gamecar::Follows follows; static int bad = 0; static double was = 0; static bool said = false, good = false;
+    if (const int s = g_directSay.exchange(0)) toast(s == 1 ? "Checking your wheel: hands off for 3 seconds" : s == 2 ? "Wheel checked: its force works now" :
+                                                     s == 3 ? "Wheel check: nothing moved - hands off, and check its own software" : "Wheel checked: force works, strength set to 35%. Raise it in the menu");
     if (gyrosteer::needCable.exchange(false)) toast("Gyro steering needs the USB cable here");
     const uint64_t now = GetTickCount64();
     if (!driving || ageMs(now, gyrosteer::stickAt.load()) > 100) { follows.reset(); bad = 0; return; }
