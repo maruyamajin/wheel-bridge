@@ -32,7 +32,7 @@ inline bool belongs(const std::string& key) {
     if (sec == "ForceFeedback") return !in({"Enabled", "Strength", "WheelType", "ForceLevel", "MinimumForce", "SoftClip", "Invert", "G920SmoothFFB"});
     if (sec == "Simulation" || sec == "Assists" || sec == "Drift2") return true;
     if (sec == "Feel") return k == "Preset";
-    if (sec == "Gearbox") return in({"Manual", "DownshiftRevLimit", "BrakeReverses", "EngineStall", "ClutchShock", "HillLoad", "HillRoll"});
+    if (sec == "Gearbox") return in({"Manual", "QuickShift", "DownshiftRevLimit", "BrakeReverses", "EngineStall", "ClutchShock", "HillLoad", "HillRoll"});
     if (sec == "Shifter") return in({"ClutchToShift", "RevMatch"});
     if (sec == "Camera") return in({"Fov", "LookDown", "MotionBlur", "HeadSwing", "SwingGlide", "DriftLook", "LookAhead", "GForce", "Swing", "ReturnSpeed", "HeadTurnLimit"});
     if (sec == "Telemetry") return in({"Enabled", "Inputs", "GMeter", "Drift", "DriftStyle", "Graph", "Tyres", "Radar", "Engine", "Trip", "Dyno"});

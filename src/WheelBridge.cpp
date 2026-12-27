@@ -81,6 +81,7 @@
 #include "SkinKit.h"
 #include "Downshift.h"
 #include "RevMatch.h"
+#include "QuickShift.h"
 #include "PedalLearn.h"
 #include "Handbrake.h"
 #include "Ignition.h"
@@ -365,6 +366,7 @@ struct GearConfig {
     double engagement = 30;      // pedal percentage points from contact to lock
     double clutchShock = 70;     // % jolt for letting the clutch up roughly (0 = off)
     double overRev = 115;        // % of top revs a downshift may reach
+    bool quickShift = true;      // skip the game's own shift time (QuickShift.h)
     bool brakeReverses = false;  // stock: holding the brake when stopped reverses (else only via R)
     double hillLoad=100;
     bool stall = false;          // the engine can stall
@@ -928,6 +930,7 @@ std::atomic<float> g_padBrake{0.0f};      // brake we send, 0..1
 std::atomic<bool> g_neutral{false};       // manual gearbox in neutral
 std::atomic<float> g_rollGrade{0};        // the slope under the car (+ = nose up), for hill starts (script thread)
 std::atomic<bool> g_brakeReverses{false};
+std::atomic<bool> g_quickShift{true};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
 std::atomic<int> g_forwardGears{6};        // the car's forward gears (manual gearbox)
@@ -1597,6 +1600,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.engagement = std::clamp(iniDouble(L"Gearbox", L"ClutchTravel", 30), 0.0, 95.0);
     c.gear.clutchShock = std::clamp(iniDouble(L"Gearbox", L"ClutchShock", 70), 0.0, 100.0);
     c.gear.overRev = std::clamp(iniDouble(L"Gearbox", L"DownshiftRevLimit", 115), 100.0, 160.0);
+    c.gear.quickShift = iniBool(L"Gearbox", L"QuickShift", true);
     c.gear.brakeReverses = iniBool(L"Gearbox", L"BrakeReverses", false);
     c.gear.hillLoad=std::clamp(iniDouble(L"Gearbox",L"HillLoad",100),0.,150.);
     if(!std::isfinite(c.gear.hillLoad)) c.gear.hillLoad=100;
@@ -4696,7 +4700,9 @@ void runWheel() {
                     }
                 }
                 if (otherGear) { if (!gearSince) gearSince = now; shared.gearHeld(now - gearSince); } else gearSince = 0;
-                hPattern.holdMs = 350;   // gate to gate without passing through neutral (DriverInput.h)
+                // Gate to gate without passing through neutral (DriverInput.h). Shifting
+                // on the revs needs neutral at once: that is when they start to fall.
+                hPattern.holdMs = g_clutchToShift.load() && g_revMatch.load() && !g_clutchIn.load() ? 60 : 350;
                 const int hNow = hPattern.sample(now, g_live.shifterGear, hBits, hShBits, haveExtra, paddle);
                 g_hGear.store(hNow, std::memory_order_relaxed);
                 // What the shifter does, in the log (gear changes and refusals only).
@@ -4977,7 +4983,7 @@ void ensureWheelThread() {
 constexpr uintptr_t kGearboxUpdateRva = 0x5199c60;
 const uint8_t kGearboxPrologue[8] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
 enum : size_t {
-    kGbRatios = 0x28, kGbDrive = 0x50, kGbEngaged = 0xc4, kGbWanted = 0xcc, kGbCount = 0xd4,
+    kGbRatios = 0x28, kGbDrive = 0x50, kGbClutch = 0x58, kGbClutchTo = 0x60, kGbShiftTimer = 0x70, kGbEngaged = 0xc4, kGbWanted = 0xcc, kGbCount = 0xd4,
     kGbHighest = 0xd8, kGbLowest = 0xdc, kGbReverse = 0xe4, kGbFirst = 0xe8,
 };
 wb::study::Slot gearSlot;
@@ -5342,6 +5348,24 @@ std::atomic<bool> g_gearFromGame{false};   // the controller drove: its gear is 
 // A DualSense drives with manual gears: the player's gearbox is kept in the gear
 // it chose, by the same limits as with the wheel. No clutch, no neutral.
 int g_padHeld = -1;      // game thread
+
+// Manual gears: the game's own wait in a shift to the held gear is skipped.
+void quickenShift(uint8_t* gb, int held, bool pedalDown) {
+    const int engaged = gbInt(gb, kGbEngaged), wanted = gbInt(gb, kGbWanted);
+    // How long a shift took, for the log.
+    static int target = -1; static uint64_t since = 0, loggedAt = 0; static uint8_t* box = nullptr;
+    const uint64_t now = GetTickCount64();
+    if (box != gb) { box = gb; target = held; since = 0; }
+    if (held != target) { target = held; since = engaged != held ? now : 0; }
+    if (since && engaged == held) {
+        if (now - loggedAt > 3000 && now - since < 3000) { loggedAt = now; log(fmt(L"Gearbox: the gear went in after %llu ms%s.", static_cast<unsigned long long>(now - since), g_quickShift.load() ? L" (quick shifts)" : L"")); }
+        since = 0;
+    }
+    if (!g_quickShift.load(std::memory_order_relaxed) || wanted != held) return;
+    wb::quickShift(engaged, wanted, *reinterpret_cast<float*>(gb + kGbShiftTimer), *reinterpret_cast<float*>(gb + kGbClutch),
+                   *reinterpret_cast<const float*>(gb + kGbClutchTo), pedalDown);
+}
+
 void padGearCore(wb::hook::Regs* r, uint8_t* gb) {
     static std::atomic<uint8_t*> was{nullptr};
     const bool fresh = g_padFresh.exchange(false);
@@ -5359,6 +5383,7 @@ void padGearCore(wb::hook::Regs* r, uint8_t* gb) {
     g_gearFromGame.store(true, std::memory_order_relaxed);          // the wheel goes on in the gear the car is in
     const auto o = wb::padgears::step(g_padHeld, g_padShift.exchange(0), in);
     g_padHeld = o.held;
+    quickenShift(gb, o.held, false);
     if (o.refused) g_refusedAt.store(GetTickCount64());
     g_gearShown.store(o.shown, std::memory_order_relaxed);
     CallSlot* slot = mySlot();
@@ -5553,6 +5578,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         wb::dropToFirstForReverse(speed, g_padBrake.load(std::memory_order_relaxed), g_padThrottle.load(std::memory_order_relaxed)))
         st.held = first;
     held = rev ? reverse : std::clamp(st.held, std::max(first, loGame), std::max(first, hiGame));
+    quickenShift(gb, held, g_clutchIn.load(std::memory_order_relaxed) || st.neutral);
     g_held.store(held, std::memory_order_relaxed);
     g_dgHeld.store(held, std::memory_order_relaxed);
     g_neutral.store(st.neutral, std::memory_order_relaxed);
@@ -6790,6 +6816,7 @@ void updateGearMode(bool driving) {
         want = manualForModel(g_cfg.gear.manual) && !noWheel;
         g_overRevLimit.store(g_cfg.gear.overRev / 100.0);
         g_brakeReverses.store(g_cfg.gear.brakeReverses);
+        g_quickShift.store(g_cfg.gear.quickShift);
     }
     // The speedometer reads engine revs from the same hook; with manual off
     // it only reads.
@@ -7182,6 +7209,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Handbrake axis", "The analog handbrake's axis. Auto works for a separate handbrake: pulling any of its axes applies it. For a shifter with a handbrake mode, pull it on the Button test page and set the axis shown."},
     {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
     {"Clutch to shift", "Every shift (H-pattern, paddles or sequential) needs the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel) and stays in gear. Needs a clutch pedal and Engine can stall on."},
+    {"Quick shifts", "Skips the game's own waiting time in a manual shift (up to a third of a second in slow cars), so the gear is in as soon as you put it in. Off: the game's timing."},
     {"Rev-matched shifts", "For Clutch to shift with an H-pattern shifter: a gear also goes in without the clutch when the revs fit it. Going up, lift the throttle and let the revs fall. Going down, give it some throttle in neutral."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
     {"High beam", "Turns the high beam on or off."},
@@ -7484,6 +7512,7 @@ void buildMenu() {
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
         num("Clutch travel", L"Gearbox", L"ClutchTravel", &c.gear.engagement, 1, 0, 95, 5, "%", 0),
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
+        tog("Quick shifts", L"Gearbox", L"QuickShift", &c.gear.quickShift),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
         num("This car gearbox",L"",L"",&g_transmission,1,0,2,1,"",0),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},

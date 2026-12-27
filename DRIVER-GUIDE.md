@@ -379,6 +379,7 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 - **H-pattern** maps first through seventh and reverse. A rejected downshift waits in neutral while the stick stays in gear. The estimate uses road speed and the last coupled gear reading when available, with an RPM fallback. Wheelspin can affect it.
 - **Paddles and sequential shifters** use **Shift up** and **Shift down**. A paddle takes over until you select a gear on the stick again.
 - **Clutch to shift** adds a clutch requirement. A missed shift gives a buzz through the wheel.
+- **Quick shifts** (on by default, Gearbox & clutch): manual gears skip the waiting time the game puts into each shift, 0.08 s in quick cars and up to 0.35 s in slow ones. Off gives the game's own timing.
 - **Rev-matched shifts** (on by default, H-pattern with Clutch to shift): a gear also goes in without the clutch when the revs are within about 700 rpm of what it needs. **Up:** lift the throttle, pull into neutral, wait about half a second, push into the next gear. **Down:** pull into neutral, blip the throttle, push into the lower gear. It works above about 15 km/h, once you have driven a few seconds in gear.
 - **Separate accessories** can occupy up to three slots, with button ranges starting at 64, 128 and 192. Reconnecting one during a session leaves the others in their slots.
 - **Handbrakes** can use automatic detection or **Shifter → Handbrake device** and **Handbrake axis**. Check **Button test** while pulling the lever. A digital lever can map to **A - handbrake**.
