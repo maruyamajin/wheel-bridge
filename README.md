@@ -151,6 +151,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 ### 🕹️ Gearbox
 - **A real manual.** Use H-pattern gates, a sequential lever or paddles, in any combination.
 - **Clutch to shift.** Every shift needs the clutch past the bite point, otherwise it grinds and stays out.
+- **Rev-matched shifts.** With an H-pattern shifter you can also shift without the clutch, like in a real car: pull it out of gear, get the revs right and the next gear slides in. Get them wrong and it grinds.
 - **Safety refusals.** Downshifts that would over-rev are refused, and reverse goes in only when you're (nearly) stopped.
 - **Per car.** The manual or automatic choice is remembered for each car model. The automatic still works.
 

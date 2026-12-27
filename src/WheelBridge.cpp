@@ -80,6 +80,7 @@
 #include "PngLite.h"
 #include "SkinKit.h"
 #include "Downshift.h"
+#include "RevMatch.h"
 #include "PedalLearn.h"
 #include "Handbrake.h"
 #include "Ignition.h"
@@ -430,6 +431,7 @@ struct Config {
     double shifterHbAt = 30;     // % pulled that counts as the handbrake
     bool shifterHbAnalog = true; // a handbrake lever's pull sets how much it brakes (pulsed), not just on/off
     bool shifterClutch = false;  // H-pattern: a gear goes in only with the clutch pressed (else it grinds)
+    bool revMatch = true;        // ... or when the revs fit the gear (RevMatch.h)
     double povDpad = 0;          // the wheel's D-pad (POV hat): wb::look::DpadMode
     int lookButton[3] = {-1, -1, -1};   // look left, right, back while held
     int profileButton = -1;             // Next profile
@@ -1000,7 +1002,9 @@ std::atomic<uint64_t> g_extraDown[kExtraMax]{};   // each extra device's buttons
 std::atomic<uint64_t> g_ignoreExtra[kExtraMax]{}; // their buttons ignored until released (just assigned)
 std::atomic<int> g_hGear{-2};             // H-pattern: -2 not in use, -1 neutral, 0 reverse, 1..7 gear
 std::atomic<bool> g_clutchToShift{false}; // H-pattern needs the clutch (copied from the settings)
+std::atomic<bool> g_revMatch{true};       // ... or the right revs (copied from the settings)
 std::atomic<uint64_t> g_grindAt{0};       // a gear was forced in without the clutch
+std::atomic<uint64_t> g_matchedAt{0};     // a gear went in without the clutch, revs matched
 // Script thread owns the run and handling samples. Worker reads only scalar snapshots.
 wb::drift::Meter g_sessionDrift;
 wb::drift::Motion g_motion;
@@ -1348,6 +1352,7 @@ void loadConfig(Config& c = g_cfg) {
     c.shifterHbAt = std::clamp(iniDouble(L"Shifter", L"HandbrakeAt", 30.0), 5.0, 90.0);
     c.shifterHbAnalog = iniBool(L"Shifter", L"AnalogHandbrake", true);
     c.shifterClutch = iniBool(L"Shifter", L"ClutchToShift", false);
+    c.revMatch = iniBool(L"Shifter", L"RevMatch", true);
     c.steeringAxis = iniAxis(L"Steering", L"Axis", kX);
     c.throttleAxis = iniAxis(L"Throttle", L"Axis", kZ);
     c.brakeAxis = iniAxis(L"Brake", L"Axis", kRz);
@@ -3670,6 +3675,7 @@ void runWheel() {
             g_live.shifterHbAnalog = g_cfg.shifterHbAnalog;
             // Clutch realism (clutch to shift, grind, rough clutch shock) only with Engine can stall on.
             g_clutchToShift.store(g_cfg.shifterClutch && g_setup.clutchEnabled && g_cfg.gear.stall);
+            g_revMatch.store(g_cfg.revMatch);
             std::copy(std::begin(g_cfg.carButton), std::end(g_cfg.carButton), std::begin(g_live.carButton));
             g_live.povDpad = static_cast<int>(g_cfg.povDpad);
             std::copy(std::begin(g_cfg.lookButton), std::end(g_cfg.lookButton), std::begin(g_live.lookButton));
@@ -4799,7 +4805,8 @@ void runWheel() {
                     const int gear = g_gearShown.load();
                     if (kickGear != -2 && gear >= 0 && gear != kickGear && g_speedMs.load() > 1.5f && fade >= 1.0 &&
                         ageMs(now, g_blipAt.load()) > 300)  // a gear engages (a blipped downshift goes in smoothly)
-                        fireJolt(0.55 + 0.45 * g_padThrottle.load(std::memory_order_relaxed), 2);
+                        fireJolt((0.55 + 0.45 * g_padThrottle.load(std::memory_order_relaxed)) *
+                                 (ageMs(now, g_matchedAt.load()) < 300 ? 0.4 : 1.0), 2);   // matched revs: it slides in
                     kickGear = gear;
                     // Shifter: a grind when a gear is forced in without the clutch, and a
                     // warning buzz while a downshift waits for the revs to drop.
@@ -4982,6 +4989,7 @@ uint64_t g_afterStub = 0;
 std::atomic<int> g_held{-1};              // the held gear index, -1 = take the engaged one
 std::atomic<double> g_overRevLimit{1.15};
 wb::HDownshift g_hDownshift;
+wb::RevMatch g_match;
 
 
 // Per physics thread: the call in flight (no TLS: a fixed table by thread id).
@@ -5464,6 +5472,9 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             g_hDownshift.refuse(static_cast<uint32_t>(g_driverSession.load(std::memory_order_relaxed)),
                                 held, source, target, coupled, ratios, speed, engine, top,
                                 g_overRevLimit.load(std::memory_order_relaxed));
+        const uint32_t session = static_cast<uint32_t>(g_driverSession.load(std::memory_order_relaxed));
+        if (coupled && ratios && engaged >= first && engaged != reverse)
+            g_match.learn(session, GetTickCount64(), ratios[engaged], speed, engine, top);
         if (hGear < 0) {
             h.neutral = true;
         } else if (hGear == 0) {
@@ -5476,7 +5487,22 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             else { h.neutral = true; if (!st.neutral) g_refusedAt.store(GetTickCount64()); }
         } else {
             const bool already = !st.neutral && !wb::inReverse(st, reverse) && st.held == target;
-            if (!already && g_clutchToShift.load(std::memory_order_relaxed) && !clutchIn) {
+            const bool noClutch = !already && g_clutchToShift.load(std::memory_order_relaxed) && !clutchIn;
+            // Out of gear with the right revs, a gear goes in without the clutch.
+            const bool matched = noClutch && st.neutral && g_revMatch.load(std::memory_order_relaxed) && ratios &&
+                                 !g_stalled.load(std::memory_order_relaxed) && g_match.fits(session, ratios[target], speed, engine, top);
+            if (matched && !overRev) {
+                static uint64_t matchLogAt = 0;
+                const uint64_t tick = GetTickCount64();
+                g_matchedAt.store(tick);
+                g_grindAt.store(0);
+                if (tick - matchLogAt > 3000) {
+                    matchLogAt = tick;
+                    log(fmt(L"Shifter: gear %d without the clutch, revs matched (%.0f rpm, the gear needs %.0f).", target - first + 1,
+                            engine * 9.5493, g_match.needed(session, ratios[target], speed) * 9.5493));
+                }
+            }
+            if (noClutch && !matched) {
                 h.neutral = true;                       // no clutch: it grinds and stays out
                 g_grindAt.store(GetTickCount64());
             } else if (!already && overRev) {
@@ -7156,6 +7182,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Handbrake axis", "The analog handbrake's axis. Auto works for a separate handbrake: pulling any of its axes applies it. For a shifter with a handbrake mode, pull it on the Button test page and set the axis shown."},
     {"Handbrake at", "How far the shifter's handbrake is pulled before it counts as the handbrake."},
     {"Clutch to shift", "Every shift (H-pattern, paddles or sequential) needs the clutch pressed past the bite point; without it, it grinds (a buzz in the wheel) and stays in gear. Needs a clutch pedal and Engine can stall on."},
+    {"Rev-matched shifts", "For Clutch to shift with an H-pattern shifter: a gear also goes in without the clutch when the revs fit it. Going up, lift the throttle and let the revs fall. Going down, give it some throttle in neutral."},
     {"Headlights", "Cycles the headlights: on, off, then back to the game's automatic lights."},
     {"High beam", "Turns the high beam on or off."},
     {"Flash headlights", "High beam while the button is held: flash to pass."},
@@ -7451,6 +7478,7 @@ void buildMenu() {
         sub("Gearbox"),
         tog("Manual gearbox", L"Gearbox", L"Manual", &c.gear.manual),
         tog("Clutch to shift", L"Shifter", L"ClutchToShift", &c.shifterClutch),
+        tog("Rev-matched shifts", L"Shifter", L"RevMatch", &c.revMatch),
         sub("Clutch and engine"),
         num("Full throttle at", L"Throttle", L"FullAt", &c.gear.fullGas, 1, 50, 100, 5, "%", 0),
         num("Clutch bite point", L"Gearbox", L"ClutchBite", &c.gear.bite, 1, 5, 95, 5, "%", 0),
