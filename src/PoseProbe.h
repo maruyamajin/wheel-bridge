@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include "CabinWheel.h"
+#include "DriverStill.h"
 
 namespace wb::probe {
 
@@ -159,7 +160,9 @@ inline void limbSet(const wb::cabin::Quat (&q)[kLimbBones], const bool (&on)[kLi
     g_limbNewest.store(next, std::memory_order_release);
     for (int k = 0; k < kLimbBones; ++k) g_limbOn[k].store(on[k], std::memory_order_release);
 }
+inline wb::still::Body g_still;                      // the whole driver held still (DriverStill.h)
 inline void limbBone(uintptr_t r, float* out) {
+    if (g_still.on() && isOurs(g_pedSkeleton)) g_still.bone(r, out);
     if (r == g_headRec.load(std::memory_order_relaxed) && r && g_headHide.load(std::memory_order_relaxed)) {
         if (!isOurs(g_pedSkeleton)) return;
         // Next to nothing in size, and down inside the chest: what doesn't shrink

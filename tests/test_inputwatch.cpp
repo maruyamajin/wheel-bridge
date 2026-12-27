@@ -22,6 +22,24 @@ int main() {
         for (int t = 10; t <= 1600; t += 10)
             assert(w.step(t, 1, 0, true, 90, 700, t < 1500 ? 0 : 1, false) == InputProblem::None);
     }
+    {   // The game has the throttle, but a slide in a tall gear keeps the revs down: nothing.
+        InputWatch w; uint64_t t = 0;
+        for (int i = 0; i < 400; ++i, t += 10) assert(w.step(t, i < 10 ? 0 : 0.86, 0, true, 300 - i * 0.3, 700, 24 - i * 0.03, false, i < 14 ? 0 : 0.86) == InputProblem::None);
+        // The game's throttle stays at zero while ours is down: still told.
+        w.reset(); int told = 0;
+        for (int i = 0; i < 400; ++i, t += 10) told += w.step(t, i < 10 ? 0 : 0.86, 0, true, 90, 700, 0, false, 0.0) == InputProblem::Throttle;
+        assert(told == 1);
+        // Not read: a gear change starts the count again.
+        w.reset(); told = 0;
+        for (int i = 0; i < 260; ++i, t += 10) told += w.step(t, i < 10 ? 0 : 0.86, 0, true, 300, 700, 20, false, -1, -1, i < 120 ? 5 : 4) != InputProblem::None;
+        assert(told == 0);
+        // The brake the same way.
+        w.reset(); told = 0;
+        for (int i = 0; i < 400; ++i, t += 10) told += w.step(t, 0, 1, true, 90, 700, 20, false, 0, i < 5 ? 0 : 1) != InputProblem::None;
+        assert(told == 0); w.reset();
+        for (int i = 0; i < 400; ++i, t += 10) told += w.step(t, 0, 1, true, 90, 700, 20, false, 0, 0) == InputProblem::Brake;
+        assert(told == 1);
+    }
     const double top = 700;   // rad/s
     // Working throttle: revs climb within the window -> nothing.
     {

@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.9.5-beta (2026-12-28)
+
+- **Profiles** (new, first page of the menu): switch how everything drives and feels in one go.
+  - **Easy drive:** for the city. Automatic gears, light and calm steering, ABS and traction control, with kerbs, bumps, tyres and wet roads still felt.
+  - **Drift ready:** a wheel that spins freely into opposite lock, manual gears, no assists.
+  - **Racing ready:** a direct steering ratio worked out from your wheel's rotation, True tyres, manual gears with auto-blip.
+  - **Your own:** save as many as you like, name, change and delete them. Each is a small file in `mods\WheelBridge\profiles` you can share.
+  - **Next profile** (Button mapping > Car buttons) can be a wheel button, a key or two controller buttons. It works while the car stands still.
+  - Wheel strength, rotation, directions, pedals and buttons are never part of a profile. What you had before a switch is kept as **My last settings**.
+  - Manual gears wait until there is something to shift with, so a profile never leaves you stuck in neutral.
+- **Setup guide:** picks a profile for you to start from, and has three pages to map your buttons (shifting, car functions, view and game). All of it can be skipped, and run again from Setup & tools.
+- **DualSense effects** (Wheel & force feedback > DualSense, new, off by default): for driving with the controller, with or without a wheel connected.
+  - The brake trigger gets heavier the further you press and shakes as the tyres lock. The gas trigger shakes while they spin, buzzes on the rev limiter and kicks on a gear change.
+  - The light bar and the five small lights are a shift light, set by each car's own shift point.
+  - The game's own rumble is left alone. Works over a USB cable in every runtime; Bluetooth is a separate test switch.
+- **Manual gears with the DualSense** (Wheel & force feedback > DualSense, new, off by default): shift with Touchpad + R1 and Touchpad + L1, or pick single buttons. The clutch works by itself, a downshift that would over-rev is refused, and reverse stays as in the game: stop, then hold the brake. Works without a wheel and when the controller takes over from one.
+- **Smoother head swing:** the head no longer copies every small twitch of the car, which looked choppy. New **Swing sensitivity** and **Swing smoothness** (Camera), and **Head turn limit** goes down to 2 degrees. In a drift the head now turns toward where the car is going, like other head cameras: drifting left you see more to the right. Before, it looked into the corner; **Look where you slide** below 0 brings that back. The old **Head swing** percentage is now called **Loose neck**.
+- **Driver sits still** (View > Cabin, off by default, new): none of the game's own driver animation is left: no arm on the window, no leaning, no crash moves, in every view. With **Hands turn the wheel** on, only the hands move.
+- **Quick shifts** (Gearbox & clutch, on by default, new): the game waits 0.08 to 0.35 seconds inside every gear change, depending on the car, and the old gear keeps pulling until then. Manual gears skip that wait now, for the H-pattern, paddles, sequential and the DualSense. The automatic is unchanged.
+- **Rev-matched shifts** (Gearbox & clutch, new): with **Clutch to shift** on and an H-pattern shifter, a gear also goes in without the clutch when the revs fit it. Going up, lift and let them fall; going down, blip the throttle in neutral. Wrong revs still grind. A matched gear goes in with a softer kick. Paddles and sequential shifts still need the clutch. The idea is from [ikt's Manual Transmission](https://github.com/ikt32/GTAVManualTransmission) for GTA V; the code is our own.
+- **Gyro steering with the DualSense** (Wheel & force feedback > DualSense, new, off by default): tilt the controller like a steering wheel. Level is straight ahead and it doesn't drift. The left stick still works. Use a USB cable.
+- **Looking around is quick now:** the view goes there in about a tenth of a second and is back just as fast when you let go, also with Head swing on. Before, it waited for the head's slow swing to finish first.
+- **Look at the corners:** on the wheel's D-pad, up + left looks to 10-11 o'clock and up + right to 1-2 o'clock. First person now switches when you tap up and let go, so rolling over up doesn't change the view.
+- **First person with a controller:** the right stick turns the view and R3 looks back, with Head swing on or off. The camera and look keys you mapped to keys or button pairs work with a controller too.
+- **Make your own speedometer:** a skin no longer needs pictures.
+  - **New step-by-step guide:** [Make your own speedometer](docs/MAKE-A-SPEEDOMETER.md), for people who don't code. Two new skins, **starter** and **starter-digital**, are there to copy.
+  - **Shapes:** needles, arcs, bars, rows of lights, dial marks, boxes, lines and circles, all from a few lines of text. A picture can also fill up with a value.
+  - **Many more values:** power, torque, boost, steering, handbrake, g-forces, drift angle, trip, range, clock, profile and more.
+  - **Rules and sums** such as `speed_kmh > 200` or `engine_temp * 1.8 + 32`, several values in one text, and your own font files.
+  - **Changes show at once** while the Speedometer page is open. Mistakes are listed on the screen in plain words.
+  - Skins made before this look exactly the same.
+- **Minimal** (new speedometer skin): gear, speed and one thin rev line that turns red at the shift point, with nothing behind them. Asked for by Sphainktaire.
+- **Smoother menu:** its letters were loaded from the disk again on every redraw. They are kept ready now. The mouse pointer moves at your monitor's rate instead of the game's script rate.
+- **Throttle, brake and steering on the speedometer** follow the controller too, not only the wheel.
+- **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
+- **Picking up a controller turns the wheel off at once:** any button, the D-pad or a stick pushed more than half way. Before, it was ignored for a second after you last used the wheel, and sticks never counted. The wheel also no longer comes straight back while the rim or a pedal settles. New **Wheel waits for a button** (off by default): the wheel stays off until you press a button on it.
+- **Simagic bases: the centering really works now.** Their firmware ignores the centre point of a spring ([found by the simagic-ff project](https://github.com/JacKeTUs/simagic-ff)), and that is how Wheel Bridge sent its force. The wheel felt floaty, and strength, style and Center weight changed almost nothing. These bases now get a direct force.
+  - The first time you sit in a parked car, the wheel nudges itself to find which way it turns. Take your hands off for three seconds.
+  - Overall strength then starts at 35% at most, because you'll really feel it. Raise it step by step.
+  - Other wheels work as before. **Centering sent as** (Force feedback) lets you try the direct force on any wheel.
+  - Reported with drive recordings and tested on a Simagic Alpha EVO by Sphainktaire.
+- **Center weight and Full force at angle say "slides only" with True tyres,** which has no spring for them to shape. The log now names the centering style and each force setting you change.
+- **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
+
 ## 0.9.4.1-beta (2026-12-26)
 
 0.9.4.1 puts a driver behind the wheel: hands, feet and a look around in first

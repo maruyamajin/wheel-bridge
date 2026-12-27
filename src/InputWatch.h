@@ -19,6 +19,10 @@ struct InputWatch {
     uint64_t thrSince = 0;
     double thrRevs0 = 0, thrSpeed0 = 0;
     bool thrArmed = true, thrReported = false;
+    // What the game itself has for the pedal settles it: when that follows what
+    // was sent, the pedal arrives, whatever the car does (a slide, a crash or a
+    // tall gear keeps the revs down).
+    int gearWas = 0;
     // Brake: half or more at 5 m/s or faster must slow the car by 1 m/s
     // within 1.2 s.
     uint64_t brkSince = 0;
@@ -31,10 +35,12 @@ struct InputWatch {
     // revs and top in rad/s (revsKnown false when not read); speed in m/s;
     // skip: something else holds the pedals on purpose (ignition block,
     // launch control, cruise, limiter, reverse, a paused wheel, the menu,
-    // the car in the air). Reports each problem once until the pedal is
+    // the car in the air, a loading screen). gotGas / gotBrake: the car's own
+    // throttle and brake as the game has them (0..1), -1 when not read. gear:
+    // a change starts the count again. Reports each problem once until the pedal is
     // released and it works again.
     InputProblem step(uint64_t now, double rt, double lt, bool revsKnown, double revs, double top,
-                      double speed, bool skip) {
+                      double speed, bool skip, double gotGas = -1, double gotBrake = -1, int gear = 0) {
         InputProblem out = InputProblem::None;
         // A pause or device reconnect is not evidence of a held pedal.
         if (lastSample && now - lastSample > 250) {
@@ -42,6 +48,9 @@ struct InputWatch {
             thrArmed = rt < 0.2;
         }
         lastSample = now;
+        if (gear != gearWas) { gearWas = gear; if (thrSince) { thrSince = now; thrRevs0 = revs; thrSpeed0 = speed; } }
+        if (rt >= 0.5 && gotGas > 0.3 * rt) { thrSince = 0; thrArmed = false; thrReported = false; }
+        if (lt >= 0.5 && gotBrake > 0.3 * lt) { brkSince = 0; brkReported = false; lt = 0; }
         // Only judge a sustained press. A partial lift cancels the timer.
         if (skip || !revsKnown || revs < 30.0 || rt < 0.5) {
             thrSince = 0;

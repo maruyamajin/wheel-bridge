@@ -1,4 +1,4 @@
-Wheel Bridge 0.9.4.1-beta for Windows x64
+Wheel Bridge 0.9.5-beta for Windows x64
 =======================================
 
 Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
@@ -22,6 +22,23 @@ folder outside mods. Replace the ASI, copy WheelBridge.manifest.ini beside it
 and merge the supplied WheelBridge folder. Keep your own INI (new settings use their defaults until you change
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
+
+NEW IN 0.9.5
+- Quick shifts (Gearbox & clutch, on): manual gears skip the game's own wait
+  in every gear change. Rev-matched shifts: with Clutch to shift on, an
+  H-pattern gear also goes in without the clutch when the revs fit.
+- Profiles (first page of the menu): Easy drive, Drift ready, Racing ready and
+  your own. Your wheel's strength, rotation and buttons are never changed.
+- Driver sits still (View > Cabin, off by default): none of the game's own
+  driver animation. With Hands turn the wheel on, only the hands move.
+- Smoother head swing with its own sensitivity and smoothness (View > Camera).
+- SIMAGIC BASES: the centering really works now. The first time, stand still
+  and take your hands off the wheel for three seconds while it finds its
+  direction. Strength then starts at 35% at most: raise it step by step.
+- DualSense: trigger effects, shift light, manual gears and gyro steering (all
+  off by default, use a USB cable).
+- Touching a controller turns the wheel off at once.
+- Make your own speedometer from text, and a new Minimal skin (HUD).
 
 NEW IN 0.9.4.1
 - Driver animation (View > Cabin, experimental, off by default): in first

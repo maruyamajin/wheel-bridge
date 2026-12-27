@@ -1,6 +1,6 @@
 <a id="top"></a>
 
-# Wheel Bridge driver guide · 0.9.1 beta
+# Wheel Bridge driver guide · 0.9.5 beta
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
@@ -87,8 +87,8 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [the latest ViceHook](https://github.com/0x000NULL/vicehook/releases). Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.9.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.1-beta/WheelBridge-0.9.1-beta.zip)** from the release assets. For the matching source, see [Building](#building).
-2. Extract the ZIP and open the **WheelBridge-0.9.1-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
+1. Close the game. Download **[WheelBridge-0.9.5-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip)** from the release assets. For the matching source, see [Building](#building).
+2. Extract the ZIP and open the **WheelBridge-0.9.5-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
 3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
 
 ```text
@@ -331,6 +331,42 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 
 **A proper hill start:** hold the brake, bring the clutch up to the bite with some throttle, release the brake, then let the clutch out.
 
+### DualSense effects
+
+**Wheel & force feedback → DualSense → DualSense effects**, off by default. It works while the DualSense drives: without a wheel, or while the controller has paused it.
+
+| Where | What you feel or see |
+|---|---|
+| **L2, brake** | Heavier the further you press. Shakes as the tyres lock. |
+| **R2, gas** | Light. Shakes while the tyres spin, buzzes on the rev limiter, kicks on a gear change. |
+| **Light bar and small lights** | Fill up green to red with the revs and flash when it's time to shift. |
+
+- **Trigger strength** sets how hard, 0 leaves only the lights. **Shift light on the controller** switches the lights.
+- The game's own rumble isn't changed.
+- **USB cable:** meant to work in every runtime (VODKA, larp and larp-more-better, ReVIve, Kelvaroq, VIctory). If the runtime has trigger effects of its own and they get in the way, turn those off in its controller settings.
+- **Manual gears with the DualSense** is on the same page, off by default. **Shift with** picks the buttons: Touchpad + R1 / L1 (nothing else happens in the game), or R1 / L1, Circle / Square, the D-pad or R3 / L3, which also do their usual job. The clutch works by itself. To reverse, stop and hold the brake. A car set to automatic under **This car gearbox** stays automatic.
+- **Gyro steering** (same page, off by default): tilt the DualSense like a steering wheel. Level is straight ahead. **Full steering at** sets how far you tilt for full lock. If it steers the wrong way, turn on **Gyro the other way round**. Use a USB cable. The left stick still works and adds to it.
+- **Looking around in first person:** the right stick turns the view, R3 looks back, and the view is ahead again as soon as you let go. Turn it off under **Button mapping > Camera buttons > Right stick looks around**.
+- **Bluetooth** is a test, off by default. The effects switch the controller to another report format, and in some runtimes its buttons then stop working in Wheel Bridge's menu. The cable brings them back.
+
+### Profiles
+
+The first page of the menu. A profile holds how the car drives and feels: steering, force feedback, simulation, assists, gearbox mode, the driving feel preset, head swing and which telemetry shows. It never holds your wheel's strength, rotation or directions, your pedals or your buttons, so those stay the same in all of them.
+
+| Ready-made | What it is |
+|---|---|
+| **Easy drive** | City driving: automatic gears, light and calm around centre, Street ABS and traction control, Street steering assist. Kerbs, bumps, tyres and wet roads are all felt. |
+| **Drift ready** | The Futo's feel, a free-spinning wheel, strong counter-steer pull, manual gears, no assists. |
+| **Racing ready** | Real steering ratio worked out so full lock on your rim turns the front wheels about 40°, True tyres, manual gears with auto-blip, no ABS or traction control. |
+
+- **Use one:** stop the car, open **Profiles**, choose it, Enter. If your settings weren't saved in a profile, they are kept as **My last settings** first.
+- **Make your own:** set everything as you like, then **Save my settings as a new profile** and type a name. There is no limit.
+- **Change one:** use it, change what you like (it shows **In use, changed**), then **Save changes to it**. **Rename it** and **Delete it** are below.
+- **Share one:** each is a file in `mods\WheelBridge\profiles`. Put one you got there and reload (Insert). Only the settings a profile can hold are read from it.
+- **Switch without the menu:** map **Next profile** under **Button mapping → Car buttons**. It takes the next one in the list while the car stands still.
+- **Manual gears** wait until shift buttons or an H-pattern are mapped; until then you drive automatic.
+- **Damper** and **Spring stiffness** suit your wheel base, so the ready-made ones leave them alone. Your own keep them.
+
 ### Driving feel presets
 
 [Compare all seven presets](#find-your-driving-feel). Tune a preset's steering ratio, damping, return, road texture, counter-steer, shift point and other settings, and it remembers those changes. Choose **Off** to use your base settings.
@@ -343,6 +379,8 @@ Everything on the **Stalls & hill starts** page works with the manual gearbox.
 - **H-pattern** maps first through seventh and reverse. A rejected downshift waits in neutral while the stick stays in gear. The estimate uses road speed and the last coupled gear reading when available, with an RPM fallback. Wheelspin can affect it.
 - **Paddles and sequential shifters** use **Shift up** and **Shift down**. A paddle takes over until you select a gear on the stick again.
 - **Clutch to shift** adds a clutch requirement. A missed shift gives a buzz through the wheel.
+- **Quick shifts** (on by default, Gearbox & clutch): manual gears skip the waiting time the game puts into each shift, 0.08 s in quick cars and up to 0.35 s in slow ones. Off gives the game's own timing.
+- **Rev-matched shifts** (on by default, H-pattern with Clutch to shift): a gear also goes in without the clutch when the revs are within about 700 rpm of what it needs. **Up:** lift the throttle, pull into neutral, wait about half a second, push into the next gear. **Down:** pull into neutral, blip the throttle, push into the lower gear. It works above about 15 km/h, once you have driven a few seconds in gear.
 - **Separate accessories** can occupy up to three slots, with button ranges starting at 64, 128 and 192. Reconnecting one during a session leaves the others in their slots.
 - **Handbrakes** can use automatic detection or **Shifter → Handbrake device** and **Handbrake axis**. Check **Button test** while pulling the lever. A digital lever can map to **A - handbrake**.
 
@@ -361,7 +399,7 @@ With a controller, bind a key or a button combo. It works with no wheel connecte
 <details>
 <summary>Dial styles, custom portraits and nitro</summary>
 
-Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round or Classic. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
+Turn on **Speedometer** and pick Racing, Racing dash, Dash center, Dash round, Classic, Starter or Starter digital. Choose km/h or mph, size, opacity, position and shift point. The dial includes revs, gear, shift light and warning lights. You can hide it in first person, dim it when using the phone or enable hiding on pause.
 
 **Fuel, temperature and the shift light**
 
@@ -371,7 +409,7 @@ The fuel gauge is the car's own tank; the pump turns red below 12%. A thermomete
 
 Put `portrait.png` in a compatible racing skin's folder. **Animate portrait** responds to revs, shifts and impacts. Optional files are `portrait_dial.png`, `portrait_blink.png`, `portrait_hit.png` and `portrait_excited.png`. Bring your own artwork.
 
-A skin lives under `mods\WheelBridge\skins`. Start with `skins/default/skin.ini` for the layer format and `tools/make-skins.py` for examples. For your own skin, `fuel_on`, `fuel_level` (0 to 1), `fuel_low`, `fuel_litres`, `overheat`, `engine_temp` and `boost` (-1 to 1) are new values, and `tools/fuel_gauge.py` draws a gauge. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
+To make your own speedometer, follow the [step-by-step guide](docs/MAKE-A-SPEEDOMETER.md). You need no pictures and no code. The nitro bar shows the game's own nitro: how much is left, lit exactly while it fires. A full one lasts three seconds and refills in 30. **Nitro bar follows nitro** only matters in a car whose nitro can't be read, where the bar can drain and refill on time instead.
 
 </details>
 
@@ -439,6 +477,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Centering style | Realistic | The wheel starts unwinding as the car rolls |
 | Engine only with its button | On | Block wheel pedal starts when parked and confirmed off |
 | Controller pauses the wheel | On | Picking up a gamepad lets the wheel go |
+| Wheel waits for a button | Off | After that, only a button on the wheel takes over again |
 | Menu theme | Racing | How the menu looks (Racing or Neon) |
 | Gearbox log | Off | Logs the gearbox state once a second (for bug reports) |
 | Full throttle at | 90% | Pedal travel that counts as full throttle. The game's turbo builds boost only at exactly full throttle |
