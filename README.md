@@ -28,6 +28,12 @@ Open the drive report and see what happened in the second before the spin.
 
 ## 0.9.5 beta · Nothing in between
 
+<div align="center">
+<img width="100%" src="docs/hands-game-and-real.gif" alt="A night drift in GTA VI. On the left the driver's hands in the game, on the right real hands on a MOZA R5. They move together.">
+
+*Left: GTA VI. Right: my MOZA R5, at the same moment.*
+</div>
+
 Put the lever in and the gear is there. The game used to wait up to a third of a second inside every gear change; Wheel Bridge skips that now. Get the revs right and you don't even need the clutch. The driver sits still with your hands on the wheel, and Simagic bases finally have a real centre.
 
 | Try this | Where to find it |
@@ -220,11 +226,16 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 
 ## The menu
 
-The first page has six folders, plus Save, Undo, Save & close and Close without saving. Esc goes back one level. Every setting has a description underneath, and a page's current state shows there too.
+![The Wheel Bridge menu in the game, in the Neon theme](docs/menu-in-game.jpg)
+
+*The Neon theme. The Racing theme is the calmer one; switch under Setup & tools → Menu theme. (Picture from 0.9.3: Profiles is new since then. The character speedometer is a separate skin, not in the download.)*
+
+The first page has **Profiles** and six folders, plus Save, Undo, Save & close and Close without saving. Esc goes back one level. Every setting has a description underneath, and a page's current state shows there too.
 
 | Folder | Pages |
 |---|---|
-| **Wheel & force feedback** | Steering · Force feedback · Driving feel preset · Simulation |
+| **Profiles** | Easy drive · Drift ready · Racing ready · your own |
+| **Wheel & force feedback** | Steering · Force feedback · Driving feel preset · Simulation · DualSense |
 | **Driving** | Gearbox & clutch · Stalls & hill starts · Assists · Handbrake |
 | **View** | Camera · Cabin |
 | **HUD** | Speedometer · RPM LEDs · Telemetry |
@@ -256,7 +267,14 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 ## HUD and telemetry
 
+![The HUD editor: telemetry blocks along the bottom, the speedometer on the right](docs/hud-editor-in-game.jpg)
+
+*EDIT HUD: drag any block to move it, scroll to resize it.*
+
 - **Make your own speedometer** without coding: needles, arcs, bars and lights from a few lines of text, live in the game while you edit. [Step-by-step guide](docs/MAKE-A-SPEEDOMETER.md).
+
+  ![Two speedometers made only of text and shapes](docs/speedometer/examples.png)
+- **Minimal** skin: only gear, speed and a thin rev line, for when you want to see the road.
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
 - **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
