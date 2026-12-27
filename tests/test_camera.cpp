@@ -248,6 +248,39 @@ int main() {
         assert(near(p.yaw, 0, 1e-6) && near(p.x, 0, 1e-6));
         // Reversing never counts as a slide.
         assert(slipDeg(2, -5) == 0.0);
+        // Sensitivity scales it all; the limit can be narrow.
+        {
+            MotionConfig half = cfg; half.amount = 0.5; const double full1 = settle(slide).yaw; std::swap(cfg, half);
+            assert(near(settle(slide).yaw, full1 * 0.5, 0.05)); cfg.amount = 0; assert(near(settle(slide).yaw, 0, 1e-6)); std::swap(cfg, half);
+            MotionConfig thin = cfg; thin.maxYaw = 6; thin.smooth = 0.7; std::swap(cfg, thin);
+            const double y = settle(slide).yaw; assert(y > 1.5 && y < 6); std::swap(cfg, thin);
+        }
+        // Smooth: a twitchy drive (tyres, bumps) through the game's 0.3 s straight
+        // glides. The corners between the glides are what looks choppy.
+        {
+            auto choppy = [&](double smooth, double amount, double& most) {
+                MotionConfig f = cfg; f.smooth = smooth; f.amount = amount; f.driftLook = 1.0; f.returnSpeed = 2;
+                HeadMotion h; most = 0; double sum = 0, last = 0, slope = 0; int n = 0;
+                const double dt = 1.0 / 37;
+                for (int i = 0; i < 37 * 30; ++i) {
+                    const double t = i * dt;
+                    const double slip = 14 * std::sin(t * 1.1) + 3.0 * std::sin(t * 9.0) + 2.0 * std::sin(t * 17.3 + 1);
+                    MotionInput in; in.dt = dt; in.speed = 16; in.vForward = 16 * std::cos(slip * kDeg); in.vRight = 16 * std::sin(slip * kDeg);
+                    in.yawRate = 20 * std::sin(t * 1.1 + 0.5) + 14 * std::sin(t * 13.0); in.accelForward = 4 * std::sin(t * 7);
+                    const double yaw = h.step(in, f).yaw;
+                    most = std::max(most, std::fabs(yaw));
+                    if (i % 11) continue;                          // the next glide
+                    const double now = (yaw - last) / (11 * dt);
+                    if (i > 110) { sum += (now - slope) * (now - slope); ++n; }
+                    last = yaw; slope = now;
+                }
+                return std::sqrt(sum / n);                         // deg/s of change at each corner
+            };
+            double wide = 0, w2 = 0, w3 = 0;
+            const double before = choppy(0, 1, wide), after = choppy(0.5, 1, w2), mine = choppy(0.8, 0.4, w3);
+            std::printf("head swing: corners %.1f deg/s before, %.1f at 50%% smooth, %.1f at 80%% and 40%% sensitivity; widest %.0f, %.0f, %.0f deg\n", before, after, mine, wide, w2, w3);
+            assert(after < before * 0.6 && mine < before * 0.2);
+        }
         // All off: nothing moves.
         MotionConfig off{0, 0, 0, 0, 0};
         HeadMotion h; HeadPose q;

@@ -538,6 +538,8 @@ struct Config {
         bool headSwing = false;       // experimental: the cockpit camera moves with the head
         double maxYaw = 20;           // deg: the furthest the head turns left or right (a little, by default)
         double returnSpeed = 200;     // % how fast the head turns back to the road after a turn or a slide
+        double swingAmount = 100;     // % how strongly the head reacts to the car
+        double swingSmooth = 50;      // % how calm and flowing it moves
         double swingGlide = 200;      // ms: head swing by two cameras the game glides between (0 = move ours directly, flickers)
         bool turnOnlyTest = false;
         bool rotTest = false;
@@ -1548,7 +1550,9 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.horizon = std::clamp(iniDouble(L"Camera", L"Horizon", 50.0), 0.0, 100.0);
     c.cam.swing = std::clamp(iniDouble(L"Camera", L"Swing", 50.0), 0.0, 100.0);
     c.cam.returnSpeed = std::clamp(iniDouble(L"Camera", L"ReturnSpeed", 200.0), 50.0, 400.0);
-    c.cam.maxYaw = std::clamp(iniDouble(L"Camera", L"HeadTurnLimit", 20.0), 10.0, 80.0);
+    c.cam.maxYaw = std::clamp(iniDouble(L"Camera", L"HeadTurnLimit", 20.0), 2.0, 80.0);
+    c.cam.swingAmount = std::clamp(iniDouble(L"Camera", L"SwingAmount", 100.0), 0.0, 200.0);
+    c.cam.swingSmooth = std::clamp(iniDouble(L"Camera", L"SwingSmooth", 50.0), 0.0, 100.0);
     c.cam.headTracking = iniBool(L"Camera", L"HeadTracking", false);
     c.cam.port = std::clamp(iniDouble(L"Camera", L"TrackPort", 4242.0), 1024.0, 65535.0);
     c.cam.turn = std::clamp(iniDouble(L"Camera", L"TrackTurn", 100.0), 0.0, 300.0);
@@ -7171,7 +7175,9 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"G-force sway", "Cornering, braking and speeding up move the head like they move your body."},
     {"Steady horizon", "The head holds the horizon level against the car leaning. 0 = fixed to the car."},
     {"Native first-person swing", "F7 driving view only. Adds brief right-stick look input on turns and slides. Head swing adjusts strength. Leave takeover off."},
-    {"Head swing", "How loose the neck is: more swings past and settles in quick changes."},
+    {"Loose neck", "More: the head swings past and settles in quick changes. Swing smoothness takes this away."},
+    {"Swing sensitivity", "How strongly the head reacts to the car: slides, corners, braking and body roll together. Lower moves less."},
+    {"Swing smoothness", "Higher: the head flows and leaves out the small twitches of the car, and follows a little later. Lower: quicker and sharper."},
     {"Head tracking", "opentrack moves your head in the head-tracked camera. In opentrack choose the output UDP over network, 127.0.0.1, port 4242."},
     {"Head turn", "How far the camera turns for your head's turn."},
     {"Head lean", "How far the camera moves when you lean."},
@@ -7604,13 +7610,15 @@ void buildMenu() {
         num("This view: zoom", L"", L"", &g_recordAdjust.zoom, 1, -40, 40, 2, "", 0),
         sub("Head swing (experimental)"),
         tog("Head swing (experimental)", L"Camera", L"HeadSwing", &c.cam.headSwing),
+        num("Swing sensitivity", L"Camera", L"SwingAmount", &c.cam.swingAmount, 1, 0, 200, 5, "%", 0),
+        num("Swing smoothness", L"Camera", L"SwingSmooth", &c.cam.swingSmooth, 1, 0, 100, 5, "%", 0),
         num("Head swing glide", L"Camera", L"SwingGlide", &c.cam.swingGlide, 1, 0, 1000, 50, " ms", 0),
         num("Look into the slide", L"Camera", L"DriftLook", &c.cam.driftLook, 1, 0, 100, 5, "%", 0),
         num("Look into corners", L"Camera", L"LookAhead", &c.cam.lookAhead, 1, 0, 100, 5, "%", 0),
         num("G-force sway", L"Camera", L"GForce", &c.cam.gForce, 1, 0, 100, 5, "%", 0),
-        num("Head swing", L"Camera", L"Swing", &c.cam.swing, 1, 0, 100, 5, "%", 0),
+        num("Loose neck", L"Camera", L"Swing", &c.cam.swing, 1, 0, 100, 5, "%", 0),
         num("Head return speed", L"Camera", L"ReturnSpeed", &c.cam.returnSpeed, 1, 50, 400, 25, "%", 0),
-        num("Head turn limit", L"Camera", L"HeadTurnLimit", &c.cam.maxYaw, 1, 10, 80, 5, " deg", 0),
+        num("Head turn limit", L"Camera", L"HeadTurnLimit", &c.cam.maxYaw, 1, 2, 80, 2, " deg", 0),
         sub("Head tracking (opentrack)"),
         tog("Head tracking", L"Camera", L"HeadTracking", &c.cam.headTracking),
         num("Head turn", L"Camera", L"TrackTurn", &c.cam.turn, 1, 0, 300, 5, "%", 0),
@@ -11958,7 +11966,7 @@ void nativeSwingTick(Natives& n, const Entity& veh, double t) {
         in.speed = std::hypot(in.vRight, in.vForward);
         in.yawRate = fresh ? m.yawLeft : 0.0;
         in.accelForward = std::clamp(accel.step(m.at, in.vForward, t), -15.0, 15.0);
-        const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, 0.0, cfg.swing / 100.0};
+        const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, 0.0, cfg.swing / 100.0, 2.0, cfg.maxYaw, cfg.swingAmount / 100.0, cfg.swingSmooth / 100.0};
         const wb::cam::HeadPose hp = head.step(in, mc);
         aimH = std::clamp(hp.yaw, -40.0, 40.0);                  // left positive, as the game's heading
         aimP = std::clamp(hp.pitch - cfg.lookDown, -20.0, 10.0);
@@ -12710,7 +12718,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     in.accelForward = std::clamp(c.accel.step(m.at, vF, t), -15.0, 15.0);
     in.carRoll = wb::cam::toEuler(car).roll;
     const wb::cam::MotionConfig mc{cfg.driftLook / 100.0, cfg.lookAhead / 100.0, cfg.gForce / 100.0, cfg.horizon / 100.0, cfg.swing / 100.0,
-                                   cfg.returnSpeed / 100.0, cfg.maxYaw};
+                                   cfg.returnSpeed / 100.0, cfg.maxYaw, cfg.swingAmount / 100.0, cfg.swingSmooth / 100.0};
     wb::cam::HeadPose hp = !cfg.headSwing ? wb::cam::HeadPose{} : c.head.step(in, mc);
     if (cfg.turnOnlyTest) hp.x = hp.y = hp.z = 0;
     bool looking = false, stick = false, gliding = false;

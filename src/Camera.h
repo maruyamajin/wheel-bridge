@@ -274,7 +274,23 @@ struct MotionConfig {
     double swing = 0.5;       // 0..1: 0 = settles without overshoot, 1 = loose neck
     double returnSpeed = 2.0; // how fast the head turns back to the road ahead (1 = as fast as it turns away)
     double maxYaw = 20;       // degrees: the furthest the head turns left or right (slides and corners together)
+    double amount = 1.0;      // how strongly the head reacts to the car, all of it
+    double smooth = 0.0;      // 0..1: calm, flowing movement; small twitches of the car are left out
 };
+
+// Two passes of a low-pass: starts and stops without a corner. tau: seconds.
+struct Calm {
+    double a = 0, b = 0;
+    double step(double x, double dt, double tau) {
+        if (!(tau > 0.001)) { a = b = x; return x; }
+        const double k = 1.0 - std::exp(-dt / (tau * 0.5));
+        a += (x - a) * k; b += (a - b) * k;
+        return b;
+    }
+    void reset() { a = b = 0; }
+};
+// Leaves small values out, without an edge.
+inline double quiet(double v, double under) { return under > 1e-9 ? v - under * std::tanh(v / under) : v; }
 
 struct HeadPose { double yaw = 0, pitch = 0, roll = 0, x = 0, y = 0, z = 0; };
 
@@ -292,12 +308,13 @@ inline double slipDeg(double vRight, double vForward) {
 
 struct HeadMotion {
     Spring yaw, pitch, roll, x, y;
+    Calm cYaw, cPitch, cRoll, cX, cY;
     HeadPose target;   // last aim, for tests and logs
     double slipPeak = 0;      // the slide's biggest angle so far (degrees, signed)
     bool returning = false;   // turning back toward the road ahead
     double backMix = 0;       // 0 turning away .. 1 turning back, eased so the speed never jumps
 
-    void reset() { yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; slipPeak = 0; returning = false; backMix = 0; }
+    void reset() { cYaw.reset(); cPitch.reset(); cRoll.reset(); cX.reset(); cY.reset(); yaw.reset(); pitch.reset(); roll.reset(); x.reset(); y.reset(); target = {}; slipPeak = 0; returning = false; backMix = 0; }
 
     HeadPose step(const MotionInput& in, const MotionConfig& c) {
         const double dt = std::clamp(in.dt, 0.0, 0.1);
@@ -326,8 +343,19 @@ struct HeadMotion {
         target.pitch = std::clamp(in.accelForward * 0.3 * c.gForce, -4.0, 4.0);
         // Horizon: the eyes hold the world level a little against body roll.
         target.roll = std::clamp(-in.carRoll * c.horizon, -15.0, 15.0);
+        // How sensitive, and how calm.
+        const double amount = std::clamp(c.amount, 0.0, 2.0), calm = std::clamp(c.smooth, 0.0, 1.0);
+        target.yaw = std::clamp(quiet(target.yaw * amount, 2.0 * calm), -limit, limit);
+        if (calm > 0) target.yaw = limit * std::tanh(target.yaw / limit);      // eases into the limit
+        target.pitch *= amount; target.roll *= amount; target.x *= amount; target.y *= amount;
+        const double tau = 0.45 * calm;                                        // seconds
+        target.yaw = cYaw.step(target.yaw, dt, tau);
+        target.pitch = cPitch.step(target.pitch, dt, tau);
+        target.roll = cRoll.step(target.roll, dt, tau);
+        target.x = cX.step(target.x, dt, tau);
+        target.y = cY.step(target.y, dt, tau);
         // Swing: a looser neck overshoots a little in quick changes.
-        const double zeta = 1.0 - 0.55 * std::clamp(c.swing, 0.0, 1.0);
+        const double zeta = 1.0 - 0.55 * std::clamp(c.swing, 0.0, 1.0) * (1.0 - calm);
         // Turning back toward the road ahead is quicker than turning away, so
         // the view is forward again as the slide ends.
         const bool back = std::fabs(target.yaw) < std::fabs(yaw.x) - 1.0 || target.yaw * yaw.x < 0;
