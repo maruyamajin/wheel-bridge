@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.5 (not released)
+## 0.9.5-beta (2026-12-28)
 
 - **Profiles** (new, first page of the menu): switch how everything drives and feels in one go.
   - **Easy drive:** for the city. Automatic gears, light and calm steering, ABS and traction control, with kerbs, bumps, tyres and wet roads still felt.
@@ -31,6 +31,7 @@
   - **Rules and sums** such as `speed_kmh > 200` or `engine_temp * 1.8 + 32`, several values in one text, and your own font files.
   - **Changes show at once** while the Speedometer page is open. Mistakes are listed on the screen in plain words.
   - Skins made before this look exactly the same.
+- **Minimal** (new speedometer skin): gear, speed and one thin rev line that turns red at the shift point, with nothing behind them. Asked for by Sphainktaire.
 - **Smoother menu:** its letters were loaded from the disk again on every redraw. They are kept ready now. The mouse pointer moves at your monitor's rate instead of the game's script rate.
 - **Throttle, brake and steering on the speedometer** follow the controller too, not only the wheel.
 - **No more false "No throttle response" messages** in a slide, after a crash or while the game loads. Wheel Bridge now looks at the throttle the game itself has, and only warns when yours really doesn't arrive.
@@ -39,7 +40,7 @@
   - The first time you sit in a parked car, the wheel nudges itself to find which way it turns. Take your hands off for three seconds.
   - Overall strength then starts at 35% at most, because you'll really feel it. Raise it step by step.
   - Other wheels work as before. **Centering sent as** (Force feedback) lets you try the direct force on any wheel.
-  - Reported with drive recordings by Sphainktaire.
+  - Reported with drive recordings and tested on a Simagic Alpha EVO by Sphainktaire.
 - **Center weight and Full force at angle say "slides only" with True tyres,** which has no spring for them to shape. The log now names the centering style and each force setting you change.
 - **True tyres works by itself:** with **Tyre force feedback** off it silently became the Realistic style. It now reads the tyres either way.
 

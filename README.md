@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.4.1_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.4.1-beta"><img alt="0.9.4.1 release notes" src="https://img.shields.io/badge/Release_notes-0.9.4.1-F64187?style=for-the-badge"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.5_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.5-beta"><img alt="0.9.5 release notes" src="https://img.shields.io/badge/Release_notes-0.9.5-F64187?style=for-the-badge"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
 <a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
 
@@ -26,18 +26,18 @@ Open the drive report and see what happened in the second before the spin.
 
 </div>
 
-## 0.9.4.1 beta · Behind the wheel
+## 0.9.5 beta · Nothing in between
 
-Look down in first person and there are your hands. They hold the rim, turn with your real wheel, let go one at a time on a big turn and take hold again. Pull a paddle and the fingers pull it too. The driver animation is new and still experimental, so it starts off: turn it on under **View → Cabin**.
+Put the lever in and the gear is there. The game used to wait up to a third of a second inside every gear change; Wheel Bridge skips that now. Get the revs right and you don't even need the clutch. The driver sits still with your hands on the wheel, and Simagic bases finally have a real centre.
 
 | Try this | Where to find it |
 |---|---|
-| **Drive with hands.** They follow your wheel, reach for the gear stick and work the paddles. The feet use the pedals, and the driver's own head stays out of the view. | **View → Cabin → Driver animation** |
-| **Look around without a mouse.** Hold the D-pad on your wheel to look left, right, back or to the corners. Tap up for first person. | **Button mapping → Camera buttons → Wheel D-pad** |
-| **Keep the car steering.** ABS and traction control in Sport or Street, read from the game's own wheel speeds. | **Driving → Assists** |
-| **Take the hidden help out.** The game turns the front wheels 20 to 40% less than you steer, and into the slide for you. You decide how much of that stays. | **Wheel & force feedback → Steering** |
-| **Hear the turbo, watch the tank.** Torque, boost, fuel and nitro come from your car's real engine in the game. | **HUD** and **View → Cabin** |
-| **Review a slide.** See your entry speed, sustained angle, transitions and exit. | [Record a drive](#record-a-drive) |
+| **Shift like you mean it.** Quick shifts are on by themselves. With Clutch to shift on, match the revs and the next gear slides in without the clutch. | **Driving → Gearbox & clutch** |
+| **Only your hands move.** They follow your wheel and the gear stick, and none of the game's own driver animation is left: no arm on the window, no leaning. | **View → Cabin → Driver sits still**, and **Hands turn the wheel** |
+| **Change the whole car in one press.** Easy drive for the city, Drift ready, Racing ready, or your own. | **Profiles**, the first page of the menu |
+| **Look where you slide.** A smooth head swing that turns to where the car is going, as strong and as wide as you like. | **View → Camera → Head swing** |
+| **Drive with the DualSense.** Triggers that push back, a shift light in the light bar, manual gears and gyro steering. | **Wheel & force feedback → DualSense** |
+| **Build your own speedometer** from a few lines of text, or pick **Minimal** and see almost nothing at all. | **HUD → Speedometer**, [guide](docs/MAKE-A-SPEEDOMETER.md) |
 
 [Full changelog](CHANGELOG.md) · [Controls](#controls) · [Menu map](#the-menu) · [HUD and telemetry](#hud-and-telemetry) · [Share a drive](#share-a-drive)
 
@@ -46,7 +46,7 @@ Look down in first person and there are your hands. They hold the rim, turn with
 **Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Install [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and enable **System → Runtimes → SDL3** in the VODKA launcher.
-2. Download [WheelBridge-0.9.4.1-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.4.1-beta/WheelBridge-0.9.4.1-beta.zip).
+2. Download [WheelBridge-0.9.5-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip).
 3. Choose **Mods → Open folder**. Open the ZIP’s outer folder. Copy its contents directly into `mods` so that `WheelBridge.asi` sits beside `ViceHook.dll`.
 4. Enable `WheelBridge.asi` in **Mods**, release your pedals and handbrake, then start the game.
 
@@ -127,7 +127,7 @@ VODKA is where Wheel Bridge is tested. Other runtimes for the Xbox Series build 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.4.1 beta's `WheelBridge.asi` that's `5c547d059b923340e9bd5ff94cc67fabc2255a33163f74244339e7e1eee76575`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.5 beta's `WheelBridge.asi` that's `910ebd4d7d8d625147707c080056549ee3968636c8aa2df8e16b127cae218419`.
 
 ## Why
 
@@ -197,10 +197,10 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🎮 DualSense
-- **DualSense effects** (coming in 0.9.5, off by default). Driving with the controller, the triggers push back like pedals, shake as the tyres lock or spin, buzz on the rev limiter and kick on a gear change. The light bar is a shift light. Use a USB cable; Bluetooth is a test.
-- **Gyro steering** (coming in 0.9.5, off by default). Tilt the DualSense like a steering wheel.
-- **Look around in first person** with the right stick (coming in 0.9.5).
-- **Manual gears with the DualSense** (coming in 0.9.5, off by default). Shift with two buttons, or a single one if you prefer. Automatic clutch, no stalling.
+- **DualSense effects** (off by default). Driving with the controller, the triggers push back like pedals, shake as the tyres lock or spin, buzz on the rev limiter and kick on a gear change. The light bar is a shift light. Use a USB cable; Bluetooth is a test.
+- **Gyro steering** (off by default). Tilt the DualSense like a steering wheel.
+- **Look around in first person** with the right stick.
+- **Manual gears with the DualSense** (off by default). Shift with two buttons, or a single one if you prefer. Automatic clutch, no stalling.
 - The speedometer, telemetry, car radar, cameras, look around, cabin sounds, SimHub and profiles work with a controller too.
 
 ### 🛟 Optional assists
@@ -211,8 +211,8 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - Cruise control and a speed limiter.
 
 ### 🧰 Setup and sharing
-- **Profiles** (coming in 0.9.5): switch how everything drives and feels in one go. **Easy drive** for the city, **Drift ready**, **Racing ready**, and as many of your own as you like. Each of yours is one small file you can share.
-- **Setup guide** on first start: rotation, how you want to drive, force, pedals and gears, step by step. In 0.9.5 it also maps your buttons. Skip any of it.
+- **Profiles**: switch how everything drives and feels in one go. **Easy drive** for the city, **Drift ready**, **Racing ready**, and as many of your own as you like. Each of yours is one small file you can share.
+- **Setup guide** on first start: rotation, how you want to drive, force, pedals and gears, step by step. It also maps your buttons. Skip any of it.
 - **Auto-tune force** sets your force level by driving for 45 s. **Wheel type** picks starting settings for gear, belt or direct-drive bases.
 - **Setup codes:** copy your tuning as a WB1 code and paste someone else's. It never includes bindings, strength or calibration, and **Undo changes** brings yours back.
 - **Button layouts** are saved per wheel brand, up to 3 each, and the controller can take over at any time (the wheel pauses and comes back).
@@ -256,7 +256,7 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 
 ## HUD and telemetry
 
-- **Make your own speedometer** without coding (coming in 0.9.5): needles, arcs, bars and lights from a few lines of text, live in the game while you edit. [Step-by-step guide](docs/MAKE-A-SPEEDOMETER.md).
+- **Make your own speedometer** without coding: needles, arcs, bars and lights from a few lines of text, live in the game while you edit. [Step-by-step guide](docs/MAKE-A-SPEEDOMETER.md).
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
 - **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
@@ -329,7 +329,7 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 | First person is too bright at speed | Turn on **View → Camera → Use the game's own camera**. |
 | The driver's hands sit beside the rim | Move them with **Hands: rim size** and **Hands: toward you** under **View → Cabin**. Each car keeps its own. |
 | Forces feel clipped or weak | Run **Auto-tune force (drive 45 s)**. |
-| The centering feels weak or floaty whatever I set | Some bases ignore the way the pull is sent. Set **Force feedback > Centering sent as** to **Direct force** (coming in 0.9.5; automatic for Simagic), then stand still with your hands off the wheel for three seconds. |
+| The centering feels weak or floaty whatever I set | Some bases ignore the way the pull is sent. Set **Force feedback > Centering sent as** to **Direct force** (automatic for Simagic), then stand still with your hands off the wheel for three seconds. |
 | The wheel pauses when I touch the controller | That's on purpose (the controller takes over). Turn it off with **Controller pauses the wheel** under Steering. |
 
 [Full driver guide](DRIVER-GUIDE.md) · [Report a bug](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) · [Ask on Discord](https://discord.gg/p3cAEgYJYh)
@@ -345,12 +345,12 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 
 ## Building
 
-Build **0.9.4.1 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.5 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.4.1-beta
+git switch --detach 0.9.5-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

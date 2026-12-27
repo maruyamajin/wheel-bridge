@@ -4,7 +4,7 @@ You don't need to know how to code. A speedometer (a **skin**) is a folder with 
 
 ![The two example speedometers](speedometer/examples.png)
 
-Both of these come with Wheel Bridge 0.9.5 and are made only of text and shapes: **starter** and **starter-digital**. They're there for you to copy.
+Both of these come with Wheel Bridge 0.9.5 and are made only of text and shapes: **starter** and **starter-digital**. They're there for you to copy. **minimal** is a third one: only gear, speed and a thin rev line.
 
 **You need:** Wheel Bridge 0.9.5 or newer, a current ViceHook, and Notepad.
 

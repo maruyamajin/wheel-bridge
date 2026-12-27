@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(WheelBridge VERSION 0.9.4.1 LANGUAGES CXX)
+project(WheelBridge VERSION 0.9.5 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Wheel Bridge must be built for Windows x64.")
@@ -23,7 +23,7 @@ else()
 endif()
 
 enable_testing()
-foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound true_steer record_views profiles dualsense pad_gears skin_kit gyro direct_force)
+foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound true_steer record_views profiles dualsense pad_gears skin_kit gyro direct_force rev_match quick_shift driver_still)
   add_executable(test_${suite} tests/test_${suite}.cpp)
   target_include_directories(test_${suite} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(test_${suite} PRIVATE cxx_std_17)
