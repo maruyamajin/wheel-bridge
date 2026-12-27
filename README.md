@@ -8,10 +8,10 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="https://img.shields.io/badge/Download_0.9.5_Beta-Windows_x64-00C7AC?style=for-the-badge&amp;logo=github"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.5-beta"><img alt="0.9.5 release notes" src="https://img.shields.io/badge/Release_notes-0.9.5-F64187?style=for-the-badge"></a>
-<a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="https://img.shields.io/badge/Discord-Join_us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white"></a>
-<a href="#building"><img alt="Build from source with CMake" src="https://img.shields.io/badge/Build-CMake-8255E7?style=for-the-badge&amp;logo=cmake&amp;logoColor=white"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="docs/buttons/download.svg"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.5-beta"><img alt="0.9.5 release notes" src="docs/buttons/release-notes.svg"></a>
+<a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="docs/buttons/discord.svg"></a>
+<a href="#building"><img alt="Build from source with CMake" src="docs/buttons/build.svg"></a>
 
 <a href="https://youtu.be/kjk8xyQRXvA"><img width="100%" src="docs/wheel-bridge-drift-loop.gif" alt="Night drift with the game and MOZA R5 wheel cam side by side. Click to watch with game audio."></a>
 
@@ -20,7 +20,7 @@ Open the drive report and see what happened in the second before the spin.
 [![Public version](https://img.shields.io/github/v/release/maruyamajin/wheel-bridge?include_prereleases&label=release&color=00a99d)](https://github.com/maruyamajin/wheel-bridge/releases)
 [![Total release downloads](https://img.shields.io/github/downloads/maruyamajin/wheel-bridge/total?color=ec377d)](https://github.com/maruyamajin/wheel-bridge/releases)
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
-[![GPL 3 or later](https://img.shields.io/badge/license-GPL_3.0_or_later-7954cf)](LICENSE)
+<a href="LICENSE"><img height="20" alt="GPL 3 or later" src="docs/buttons/license.svg"></a>
 
 [Install](#install) · [Check your wheel](#supported-hardware) · [First drive](#first-drive) · [My MOZA R5 settings](#my-r5-settings) · [Get help](#troubleshooting)
 
@@ -384,7 +384,7 @@ Wheel Bridge stays **free and open source**. The **softer centre** and the extra
 
 If you enjoy driving with it, you can support me as an independent developer. Every feature stays available to everyone.
 
-[![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy_me_a_coffee-E63779?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/mrmjin)
+[![Buy me a coffee on Ko-fi](docs/buttons/ko-fi.svg)](https://ko-fi.com/mrmjin)
 
 A star, a driving clip or a test report from your wheel helps too.
 
