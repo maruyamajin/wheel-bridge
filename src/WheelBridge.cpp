@@ -1544,7 +1544,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.seatHeight = std::clamp(iniDouble(L"Camera", L"SeatHeight", 0.0), -40.0, 40.0);
     c.cam.seatSide = std::clamp(iniDouble(L"Camera", L"SeatSide", 0.0), -40.0, 40.0);
     c.cam.lookDown = std::clamp(iniDouble(L"Camera", L"LookDown", 0.0), -20.0, 20.0);
-    c.cam.driftLook = std::clamp(iniDouble(L"Camera", L"DriftLook", 80.0), 0.0, 100.0);
+    c.cam.driftLook = std::clamp(iniDouble(L"Camera", L"DriftLook", 80.0), -100.0, 100.0);
     c.cam.lookAhead = std::clamp(iniDouble(L"Camera", L"LookAhead", 40.0), 0.0, 100.0);
     c.cam.gForce = std::clamp(iniDouble(L"Camera", L"GForce", 50.0), 0.0, 100.0);
     c.cam.horizon = std::clamp(iniDouble(L"Camera", L"Horizon", 50.0), 0.0, 100.0);
@@ -7064,7 +7064,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
-    {"Driver sits still", "No driver animation at all: the driver keeps both hands on the wheel and never moves. No arm on the window, no leaning, no looking about, in every view. It starts a few seconds after you get in, once both hands are on the wheel. The hands and feet settings below do nothing while this is on."},
+    {"Driver sits still", "None of the game's own driver animation, in every view: no arm on the window, no leaning, no looking about, no crash moves. Only the hands and feet you turn on below still move. In a new car it starts once both hands are on the wheel."},
     {"Hands turn the wheel", "In first person, the driver's hands hold the wheel and turn with your real one, and the body sits still: none of the game's own animation (arm on the window, leaning, looking about). On a big turn they let go one at a time and take hold again; when the wheel spins fast by itself, both open. Stop once for a second in each car to start it."},
     {"Hands: rim size", "Wheel Bridge measures each car's rim. This moves the hands further out (plus) or in (minus) if they don't close on it. Kept for each car."},
     {"Hands: toward you", "Moves the hands toward you (plus) or toward the dashboard (minus) until they sit on the rim. Kept for each car."},
@@ -7170,7 +7170,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Seat height", "Moves your eyes up or down. Kept for each car."},
     {"Seat left / right", "Moves your eyes sideways. + is to the right. Kept for each car."},
     {"Look down", "Tips the view down to see more of the dash. Negative looks up."},
-    {"Look into the slide", "In a drift the head turns toward where the car is going."},
+    {"Look where you slide", "In a drift the head turns toward where the car is going: drifting left you see a little more to the right, and the other way round. Below 0: into the corner instead."},
     {"Look into corners", "The head turns a little into the corner the car is turning into."},
     {"G-force sway", "Cornering, braking and speeding up move the head like they move your body."},
     {"Steady horizon", "The head holds the horizon level against the car leaning. 0 = fixed to the car."},
@@ -7613,7 +7613,7 @@ void buildMenu() {
         num("Swing sensitivity", L"Camera", L"SwingAmount", &c.cam.swingAmount, 1, 0, 200, 5, "%", 0),
         num("Swing smoothness", L"Camera", L"SwingSmooth", &c.cam.swingSmooth, 1, 0, 100, 5, "%", 0),
         num("Head swing glide", L"Camera", L"SwingGlide", &c.cam.swingGlide, 1, 0, 1000, 50, " ms", 0),
-        num("Look into the slide", L"Camera", L"DriftLook", &c.cam.driftLook, 1, 0, 100, 5, "%", 0),
+        num("Look where you slide", L"Camera", L"DriftLook", &c.cam.driftLook, 1, -100, 100, 5, "%", 0),
         num("Look into corners", L"Camera", L"LookAhead", &c.cam.lookAhead, 1, 0, 100, 5, "%", 0),
         num("G-force sway", L"Camera", L"GForce", &c.cam.gForce, 1, 0, 100, 5, "%", 0),
         num("Loose neck", L"Camera", L"Swing", &c.cam.swing, 1, 0, 100, 5, "%", 0),

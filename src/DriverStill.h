@@ -25,6 +25,7 @@ class Body {
     bool beforeOk_[kBones]{};
     int bones_ = 0, mainBones_ = 0;
     bool have_ = false;
+    uintptr_t keptAt_[kParts]{}; uint32_t keptN_[kParts]{}; int keptParts_ = 0; bool keptOnce_ = false;
 
     int find(uintptr_t r) const {
         for (int p = 0, n = parts_.load(std::memory_order_acquire); p < n; ++p) {
@@ -69,6 +70,11 @@ public:
         for (int p = 0; p < parts_.load(); ++p) if (part_[p].at.load() != at[p] || part_[p].n.load() != n[p]) return false;
         return true;
     }
+    // The same body in the same kind of car again: the pose kept before.
+    bool resume() {
+        if (have_ || !keptOnce_ || !parts_.load() || !same(keptAt_, keptN_, keptParts_)) return have_;
+        return have_ = true;
+    }
     // Once per script tick while the pose is a good one: the second in a row that
     // agrees with the first is kept (a bone read while it was being written, or a
     // body on the move, doesn't get in). Returns whether there is a pose now.
@@ -94,6 +100,9 @@ public:
             for (int k = 0; k < kValues; ++k) keep_[i][k] = before_[i][k];
             kept_[i].store(beforeOk_[i], std::memory_order_release);
         }
+        keptParts_ = parts_.load();
+        for (int p = 0; p < keptParts_; ++p) { keptAt_[p] = part_[p].at.load(); keptN_[p] = part_[p].n.load(); }
+        keptOnce_ = true;
         return have_ = true;
     }
     void again() { for (auto& x : beforeOk_) x = false; }      // the moment wasn't good after all

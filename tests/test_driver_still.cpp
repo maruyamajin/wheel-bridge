@@ -31,6 +31,9 @@ int main() {
     float x[12] = {5}; body->bone(0x10000 + 30 * 0x50, x); body->bone(0x10008, x); body->bone(0, x); CHECK(x[0] == 5);   // not a bone of ours
     body->hold(false); pass(1.0, o); CHECK(std::fabs(o[0] - std::sin(0.5)) < 1e-6);         // the phone: the game's own again
     body->hold(true); pass(1.0, o); CHECK(std::fabs(o[0] - std::sin(0.205)) < 1e-6);
+    // Out and in again: the pose kept before, at once; other clothes: not.
+    body->clear(); body->begin(at, n, 2); CHECK(!body->have() && body->resume()); body->hold(true); pass(2.0, o); CHECK(std::fabs(o[0] - std::sin(0.205)) < 1e-6);
+    { const uint32_t other[] = {30, 6}; body->begin(at, other, 2); CHECK(!body->resume()); }
     // Another car: starts over. Broken numbers are never kept.
     body->begin(at, n, 1); CHECK(!body->have() && !body->holding() && !body->same(at, n, 2));
     for (int k = 0; k < 3; ++k) { for (uint32_t i = 0; i < 30; ++i) { float v[12] = {i == 4 ? NAN : 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1}; body->bone(at[0] + i * 0x50, v); } }

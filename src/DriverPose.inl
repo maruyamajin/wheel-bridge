@@ -644,26 +644,32 @@ bool freeze(int l, const Limb& now) {
 }
 
 // Driver sits still: once both hands are on the wheel, the whole body keeps that
-// pose, in every view. The game's own again while the phone is out, while aiming,
-// and as soon as the driver leaves the seat.
+// pose, in every view, through crashes too. The game's own again while the phone is
+// out, while aiming, and once the driver leaves the seat. The hands and feet of ours
+// (tick) go on top of it.
+bool g_stillWaits = false;               // no pose yet: ours wait, so the game's own hands are judged
 void stillTick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     static Entity forPed, forVeh;
     static uint64_t since = 0, partsAt = 0, clearAt = 0;
     static bool failed = false;
     static wb::cam::Vec seat;
+    static uint64_t keptModel = 0; static bool seatKnown = false, wasHeld = false;
     auto& body = wb::probe::g_still;
     const uint64_t now = GetTickCount64();
-    if (!g_cfg.driverStill || !driving || !veh.valid() || !ped.valid()) { if (since) { body.clear(); since = 0; forPed = {}; } return; }
-    if (!(ped == forPed) || !(veh == forVeh) || !since) { body.clear(); forPed = ped; forVeh = veh; since = now; failed = false; partsAt = 0; }
+    if (!g_cfg.driverStill || !driving || !veh.valid() || !ped.valid()) { g_stillWaits = false; if (since) { body.clear(); since = 0; forPed = {}; } return; }
+    if (!(ped == forPed) || !(veh == forVeh) || !since) { body.clear(); forPed = ped; forVeh = veh; since = now; failed = false; partsAt = 0; seatKnown = wasHeld = false; }
+    g_stillWaits = !failed && !body.have();
     // Sitting down first, and the eyes' place is taken from the moving head.
-    if (failed || now - since < 1500 || (!g_cockpit.headLogged && now - since < 7000)) return;
+    const bool knownCar = keptModel && keptModel == g_carModel;
+    if (failed || now - since < (knownCar ? 700u : 1500u) || (!knownCar && !g_cockpit.headLogged && now - since < 7000)) return;
     if (!partsAt || now - partsAt > 2000) {               // other clothes: other bone lists
         partsAt = now;
         wb::probe::Parts parts; uintptr_t lo, hi; int bones = 0;
         if (!n.has(kGetPedBoneCoords) || !n.has(kGetOffsetGivenWorld) || !cabinWheelHook() || !wb::probe::g_passOn.load() || !skeleton(ped, parts, lo, hi, bones)) {
-            failed = true; body.clear(); log(L"Driver sits still: not possible for this character or game build."); return;
+            failed = true; g_stillWaits = false; body.clear(); log(L"Driver sits still: not possible for this character or game build."); return;
         }
         if (!body.on() || !body.same(parts.at, parts.n, parts.count)) body.begin(parts.at, parts.n, parts.count);
+        if (!body.have() && knownCar && body.resume()) log(L"Driver sits still: the pose from before in this kind of car.");
     }
     auto seatNow = [&](wb::cam::Vec& out) {
         uint64_t a, b; wb::cam::Vec w;
@@ -685,19 +691,26 @@ void stillTick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         const bool good = wheel && wb::still::handsOnWheel({hub.x, hub.y, hub.z}, {l.x, l.y, l.z}, {r.x, r.y, r.z});
         // A car where they never both hold it (or its wheel isn't known): after 20 s, any quiet moment.
         if (!good && now - since < 20000) { body.again(); return; }
-        if (!body.take() || !seatNow(seat)) return;
+        if (!body.take()) return;
+        keptModel = g_carModel;
         log(fmt(L"Driver sits still: held from now on (%ls; hands %.0f and %.0f cm from the wheel's middle).", good ? L"hands on the wheel" : L"the hands were never both on the wheel",
                 wheel ? len(l - hub) * 100 : -1.0, wheel ? len(r - hub) * 100 : -1.0));
     }
+    // Thrown about in the seat by a crash is still sitting; half a metre away isn't.
+    if (!seatKnown) seatKnown = seatNow(seat);
     wb::cam::Vec here;
-    const bool seated = seatNow(here) && std::fabs(here.x - seat.x) < 0.10 && std::fabs(here.y - seat.y) < 0.10 && std::fabs(here.z - seat.z) < 0.10;
-    body.hold(!busy && seated);
+    const bool seated = !seatKnown || !seatNow(here) || wb::cam::length(here - seat) < 0.50;
+    const bool hold = !busy && seated;
+    body.hold(hold);
+    g_stillWaits = false;
+    if (wasHeld && !hold) log(busy ? L"Driver sits still: let go (phone or aiming)." : fmt(L"Driver sits still: let go, %.0f cm from the seat.", wb::cam::length(here - seat) * 100).c_str());
+    wasHeld = hold;
 }
 
 void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const auto& c = g_cfg;
     stillTick(n, veh, ped, driving);
-    const bool wanted = !c.driverStill && (c.driverHands || c.driverStick || c.driverFeet);
+    const bool wanted = !g_stillWaits && (c.driverHands || c.driverStick || c.driverFeet);
     if (!wanted || !driving || !veh.valid() || !ped.valid()) { if (s.since) forget(); return; }
     const uint64_t now = GetTickCount64();
     if (!(ped == s.ped) || !(veh == s.veh)) { forget(); s.ped = ped; s.veh = veh; s.since = now; }
@@ -720,7 +733,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     s.last = now;
     place(n, veh, ped);
     // First person only: outside, the game animates its driver.
-    const bool here = firstPerson() && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
+    const bool here = (firstPerson() || c.driverStill) && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
     const double deg = wb::probe::g_wheelDeg.load();
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};

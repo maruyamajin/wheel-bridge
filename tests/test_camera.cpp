@@ -177,18 +177,21 @@ int main() {
             for (int i = 0; i < 600; ++i) p = h.step(in, cfg);
             return p;
         };
-        // Sliding to the right at 18 deg (the car drifts left): look left into the drift, about 10 deg.
+        // A drift to the left (it travels 18 deg to the right of its nose): the head looks right, about 10 deg.
         MotionInput slide; slide.speed = 16; slide.vRight = 5; slide.vForward = 15;
         const HeadPose s = settle(slide);
-        assert(s.yaw > 8.5 && s.yaw < 11.5);
-        // A big slide at full Look into the slide: never past 45 deg, so the road ahead stays in view.
+        assert(s.yaw < -8.5 && s.yaw > -11.5);
+        { MotionInput r = slide; r.vRight = -5; assert(settle(r).yaw > 8.5); }        // to the right: looks left
+        { MotionInput r = slide; r.yawRate = 30; assert(settle(r).yaw < -8); }         // the turning itself doesn't pull it back
+        { MotionConfig in = cfg; in.driftLook = -0.6; std::swap(cfg, in); assert(settle(slide).yaw > 8.5); std::swap(cfg, in); }   // into the corner, if wanted
+        // A big slide at full Look where you slide: never past 45 deg, so the road ahead stays in view.
         {
             MotionConfig full = cfg; full.driftLook = 1.0; full.maxYaw = 45;
             MotionInput big; big.speed = 16; big.vRight = 14; big.vForward = 10;
             HeadMotion h; HeadPose p;
             big.dt = 1.0 / 60;
             for (int i = 0; i < 600; ++i) p = h.step(big, full);
-            assert(p.yaw > 40 && p.yaw < 45.5);
+            assert(p.yaw < -40 && p.yaw > -45.5);
             // Straight again: back toward the road ahead within half a second.
             MotionInput straight; straight.speed = 16; straight.vForward = 16; straight.dt = 1.0 / 60;
             int k = 0;
@@ -253,7 +256,7 @@ int main() {
             MotionConfig half = cfg; half.amount = 0.5; const double full1 = settle(slide).yaw; std::swap(cfg, half);
             assert(near(settle(slide).yaw, full1 * 0.5, 0.05)); cfg.amount = 0; assert(near(settle(slide).yaw, 0, 1e-6)); std::swap(cfg, half);
             MotionConfig thin = cfg; thin.maxYaw = 6; thin.smooth = 0.7; std::swap(cfg, thin);
-            const double y = settle(slide).yaw; assert(y > 1.5 && y < 6); std::swap(cfg, thin);
+            const double y = std::fabs(settle(slide).yaw); assert(y > 3 && y < 6); std::swap(cfg, thin);
         }
         // Smooth: a twitchy drive (tyres, bumps) through the game's 0.3 s straight
         // glides. The corners between the glides are what looks choppy.
