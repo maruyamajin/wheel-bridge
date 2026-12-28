@@ -244,6 +244,8 @@ The first page has **Profiles** and six folders, plus Save, Undo, Save & close a
 
 With **Show advanced settings** off, each page shows only its main settings.
 
+**Wheel Bridge: On / Off** on the first page switches the whole mod off without removing it, for example to play with a controller. **Ctrl + the menu key** does the same while you play.
+
 - **Mouse:** click to change settings, and use **EDIT HUD** to drag the HUD around.
 - **Sharing a setup:** **Copy setup code** puts your tuning on the clipboard as a WB1 code. It doesn't include your bindings, strength or calibration.
 

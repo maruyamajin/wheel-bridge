@@ -1066,6 +1066,7 @@ bool g_extraNeedsRest[kExtraMax]{};
 int g_extraCount = 0;
 IDirectInputDevice8W* g_gamepadDev{};    // a gamepad (DualSense, Xbox...), watched only to pause the wheel
 std::atomic<bool> g_wheelPaused{false};  // the gamepad is in use: the wheel lets go
+std::atomic<bool> g_modOff{false};       // switched off ([Menu] Off): as if it weren't installed, only its menu stays
 std::atomic<int> g_pauseNotice{0};       // 1 paused, 2 resumed: shown by the script thread
 wchar_t g_extraName[kExtraMax][128]{};
 // Button test device panel: every device's raw axes and buttons (wheel thread).
@@ -3715,6 +3716,24 @@ void runWheel() {
         const uint64_t now = GetTickCount64();
         const uint64_t age = ageMs(now, g_heartbeat.load());
         if (supersededByReload()) { log(L"A reloaded copy took over: this copy lets the wheel go and ends."); break; }
+        {   // Switched off: everything let go, so the game reads the controller itself.
+            static bool wasOff = false;
+            if (g_modOff.load()) {
+                if (!wasOff) {
+                    wasOff = true;
+                    stopLedThread(); stopSimThread(); stopTurboThread();
+                    releaseDevices();
+                    destroyVirtualPad();
+                    g_vKeyHeld.store(0); g_vKeyLatch.store(0);
+                    wasDriving = false; drivingSince = 0;
+                    log(L"Wheel, pedals and the virtual controller let go.");
+                }
+                pumpMessages();
+                Sleep(50);
+                continue;
+            }
+            if (wasOff) { wasOff = false; g_wheelPaused.store(false); lastOpenAttempt = 0; }
+        }
         // Issue #6: the pause menu and the map stop the game's ticks. With an
         // unload handler (ViceHook 0.19+) the wheel and the virtual pad stay
         // through them (neutral, no forces), so steering is back the moment
@@ -6933,7 +6952,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -6986,6 +7005,7 @@ int bindIdOf(const Item& it) {
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
 bool g_showAdvanced = false;   // the menu shows every setting (Menu > Advanced)
 char g_advancedLabel[48] = "Show advanced settings: Off";
+char g_modLabel[32] = "Wheel Bridge: On";   // the switch on the first page
 double g_buttonSlot = 1;         // button profile slot 1..3 (per wheel brand)
 std::wstring g_loadedButtonSection;  // where the current button layout was loaded from
 
@@ -7025,6 +7045,7 @@ uint64_t g_learnBaseline = 0;    // buttons already down when learning began
 uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already down when learning began
 
 const struct { const char* label; const char* help; } kHelp[] = {
+    {"Wheel Bridge on / off", "Off: the game plays as if Wheel Bridge weren't installed, and your controller goes straight to the game. Your settings stay. Turn it on again here, or with Ctrl + the menu key. It stays off after a restart too."},
     {"Profiles", "Switch how everything drives and feels in one go: Easy drive, Drift ready, Racing ready, or your own. What you had is kept first."},
     {"Next profile", "Uses the next profile in the list while the car stands still: Easy drive, Drift ready, Racing ready, then your own."},
     {"DualSense", "What you feel and see on a DualSense while it drives, with or without a wheel connected: triggers with the car in them and a shift light."},
@@ -7776,6 +7797,7 @@ void buildMenu() {
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Menu"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
+        Item{ItemKind::Action, g_modLabel, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActModOff},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
         Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
         Item{ItemKind::Action, "Save & close", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSaveClose},
@@ -7803,7 +7825,8 @@ void buildMenu() {
     for (Item& it : g_items)
         for (const auto& h : kHelp)
             if (std::strcmp(it.label, h.label) == 0 ||
-                (it.label == g_advancedLabel && std::strcmp(h.label, "Show advanced settings") == 0)) { it.help = h.help; break; }
+                (it.label == g_advancedLabel && std::strcmp(h.label, "Show advanced settings") == 0) ||
+                (it.label == g_modLabel && std::strcmp(h.label, "Wheel Bridge on / off") == 0)) { it.help = h.help; break; }
     for (int i = g_groupFirst; i < static_cast<int>(g_items.size()); ++i) g_items[i].help = kGroups[i - g_groupFirst].help;
 }
 
@@ -8533,6 +8556,18 @@ void toast(const char* text) {
 
 #include "ProfileMenu.inl"
 
+// The switch: menu > Wheel Bridge, or Ctrl + the menu key. The wheel thread lets the
+// devices and the virtual controller go; the script acts as if nobody drives, which
+// gives the car, the camera and the driver back the way getting out does.
+void showModLabel() { std::snprintf(g_modLabel, sizeof(g_modLabel), "Wheel Bridge: %s", g_modOff.load() ? "Off" : "On"); }
+void setModOff(bool off) {
+    if (g_modOff.exchange(off) == off) return;
+    showModLabel();
+    iniWrite(L"Menu", L"Off", off ? L"1" : L"0", iniFile().c_str());
+    toast(off ? "Wheel Bridge is off" : "Wheel Bridge is on");
+    log(off ? L"Switched off: the game plays on its own until it is switched on again." : L"Switched on again.");
+}
+
 // ---------------------------------------------------------------------------
 // First-run setup guide: the settings that matter most, one step at a time,
 // shown the first time the menu opens (again from the menu: Setup guide).
@@ -9168,6 +9203,7 @@ void runAction(int action) {
         case kActSession: toggleRoadCapture(true); break;   // Record drive (every build)
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
+        case kActModOff: setModOff(!g_modOff.load()); break;
         case kActAdvanced:
             g_showAdvanced = !g_showAdvanced;
             std::snprintf(g_advancedLabel, sizeof(g_advancedLabel), "Show advanced settings: %s", g_showAdvanced ? "On" : "Off");
@@ -9561,8 +9597,11 @@ std::vector<int> visibleItems() {
         for (int i = 0; i < std::min(n, g_groupFirst); ++i) if (g_items[i].kind == ItemKind::Header && std::strcmp(g_items[i].label, "Profiles") == 0) profilesPage = i;
         if (profilesPage >= 0) rows.push_back(profilesPage);        // profiles, then the folders
         for (int i = g_groupFirst; i < n; ++i) rows.push_back(i);
+        int modSwitch = -1;
+        for (int i = 0; i < std::min(n, g_groupFirst); ++i) if (g_items[i].label == g_modLabel) modSwitch = i;
+        if (modSwitch >= 0) rows.push_back(modSwitch);              // the switch, right after them
         for (int i = 0; i < std::min(n, g_groupFirst); ++i)
-            if (i != profilesPage && topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
+            if (i != profilesPage && i != modSwitch && topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
     } else if (g_category < 0) {
         const MenuGroup& gr = kGroups[g_group - g_groupFirst];
         for (const char* m : gr.members)                             // in the folder's own order
@@ -9669,6 +9708,10 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
         return;
     }
     const bool menuKey = g_menuKey ? key == g_menuKey : (key == VK_OEM_5 || key == VK_OEM_102);
+    if (menuKey && !g_menuOpen && !g_edit.active && g_guideStep < 0 && (GetKeyState(VK_CONTROL) & 0x8000)) {   // the switch
+        if (!wasDownBefore) setModOff(!g_modOff.load());
+        return;
+    }
     if (g_edit.active) {
         if (!wasDownBefore && (key==VK_ESCAPE || key==VK_BACK || menuKey || key==VK_RETURN))
             finishLayout(key==VK_RETURN && !menuKey);
@@ -11467,6 +11510,8 @@ void loadUi() {
     g_ui.reg(onKey);
     g_menuKey = GetPrivateProfileIntW(L"Menu", L"Key", 0, (iniFile()).c_str());
     g_showAdvanced = GetPrivateProfileIntW(L"Menu", L"Advanced", 0, iniFile().c_str()) != 0;
+    showModLabel();
+    if (g_modOff.load()) log(L"Switched off ([Menu] Off=1): turn it on in the menu, or with Ctrl + the menu key.");
     std::snprintf(g_advancedLabel, sizeof(g_advancedLabel), "Show advanced settings: %s", g_showAdvanced ? "On" : "Off");
     {
         const std::string k = keyName(g_menuKey);
@@ -13165,7 +13210,7 @@ void engineWhileEntering(Natives& n, const Entity& ped) {
     // 0.8 s, or a moving car: left as the game has it.
     static Entity handled, watching;
     static uint64_t watchSince = 0, zeroSince = 0;
-    const bool can = engineButtonOnly() && n.engineControl && !g_wheelPaused.load() &&
+    const bool can = engineButtonOnly() && n.engineControl && !g_modOff.load() && !g_wheelPaused.load() &&
                      n.has(kGetVehiclePedIsEntering) && g_link.path.valid() && g_thunkRegs.load();
     const Entity veh = can ? n.vehicleEntering(ped) : Entity{};
     if (!veh.valid() || veh == handled) {
@@ -14540,6 +14585,7 @@ void scriptMain() {
     takeGeneration();
     log(fmt(L"Wheel Bridge 0.9.5-beta starting%ls.", g_myGeneration > 1 ? L" (reloaded)" : L""));
     if (g_migratedIni) log(L"Settings moved from MozaWheelBridge.ini to WheelBridge.ini.");
+    g_modOff.store(iniBool(L"Menu", L"Off", false));
     loadConfig();
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
@@ -14638,7 +14684,8 @@ void scriptMain() {
             bool driving = false;
             float speed = 0.0f;
             Entity camVeh{};
-            const bool sat = ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped);
+            const bool inCar = ped.valid() && natives.flag(kIsPedSittingInAnyVehicle, ped);
+            const bool sat = inCar && !g_modOff.load();           // switched off: nobody drives, as far as we go
             if (ped.valid() && !sat) engineWhileEntering(natives, ped);   // a parked car's engine, read before you sit
             if (ped.valid() && g_cfg.gearboxLog) {
                 loadCarLink(); // include first entry in the read-only diagnostic trace
@@ -15236,6 +15283,12 @@ void scriptMain() {
                 g_hillGrade=0;g_lugWarning=0;
                 g_creeping.store(false);
                 rememberEngine(g_car.veh, g_car.ignition.off || g_stalled.load());
+                // Switched off at the wheel: an engine we kept off runs again.
+                if (inCar && g_modOff.load() && natives.engineControl && g_car.veh.valid() && recallEngine(g_car.veh) == 1) {
+                    natives.engineOn(g_car.veh, true, false, false);
+                    rememberEngine(g_car.veh, false);
+                    g_stalled.store(false); g_stalledVeh = {};
+                }
             }
             if (!driving && g_stalled.load()) {
                 // Release the auto-start lock without restarting a stalled engine.

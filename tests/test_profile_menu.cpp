@@ -138,6 +138,18 @@ int main(int argc, char** argv) {
         dsout::update(false, t); assert(!dsout::wanted); dsout::apply(t);
         assert(itemIndex("DualSense effects") >= 0 && groupIndexOf(itemIndex("DualSense")) == 0);
     }
+    {   // The switch: a row on the first page right after the folders, Ctrl + the menu key, kept in the ini.
+        g_menuOpen = false; g_guideStep = -1; g_category = g_group = -1; tap(VK_OEM_5); assert(g_menuOpen);
+        const auto rows = visibleItems(); int at = -1, folders = 0;
+        for (size_t i = 0; i < rows.size(); ++i) { if (g_items[rows[i]].label == g_modLabel) at = int(i); if (isGroup(rows[i])) folders = int(i); }
+        assert(at == folders + 1 && !g_modOff && std::string(g_modLabel) == "Wheel Bridge: On" && std::strlen(g_items[rows[at]].help) > 20);
+        g_menuSel = rows[at]; draw("menu-switch"); tap(VK_RETURN);
+        assert(g_modOff && std::string(g_modLabel) == "Wheel Bridge: Off" && iniBool(L"Menu", L"Off", false));
+        draw("menu-switch-off"); tap(VK_OEM_5); assert(!g_menuOpen);
+        BYTE keys[256]{}; keys[VK_CONTROL] = 0x80; SetKeyboardState(keys);
+        tap(VK_OEM_5); assert(!g_modOff && !g_menuOpen && !iniBool(L"Menu", L"Off", true));
+        keys[VK_CONTROL] = 0; SetKeyboardState(keys); tap(VK_OEM_5); assert(g_menuOpen && !g_modOff); tap(VK_OEM_5);
+    }
     std::puts("profile menu and guide ok");
     std::error_code ec; fs::remove_all(d, ec);
 }
