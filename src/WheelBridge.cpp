@@ -12274,8 +12274,22 @@ void cabinStickTick() {
     g_stickRight.store(static_cast<float>(right));
 }
 
+// A controller drives (the wheel is paused, or there is none): the driver, the cabin
+// and the camera are left to the game. `Long`: for three seconds, so switching to
+// and fro doesn't look everything up again each time.
+bool padDrives() { return g_wheelPaused.load() || !g_wheelConnected.load(); }
+bool padDrivesLong() {
+    static uint64_t since = 0;               // (script thread only)
+    if (!padDrives()) { since = 0; return false; }
+    const uint64_t now = GetTickCount64();
+    if (!since) since = now;
+    return now - since > 3000;
+}
+
 void cabinWheelTick(Natives& n, const Entity& veh) {
     using namespace cabin_state;
+    wb::probe::g_wheelTheirs.store(padDrives());
+    wb::probe::g_stickTheirs.store(padDrives() && !g_padGears.load());
     {   // the rain, for wet roads (SimFeel.h)
         static uint64_t rainAt = 0;
         static int rainLogged = -1;
@@ -12449,7 +12463,8 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (mode != wb::cam::kCockpit) gamefp::release();
     if (!filming && g_record.cam >= 0) recordHide(n);
     // With a saved calibration, native mode requires no camera calls.
-    if (!filming && mode == wb::cam::kGame && !cfg.takeOverGameFp && c.learned) {
+    // The same while a controller drives: nothing of ours is on the screen then.
+    if (!filming && mode == wb::cam::kGame && !cfg.takeOverGameFp && (c.learned || padDrivesLong())) {
         if (c.cam >= 0) cockpitHide(n);
         if (g_track.open()) trackClose();
         c.takeover.reset();

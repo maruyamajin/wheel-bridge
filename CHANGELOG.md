@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Playing with a controller:** while a controller drives, the driver, the steering wheel in the cabin and the gear stick are the game's own again. Before, the cabin wheel stayed frozen at the angle of your real wheel, and **Driver sits still** kept holding the driver, on motorbikes too.
+- **Less work each frame with a controller:** Wheel Bridge's camera and driver code rests after three seconds of controller driving in the game's own views. In one player log it took about 12 ms of every frame in one vehicle.
+
 ## 0.9.5-beta (2026-12-28)
 
 - **Profiles** (new, first page of the menu): switch how everything drives and feels in one go.

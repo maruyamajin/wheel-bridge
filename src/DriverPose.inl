@@ -128,7 +128,7 @@ void othersTick(Natives& n, const Entity& veh, bool driving) {
     static uint64_t next = 0, since = 0, gone = 0;
     const uint64_t now = GetTickCount64();
     const auto& c = g_cockpit;
-    if (!driving || !veh.valid() || c.rendering || g_record.cam >= 0 || g_phoneUp.load() || !(c.veh == veh) || (!c.learned && !c.headEyeSet)) {
+    if (!driving || padDrivesLong() || !veh.valid() || c.rendering || g_record.cam >= 0 || g_phoneUp.load() || !(c.veh == veh) || (!c.learned && !c.headEyeSet)) {
         g_othersFp = false; since = 0; return;
     }
     if (now < next) return;
@@ -679,7 +679,7 @@ void stillTick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         return vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), out);
     };
     const uint64_t* aim = n.has(kIsAimCamActive) ? n.run(kIsAimCamActive, {}) : nullptr;
-    if (g_phoneUp.load() || (aim && (aim[0] & 0xFF))) clearAt = now;
+    if (g_phoneUp.load() || padDrives() || (aim && (aim[0] & 0xFF))) clearAt = now;
     const bool busy = clearAt && now - clearAt < 700;
     if (!body.have()) {
         if (busy) { body.again(); return; }
@@ -703,12 +703,13 @@ void stillTick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const bool hold = !busy && seated;
     body.hold(hold);
     g_stillWaits = false;
-    if (wasHeld && !hold) log(busy ? L"Driver sits still: let go (phone or aiming)." : fmt(L"Driver sits still: let go, %.0f cm from the seat.", wb::cam::length(here - seat) * 100).c_str());
+    if (wasHeld && !hold) log(busy ? L"Driver sits still: let go (phone, aiming or a controller)." : fmt(L"Driver sits still: let go, %.0f cm from the seat.", wb::cam::length(here - seat) * 100).c_str());
     wasHeld = hold;
 }
 
 void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const auto& c = g_cfg;
+    driving = driving && !padDrivesLong();         // a controller: the game's own driver
     stillTick(n, veh, ped, driving);
     const bool wanted = !g_stillWaits && (c.driverHands || c.driverStick || c.driverFeet);
     if (!wanted || !driving || !veh.valid() || !ped.valid()) { if (s.since) forget(); return; }

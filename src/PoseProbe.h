@@ -90,6 +90,8 @@ inline std::atomic<uint64_t> g_calls{0}, g_carHits{0}, g_pedHits{0};
 // near the middle for a moment. Written by Wheel Bridge's threads.
 inline std::atomic<uintptr_t> g_wheelRec{0};
 inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f};
+// A controller drives: the game's own steering wheel and gear stick move by themselves.
+inline std::atomic<bool> g_wheelTheirs{false}, g_stickTheirs{false};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
 inline wb::cabin::Learner g_wheelLearn;
@@ -206,7 +208,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
     limbBone(r, out);
-    if (r && r == g_wheelRec.load(std::memory_order_relaxed) && isOurCar()) {
+    if (r && r == g_wheelRec.load(std::memory_order_relaxed) && !g_wheelTheirs.load(std::memory_order_relaxed) && isOurCar()) {
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
@@ -234,7 +236,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
             out[4] += float(a.x) * by; out[5] += float(a.y) * by; out[6] += float(a.z) * by;
         }
     }
-    if (r) for (int k = 0; k < kStickRecs; ++k) {
+    if (r && !g_stickTheirs.load(std::memory_order_relaxed)) for (int k = 0; k < kStickRecs; ++k) {
         if (r != g_stickRecs[k].load(std::memory_order_relaxed)) continue;
         if (!isOurCar()) break;
         if (!g_stickRestOk[k].load(std::memory_order_acquire)) {
