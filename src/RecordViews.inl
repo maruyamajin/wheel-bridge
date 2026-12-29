@@ -114,4 +114,5 @@ void recordShow(Natives& n, const Entity& veh, const wb::cam::Vec& pos, const wb
         recordHide(n);
     }
 }
-bool recordHidesHud() { return g_cfg.cam.recordHideHud && g_record.rendering && !g_menuOpen; }
+#include "TvCameras.inl"
+bool recordHidesHud() { return g_cfg.cam.recordHideHud && (g_record.rendering || g_tv.rendering) && !g_menuOpen; }

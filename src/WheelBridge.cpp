@@ -42,6 +42,7 @@
 #include "TurboSound.h"
 #include "TrueSteer.h"
 #include "RecordViews.h"
+#include "TvCameras.h"
 #include "VehicleParts.h"
 #if WB_RESEARCH
 #include <set>
@@ -400,7 +401,7 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
     L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
     L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
     L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord",
-    L"LookLeft", L"LookRight", L"LookBack", L"ProfileNext"};
+    L"LookLeft", L"LookRight", L"LookBack", L"ProfileNext", L"TvCameras"};
 
 struct Config {
     GearConfig gear;
@@ -437,6 +438,7 @@ struct Config {
     double povDpad = 0;          // the wheel's D-pad (POV hat): wb::look::DpadMode
     int lookButton[3] = {-1, -1, -1};   // look left, right, back while held
     int profileButton = -1;             // Next profile
+    int tvButton = -1;                  // TV cameras
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
     FfbConfig ffb;
@@ -530,6 +532,7 @@ struct Config {
         bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
         double recordCut = 0;          // recording views: cut to the next one every so many seconds, 0 = stay
         bool recordHideHud = false;    // no Wheel Bridge HUD while a recording view shows
+        double tvShot = 9, tvZoom = 50;   // TV cameras: the longest a shot lasts (s), how close it zooms (%)
         double motionBlur = 0;         // the cockpit camera's motion blur, % (the game's blur haze at speed)
         bool hideDriver = true;       // hide the whole driver while the cockpit camera shows
         bool nativeSwing = false;     // old test (Codex): pulsed right-stick swing; replaced by holdFirstPerson
@@ -568,7 +571,7 @@ struct Live {
     int carButton[kCarFnCount];
     int povDpad = 0;
     int lookButton[3] = {-1, -1, -1};
-    int profileButton = -1;
+    int profileButton = -1, tvButton = -1;
     int shifterGear[8];
     int shifterHbAxis = 0;
     int shifterHbDevice = 0;
@@ -635,6 +638,8 @@ void resetTrip();                        // EngineDash.inl
 bool g_lightTest = false;
 int g_lightStep = 0;
 extern double g_recordView;              // RecordViews.inl
+extern double g_tvMode;                  // TvCameras.inl
+extern std::atomic<int> g_tvPresses;
 extern wb::cam::RecordAdjust g_recordAdjust;
 extern std::atomic<int> g_recordPresses;
 bool recordHidesHud();
@@ -1391,6 +1396,8 @@ void loadConfig(Config& c = g_cfg) {
     {
         const long v = iniLong(L"Buttons", kBindKey[wb::bind::kProfileNext], -1);
         c.profileButton = v >= 0 && v < kButtonLimit ? static_cast<int>(v) : -1;
+        const long tv = iniLong(L"Buttons", kBindKey[wb::bind::kTvCameras], -1);
+        c.tvButton = tv >= 0 && tv < kButtonLimit ? static_cast<int>(tv) : -1;
     }
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
     c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
@@ -1566,6 +1573,8 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
     c.cam.recordCut = std::clamp(iniDouble(L"Camera", L"RecordCut", 0.0), 0.0, 60.0);
     c.cam.recordHideHud = iniBool(L"Camera", L"RecordHideHud", false);
+    c.cam.tvShot = std::clamp(iniDouble(L"Camera", L"TvShot", 9.0), 3.0, 60.0);
+    c.cam.tvZoom = std::clamp(iniDouble(L"Camera", L"TvZoom", 50.0), 0.0, 100.0);
     c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
@@ -3691,6 +3700,7 @@ void runWheel() {
             g_live.povDpad = static_cast<int>(g_cfg.povDpad);
             std::copy(std::begin(g_cfg.lookButton), std::end(g_cfg.lookButton), std::begin(g_live.lookButton));
             g_live.profileButton = g_cfg.profileButton;
+            g_live.tvButton = g_cfg.tvButton;
             g_live.cameraKeys=g_cfg.cameraKeys;
             g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
@@ -4192,6 +4202,7 @@ void runWheel() {
             g_lookFront.store(h.front);
         }
         if (rawDown(g_live.profileButton)) vHeld|=1u<<wb::bind::kProfileNext;
+        if (rawDown(g_live.tvButton)) vHeld|=1u<<wb::bind::kTvCameras;
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
         if (g_padGears.load() && !g_menuOpenNow.load()) {      // Shift up / down mapped to two controller buttons or a key
@@ -4199,6 +4210,7 @@ void runWheel() {
             if ((vPressed>>wb::bind::kShiftDown)&1) g_padShift.fetch_sub(1);
         }
         if (((vPressed>>wb::bind::kProfileNext)&1) && !calibrating && !g_menuOpenNow.load()) g_profilePresses.fetch_add(1);
+        if (((vPressed>>wb::bind::kTvCameras)&1) && !calibrating && !g_menuOpenNow.load() && g_driving.load()) g_tvPresses.fetch_add(1);
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
         wb::cam::Bindings camKeys=g_live.cameraKeys;
@@ -7000,6 +7012,7 @@ int bindIdOf(const Item& it) {
     if (it.button == &c.cameraKeys.record) return wb::bind::kCamRecord;
     for (int k = 0; k < 3; ++k) if (it.button == &c.lookButton[k]) return wb::bind::kLookLeft + k;
     if (it.button == &c.profileButton) return wb::bind::kProfileNext;
+    if (it.button == &c.tvButton) return wb::bind::kTvCameras;
     return -1;
 }
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
@@ -7068,9 +7081,13 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
     {"Recording view", "A fixed camera inside the car for filming, on top of any view you drive in: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat or dashboard. Map Next recording view to a button to switch while you drive. Always off when the game starts."},
+    {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
+    {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
+    {"Longest TV shot", "A shot ends when the car has gone by or can't be seen any more, and at the latest after about this many seconds."},
+    {"TV zoom", "How close the cameras by the road zoom in on the car, and how close the drone looks."},
     {"Next recording view", "Shows the next recording view, and after the last one your own view again. Your driving view underneath doesn't change."},
     {"Cut to the next view every", "Recording views change by themselves after this many seconds, like a film. Waits while this menu is open. 0 = stay on one."},
-    {"Hide the HUD while recording", "No Wheel Bridge speedometer, telemetry or messages while a recording view shows. The game's own HUD is a game setting."},
+    {"Hide the HUD while recording", "No Wheel Bridge speedometer, telemetry or messages while a recording view or a TV camera shows. The game's own HUD is a game setting."},
     {"This view: forward / back", "Moves the recording view that is on toward or away from what it looks at. Each view keeps its own place, saved by itself."},
     {"This view: up / down", "Moves the recording view that is on up or down. Saved for each view by itself."},
     {"This view: left / right", "Moves the recording view that is on sideways. Saved for each view by itself."},
@@ -7619,6 +7636,10 @@ void buildMenu() {
         num("Seat height", L"Camera", L"SeatHeight", &c.cam.seatHeight, 1, -40, 40, 1, " cm", 0),
         num("Seat left / right", L"Camera", L"SeatSide", &c.cam.seatSide, 1, -40, 40, 1, " cm", 0),
         num("Look down", L"Camera", L"LookDown", &c.cam.lookDown, 1, -20, 20, 0.5, " deg", 1),
+        sub("TV cameras"),
+        num("TV cameras", L"", L"", &g_tvMode, 1, 0, wb::tv::kModes - 1, 1, "", 0),
+        num("Longest TV shot", L"Camera", L"TvShot", &c.cam.tvShot, 1, 3, 60, 1, " s", 0),
+        num("TV zoom", L"Camera", L"TvZoom", &c.cam.tvZoom, 1, 0, 100, 5, "%", 0),
         sub("Recording views"),
         num("Recording view", L"", L"", &g_recordView, 1, 0, wb::cam::kRecordCount, 1, "", 0),
         num("Cut to the next view every", L"Camera", L"RecordCut", &c.cam.recordCut, 1, 0, 60, 1, " s", 0),
@@ -7769,6 +7790,7 @@ void buildMenu() {
         btn("Go to tracked cockpit", L"CameraTracked", &c.cameraKeys.tracked, L"Buttons"),
         btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
         btn("Next recording view", L"CameraRecord", &c.cameraKeys.record, L"Buttons"),
+        btn("Next TV camera mode", L"TvCameras", &c.tvButton, L"Buttons"),
         sub("Look around"),
         num("Wheel D-pad", L"Buttons", L"WheelDpad", &c.povDpad, 1, 0, 2, 1, "", 0),
         btn("Look left", L"LookLeft", &c.lookButton[0], L"Buttons"),
@@ -8084,6 +8106,7 @@ std::string itemValue(const Item& it, bool learning) {
         static const char* modes[]={"Custom","Off","Street","Training"};
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
+    if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
     if (it.value == &g_cfg.dualsense.shiftWith) return wb::padgears::kChoice[std::clamp(int(g_cfg.dualsense.shiftWith), 0, wb::padgears::kChoices - 1)].name;
@@ -9565,7 +9588,7 @@ bool basicItem(int page, const Item& it) {
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
-        "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
+        "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Next TV camera mode", "TV cameras", "Longest TV shot", "TV zoom", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
@@ -10669,7 +10692,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_tvMode || it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10856,7 +10879,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_tvMode || it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -12477,12 +12500,14 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         gamefp::release();
         if (c.cam >= 0 || c.veh.valid()) cockpitOff(n);
         if (g_record.cam >= 0) recordHide(n);
+        if (g_tv.cam >= 0 || g_tv.rendering) tvHide(n);
         if (g_track.open()) trackClose();
         return;
     }
     if (!(veh == c.veh)) {
         cockpitOff(n);
         recordHide(n);
+        tvHide(n);
         c.veh = veh;
         c.seatSince = now;
         // This car model's eyes, learned before from the game's own first person.
@@ -12505,6 +12530,20 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         return r && (r[0] & 0xFF) != 0;
     };
     const int filming = recordWanted();
+    if (const int tv = tvWanted(); tv && !filming) {       // from outside: over any view, which comes back after it
+        gamefp::release();
+        if (c.cam >= 0) cockpitHide(n);
+        if (g_record.cam >= 0) recordHide(n);
+        if (g_track.open()) trackClose();
+        c.takeover.reset();
+        float at[3]{};
+        if (!n.coords(veh, at)) { tvHide(n); return; }
+        if (g_phoneUp.load()) c.phoneAt = now;
+        const bool ours = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) || flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
+        tvTick(n, veh, tv, !flag(kIsAimCamActive, {}) && !(c.phoneAt && now - c.phoneAt < 1000) && (g_tv.rendering || ours), {at[0], at[1], at[2]});
+        return;
+    }
+    if (g_tv.cam >= 0 || g_tv.rendering) tvHide(n);
     if (mode != wb::cam::kCockpit) gamefp::release();
     if (!filming && g_record.cam >= 0) recordHide(n);
     // With a saved calibration, native mode requires no camera calls.
@@ -14134,7 +14173,7 @@ void onPluginUnload() {
     finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
-    if (g_natives) recordHide(*g_natives);
+    if (g_natives) { recordHide(*g_natives); tvHide(*g_natives); }
     recordSave();
     if (g_stalled.load() && g_natives && g_reloadVeh.valid() && g_reloadVeh==g_stalledVeh) {
         g_natives->engineOn(g_reloadVeh, false, true, false);
@@ -14642,6 +14681,7 @@ void scriptMain() {
             finishRoadCapture();
             gamefp::release();
             if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
+            if ((g_tv.cam >= 0 || g_tv.rendering) && natives.ok) tvHide(natives);
             waitMs(500);
             continue;
         }

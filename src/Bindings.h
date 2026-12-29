@@ -22,6 +22,7 @@ enum Fn {
     kCamNext, kCamCockpit, kCamTracked, kCamGame, kCamRecord,
     kLookLeft, kLookRight, kLookBack,   // held, not pressed
     kProfileNext,
+    kTvCameras,
     kCount
 };
 static_assert(kCount <= 32, "one bit per function");

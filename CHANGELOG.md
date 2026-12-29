@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **TV cameras** (View > Camera, new): your car filmed from outside while you drive, cut like a race broadcast.
+  - **Director** mixes everything and cuts by itself. **Trackside** puts cameras beside the road, some low, some up high, that follow the car, zoom with it and hand over when it has gone by. **Drone** flies behind or beside. **On the car** shows the wheels, nose, roof and tail.
+  - They find their own places on any road: on the ground, beside the lanes, with the car in sight. In a tunnel or a tight street the drone or a car mount takes over.
+  - **Next TV camera mode** (Button mapping > Camera buttons) can be a wheel button, a key or two controller buttons. **Longest TV shot** and **TV zoom** set the style, and **Hide the HUD while recording** works here too.
 - **Switch Wheel Bridge off without removing it** (first page of the menu, or **Ctrl + the menu key**): the game plays as if it weren't installed. The wheel, the virtual controller, the gearbox, the camera, the driver and the screen all go back to the game. Your settings stay, and it stays off after a restart until you switch it on again.
 - **Playing with a controller:** while a controller drives, the driver, the steering wheel in the cabin and the gear stick are the game's own again. Before, the cabin wheel stayed frozen at the angle of your real wheel, and **Driver sits still** kept holding the driver, on motorbikes too.
 - **Less work each frame with a controller:** Wheel Bridge's camera and driver code rests after three seconds of controller driving in the game's own views. In one player log it took about 12 ms of every frame in one vehicle.

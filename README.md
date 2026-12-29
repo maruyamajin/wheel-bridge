@@ -200,6 +200,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
 - **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
+- **TV cameras.** Your car from outside, cut like a race broadcast while you drive: cameras beside the road, a drone, mounts on the car, or a director that mixes them all. They find their own places on any road.
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🎮 DualSense
