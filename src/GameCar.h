@@ -192,6 +192,40 @@ inline CarPedals carPedals(bool manual, bool reverseGear, double throttle, doubl
     if (forwardMs < -0.3 || (lt > 0.01 && forwardMs < 1.0)) return {};
     return {true, unit(rt), unit(lt)};
 }
+// The car's "driving backward" flag: a byte of its driver inputs (part 0x0C).
+// On, the gas goes to the gearbox below zero and its clutch closes in reverse;
+// off, the clutch stays open there and only the engine revs (23 December).
+constexpr int kBackwardAt = 0x14E;
+// Reverse on a game that ignores the controls. The ways to ask for it, tried in
+// turn while the gas is held and the car stands still; what moves it is kept.
+class ReverseWay {
+public:
+    enum { kFlag, kControls, kBoth, kFlagAlone, kWays };
+    // The gas pressed and the car's own pedals used?  Ours in kFlag and kFlagAlone.
+    bool pedals() const { return way_ == kFlag || way_ == kFlagAlone; }
+    bool flag() const { return way_ != kControls; }
+    bool controls() const { return way_ != kFlagAlone; }     // the triggers handed over as well
+    int way() const { return way_; }
+    bool found() const { return found_; }
+    // Each script tick in reverse. 1: this way moves the car (said once), -1: on to the next way, -2: the last one failed too, 0: nothing new.
+    int step(uint64_t now, double gas, double forwardMs, double speedMs) {
+        if (gas < 0.4 || now - last_ > 300) since_ = 0;
+        last_ = now;
+        if (found_ || gas < 0.4) return 0;
+        if (forwardMs < -0.6) { if (!since_ || !stood_) return 0; found_ = true; return 1; }
+        if (std::fabs(speedMs) > 0.6) { since_ = 0; stood_ = false; return 0; }     // still rolling forward
+        if (!since_) { since_ = now; stood_ = true; return 0; }
+        if (now - since_ < 1500) return 0;
+        since_ = now;
+        const bool last = way_ + 1 >= kWays;
+        way_ = last ? 0 : way_ + 1;
+        return last ? -2 : -1;
+    }
+private:
+    int way_ = kFlag;
+    bool found_ = false, stood_ = false;
+    uint64_t since_ = 0, last_ = 0;
+};
 // Does the car follow what it is asked for? Fed steady moments with the wheel
 // turned; decides after 40: 1 follows, -1 does not, 0 not known yet.
 class Follows {

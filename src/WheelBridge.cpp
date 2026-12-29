@@ -648,6 +648,7 @@ std::atomic<float> g_helpCar{0}, g_helpWheels{0}, g_helpAdd{0}, g_wantSteer{0};
 std::atomic<uint64_t> g_helpAt{0};
 std::atomic<uint32_t> g_helpSeq{0};
 std::atomic<float> g_directSteer{0}, g_directGas{0}, g_directBrake{0};
+std::atomic<uint8_t*> g_backward{nullptr};       // the car's "driving backward" flag, while it is ours to set
 std::atomic<float> g_carGas{0}, g_carBrake{0};   // for the car's own pedals: gas -1 = leave them alone
 std::atomic<uint64_t> g_directAt{0};
 // From the engine's own readings (EngineDash.inl), for the other threads.
@@ -5810,6 +5811,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     // In reverse the game gives its gearbox the gas below zero (-1 .. 0, recorded
     // 23 December). Pressed as the car's own pedal it comes above zero, and a
     // gearbox in reverse then stays open: the engine revs, no wheel turns.
+    if (uint8_t* const flag = g_backward.load(std::memory_order_relaxed); flag && rev && !st.neutral) *flag = 1;   // each physics step, as the game sets it anew each frame
     if (rev && !st.neutral && throttle > 0.0f) {
         wb::hook::setXmm(r, 1, -throttle);
         static bool said = false;
@@ -14850,7 +14852,39 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
 // Needed, not chosen, where the game listens to one controller only and that is
 // another one (larp and its forks with a DualSense plugged in): there it is the
 // only way in, so it stays on, and brings the handbrake and the horn too.
+// The car's driver inputs (part 0x0C), looked up once per gearbox.
+uint8_t* carInputs(uint64_t now) {
+    static uint8_t* of = nullptr; static uint64_t at = 0, tried = 0;
+    uint8_t* const gearbox = g_playerGbPub.load();
+    if (!gearbox || !g_gameCar.engineAt) return nullptr;
+    if (gearbox == of && (at || now - tried < 1000)) return reinterpret_cast<uint8_t*>(at);
+    of = gearbox; at = 0; tried = now;
+    uint64_t wheels[4];
+    if (!frontwheels::find(wheels)) return nullptr;
+    const auto v = wb::parts::all(g_link.mem, frontwheels::tables, frontwheels::g_row);
+    if (v.size() <= static_cast<size_t>(wb::parts::kControl) || !v[wb::parts::kControl].ok() || v[wb::parts::kControl].size < 0x150) return nullptr;
+    uint8_t is[2];
+    if (!g_link.mem.get(v[wb::parts::kControl].at + 0x14D, is, 2) || is[0] > 1 || is[1] > 1) return nullptr;   // two yes/no bytes there
+    at = v[wb::parts::kControl].at;
+    return reinterpret_cast<uint8_t*>(at);
+}
+
+// What the gearbox and the driver inputs hold, to compare with a recording.
+void reverseDump(const wchar_t* what, uint8_t* inputs) {
+    auto hex = [](uint64_t at, int from, int to) {
+        std::wstring t;
+        for (int i = from; i < to; i += 4) { uint32_t w = 0; t += g_link.mem.get(at + static_cast<uint64_t>(i), &w, 4) ? fmt(L" %X", w) : L" ?"; }
+        return t;
+    };
+    if (uint8_t* const gb = g_playerGbPub.load()) log(fmt(L"Reverse, %ls: gearbox +50", what) + hex(reinterpret_cast<uint64_t>(gb), 0x50, 0xE4));
+    if (inputs) log(fmt(L"Reverse, %ls: inputs +0F0", what) + hex(reinterpret_cast<uint64_t>(inputs), 0xF0, 0x160));
+}
+
 void directTick(Natives& n, bool driving, const Entity& veh) {
+    struct Release {   // the flag goes back when the car isn't in reverse any more, or this stops
+        bool keep = false;
+        ~Release() { if (!keep) if (uint8_t* const f = g_backward.exchange(nullptr)) *f = 0; }
+    } release;
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
     static bool off = false, said = false, confirmed = false;
     static wb::gamecar::Follows follows;
@@ -14895,8 +14929,27 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
         }
     }
     was = steer;
-    const bool took[3] = {give(steerId, wb::gamecar::steerControl(steer)), give(gasId, wb::gamecar::pedalControl(g_directGas.load())),
-                          give(brakeId, wb::gamecar::pedalControl(g_directBrake.load()))};
+    // Reverse gear, with the car's own pedals.
+    static wb::gamecar::ReverseWay reverse;
+    const bool backing = needed && g_gearShown.load() == 0 && g_manualActive.load() && g_carGas.load() >= 0.f;
+    if (backing) {
+        static const wchar_t* const kWays[] = {L"the car's pedal and its backward flag", L"the controls alone", L"the controls and the flag", L"the pedal and the flag without the controls"};
+        uint8_t* const inputs = carInputs(now);
+        const int was_ = reverse.way(), r = reverse.step(now, g_carGas.load(), g_forwardMs.load(), g_speedMs.load());
+        if (r > 0) { log(fmt(L"Reverse: the car moves with %ls.", kWays[was_])); reverseDump(L"moving", inputs); }
+        if (r < 0) {
+            log(fmt(L"Reverse: no movement with %ls%ls.", kWays[was_], r < -1 ? L"; none of the ways works, from the start again" : inputs ? L"; trying the next way" : L" (the car's inputs weren't found); trying the next way"));
+            reverseDump(L"standing", inputs);
+        }
+        if (inputs && reverse.flag() && g_carGas.load() > 0.01f) {
+            inputs[wb::gamecar::kBackwardAt] = 1;
+            g_backward.store(inputs + wb::gamecar::kBackwardAt);
+            release.keep = true;
+        }
+    }
+    const bool quiet = backing && !reverse.controls();      // no triggers this time
+    const bool took[3] = {give(steerId, wb::gamecar::steerControl(steer)), give(gasId, quiet ? 0.0 : wb::gamecar::pedalControl(g_directGas.load())),
+                          give(brakeId, quiet ? 0.0 : wb::gamecar::pedalControl(g_directBrake.load()))};
     if (needed) {
         static const uint32_t handId = joaat("INPUT_VEH_HANDBRAKE"), hornId = joaat("INPUT_VEH_HORN");
         if (g_studyHandbrake.load()) give(handId, 1.0);
@@ -14911,7 +14964,7 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
         const float gas = std::clamp(ownGas, 0.f, 1.f), brake = std::clamp(g_carBrake.load(), 0.f, 1.f);
         static bool pedalSaid = false;
         bool pressed = false, askedPedal = false;
-        if (press && veh.valid() && ownGas >= 0.f) {   // a released pedal is said too, or the last press lasts on
+        if (press && veh.valid() && ownGas >= 0.f && (!backing || reverse.pedals() || brake > 0.01f)) {   // a released pedal is said too, or the last press lasts on
             askedPedal = gas > 0.01f || brake > 0.01f;
             pressed = press(veh, 0, gas, 100) != FALSE;
             pressed = press(veh, 1, brake, 100) != FALSE && pressed;

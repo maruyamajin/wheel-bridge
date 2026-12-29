@@ -201,5 +201,27 @@ int main() {
         assert(is(carPedals(false, false, 0, 1, 0, 1, 0), false, 0, 0) && is(carPedals(false, false, 0, 1, 1, 0, -4), false, 0, 0));   // the game's own gears: it reverses
         assert(is(carPedals(false, false, 0, 1, 0, 1, 9), true, 0, 1) && is(carPedals(false, false, 1, 0, 1, 0, 0), true, 1, 0) && is(carPedals(true, false, NAN, -1, 0, 0, 0), true, 0, 0));
     }
+    {   // Which way gets the car into reverse: tried in turn at rest, kept once it moves backward.
+        ReverseWay w; uint64_t t = 1000;
+        assert(w.pedals() && w.flag() && w.controls());
+        for (int i = 0; i < 100; ++i) assert(w.step(t += 30, 0.1, 0, 0) == 0);            // no gas: nothing is judged
+        for (int i = 0; i < 40; ++i) assert(w.step(t += 30, 1, 0.2, 0.2) == 0);
+        for (int i = 0; i < 20; ++i) assert(w.step(t += 30, 1, 3, 3) == 0);               // rolling forward says nothing
+        assert(w.way() == ReverseWay::kFlag);
+        int r = 0, n = 0;
+        while (!(r = w.step(t += 30, 1, 0, 0))) ++n;
+        assert(r == -1 && n >= 49 && n <= 52 && w.way() == ReverseWay::kControls && !w.pedals() && !w.flag());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -1 && w.way() == ReverseWay::kBoth && !w.pedals() && w.flag());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -1 && w.way() == ReverseWay::kFlagAlone && !w.controls());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -2 && w.way() == ReverseWay::kFlag && !w.found());
+        assert(w.step(t += 30, 1, -0.3, 0.3) == 0 && w.step(t += 30, 1, -0.8, 0.8) == 1 && w.found());
+        for (int i = 0; i < 200; ++i) assert(w.step(t += 30, 1, 0, 0) == 0);              // kept, also against a wall
+        assert(w.way() == ReverseWay::kFlag);
+        ReverseWay h; t = 9000;                                                           // already rolling backward down a hill proves nothing
+        assert(h.step(t += 30, 1, -2, 2) == 0 && h.step(t += 30, 1, -3, 3) == 0 && !h.found());
+    }
     std::puts("game_car ok");
 }
