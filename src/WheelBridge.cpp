@@ -14835,7 +14835,7 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
 // Needed, not chosen, where the game listens to one controller only and that is
 // another one (larp and its forks with a DualSense plugged in): there it is the
 // only way in, so it stays on, and brings the handbrake and the horn too.
-void directTick(Natives& n, bool driving) {
+void directTick(Natives& n, bool driving, const Entity& veh) {
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
     static bool off = false, said = false, confirmed = false;
     static wb::gamecar::Follows follows;
@@ -14886,12 +14886,38 @@ void directTick(Natives& n, bool driving) {
         static const uint32_t handId = joaat("INPUT_VEH_HANDBRAKE"), hornId = joaat("INPUT_VEH_HORN");
         if (g_studyHandbrake.load()) give(handId, 1.0);
         if (g_nitroHeld.load()) give(hornId, 1.0);
-        // The first half minute: what was asked and what the car took, to check a runtime by its log.
+        // Where the game takes the steering that way but not the pedals (seen on
+        // Larp More Better): the car's own pedals, pressed by ViceHook's function,
+        // which goes past whatever controller the game listens to. 100 ms at a
+        // time, so they come up by themselves when this stops.
+        using Pedal = BOOL (*)(Entity, int, float, int);
+        static const auto press = proc<Pedal>(GetModuleHandleW(L"ViceHook.dll"), "vehiclePedal");
+        const float gas = std::clamp(g_directGas.load(), 0.f, 1.f), brake = std::clamp(g_directBrake.load(), 0.f, 1.f);
+        static bool pedalSaid = false;
+        bool pressed = false, askedPedal = false;
+        if (press && veh.valid()) {
+            if (gas > 0.01f) { askedPedal = true; pressed = press(veh, 0, gas, 100) != FALSE; }
+            if (brake > 0.01f) { askedPedal = true; pressed = press(veh, 1, brake, 100) != FALSE || pressed; }
+        }
+        if (!pedalSaid && (askedPedal || !press)) {
+            pedalSaid = true;
+            log(!press ? L"Direct input: this ViceHook can't press the car's own pedals (0.29.2 or newer can)." :
+                pressed ? L"Direct input: gas and brake press the car's own pedals." : L"Direct input: the car's own pedals couldn't be pressed (see ViceHook.log).");
+        }
+        // The first minute: what was asked and what the car took, to check a runtime by its log.
         static uint64_t sayAt = 0; static int says = 0;
-        if (says < 30 && now - sayAt > 1000 && g_gameCar.fresh(now) && g_gameCar.carOk && (std::fabs(steer) > 0.1 || g_directGas.load() > 0.1f || g_directBrake.load() > 0.1f)) {
+        if (says < 60 && now - sayAt > 1000 && (std::fabs(steer) > 0.1 || gas > 0.1f || brake > 0.1f)) {
             sayAt = now; ++says;
-            log(fmt(L"Direct input check: asked steering %.2f gas %.2f brake %.2f handbrake %d; the car has %.2f %.2f %.2f %d.", steer, double(g_directGas.load()), double(g_directBrake.load()),
-                    int(g_studyHandbrake.load()), double(g_gameCar.car.steer), double(g_gameCar.car.throttle), double(g_gameCar.car.brake), int(g_gameCar.car.handbrake)));
+            constexpr uint64_t kNow = 0xACD84A9C13C36472ull;   // GET_CONTROL_NORMAL
+            auto control = [&](uint32_t id) {
+                float f = -9; const uint64_t* r = n.has(kNow) ? n.run(kNow, {0, id}) : nullptr;
+                if (r) std::memcpy(&f, r, sizeof(f));
+                return double(f);
+            };
+            log(fmt(L"Direct input check: asked steering %.2f gas %.2f brake %.2f handbrake %d (gear %d); the game's controls %.2f %.2f %.2f; pedals pressed %d; the car has %.2f %.2f %.2f %d (read %d, object %llX), engine %.0f rad/s, %.0f km/h.",
+                    steer, double(gas), double(brake), int(g_studyHandbrake.load()), g_gearShown.load(), control(steerId), control(gasId), control(brakeId), int(pressed),
+                    double(g_gameCar.car.steer), double(g_gameCar.car.throttle), double(g_gameCar.car.brake), int(g_gameCar.car.handbrake), int(g_gameCar.fresh(now) && g_gameCar.carOk),
+                    static_cast<unsigned long long>(g_gameCar.object), double(g_engineRadS.load()), g_speedMs.load() * 3.6));
         }
     }
     static const wchar_t* const kWhat[3] = {L"steering", L"throttle", L"brake"};
@@ -15684,7 +15710,7 @@ void scriptMain() {
                 }
             }
             const bool replaying = replay::timed(natives, camVeh, ped, driving, speed);
-            directTick(natives, driving && !replaying);
+            directTick(natives, driving && !replaying, camVeh);
             gyroTick(natives, driving && !replaying);
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
 #if WB_RESEARCH
