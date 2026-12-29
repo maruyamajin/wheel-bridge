@@ -127,10 +127,11 @@ int main() {
             const double sec = i * 0.03; const double v = sec < 125 ? 0 : sec < 160 ? 12 : 0;
             s.t = sec; s.pos = {x, 0, 0}; s.vel = {v, 0, 0}; t.add(s); x += v * 0.03;
         }
-        assert(t.end() - t.start() < 60.1 && t.end() - t.start() > 59);
+        assert(t.end() - t.start() < 82 && 160 - 125 + 20 <= t.end() - t.start());                  // (60 s back from where it stopped, and 20 s of standing)
         const auto p = t.part(120); assert(p.ok && std::fabs(p.length() - 37.5) < 0.3);
-        const auto q = t.part(30); assert(q.ok && std::fabs(q.length() - 11.5) < 0.3);
-        assert(!t.part(5).ok);                                                                      // it only stood there
+        const auto q = t.part(30); assert(q.ok && std::fabs(q.length() - 30) < 0.3);                      // counted from where it last drove
+        assert(t.part(5).ok && std::fabs(t.part(5).length() - 5) < 0.1);
+        Tape u; for (int i = 0; i < 900; ++i) { s.t = i * 0.03; s.vel = {}; u.add(s); } assert(!u.part(60).ok);      // it only stood there
         t.clear(); assert(t.empty() && !t.part(60).ok && t.add(s) == Tape::kFirst && !t.part(60).ok);
     }
     {   // the clock: the game's timer, through a pause menu, slow motion and its wrap
