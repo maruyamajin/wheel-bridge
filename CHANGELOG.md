@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
+  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4) and the next camera, from the keyboard, the controller or the wheel. A bar shows where you are and goes away by itself, so a screen recording stays clean.
+  - The light and the weather are the ones of then, and the road is empty while it runs. At the end you get your car, the time, the weather and everything else back as they were.
+  - The last 3 minutes are kept (1 to 10, as you set it), in memory only. **Replay on / off** can be a wheel button, a key or two controller buttons.
 - **TV cameras** (View > Camera, new): your car filmed from outside while you drive, cut like a race broadcast.
   - **Director** mixes everything and cuts by itself. **Trackside** puts cameras beside the road, some low, some up high, that follow the car, zoom with it and hand over when it has gone by. **Drone** flies behind or beside. **On the car** shows the wheels, nose, roof and tail.
   - They find their own places on any road: on the ground, beside the lanes, with the car in sight. In a tunnel or a tight street the drone or a car mount takes over.

@@ -223,6 +223,33 @@ private:
     bool cut_ = false;
 };
 
+// The time of day and the weather, about once a second of the drive.
+struct Sky {
+    double t = 0;                                      // on the tape
+    int h = -1, m = 0, s = 0;
+    uint32_t weather = 0;
+    bool ok() const { return h >= 0 && h < 24; }
+    int seconds() const { return h * 3600 + m * 60 + s; }
+};
+inline int apart(int a, int b) {                       // seconds between two times of day, the short way round
+    const int d = ((a - b) % 86400 + 86400) % 86400;
+    return std::min(d, 86400 - d);
+}
+class Skies {
+public:
+    void add(const Sky& s) { if (s.ok() && (all_.empty() || s.t - all_.back().t >= 1)) all_.push_back(s); }
+    void trim(double from) { while (all_.size() > 1 && all_[1].t <= from) all_.pop_front(); }
+    void clear() { all_.clear(); }
+    size_t size() const { return all_.size(); }
+    Sky at(double t) const {
+        Sky last;
+        for (const Sky& s : all_) { if (s.t > t && last.ok()) break; last = s; }
+        return last;
+    }
+private:
+    std::deque<Sky> all_;
+};
+
 // ---------------------------------------------------------------------------
 // The game's clock, in seconds: its own millisecond timer, which the car's
 // physics go by (it stands in the pause menu and slows down in slow motion).
@@ -380,6 +407,7 @@ public:
         phase = kClosing;
     }
     double t() const { return t_; }
+    double cue() const { return cue_; }        // the moment last asked for
     double from() const { return from_; }
     double to() const { return to_; }
     bool on() const { return phase != kOff; }

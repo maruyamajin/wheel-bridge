@@ -27,6 +27,15 @@ constexpr uint64_t kControlNow = 0xACD84A9C13C36472ull;           // GET_CONTROL
 constexpr uint64_t kControlNext = 0x045C4FA1175DA798ull;          // SET_CONTROL_VALUE_NEXT_FRAME (0, control, value)
 constexpr uint64_t kCutscene = 0x5729033625EDA6F2ull;
 constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;           // (vehicle)
+constexpr uint64_t kClockHours = 0x3D4E6E6637D30DF7ull, kClockMinutes = 0x47DC2440B1E9DDCEull, kClockSeconds = 0x9D4A0F7F49EFE541ull;
+constexpr uint64_t kSetClock = 0x04D21127C5AD3A60ull;             // SET_CLOCK_TIME (h, m, s, 0)
+constexpr uint64_t kWeatherNow = 0x4358CD16B414BD51ull;           // GET_PREV_WEATHER_TYPE_HASH_NAME
+constexpr uint64_t kSetWeather = 0x01F6A4A5A6E8B0E5ull;           // SET_WEATHER_TYPE (name, 1, 1, 1, seconds, 1, 0): stays until it is released
+constexpr uint64_t kReleaseWeather = 0xECE1B51627A201A3ull;       // CLEAR_WEATHER_TYPE_PERSIST
+constexpr uint64_t kClearArea = 0x15882A4EC477D569ull;            // (point, radius, 0)
+constexpr uint64_t kMinimap = 0xA1EA197B49682366ull;              // (shown): the game puts it back by itself, so it is said every tick
+// How much traffic and how many people there are, for one frame.
+constexpr uint64_t kDensity[] = {0x03D84ECC9F9C8B14ull, 0x6F1E15F3E06E2BBBull, 0xC729E2B501205689ull, 0x20E10293D13ADD21ull, 0x5E3FC76785AA9EBCull};
 
 enum { kSteer, kGas, kBrake, kHandbrake, kNitroHorn, kControls };
 const uint32_t* controls() {
@@ -40,10 +49,12 @@ struct Home {                      // how it was before
     Entity ped{};
     bool carHurt = true, pedHurt = true, wantedOff = false, engineOff = false;
     double scale = 1, tvMode = 0;
+    wb::replay::Sky sky;
 };
 struct Run {
     wb::replay::GameTime clock;
     wb::replay::Tape tape;
+    wb::replay::Skies skies;
     wb::replay::Show show;
     wb::replay::Follower follow;
     wb::replay::FineTime fine;
@@ -54,11 +65,14 @@ struct Run {
     Sample put;                    // where the car was put last
     bool asked = false, can = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
     int presses = 0, testStep = 0, nones = 0, gearWas = -1;      // nones: how often the turn test said "no effect" (3: it is settled)
-    double real = 0, tick = 0.03, fineWas = 0, rate = 1;
+    double real = 0, tick = 0.03, fineWas = 0, rate = 1, barShown = 0, barAt = 0;
     Vec was, pushed;               // where the car was a tick ago, and the speed it was given
     wb::cabin::Quat testWas;
     TurnAxes axes = TurnAxes::kUnknown;
-    uint64_t loadedAt = 0, blockedAt = 0, keyAt = 0, startedAt = 0;
+    uint64_t loadedAt = 0, blockedAt = 0, keyAt = 0, clearedAt = 0, skyAt = 0;
+    uint32_t weatherSet = 0;       // the weather it has set, 0 none
+    bool clockSet = false;
+    int hints = 0;                 // whose keys the bar names: 0 keyboard, 1 PlayStation, 2 a wheel or another controller
     // For the log.
     int ticks = 0, inputTicks = 0;
     double realRun = 0, steerOff = 0, gasOff = 0;
@@ -82,6 +96,7 @@ Vec speed() { return g_run.tape.at(g_run.show.t()).vel; }
 void leave() { g_run.show.leave(); }
 void key(DWORD k, bool repeat) {
     if (repeat && k != VK_LEFT && k != VK_RIGHT) return;
+    g_run.hints = !g_keyFromPad ? 0 : g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2;
     std::lock_guard<std::mutex> lock(g_keyLock);
     if (g_keys.size() < 16) g_keys.push_back(k);
 }
@@ -153,6 +168,51 @@ void setRate(Natives& n, double rate) {           // held every tick while it is
     n.run(kSetTimeScale, {fcell(rate == 1 ? r.home.scale : rate)});
 }
 
+int whole(Natives& n, uint64_t id) { uint64_t* r = n.has(id) ? n.run(id, {}) : nullptr; return r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1; }
+wb::replay::Sky sky(Natives& n) {
+    wb::replay::Sky k;
+    k.h = whole(n, kClockHours); k.m = std::clamp(whole(n, kClockMinutes), 0, 59); k.s = std::clamp(whole(n, kClockSeconds), 0, 59);
+    k.weather = n.has(kWeatherNow) ? static_cast<uint32_t>(whole(n, kWeatherNow)) : 0;
+    return k;
+}
+// The light and the weather of then. The game's clock runs on by itself, so it is only
+// set at a cut, and when it is off by more than two of its minutes.
+void setSky(Natives& n, const wb::replay::Sky& want, bool cut) {
+    Run& r = g_run;
+    if (!want.ok()) return;
+    const wb::replay::Sky now = sky(n);
+    if (n.has(kSetClock) && now.ok() && wb::replay::apart(now.seconds(), want.seconds()) > (cut ? 20 : 120)) {
+        n.run(kSetClock, {static_cast<uint64_t>(want.h), static_cast<uint64_t>(want.m), static_cast<uint64_t>(want.s), 0});
+        r.clockSet = true;
+    }
+    if (want.weather && n.has(kSetWeather) && (r.weatherSet ? r.weatherSet : now.weather) != want.weather) {
+        n.run(kSetWeather, {want.weather, 1, 1, 1, fcell(cut ? 0 : 8), 1, 0});
+        r.weatherSet = want.weather;
+    }
+}
+void resetSky(Natives& n) {
+    Run& r = g_run;
+    const auto& h = r.home.sky;
+    if (r.clockSet && h.ok()) n.run(kSetClock, {static_cast<uint64_t>(h.h), static_cast<uint64_t>(h.m), static_cast<uint64_t>(h.s), 0});
+    if (r.weatherSet) {
+        if (h.weather && h.weather != r.weatherSet) n.run(kSetWeather, {h.weather, 1, 1, 1, fcell(0), 1, 0});
+        if (n.has(kReleaseWeather)) n.run(kReleaseWeather, {});
+    }
+    r.clockSet = false; r.weatherSet = 0;
+}
+// Nobody in the way: no new traffic and no people while it runs, and what is there
+// goes, around the car and along the way ahead.
+void emptyRoad(Natives& n, bool cut) {
+    Run& r = g_run;
+    for (uint64_t id : kDensity) if (n.has(id)) n.run(id, {fcell(0)});
+    const uint64_t now = GetTickCount64();
+    if (!n.has(kClearArea) || (!cut && now - r.clearedAt < 500)) return;
+    r.clearedAt = now;
+    auto clear = [&](const Vec& at, double radius) { uint64_t a, b; vcells(at, a, b); n.run(kClearArea, {a, b, fcell(radius), 0}); };
+    if (cut) { clear(r.put.pos, 80); for (double t : {1.5, 3.0, 4.5}) clear(line(t, nullptr), 45); }
+    clear(line(6, nullptr), 45);
+}
+
 // ---------------------------------------------------------------------------
 // The tape.
 void ask(Natives& n) {
@@ -195,7 +255,16 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (revs && gear < 0) s.flags |= wb::replay::kFree;
     if (!padDrives() && g_manualActive.load() && (g_clutchIn.load() || g_neutral.load() || g_stalled.load())) s.flags |= wb::replay::kFree;
     if (!padDrives()) { s.flags |= wb::replay::kRim; s.rim = wb::probe::g_wheelDeg.load(); }
-    if (r.tape.add(s, r.clock.good() ? 0.0012 : 0.010) == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
+    const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
+    if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
+    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) r.skies.clear();
+    if (now - r.skyAt >= 1000 || !r.skies.size()) {
+        r.skyAt = now;
+        wb::replay::Sky k = sky(n);
+        k.t = r.tape.end();
+        r.skies.add(k);
+        r.skies.trim(r.tape.start());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -224,6 +293,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     h.scale = std::clamp(number(n, kGetTimeScale, {}, 1), 0.1, 2.0);
     h.engineOff = !flag(n, kEngineRuns, {veh.a, veh.b}, true);
     h.tvMode = g_tvMode;
+    h.sky = sky(n);
     r.home = h;
     r.tape.interrupt();
     r.taken = r.rolling = r.told = false;
@@ -231,7 +301,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     r.follow = {};
     r.ticks = r.inputTicks = 0; r.realRun = r.steerOff = r.gasOff = 0;
     r.blockedAt = 0;
-    r.keyAt = r.startedAt = GetTickCount64();
+    r.keyAt = GetTickCount64();
     { std::lock_guard<std::mutex> lock(g_keyLock); g_keys.clear(); }
     hurt(n, veh, false); hurt(n, ped, false);
     if (!h.wantedOff && n.has(kSetWantedOff)) n.run(kSetWantedOff, {ped.a, ped.b, 1});
@@ -250,6 +320,8 @@ void restore(Natives& n, const Entity& veh) {
     Run& r = g_run;
     replaylink::on.store(false);
     setRate(n, 1);
+    resetSky(n);
+    if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {1});
     if (veh.valid()) {
         if (r.frozen) freeze(n, veh, false);
         hurt(n, veh, r.home.carHurt);
@@ -258,6 +330,7 @@ void restore(Natives& n, const Entity& veh) {
     hurt(n, r.home.ped, r.home.pedHurt);
     if (!r.home.wantedOff && n.has(kSetWantedOff)) n.run(kSetWantedOff, {r.home.ped.a, r.home.ped.b, 0});
     g_tvMode = r.home.tvMode;
+    g_driftAngle.store(0); g_gLat.store(0); g_gLong.store(0);
     r.taken = r.rolling = false;
     r.tape.interrupt();
     if (r.ticks > 0) {
@@ -441,6 +514,11 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     if (!r.taken) { setRate(n, 1); return true; }     // getting dark for the first time: still yours
     setRate(n, go.rate);
+    if (go.phase != Show::kReturning && !go.restore) {
+        if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {0});
+        if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, r.skies.at(go.t), go.put); }
+        emptyRoad(n, go.put);
+    }
     const State want = r.tape.at(go.t);
     if (go.restore) {
         put(n, veh, r.home.at.pos, r.home.at.euler);
@@ -477,9 +555,14 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
             r.gasOff += std::fabs(std::max(want.gas, want.brake) - std::max(g_gameCar.car.throttle, g_gameCar.car.brake));
         }
     }
-    // For the cameras: the car's own movement, as the drive had it.
+    // For the cameras and the telemetry: the car's own movement, as the drive had it.
     const Vec own = wb::replay::rotate(wb::cabin::conj(want.q), want.vel);
     g_camMotion = {want.turn.z * 57.29578, own.x, own.y, real};
+    const double flat = std::hypot(own.x, own.y), slide = flat > 5 ? std::fabs(std::atan2(own.x, std::max(0.01, own.y))) * 57.29578 : 0;
+    const double gain = (wb::cam::length(r.tape.at(go.t + 0.1).vel) - wb::cam::length(r.tape.at(go.t - 0.1).vel)) / 0.2;
+    g_driftAngle.store(slide > 10 && !want.is(wb::replay::kAir) ? static_cast<float>(slide) : 0.0f);
+    g_gLat.store(static_cast<float>(std::clamp(want.turn.z * flat / 9.81, -3.0, 3.0)));
+    g_gLong.store(static_cast<float>(std::clamp(-gain / 9.81, -3.0, 3.0)));
     return true;
 }
 // At once, wherever things are: a reload or the end of the plugin.
@@ -491,7 +574,39 @@ void drop(Natives& n) {
 }
 
 // ---------------------------------------------------------------------------
-// The screen: black where the car is moved, and the bar.
+// The screen: black where the car is moved, and the bar, which goes by itself while
+// the replay runs, so a recording of the screen stays clean.
+void bar(float shown) {
+    const Run& r = g_run;
+    const wb::replay::Show& s = r.show;
+    auto faded = [&](uint32_t rgba, float k) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>(std::lround((rgba & 0xFF) * k * shown)); };
+    const float w = 0.46f, h = 0.076f, x = 0.5f - w / 2, y = 0.876f, in = 0.014f, a = windowAspect();
+    g_ui.rect(x, y, w, h, faded(0x0E1116FF, 0.86f));
+    g_ui.rect(x, y, 0.003f, h, faded(themeAccent(), 1));
+    const bool blink = !s.paused && !s.ended && (GetTickCount64() / 600) % 2 == 0;
+    g_ui.rect(x + in, y + 0.0155f, 0.0065f, 0.0065f * a, faded(0xFF3B30FF, blink ? 1.0f : 0.45f));
+    themeText("REPLAY", x + in + 0.013f, y + 0.011f, 0.021f, 0, 0, shown);
+    static const char* const kSlow[] = {"", "Slow motion 1/2", "Slow motion 1/4"};
+    const int cam = std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1);
+    std::string state = s.leaving() ? "Going back..." : s.ended ? "The end" : s.paused ? "Paused" : cam ? wb::tv::kModeNames[cam] : "Your own view";
+    if (!s.leaving() && !s.ended && !s.paused && s.speed) state += std::string("   ") + kSlow[std::clamp(s.speed, 0, 2)];
+    themeText(state, 0.5f, y + 0.0125f, 0.018f, 1, 1, shown);
+    char at[16], all[16];
+    const double t = s.phase == Show::kPlacing || s.runningIn() ? s.cue() : s.t();
+    wb::replay::clockText(t - s.from(), at, sizeof at);
+    wb::replay::clockText(s.to() - s.from(), all, sizeof all);
+    themeText(std::string(at) + " / " + all, x + w - in, y + 0.011f, 0.021f, 2, 3, shown);
+    const float tx = x + in, tw = w - 2 * in, ty = y + 0.041f, th = 0.0055f;
+    const float k = static_cast<float>(std::clamp((t - s.from()) / std::max(0.1, s.to() - s.from()), 0.0, 1.0));
+    g_ui.rect(tx, ty, tw, th, faded(themeTrack(), 1));
+    g_ui.rect(tx, ty, tw * k, th, faded(themeAccent(), 1));
+    g_ui.rect(tx + tw * k - 0.0012f, ty - 0.004f, 0.0024f, th + 0.008f, faded(0xFFFFFFFF, 1));
+    static const char* const kHints[3][2] = {
+        {"Enter pause     Left / Right 5 s     Up camera     Down slow motion     Backspace out", "Enter again     Left back     Backspace out"},
+        {"Cross pause     Left / Right 5 s     Up camera     Down slow motion     Circle out", "Cross again     Left back     Circle out"},
+        {"A pause     Left / Right 5 s     Up camera     Down slow motion     B out", "A again     Left back     B out"}};
+    themeText(kHints[std::clamp(r.hints, 0, 2)][s.ended ? 1 : 0], 0.5f, y + 0.0545f, 0.0145f, 1, 1, 0.8f * shown);
+}
 void draw() {
     Run& r = g_run;
     if (!g_ui.ok) return;
@@ -499,5 +614,11 @@ void draw() {
         g_ui.rect(0, 0, 1, 1, static_cast<uint32_t>(std::lround(std::clamp(r.now.dark, 0.0, 1.0) * 255)));
         if (r.show.on() && r.now.dark >= 1 && r.now.hold && r.show.longWay) themeText("Loading the road there...", 0.5f, 0.48f, 0.022f, 1, 1, 0.9f);
     }
+    if (!r.show.on() || g_menuOpen) { r.barShown = 0; return; }
+    const bool wanted = r.show.paused || r.show.ended || GetTickCount64() - r.keyAt < 4000;
+    const double real = hudSeconds();
+    r.barShown = std::clamp(r.barShown + (wanted ? 1 : -1) * std::clamp(real - r.barAt, 0.0, 0.1) / 0.25, 0.0, 1.0);
+    r.barAt = real;
+    if (r.barShown > 0.01) bar(static_cast<float>(r.barShown));
 }
 }  // namespace replay

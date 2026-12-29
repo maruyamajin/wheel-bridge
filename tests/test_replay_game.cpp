@@ -63,6 +63,7 @@ static struct World {
     int jumps = 0, seenJumps = 0;
     V lastPos;
     std::set<uint64_t> missing, unknown;
+    double clock = 18 * 3600; uint32_t weather = 0xAA01, forced = 0; bool map = true; int cleared = 0, crowded = 0;
     std::mt19937 rng{4};
 } w;
 static const Entity kPed{1, 2}, kCar{7, 8};
@@ -76,6 +77,7 @@ static void frame(double real) {
     g_simT += real;
     const double dt = real * std::max(0.01, w.scale);
     w.ms += dt * 1000; ++w.frames;
+    w.clock = std::fmod(w.clock + dt * 30, 86400.0); if (w.frames % 97 == 0) w.map = true;      // (the game's own scripts put the map back now and then)
     // Which inputs reach the car: the plugin's by name, then the pad's, then the human's.
     w.now = w.next; w.next.clear();
     Input in = w.driver ? w.driver(dt) : w.human;
@@ -100,8 +102,9 @@ static void frame(double real) {
     if (wb::cam::length(w.car.pos - w.lastPos) > 0.6 + 80 * dt) { ++w.jumps; if (w.blackBefore < 0.999 || w.black < 0.999) ++w.seenJumps; }
     w.lastPos = w.car.pos;
 }
+static double g_barAlpha = 0, g_barNow = 0;                      // of the word REPLAY: drawn in the last tick, and in this one
 static void simWait(DWORD) {
-    w.blackBefore = w.black; w.black = w.blackNow; w.blackNow = 0;
+    w.blackBefore = w.black; w.black = w.blackNow; w.blackNow = 0; g_barAlpha = g_barNow; g_barNow = 0;
     ++w.ticks;
     for (int k = w.tickLeast + int(w.rng() % (w.tickMost - w.tickLeast + 1)); k > 0; --k) frame(w.hitches && w.rng() % 200 == 0 ? 0.11 : 1 / w.fps);
     if (onTick) onTick();
@@ -170,6 +173,16 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[rp::kControlNow] = [] { const uint32_t h = uint32_t(args.at(1)); const auto& i = w.human;
         retF(h == hashOf("INPUT_VEH_MOVE_LR") ? i.steer : h == hashOf("INPUT_VEH_ACCELERATE") ? i.gas : h == hashOf("INPUT_VEH_BRAKE") ? i.brake : h == hashOf("INPUT_VEH_HANDBRAKE") ? double(i.hand) : h == hashOf("INPUT_VEH_HORN") ? double(w.humanHorn) : 0.0); };
     m[rp::kControlNext] = [] { assert(args.size() == 3 && args[0] == 0); w.next[uint32_t(args[1])] = float(fArg(2)); ret[0] = 1; };
+    m[rp::kClockHours] = [] { ret[0] = uint64_t(w.clock) / 3600; };
+    m[rp::kClockMinutes] = [] { ret[0] = uint64_t(w.clock) / 60 % 60; };
+    m[rp::kClockSeconds] = [] { ret[0] = uint64_t(w.clock) % 60; };
+    m[rp::kSetClock] = [] { assert(args.size() == 4 && args[0] < 24 && args[1] < 60 && args[2] < 60); w.clock = double(args[0] * 3600 + args[1] * 60 + args[2]); };
+    m[rp::kWeatherNow] = [] { ret[0] = w.forced ? w.forced : w.weather; };
+    m[rp::kSetWeather] = [] { assert(args.size() == 7 && fArg(4) >= 0); w.forced = uint32_t(args[0]); };
+    m[rp::kReleaseWeather] = [] { w.forced = 0; };
+    m[rp::kMinimap] = [] { w.map = args.at(0) != 0; };
+    m[rp::kClearArea] = [] { assert(args.size() == 4 && args[3] == 0 && fArg(2) > 5 && fArg(2) < 120); ++w.cleared; };
+    for (uint64_t id : rp::kDensity) m[id] = [] { assert(args.size() == 1 && fArg(0) == 0); ++w.crowded; };
     m[kIsEntityInAir] = [] { ret[0] = w.car.onGround == 0; };
     // The cameras (tests/test_tv_game.cpp has them in full).
     auto cam = []() -> SimCam& { const int id = int(int32_t(args.at(0))); assert(w.cams.count(id)); return w.cams[id]; };
@@ -199,7 +212,8 @@ static BOOL fExists(uint64_t id) { if (!kNatives.count(id)) { w.unknown.insert(i
 static uint64_t* fCall() { std::memset(ret, 0, sizeof ret); if (w.missing.count(fn)) { SAY("called though missing: %llX\n", static_cast<unsigned long long>(fn)); assert(false); } const auto i = kNatives.find(fn); if (i == kNatives.end()) { std::fprintf(stderr, "not expected: %llX\n", static_cast<unsigned long long>(fn)); assert(false); } i->second(); return ret; }
 static std::vector<std::string> written;
 static void dRect(float x, float y, float cx, float cy, uint32_t rgba) { if (x == 0 && y == 0 && cx == 1 && cy == 1) w.blackNow = (rgba & 0xFF) / 255.0; }
-static void dText(const char* s, float, float, float, uint32_t, int) { if (written.size() < 4000) written.push_back(s); }
+static void dText(const char* s, float, float, float, uint32_t c, int) { if (written.size() < 4000) written.push_back(s); if (!std::strcmp(s, "REPLAY")) g_barNow = (c & 0xFF) / 255.0; }
+static bool wrote(const char* part) { for (const auto& s : written) if (s.find(part) != std::string::npos) return true; return false; }
 static void dReg(void*) {}
 static void dBlock(uint32_t) {}
 static void dKey(int) {}
@@ -227,6 +241,7 @@ static void runFor(double seconds, const std::function<void()>& each = {}) {
 static void press(int vk) { onKey(vk, 0, 0, FALSE, FALSE, FALSE, FALSE); onKey(vk, 0, 0, FALSE, FALSE, TRUE, TRUE); }
 static void askAgain() { rp::g_run.axes = wb::replay::TurnAxes::kUnknown; rp::g_run.nones = 0; }
 static void replayKey() { replaylink::presses.fetch_add(1); }
+static void option(const wchar_t* key, bool on) { iniWrite(L"Replay", key, on ? L"1" : L"0", iniFile().c_str()); }      // (read again by every loop)
 static void unload() { loop([] { onPluginUnload(); g_stopWorker.store(false); return false; }); }      // as Insert does, between two ticks
 static replaycar::Driver g_driver;
 static void driveFor(double seconds) {                              // drives, then stops and waits
@@ -254,7 +269,7 @@ static void look() {                                                // compares 
 }
 static bool asBefore(const V& pos, const wb::cabin::Quat& q) {
     const double off = wb::cam::length(w.car.pos - pos), turned = wb::cam::length(wb::replay::turnBetween(w.car.q, q)) * 57.3;
-    const bool ok = off < 0.15 && turned < 1.0 && w.scale == 1 && w.carHurt && w.pedHurt && !w.wantedOff && !w.car.frozen && !replaylink::on.load() && w.cams.empty() && !w.scripted && w.blackNow == 0 && w.black == 0;
+    const bool ok = off < 0.15 && turned < 1.0 && w.forced == 0 && w.scale == 1 && w.carHurt && w.pedHurt && !w.wantedOff && !w.car.frozen && !replaylink::on.load() && w.cams.empty() && !w.scripted && w.blackNow == 0 && w.black == 0;
     if (!ok) SAY("  not as before: %.3f m off, %.2f degrees, speed of the game %.2f, hurt %d %d, wanted off %d, frozen %d, on %d, cameras %d, black %.2f\n", off, turned, w.scale, w.carHurt, w.pedHurt, w.wantedOff, w.car.frozen, int(replaylink::on.load()), int(w.cams.size()), w.black);
     return ok;
 }
@@ -355,6 +370,24 @@ int main() {
         const double t4 = r.show.t(); press(VK_RIGHT); runFor(2); assert(r.show.t() > t4 + 4 && w.seenJumps == 0);
         replayKey(); runFor(3); assert(!rp::active() && asBefore(home, homeQ));
         assert(w.disabled.count(hashOf("INPUT_VEH_EXIT")) && !w.disabled.count(hashOf("INPUT_VEH_ACCELERATE")) && !w.disabled.count(hashOf("INPUT_VEH_HORN")));
+    }
+    {   // the bar: there at the start and after a key, gone by itself, and staying while it is paused
+        const auto bar = [&](double wait) { runFor(wait); return g_barAlpha; };
+        written.clear(); g_tvMode = 0; start(1.5); assert(wrote("REPLAY") && wrote("Director") && wrote("Enter pause") && wrote("0:0"));
+        assert(bar(6) < 0.05); written.clear(); press(VK_DOWN); assert(bar(1) > 0.9 && wrote("Slow motion 1/2")); assert(bar(6) < 0.05);
+        press(VK_RETURN); assert(bar(20) > 0.9 && wrote("Paused")); written.clear(); g_menuOpen = true; runFor(1); assert(!wrote("REPLAY")); g_menuOpen = false;
+        press(VK_RETURN); press(VK_DOWN); press(VK_DOWN); for (int i = 0; i < 40; ++i) { press(VK_RIGHT); runFor(0.7); } runFor(6); written.clear(); runFor(0.5); assert(wrote("The end"));
+        press(VK_BACK); runFor(4); assert(!rp::active()); written.clear(); runFor(1); assert(!wrote("REPLAY"));
+        w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);
+    }
+    {   // the light and the weather of then, and yours again after it
+        const double before = w.clock; const uint32_t weather = w.weather; const auto& r = rp::g_run; int looked = 0, mapped = 0;
+        w.clock = 3 * 3600; w.weather = 0xBB02; replayKey(); const double end = g_simT + 25;          // it is night by now, and raining
+        loop([&] { if (rp::active() && r.show.phase == Show::kRunning && !r.show.runningIn()) { const auto s = r.skies.at(r.show.t()); assert(s.ok() && wb::replay::apart(int(w.clock), s.seconds()) < 200 && (w.forced ? w.forced : w.weather) == s.weather && s.weather == weather); mapped += w.map; ++looked; } return g_simT < end; });
+        assert(looked > 300 && mapped < looked / 20 && w.cleared > 10 && w.crowded > 300); press(VK_BACK); runFor(4);
+        assert(!rp::active() && std::fabs(w.clock - 3 * 3600) < 200 && w.forced == 0 && w.weather == 0xBB02 && w.map); (void)before; w.weather = weather;
+        option(L"TimeAndWeather", false); option(L"HideMinimap", false); start(5); assert(wb::replay::apart(int(w.clock), 3 * 3600) < 600 && w.forced == 0 && w.map); press(VK_BACK); runFor(4); assert(!rp::active() && w.map);
+        option(L"TimeAndWeather", true); option(L"HideMinimap", true);
     }
     {   // any keys, at any moment
         std::mt19937 rng(11); static const int keys[] = {VK_RETURN, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SPACE, 'K', VK_BACK};

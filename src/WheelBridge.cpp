@@ -556,6 +556,8 @@ struct Config {
         bool keep = true;              // the last minutes of driving are kept, for a replay
         double minutes = 3;            // so many
         double camera = 1;             // filmed by: a TV camera mode, 0 = your own view
+        bool sky = true;               // the time of day and the weather of then
+        bool hideMap = true;           // no minimap while it runs
     } replay;
     struct SimHub {
         bool enabled = false;          // send the car to SimHub (Forza Horizon format, 127.0.0.1 only)
@@ -646,6 +648,7 @@ bool g_lightTest = false;
 int g_lightStep = 0;
 extern double g_recordView;              // RecordViews.inl
 extern double g_tvMode;                  // TvCameras.inl
+thread_local bool g_keyFromPad = false;  // onKey was called for a controller's or a wheel's button (processPadKeys)
 namespace replay {                       // Replay.inl
 bool active();                           // a replay is on
 bool moving();                           // its car is being put somewhere, behind a black screen
@@ -1596,6 +1599,8 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
     c.replay.keep = iniBool(L"Replay", L"Keep", true);
     c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
+    c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
+    c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
     c.replay.camera = std::round(std::clamp(iniDouble(L"Replay", L"Camera", 1.0), 0.0, wb::tv::kModes - 1.0));
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
@@ -1737,6 +1742,7 @@ std::atomic<bool> hand{false}, horn{false}, freed{false};
 std::atomic<int> gear{-1};                          // 0 reverse, 1.. forward, -1 the game's choice
 std::atomic<uint64_t> at{0};
 std::atomic<int> presses{0};                        // the "Replay" button
+std::atomic<bool> byWheel{false};                   // the last of its keys came from the wheel
 }
 bool replayToPad(uint64_t now) {
     using namespace replaylink;
@@ -3698,6 +3704,7 @@ void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
                (!lay.withRight || p.right);
     const auto events = nav.step(p, now, g_menuUiNow.load(), lay.withRight ? 0 : wb::padmenu::kToggleHoldMs);
     if (events.empty()) return;
+    replaylink::byWheel.store(false);
     std::lock_guard<std::mutex> lock(g_padKeyLock);
     for (const auto& e : events)
         if (g_padKeys.size() < 64) g_padKeys.push_back({static_cast<int>(e.key), e.repeat});
@@ -4275,7 +4282,7 @@ void runWheel() {
                 d|=rawDown(g_live.buttonSource[1]) ? 32u : 0u;
                 static const int kKeys[6]={wb::padmenu::kUp,wb::padmenu::kDown,wb::padmenu::kLeft,wb::padmenu::kRight,wb::padmenu::kConfirm,wb::padmenu::kBack};
                 std::lock_guard<std::mutex> lock(g_padKeyLock);
-                for (int i=0;i<6;++i) if (((d&~hatWas)>>i)&1 && g_padKeys.size()<64) g_padKeys.push_back({kKeys[i],false});
+                for (int i=0;i<6;++i) if (((d&~hatWas)>>i)&1 && g_padKeys.size()<64) { g_padKeys.push_back({kKeys[i],false}); replaylink::byWheel.store(true); }
                 hatWas=d;
             } else hatWas=~0u;
         }
@@ -7194,6 +7201,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
     {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
     {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},
+    {"Time and weather of then", "The replay has the light and the weather your drive had. Yours come back after it."},
+    {"Hide the minimap", "No minimap of the game's while a replay runs."},
     {"Keep the last minutes", "Wheel Bridge remembers your driving while you drive, in memory only. Off: nothing is kept, and there is no replay."},
     {"Longest TV shot", "A shot ends when the car has gone by or can't be seen any more, and at the latest after about this many seconds."},
     {"TV zoom", "How close the cameras by the road zoom in on the car, and how close the drone looks."},
@@ -7734,6 +7743,8 @@ void buildMenu() {
         Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         num("Filmed by", L"Replay", L"Camera", &c.replay.camera, 1, 0, wb::tv::kModes - 1, 1, "", 0),
+        tog("Time and weather of then", L"Replay", L"TimeAndWeather", &c.replay.sky),
+        tog("Hide the minimap", L"Replay", L"HideMinimap", &c.replay.hideMap),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
         head("Camera"),
         sub("Camera settings"),
@@ -11363,7 +11374,9 @@ void processPadKeys() {
             case kToggle: vk = g_menuKey ? g_menuKey : VK_OEM_5; break;
             default: break;
         }
+        g_keyFromPad = true;
         if (vk) onKey(vk, 0, 0, FALSE, FALSE, repeat ? TRUE : FALSE, FALSE);
+        g_keyFromPad = false;
     }
 }
 

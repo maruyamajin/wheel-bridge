@@ -232,6 +232,15 @@ int main() {
             assert(!s.on() && restores == 1 && everPut && lastHold > 0);
         }
     }
+    {   // the light and the weather along the way
+        assert(apart(10, 86390) == 20 && apart(86390, 10) == 20 && apart(0, 43200) == 43200 && apart(7200, 3600) == 3600);
+        Skies k; assert(!k.at(5).ok()); k.add({}); assert(!k.size());                                 // (not read: nothing to keep)
+        for (int i = 0; i < 300; ++i) { Sky s; s.t = i * 0.5; const int c = (86000 + i * 15) % 86400; s.h = c / 3600; s.m = c / 60 % 60; s.s = c % 60; s.weather = i < 100 ? 1 : 2; k.add(s); }
+        assert(k.size() == 150);                                                                        // one a second, whatever it is given
+        for (double t : {0.0, 20.4, 49.9, 77.0, 149.0}) { const Sky s = k.at(t); assert(s.ok() && s.t <= t && t - s.t <= 1 && apart(s.seconds(), (86000 + int(t * 30)) % 86400) <= 31); }
+        assert(k.at(49).weather == 1 && k.at(51).weather == 2 && k.at(1e6).t == 149);
+        k.trim(100.5); assert(k.at(0).t == 100 && k.at(100.7).t == 100 && k.size() == 50); k.trim(1e6); assert(k.size() == 1 && k.at(0).ok()); k.clear(); assert(!k.at(0).ok());
+    }
     char b[16]; clockText(75.9, b, sizeof b); assert(!std::strcmp(b, "1:15")); clockText(-1, b, sizeof b); assert(!std::strcmp(b, "0:00"));
     printf("replay ok\n");
 }
