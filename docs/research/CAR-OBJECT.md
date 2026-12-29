@@ -120,3 +120,8 @@ Not known yet. Ruled out: the number at +0x60 of the transmission part (gearbox
 between 1 and 3 on the Elegy while driving, so it is a state, not a type.
 The research build saves each car model seen in traffic to
 `research\traffic.txt` to look for a value that never changes within a model.
+
+30 December: 20 models compared (18 from traffic) in the transmission, the drive and
+what they point at. Nothing splits them in two groups that fit manual and automatic
+cars, and no name or label in the game is known to check a guess against. The cabin
+doesn't tell either: a Futo's gear stick was found in 2 of 11 looks.
