@@ -21,7 +21,8 @@ bool writeWhole(const std::wstring& to, const std::string& data) {
     const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD did = 0;
     bool ok = h != INVALID_HANDLE_VALUE;
-    if (ok) { ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size(); CloseHandle(h); }
+    if (ok) { ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size() && FlushFileBuffers(h); CloseHandle(h); }
+    if (std::string back; ok && !(readWhole(tmp, static_cast<long long>(data.size()), back) && back == data)) ok = false;      // what is there now is what was meant
     if (!(ok && MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))) { const DWORD e = GetLastError(); DeleteFileW(tmp.c_str()); SetLastError(e); return false; }
     return true;
 }
@@ -54,6 +55,34 @@ void listSaved(const std::string& pick = "") {
 }
 std::string picked() { return g_savedNames.empty() ? std::string() : g_savedNames[static_cast<size_t>(std::clamp<double>(std::lround(g_savedPick), 0, double(g_savedNames.size()) - 1))]; }
 
+// Writes it, reads it back, and only then says so. An older one is never written over.
+const char* writeReelFile(const wb::replay::Reel& k, const std::wstring& shot) {
+    const std::string data = wb::replay::writeReel(k);
+    if (wb::replay::Reel back; !wb::replay::readReel(data, back)) { log(L"Replay: not saved, it would not have been readable."); return "Could not save it"; }
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char name[64];
+    const int s = static_cast<int>(std::lround(k.out - k.in));
+    for (int again = 1; again < 50; ++again) {
+        std::snprintf(name, sizeof name, again > 1 ? "%04d-%02d-%02d %02d.%02d.%02d  %dm%02ds %d" : "%04d-%02d-%02d %02d.%02d.%02d  %dm%02ds", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, s / 60, s % 60, again);
+        if (GetFileAttributesW(savedPath(name).c_str()) == INVALID_FILE_ATTRIBUTES) break;
+    }
+    CreateDirectoryW((g_dir + L"WheelBridge").c_str(), nullptr);
+    CreateDirectoryW(savedDir().c_str(), nullptr);
+    const std::wstring to = savedPath(name);
+    if (!writeWhole(to, data)) { const DWORD e = GetLastError(); log(fmt(L"Replay: could not be saved (error %lu).", e)); return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? "Not saved: the disk is full" : "Could not save it"; }
+    writeWhole(savedPart(name, L".wbcard"), wb::replay::writeFacts(reelFacts(k)));
+    if (!shot.empty()) CopyFileW(shot.c_str(), savedPart(name, L".png").c_str(), TRUE);
+    log(fmt(L"Replay: saved as %ls (%.1f MB, %d other cars).", to.c_str(), data.size() / 1048576.0, static_cast<int>(k.cars.size())));
+    listSaved(name);
+    return "Replay saved";
+}
+// Where the picture of a drive that is watched belongs.
+std::wstring photoOf(bool saved) {
+    const Run& r = g_run;
+    if (!saved) return r.photo;
+    return r.reel.id ? savedDir() + fmt(L"~early-%d.png", r.reel.id) : savedPart(r.reelName, L".png");
+}
 const char* saveReel(Natives& n, const Entity& veh) {
     Run& r = g_run;
     const bool on = r.show.on();
@@ -65,22 +94,7 @@ const char* saveReel(Natives& n, const Entity& veh) {
     k.from = on ? r.show.allFrom() : part.from; k.to = on ? r.show.allTo() : part.to;
     k.in = on ? r.show.from() : r.partOut > r.partIn ? r.partIn : k.from; k.out = on ? r.show.to() : r.partOut > r.partIn ? r.partOut : k.to;
     k.model = others::modelOf(n, veh);
-    const std::string data = wb::replay::writeReel(k);
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    char name[64];
-    const int s = static_cast<int>(std::lround(k.out - k.in));
-    std::snprintf(name, sizeof name, "%04d-%02d-%02d %02d.%02d.%02d  %dm%02ds", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, s / 60, s % 60);
-    CreateDirectoryW((g_dir + L"WheelBridge").c_str(), nullptr);
-    CreateDirectoryW(savedDir().c_str(), nullptr);
-    const std::wstring to = savedPath(name);
-    if (!writeWhole(to, data)) { log(fmt(L"Replay: could not be saved (error %lu).", GetLastError())); return "Could not save it"; }
-    writeWhole(savedPart(name, L".wbcard"), wb::replay::writeFacts(reelFacts(k)));
-    const std::wstring shot = r.file && on ? savedPart(r.reelName, L".png") : r.photo;       // its picture goes with it
-    if (!shot.empty()) CopyFileW(shot.c_str(), savedPart(name, L".png").c_str(), TRUE);
-    log(fmt(L"Replay: saved as %ls (%.1f MB, %d other cars).", to.c_str(), data.size() / 1048576.0, static_cast<int>(k.cars.size())));
-    listSaved(name);
-    return "Replay saved";
+    return writeReelFile(k, photoOf(r.file && on));
 }
 bool readReelFile(const std::string& name, wb::replay::Reel& k) {
     std::string data;
@@ -92,6 +106,7 @@ bool loadReel(const std::string& name) {
     wb::replay::Reel k;
     if (!readReelFile(name, k)) return false;
     g_run.reel = std::move(k);
+    g_run.reel.id = 0;
     g_run.reelName = name;
     return true;
 }

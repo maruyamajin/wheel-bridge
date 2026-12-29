@@ -40,7 +40,7 @@ static void watchAll() {
         std::map<uint64_t, const Snap*> seen;
         for (auto& [id, s] : g_before) {
             if (s.ours && s.seen) { assert(!seen.count(s.model)); seen[s.model] = &s; }
-            if (!s.ours && !s.passes) g_v.nearest = std::min(g_v.nearest, std::hypot(s.pos.x - g_mineBefore.x, s.pos.y - g_mineBefore.y));
+            if (!s.ours && !s.passes && s.seen) g_v.nearest = std::min(g_v.nearest, std::hypot(s.pos.x - g_mineBefore.x, s.pos.y - g_mineBefore.y));
         }
         g_v.most = std::max(g_v.most, int(seen.size()));
         for (auto& [model, s] : seen) {
@@ -125,7 +125,7 @@ int main() {
     whole("on their own wheels", 0.35);
     assert(w.made > 10 && w.partsPut > 10 && w.partsTaken >= w.made * 5 && !ot::g_crew.glide && ot::g_crew.roll.known());
     {   // pushed away by you: it stands there until then, and nobody is there twice
-        int still = 0, moving = 0; replayKey(); until([&] { int n = 0; for (auto& [id, o] : w.others) if (o.model == victim) { ++n; assert(o.ours || !rp::g_run.taken || !ot::g_crew.cleared); if (o.ours && o.visible) (o.car.frozen ? still : moving)++; } assert(n < 2 || !ot::g_crew.cleared); return rp::active() && rp::g_run.show.ended; }, 300);
+        int still = 0, moving = 0; replayKey(); until([&] { int n = 0; for (auto& [id, o] : w.others) if (o.model == victim && (o.ours || o.visible)) { ++n; assert(o.ours || !rp::g_run.taken || !ot::g_crew.cleared); if (o.ours && o.visible) (o.car.frozen ? still : moving)++; } assert(n < 2 || !ot::g_crew.cleared); return rp::active() && rp::g_run.show.ended; }, 300);
         SAY("the one that was hit: stands for %d ticks, moves for %d\n", still, moving); assert(still > 20 && moving > 20); press(VK_BACK); go(4); assert(ours() == 0);
     }
     w.emptyBrakes = true; roll(); whole("they stand on their brakes", 0.35); assert(ot::g_crew.glide); whole("carried along from the start", 0.35); w.emptyBrakes = false; roll();
@@ -149,8 +149,8 @@ int main() {
         uint64_t mine = 0; replayKey(); g_v = {};
         until([&] { return rp::active() && r.show.ended; }, 300);
         const auto parkAtHome = [&] { mine = addCar({home.x + 1, home.y, 0}, 0, g_nextModel++, false).e.a; }; parkAtHome();
-        for (uint64_t id : ids) assert(!w.others.count(id)); SAY("nearest %.2f\n", g_v.nearest); assert(g_v.nearest > 2); press(VK_BACK); go(4); assert(!rp::active() && !w.others.count(mine) && ours() == 0 && length(w.car.pos - home) < 0.2);
-        SAY("parked in the way: gone, %d cars are left of %d\n", int(w.others.size()), int(before));
+        for (uint64_t id : ids) assert(w.others.count(id) && !w.others[id].visible && !w.others[id].solid); SAY("nearest %.2f\n", g_v.nearest); assert(g_v.nearest > 2); press(VK_BACK); go(4); assert(!rp::active() && !w.others.count(mine) && ours() == 0 && length(w.car.pos - home) < 0.2);
+        for (uint64_t id : ids) { assert(w.others.count(id) && w.others[id].visible && w.others[id].solid && !w.others[id].car.frozen); w.others.erase(id); } SAY("parked in the way: out of sight, and back, %d cars are left of %d\n", int(w.others.size()), int(before));
         again(); replayKey(); go(9); parkAtHome(); go(0.5); assert(w.others.count(mine)); press(VK_BACK); go(4); assert(!rp::active() && !w.others.count(mine));       // (left early: home is far from the line just then)
         // A script's own car stays, and lets you through.
         again(); { const V p = r.tape.at(12).pos; Other& o = addCar({p.x + 0.8, p.y, 0}, 0, g_nextModel++, false); o.mission = true; ids = {o.e.a}; } replayKey(); go(14); assert(w.others.count(ids[0]) && w.others[ids[0]].passes); press(VK_BACK); go(4); w.others.erase(ids[0]); again();

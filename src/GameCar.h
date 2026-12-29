@@ -178,6 +178,8 @@ inline double pedalControl(double pedal) {
     if (!(pedal > 0.0)) return 0.0;
     return 0.03 + 0.97 * std::min(1.0, pedal);
 }
+// And back: how far a pedal the game was asked for that way moves the car.
+inline double pedalOf(double control) { return control > 0.03 ? std::min(1.0, (control - 0.03) / 0.97) : 0.0; }
 // Does the car follow what it is asked for? Fed steady moments with the wheel
 // turned; decides after 40: 1 follows, -1 does not, 0 not known yet.
 class Follows {

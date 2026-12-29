@@ -62,7 +62,7 @@ static void gears() {
         alignas(16) static uint8_t body[0x300] = {}; auto f = [&](int at) { float v; std::memcpy(&v, body + at, 4); return v; }; const auto set = [&](int at, float v) { std::memcpy(body + at, &v, 4); };
         const uint64_t mine = reinterpret_cast<uint64_t>(gb), its = reinterpret_cast<uint64_t>(body); std::memcpy(body + 0x2A8, &mine, 8); replaylink::on.store(true); g_playerGb = gb; g_playerGbPub.store(gb);
         replaylink::gas.store(0.25f); replaylink::brake.store(0.5f); replaylink::steer.store(-0.5f); replaylink::at.store(GetTickCount64()); replaylink::car.store(its); set(0x1A8, 1); update(gb, 3, false); gearAfter();
-        assert(f(0x1A8) == 0.25f && f(0x1AC) == 0.5f && std::fabs(f(0x1BC) - 0.435f) < 0.001f); update(gb, 0, false); gearAfter(); assert(f(0x1A8) == -0.25f);
+        assert(std::fabs(f(0x1A8) - 0.22680f) < 1e-4f && std::fabs(f(0x1AC) - 0.48454f) < 1e-4f && std::fabs(f(0x1BC) - 0.435f) < 0.001f); update(gb, 0, false); gearAfter(); assert(std::fabs(f(0x1A8) + 0.22680f) < 1e-4f);
         set(0x1A8, 1); std::memset(body + 0x2A8, 0, 8); update(gb, 3, false); gearAfter(); assert(f(0x1A8) == 1); replaylink::car.store(0x7ff000000000ull); update(gb, 3, false); gearAfter(); replaylink::car.store(0); replaylink::on.store(false);
     }
     // The game gives the car another gearbox when it is put at the start: that one is looked for.

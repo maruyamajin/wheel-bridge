@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <vector>
 
 namespace wb::replay {
 using cabin::Quat;
@@ -111,6 +112,8 @@ private:
 class Tape {
 public:
     double keep = 620;                                 // seconds
+    std::deque<Sample> lost;                           // kNew: the drive that ended there, for whoever wants it
+    double gapS = 0, gapM = 0;                         // and how long and how far the leap was
     enum Join { kFirst, kNext, kStitched, kNew };      // kNew: the car was moved, so the old drive is gone
 
     // One more moment. Its `t` is the game's clock (slack: how far that can be
@@ -129,15 +132,21 @@ public:
             if (!same) stood_ = -1;
             else if (stood_ < 0) stood_ = l.t;
             else if (l.t - stood_ > kStands) { clock_ = clock; parked_ = true; cut_ = false; return kNext; }
+            const bool stood = parked_;
             if (parked_) { parked_ = false; cut_ = true; }                   // off again: what was around then has moved on
             if (!cut_ && dt < 1.0 && off < 2.5 + speed * dt * 1.7) {
                 how = kNext;
                 time_.slack = slack;
                 s.t = std::max(l.t + 0.002, time_.step(dt, off, l.vel, s.vel));
+            } else if (dt > 0 && dt < 3 && speed > 1 && !same && !stood && cam::length(s.pos - l.pos - (l.vel + s.vel) * (dt / 2)) < 2.5 + 0.12 * speed * dt && cam::length(turnBetween(l.q, s.q)) < 1.6) {
+                how = kNext;                           // a long tick, or the pause menu at speed: its own speed says it drove there
+                time_.set(s.t = l.t + dt);
             } else if (off < 1.5 && cam::length(turnBetween(l.q, s.q)) < 0.35) {
                 how = kStitched;                       // back in the car where it stood: the drive goes on
                 time_.set(s.t = l.t + 1.0 / 30);
             } else {
+                gapS = dt; gapM = off;
+                lost.swap(s_);
                 s_.clear();
                 how = kNew;
             }
@@ -153,6 +162,7 @@ public:
     }
     void interrupt() { cut_ = true; }                  // nobody drives, or a replay runs
     void clear() { s_.clear(); cut_ = false; }
+    std::deque<Sample> take() { std::deque<Sample> all; all.swap(s_); clear(); return all; }
     template <class All> void fill(const All& all) { clear(); s_.assign(all.begin(), all.end()); keep = 1e9; cut_ = true; }      // from a file
 
     bool empty() const { return s_.size() < 2; }
@@ -556,6 +566,29 @@ private:
 };
 
 // What something costs, milliseconds a time.
+// How evenly the pictures came: every tick's length, and what the worst of them were.
+class Frames {
+public:
+    void add(double s) { if (s > 0 && s_.size() < 60000) s_.push_back(static_cast<float>(s * 1000)); }
+    void clear() { s_.clear(); }
+    int count() const { return static_cast<int>(s_.size()); }
+    double at(double share) const {                    // ms; 0.5: the middle one, 1: the longest
+        if (s_.empty()) return 0;
+        std::vector<float> v = s_;
+        const size_t k = std::min(v.size() - 1, static_cast<size_t>(share * (v.size() - 1) + 0.5));
+        std::nth_element(v.begin(), v.begin() + static_cast<long>(k), v.end());
+        return v[k];
+    }
+private:
+    std::vector<float> s_;
+};
+// How far something was from what it should have been: on average, at worst, and when.
+struct Error {
+    double sum = 0, most = 0, when = 0;
+    int n = 0;
+    void add(double off, double t) { off = std::fabs(off); sum += off; ++n; if (off > most) { most = off; when = t; } }
+    double mean() const { return n ? sum / n : 0; }
+};
 struct Cost {
     double sum = 0, most = 0;
     int n = 0;

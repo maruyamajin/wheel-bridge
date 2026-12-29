@@ -3835,7 +3835,7 @@ void runWheel() {
         const bool calibrating = g_calibrating.load();
         if (g_wheel && g_reloadPedals.exchange(false)) loadPedalSetup(g_setup.profile, false);
         const bool wasPausedForPad = g_wheelPaused.load();
-        const bool replaying = replaylink::on.load();                // a replay drives; the wheel and pedals rest
+        const bool replaying = replaylink::on.load() || g_galleryOpen.load();      // a replay drives, or the game stands still: the wheel and pedals rest
         const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !wasPausedForPad && !replaying;
         if (age > kHeartbeatReleaseMs && !keepThroughPause) {
             // No ticks (paused, loading, or this copy was reloaded): give the
@@ -5578,9 +5578,9 @@ void replayInputs(const uint8_t* gb) {
         const float f = static_cast<float>(v);
         WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(o + off), &f, sizeof f, &did);
     };
-    const double g = std::clamp<double>(gas.load(std::memory_order_relaxed), 0, 1), s = std::clamp<double>(steer.load(std::memory_order_relaxed), -1, 1);
+    const double g = wb::gamecar::pedalOf(gas.load(std::memory_order_relaxed)), s = std::clamp<double>(steer.load(std::memory_order_relaxed), -1, 1);
     put(0x1A8, gear.load(std::memory_order_relaxed) == 0 ? -g : g);
-    put(0x1AC, std::clamp<double>(brake.load(std::memory_order_relaxed), 0, 1));
+    put(0x1AC, wb::gamecar::pedalOf(brake.load(std::memory_order_relaxed)));
     put(0x1BC, -std::copysign(std::pow(std::fabs(s), 1.2), s));
 }
 

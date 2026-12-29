@@ -113,7 +113,16 @@ int main() {
         s.t += 0.03; assert(t.add(s) == Tape::kNext && std::fabs(t.end() - end - 0.0633) < 0.002);
         // Moved elsewhere, stopped or not: a new drive.
         s.t += 0.03; s.pos.x += 50; assert(t.add(s) == Tape::kNew && t.size() == 1 && t.end() == 0);
+        assert(!t.lost.empty() && t.gapM > 45 && t.gapS < 0.05);          // whoever wants it can keep the drive before
         t.interrupt(); s.t += 5; s.pos.x += 3; assert(t.add(s) == Tape::kNew);
+        {   // no teleport: one tick took two seconds at speed, or the pause menu came up while driving. But a leap within a tick is one, at any speed.
+            Tape f; Sample k; k.vel = {60, 0, 0}; for (int i = 0; i < 100; ++i) { k.t += 0.03; k.pos.x += 1.8; assert(i == 0 || f.add(k) == Tape::kNext || f.size() == 1); }
+            k.t += 2; k.pos.x += 118; assert(f.add(k) == Tape::kNext && std::fabs(f[f.size() - 1].t - f[f.size() - 2].t - 2) < 0.01);
+            f.interrupt(); k.t += 0.2; k.pos.x += 12.5; assert(f.add(k) == Tape::kNext && f.size() > 90);
+            k.t += 0.03; k.pos.x += 30; assert(f.add(k) == Tape::kNew);
+            k.vel = {}; f.add(k); k.t += 2; k.pos.x += 20; assert(f.add(k) == Tape::kNew);
+            const auto all = f.take(); assert(!all.empty() && f.empty());
+        }
         t.interrupt(); s.t += 5; s.q = fromBasis(fromEuler({0, 0, 170})); assert(t.add(s) == Tape::kNew);
     }
     {   // a wall: the speed goes in one sample; between them nothing shoots past

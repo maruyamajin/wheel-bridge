@@ -84,6 +84,11 @@ struct Run {
     Sample put;                    // where the car was put last
     bool asked = false, can = false, paused = false, marked = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
     int presses = 0, testStep = 0, nones = 0, gearWas = -1;      // nones: how often the turn test said "no effect" (3: it is settled)
+    wb::replay::Frames frames;
+    wb::replay::Error steerErr, gasErr, brakeErr, revsErr;
+    uint64_t model = 0;            // the kind of car on the tape
+    std::vector<wb::replay::Reel> earlier;             // drives that ended when the car was moved or changed, the newest first
+    int earlierId = 0, pickEarlier = 0;
     double real = 0, tick = 0.03, fineWas = 0, rate = 1, barShown = 0, barAt = 0;
     Vec was, pushed;               // where the car was a tick ago, and the speed it was given
     wb::cabin::Quat testWas;
@@ -95,7 +100,7 @@ struct Run {
     // For the log.
     wb::replay::Cost keeping, running;                 // what a tick of it takes: while you drive, and in a replay
     int ticks = 0, inputTicks = 0, spinTicks = 0;
-    double realRun = 0, steerOff = 0, gasOff = 0, spinThen = 0, spinNow = 0;
+    double realRun = 0, spinThen = 0, spinNow = 0;
 } g_run;
 std::mutex g_keyLock;
 constexpr DWORD kFromPad = 0x10000;
@@ -382,6 +387,25 @@ void ask(Natives& n) {
         if (!n.has(id)) { r.can = false; log(fmt(L"Replay: not in this game build (function %016llX is missing).", static_cast<unsigned long long>(id))); }
     if (!n.has(kSetTurnSpeed)) { r.axes = TurnAxes::kNone; r.nones = 3; }
 }
+// A drive that ended because the car was moved or changed: kept until the game closes,
+// with what was around it. False: too short to be worth it.
+bool keepEarlier(std::deque<Sample> all) {
+    Run& r = g_run;
+    if (all.size() < 50 || !g_cfg.replay.keep) return false;
+    wb::replay::Reel k;
+    k.tape.fill(all);
+    const auto part = k.tape.part(g_cfg.replay.minutes * 60);
+    double way = 0;
+    for (size_t i = 1; i < k.tape.size(); ++i) way += wb::cam::length(k.tape[i].pos - k.tape[i - 1].pos);
+    if (!part.ok || part.length() < 8 || way < 80) return false;
+    k.from = k.in = part.from; k.to = k.out = part.to;
+    if (r.partOut > r.partIn && r.partIn >= part.from - 0.01 && r.partOut <= part.to + 0.01) { k.in = r.partIn; k.out = r.partOut; }
+    k.skies = r.skies; k.cuts = r.cuts; k.cars = others::g_watch.all(); k.model = r.model;
+    k.id = ++r.earlierId;
+    r.earlier.insert(r.earlier.begin(), std::move(k));
+    if (r.earlier.size() > 4) r.earlier.pop_back();
+    return true;
+}
 void record(Natives& n, const Entity& veh, bool driving) {
     Run& r = g_run;
     if (!g_cfg.replay.keep) { if (r.tape.size()) { r.tape.clear(); others::forget(); forgetShapes(n); } return; }
@@ -389,7 +413,11 @@ void record(Natives& n, const Entity& veh, bool driving) {
     Sample s;
     auto pause = [&] { if (!r.paused) { r.paused = true; r.tape.interrupt(); others::cut(); } };
     if (!r.can || !driving || g_hudBlocked.load() || !readPose(n, veh, p) || !readSpeed(n, veh, s.vel)) { pause(); return; }
-    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.car = veh; r.gearWas = 1; }
+    if (!(veh == r.car)) {
+        if (keepEarlier(r.tape.take())) log(L"Replay: another car; the drive in the one before is kept as an earlier drive.");
+        others::forget(); forgetShapes(n); r.cuts.clear(); r.skies.clear(); r.photo.clear(); r.partIn = r.partOut = 0; r.car = veh; r.gearWas = 1;
+        r.model = others::modelOf(n, veh);
+    }
     r.tape.keep = g_cfg.replay.minutes * 60 + 20;
     s.t = r.clock.now;
     s.pos = p.pos; s.q = p.q;
@@ -420,7 +448,13 @@ void record(Natives& n, const Entity& veh, bool driving) {
     s.spin = spinOf(veh, wb::cam::length(s.vel));
     const double was = r.tape.end();
     const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
-    if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
+    if (how == wb::replay::Tape::kNew) {
+        // One leap often comes as several within a second: only the drive before the first is worth keeping, and said.
+        const double secs = r.tape.lost.empty() ? 0 : r.tape.lost.back().t - r.tape.lost.front().t;
+        const bool kept = keepEarlier(std::move(r.tape.lost));
+        r.tape.lost.clear();
+        if (kept || secs > 3) log(fmt(L"Replay: the car was moved %.0f m within %.2f s. The drive before that (%.0f s) is %ls.", r.tape.gapM, r.tape.gapS, secs, kept ? L"kept as an earlier drive" : L"too short to keep"));
+    }
     if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.cuts.clear(); r.photo.clear(); r.partIn = r.partOut = 0; r.skies.clear(); others::forget(); forgetShapes(n); }
     if (how == wb::replay::Tape::kStitched) others::cut();
     if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, s.vel, r.tape.end(), r.tape.start(), r.clock.now);
@@ -474,7 +508,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     }
     Pose p;
     if (!(veh == r.car || saved) || !part.ok || !readPose(n, veh, p)) { toast("Replay: drive a little first"); return; }
-    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.cuts.clear(); r.photo.clear(); r.car = veh; r.gearWas = 1; }
+    if (!(veh == r.car)) { keepEarlier(r.tape.take()); others::forget(); forgetShapes(n); r.cuts.clear(); r.skies.clear(); r.photo.clear(); r.car = veh; r.gearWas = 1; r.model = others::modelOf(n, veh); }
     r.file = saved;
     Home h;
     if (r.tape.size()) h.at = r.tape[r.tape.size() - 1];
@@ -496,7 +530,9 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     r.taken = r.rolling = r.told = false;
     r.testStep = 0; r.tested = false;
     r.follow = {};
-    r.ticks = r.inputTicks = r.spinTicks = 0; r.realRun = r.steerOff = r.gasOff = r.spinThen = r.spinNow = 0;
+    r.ticks = r.inputTicks = r.spinTicks = 0; r.realRun = r.spinThen = r.spinNow = 0;
+    r.frames.clear(); r.steerErr = r.gasErr = r.brakeErr = r.revsErr = {};
+    others::g_readyMs = {};
     r.blockedAt = 0;
     r.keyAt = GetTickCount64();
     { std::lock_guard<std::mutex> lock(g_keyLock); g_keys.clear(); }
@@ -514,15 +550,16 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     {   // the gallery's picture: the first drift or jump of it if that comes soon, else after a few seconds
         double when = r.show.from() + 3;
         for (const auto& m : r.marks) if (m.kind != wb::replay::Mark::kHit && m.t > r.show.from() + 2 && m.t < r.show.from() + 25) { when = m.t + 0.6; break; }
-        if (!saved && r.photo.empty()) {               // (the ones of drives that are gone: away with them)
+        static bool swept = false;
+        if (!std::exchange(swept, true)) {             // (pictures of drives from before this session: away with them)
             WIN32_FIND_DATAW f;
-            if (const HANDLE h2 = FindFirstFileW((savedDir() + L"~last-*.png").c_str(), &f); h2 != INVALID_HANDLE_VALUE) {
+            if (const HANDLE h2 = FindFirstFileW((savedDir() + L"~*.png").c_str(), &f); h2 != INVALID_HANDLE_VALUE) {
                 do DeleteFileW((savedDir() + f.cFileName).c_str()); while (FindNextFileW(h2, &f));
                 FindClose(h2);
             }
         }
         if (!saved && r.photo.empty()) r.photo = savedDir() + fmt(L"~last-%llu.png", static_cast<unsigned long long>(GetTickCount64()));
-        photo::begin(saved ? savedPart(r.reelName, L".png") : r.photo, when);
+        photo::begin(photoOf(saved), when);
     }
     others::begin(part.from, part.to, saved ? r.reel.cars : others::g_watch.all());
     if (others::g_crew.on || g_shapes.home) mark(true);
@@ -532,6 +569,11 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls; keeping it took %.2f ms a tick (%.2f at most).",
             part.length(), static_cast<int>(film().size()), film().size() / std::max(1.0, film().end() - film().start()),
             wb::cam::length(film().at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's", r.keeping.mean(), r.keeping.most));
+    {
+        double gap = 0, when = 0;
+        for (size_t i = film().before(part.from) + 1; i < film().size() && film()[i].t <= part.to; ++i) if (const double d = film()[i].t - film()[i - 1].t; d > gap) { gap = d; when = film()[i].t; }
+        log(fmt(L"Replay: %ls; the longest time between two moments is %.0f ms, at %.1f s; %d of its own cameras.", saved ? L"a saved or earlier drive" : L"the last drive", gap * 1000, when, static_cast<int>(cuts().size())));
+    }
     r.keeping = r.running = {};
 }
 
@@ -568,7 +610,11 @@ void restore(Natives& n, const Entity& veh) {
         log(fmt(L"Replay: over. %.0f s, %.0f ticks a second, %.2f ms each (%.2f at most); off the line by %.3f m on average (%.2f at most), turned by %.2f degrees (%.1f at most), put back %d times.",
                 r.realRun, r.ticks / std::max(0.1, r.realRun), r.running.mean(), r.running.most, f.mean(), f.worst, f.meanTurn() * 57.3, f.worstTurn * 57.3, f.puts));
         if (r.inputTicks > 20)
-            log(fmt(L"Replay: the car took the inputs with %.3f of steering and %.3f of throttle difference on average.", r.steerOff / r.inputTicks, r.gasOff / r.inputTicks));
+            log(fmt(L"Replay: inputs, as the car took them against the drive (of 1; on average, at worst and when): steering %.3f, %.2f at %.1f s; gas %.3f, %.2f at %.1f s; brake %.3f, %.2f at %.1f s; revs %.0f, %.0f at %.1f s (rpm).",
+                    r.steerErr.mean(), r.steerErr.most, r.steerErr.when, r.gasErr.mean(), r.gasErr.most, r.gasErr.when, r.brakeErr.mean(), r.brakeErr.most, r.brakeErr.when,
+                    r.revsErr.mean() * 9.5493, r.revsErr.most * 9.5493, r.revsErr.when));
+        if (r.frames.count() > 20)
+            log(fmt(L"Replay: a picture every %.1f ms in the middle, 95%% within %.1f, 99%% within %.1f, the longest %.1f (%d of them).", r.frames.at(0.5), r.frames.at(0.95), r.frames.at(0.99), r.frames.at(1), r.frames.count()));
         if (r.spinTicks > 10)
             log(fmt(L"Replay: where the driven wheels spun, they turned %.1f m/s faster than the road then, %.1f now (smoke and marks come from that).", r.spinThen / r.spinTicks, r.spinNow / r.spinTicks));
     }
@@ -794,7 +840,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     } else if (go.put) {                              // home: the others go, and nobody has parked there meanwhile
         others::over(n);
         clear(n, r.home.at.pos, 8);
-        others::sweep(n, veh, ped, {r.home.at.pos}, true);
+        others::sweep(n, veh, ped, {r.home.at.pos}, true, true);
     }
     if (go.restore) {
         put(n, veh, r.home.at.pos, r.home.at.euler);
@@ -828,10 +874,14 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
         drive(n, veh, want, at, speedNow, fresh);
         r.rolling = true;
         ++r.ticks; r.realRun += realDt;
+        if (!fresh) r.frames.add(realDt);
         if (g_gameCar.fresh(now) && g_gameCar.carOk && !r.show.runningIn() && !want.is(wb::replay::kFree)) {
             ++r.inputTicks;
-            r.steerOff += std::fabs(std::copysign(std::pow(std::fabs(want.steer), 1.2), want.steer) - g_gameCar.car.steer);
-            r.gasOff += std::fabs(std::max(want.gas, want.brake) - std::max(g_gameCar.car.throttle, g_gameCar.car.brake));
+            // In the car's own units: what it makes of a control (steering bent, the first 3% of a pedal skipped).
+            r.steerErr.add(std::copysign(std::pow(std::fabs(want.steer), 1.2), want.steer) - g_gameCar.car.steer, go.t);
+            r.gasErr.add(wb::gamecar::pedalOf(want.gas) - std::fabs(g_gameCar.car.throttle), go.t);
+            r.brakeErr.add(wb::gamecar::pedalOf(want.brake) - g_gameCar.car.brake, go.t);
+            if (want.revs > 0 && g_playerGbPub.load() && ageMs(now, g_revsAt.load()) < 300) r.revsErr.add(want.revs - g_engineRadS.load(), go.t);
         }
         if (want.spin > 1.5 && !r.show.runningIn()) { ++r.spinTicks; r.spinThen += want.spin; r.spinNow += spinOf(veh, wb::cam::length(speedNow)); }
     }

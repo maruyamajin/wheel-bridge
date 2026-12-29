@@ -186,11 +186,24 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
         case kActReplay: if (!on) begin(n, veh, ped, driving, speed, false); break;
         case kActReplayLoad:
             if (on) { toast("Replay: end this one first"); break; }
+            if (const int id = std::exchange(r.pickEarlier, 0)) {
+                const auto i = std::find_if(r.earlier.begin(), r.earlier.end(), [&](const auto& k) { return k.id == id; });
+                if (i == r.earlier.end()) break;
+                r.reel = *i;
+                r.reelName.clear();
+                begin(n, veh, ped, driving, speed, true);
+                break;
+            }
             if (g_savedNames.empty()) { toast("No replay is saved yet"); break; }
             if (!loadReel(picked())) { toast("That replay can't be read"); break; }
             begin(n, veh, ped, driving, speed, true);
             break;
-        case kActReplaySave: toast(driving ? saveReel(n, veh) : "Get in the car you drove"); break;
+        case kActReplaySave:
+            if (const int id = std::exchange(r.pickEarlier, 0)) {
+                for (const auto& k : r.earlier) if (k.id == id) { toast(writeReelFile(k, savedDir() + fmt(L"~early-%d.png", id))); break; }
+                break;
+            }
+            toast(driving ? saveReel(n, veh) : "Get in the car you drove"); break;
         case kActReplayDelete: {
             const std::string name = picked();
             if (name.empty()) break;
@@ -215,7 +228,8 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
         case kActGhostLoad: {
             wb::replay::Reel k;
             if (on || !driving) { toast("Ghost: get in the car first"); break; }
-            if (!readReelFile(picked(), k)) { toast("That replay can't be read"); break; }
+            if (const int id = std::exchange(r.pickEarlier, 0)) { for (const auto& e : r.earlier) if (e.id == id) k = e; }
+            else if (!readReelFile(picked(), k)) { toast("That replay can't be read"); break; }
             if (others::modelOf(n, veh) != k.model) { toast("Ghost: sit in the same kind of car first"); break; }
             toast(ghost::set(n, k.tape, k.in, k.out, k.model, ghost::partsOf(veh)) ? "Ghost ready: drive to its start and cross it" : "Too short for a ghost");
             break;

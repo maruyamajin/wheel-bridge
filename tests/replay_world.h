@@ -267,7 +267,7 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kIsMission] = [] { Other* o = otherOf(args.at(0), args.at(1)); ret[0] = o && o->mission; };
     m[ot::kDelete] = [] { assert(args.at(0) % 16 == 0); const auto* c = reinterpret_cast<uint64_t*>(args[0]); if (Other* o = otherOf(c[0], c[1])) { assert(o->mission); w.others.erase(c[0]); } else { SomePed* p = pedOf(c[0], c[1]); assert(p && p->mission); if (Other* v = p->in ? otherOf(p->in, p->in * 31 + 5) : nullptr) v->driver = {}; w.peds.erase(c[0]); } };
     m[ot::kInvincible] = [] { if (Other* o = otherOf(args.at(0), args.at(1))) o->safe = args.at(2) != 0; else { SomePed* p = pedOf(args[0], args[1]); assert(p); p->safe = args.at(2) != 0; } };
-    m[ot::kCollision] = [=] { assert(args.size() == 5 && !args[2]); ours()->solid = false; };
+    m[ot::kCollision] = [=] { assert(args.size() == 5); Other* o = otherOf(args[0], args[1]); assert(o); o->solid = args[2] != 0; };
     m[ot::kCollisionAtAll] = [=] { assert(args.size() == 4 && !args[2]); ours()->solid = false; };
     m[ot::kGravity] = [=] { ours()->pulled = args.at(2) != 0; };
     m[ot::kPassThrough] = [] { Other* o = otherOf(args.at(0), args.at(1)); assert(o && args.size() == 5 && args[2] == kCar.a && args[3] == kCar.b); o->passes = true; };

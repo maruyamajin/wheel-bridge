@@ -234,6 +234,7 @@ struct Reel {
     std::vector<Cut> cuts;
     double from = 0, to = 0, in = 0, out = 0;          // what there is, and the part that is chosen
     uint64_t model = 0;
+    int id = 0;                                        // of an earlier drive that isn't in a file (0: it is)
     std::string car;                                   // its name
 };
 

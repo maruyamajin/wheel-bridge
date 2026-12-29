@@ -221,6 +221,7 @@ struct StandIn {
     Role role;
     Entity veh{}, ped{};
     bool need = false;             // the replay wants it now
+    double needAt = 0;             // since then (real seconds)
     bool busy = false;             // one of the scripts is making it
     bool made = false, failed = false;
     bool out = false;              // on its line
@@ -235,7 +236,11 @@ struct StandIn {
     bool put = false, awake = false;
     wb::replay::Follower follow;
 };
+// Cars of the game's own that must not be seen in a replay: put out of sight where they
+// are, touching nothing, and brought back when it ends. None of them is deleted.
+struct Hidden { Entity car, who; Vec at; };
 struct Crew {
+    std::vector<Hidden> hidden;
     std::vector<std::shared_ptr<StandIn>> all;         // everybody with a part, in no order
     double t = 0;                  // the replay's time
     bool on = false, cleared = false;
@@ -272,6 +277,31 @@ void remove(Natives& n, StandIn& s) {
     erase(n, s.veh);
     s.made = s.out = s.shown = s.frozen = s.gliding = s.brakes = s.put = s.awake = false;
     s.alpha = 255; s.came = -1e9;
+}
+struct Ready { double sum = 0, most = 0; int n = 0, late = 0; } g_readyMs;     // from "it is needed" to "it is there"; late: when it should have been seen already
+void switchOn(Natives& n, uint64_t id, const Entity& e, bool on);
+void outOfSight(Natives& n, const Entity& e, const Entity& who, const Vec& at) {
+    g_crew.hidden.push_back({e, who, at});
+    switchOn(n, kSetEntityVisible, e, false);
+    if (who.valid()) switchOn(n, kSetEntityVisible, who, false);
+    n.run(kFreeze, {e.a, e.b, 1});
+    if (n.has(kCollision)) n.run(kCollision, {e.a, e.b, 0, 0, 1});
+}
+// The replay is over: there they are again. clearOf: where your car stands now, or will.
+void bringBack(Natives& n, const std::vector<Vec>& clearOf) {
+    int back = 0;
+    for (Hidden& h : g_crew.hidden) {
+        if (!flag(n, kExists, {h.car.a, h.car.b}, false)) continue;           // (the game took it away meanwhile, as it does far from you)
+        if (h.who.valid() && !flag(n, kExists, {h.who.a, h.who.b}, false)) h.who = {};
+        if (n.has(kCollision)) n.run(kCollision, {h.car.a, h.car.b, 1, 0, 1});
+        n.run(kFreeze, {h.car.a, h.car.b, 0});
+        switchOn(n, kSetEntityVisible, h.car, true);
+        if (h.who.valid()) switchOn(n, kSetEntityVisible, h.who, true);
+        if (std::any_of(clearOf.begin(), clearOf.end(), [&](const Vec& v) { return wb::cam::length(v - h.at) < 5; })) { erase(n, h.who); erase(n, h.car); continue; }
+        ++back;
+    }
+    if (!g_crew.hidden.empty()) log(fmt(L"Replay: %d of the game's own cars were out of sight, %d are back.", static_cast<int>(g_crew.hidden.size()), back));
+    g_crew.hidden.clear();
 }
 void hold(Natives& n, StandIn& s, bool on) { n.run(kFreeze, {s.veh.a, s.veh.b, on ? 1u : 0u}); s.frozen = on; }
 void place(Natives& n, StandIn& s, const Vec& pos, const float (&e)[3]) {
@@ -390,6 +420,7 @@ void make(Natives& n, StandIn& s) {
     s.steer = 0;
     s.made = true;
     const double took = (hudSeconds() - began) * 1000;
+    { const double wait = (hudSeconds() - s.needAt) * 1000; Ready& k = g_readyMs; k.sum += wait; k.most = std::max(k.most, wait); ++k.n; k.late += s.role.track && g_crew.t > s.role.seen + 0.05 && !g_run.now.hold; }
     ++g_crew.made; g_crew.makeMs += took; g_crew.makeMost = std::max(g_crew.makeMost, took);
 }
 std::shared_ptr<StandIn> nextJob() {
@@ -453,10 +484,14 @@ void over(Natives& n) {
         if (c.made || c.fails)
             log(fmt(L"Replay: other cars: %d made (%.0f ms each, %.0f at most), %d not, %d at a time; %ls (%.1f m/s lost a second); off their lines by %.2f m on average; %d moved out of the way.",
                     c.made, c.made ? c.makeMs / c.made : 0.0, c.makeMost, c.fails, c.most, c.glide ? L"carried along" : L"they roll", c.roll.loss(), ticks ? off / ticks : 0.0, c.swept));
+        if (g_readyMs.n) log(fmt(L"Replay: from needed to ready: %.0f ms on average, %.0f at most; %d of %d came when they should have been seen already (they faded in).", g_readyMs.sum / g_readyMs.n, g_readyMs.most, g_readyMs.late, g_readyMs.n));
         if (c.glide && c.coastTime > 0.3) log(fmt(L"Replay: carried along, a car goes %.0f%% of its way by itself%ls.", 100 * c.coastSum / c.coastTime, c.ahead() > 0 ? L"; put a frame ahead" : L""));
     }
     c.all.clear();
     c.on = false;
+    std::vector<Vec> mine{g_run.home.at.pos};
+    if (float p[3]; g_run.car.valid() && !c.hidden.empty() && flag(n, kExists, {g_run.car.a, g_run.car.b}, false) && n.coords(g_run.car, p)) mine.push_back({p[0], p[1], p[2]});
+    bringBack(n, mine);
 }
 // On the black screen: is everybody there who is seen as soon as it gets light?
 bool ready(double t) {
@@ -480,9 +515,11 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
                 const Track& t = *s->role.track;
                 Entity then{t.a, t.b};
                 if (!flag(n, kExists, {then.a, then.b}, false) || modelOf(n, then) != t.model || flag(n, kIsMission, {then.a, then.b}, false)) continue;
-                Entity who = n.driverOf(then);
-                if (!(who == g_run.home.ped)) erase(n, who);
-                erase(n, then);
+                if (std::any_of(c.hidden.begin(), c.hidden.end(), [&](const Hidden& h) { return h.car == then; })) continue;
+                const Entity who = n.driverOf(then);
+                if (who == g_run.home.ped) continue;
+                float p[3];
+                if (n.coords(then, p)) outOfSight(n, then, who, {p[0], p[1], p[2]});
             }
         }
     }
@@ -497,7 +534,9 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
     for (size_t i = 0; i < c.all.size(); ++i) {
         StandIn& s = *c.all[i];
         const Role& r = s.role;
+        const bool was = s.need;
         s.need = go.phase != Show::kReturning && go.t >= r.from && go.t < r.to;
+        if (s.need && !was) s.needAt = hudSeconds();
         if (!s.need) { if (!s.busy) remove(n, s); continue; }
         if (!s.made) continue;
         ++there;
@@ -588,7 +627,8 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
 // Whoever stands in the way of your car goes: a parked car the game has put there since.
 // line: the way ahead. all: look at every car there is now, at once (on the black screen);
 // otherwise a few each tick.
-void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<Vec>& line, bool all) {
+// home: your car is about to be put back there.
+void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<Vec>& line, bool all, bool home = false) {
     Crew& c = g_crew;
     const uint64_t tick = GetTickCount64();
     if (!sees() || line.empty()) return;
@@ -626,22 +666,30 @@ void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<
         if (!e.valid() || e == mine) continue;
         double& again = c.again[keyOf(e)];
         if (!all && now < again) continue;
-        if (std::any_of(c.all.begin(), c.all.end(), [&](const auto& s) { return s->veh == e; })) { again = now + 1; continue; }
+        if (std::any_of(c.all.begin(), c.all.end(), [&](const auto& s) { return s->veh == e; }) || std::any_of(c.hidden.begin(), c.hidden.end(), [&](const Hidden& h) { return h.car == e; })) { again = now + 1; continue; }
         ++calls;
         float p[3];
         if (!n.coords(e, p) || nowhere({p[0], p[1], p[2]})) { again = now + 1; continue; }
         const Vec pos{p[0], p[1], p[2]};
         double off = wb::traffic::offLine(pos, line);
         for (const Vec& v : theirs) off = std::min(off, wb::cam::length(v - pos) + 0.3);
-        if (off > 2.6) { again = now + std::clamp((off - 3) / 60, 0.2, 1.5); continue; }
+        // Out of the way what stands on the line; and whoever still drives about: they weren't
+        // there then, and would go through the others.
+        const bool inWay = off <= 2.6;
+        Entity who{};
+        if (!inWay) {
+            if (!home && c.on && wb::cam::length(pos - line.front()) < 260) { ++calls; who = n.driverOf(e); }
+            if (!who.valid() || who == ped) { again = now + std::clamp((off - 3) / 60, 0.2, 1.5); continue; }
+        }
         again = now + 1;
         if (flag(n, kIsMission, {e.a, e.b}, false)) {  // somebody's: it stays, and lets you through
             if (n.has(kPassThrough)) n.run(kPassThrough, {e.a, e.b, mine.a, mine.b, 0});
             continue;
         }
-        Entity who = n.driverOf(e), gone = e;
-        if (!(who == ped)) erase(n, who);
-        erase(n, gone);
+        if (inWay) who = n.driverOf(e);
+        if (who == ped) continue;
+        if (home) { Entity gone = e; erase(n, who); erase(n, gone); }          // (your own car comes back to that very place)
+        else outOfSight(n, e, who, pos);
         ++c.swept;
     }
 }
