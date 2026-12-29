@@ -15863,6 +15863,21 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         auto registerScript = hook ? proc<RegisterScript>(hook, "scriptRegister") : nullptr;
         g_wait = hook ? proc<ScriptWait>(hook, "scriptWait") : nullptr;
         if (!registerScript || !g_wait) return FALSE;  // not loaded by ViceHook
+#if WB_RESEARCH
+        // Larp and its forks load every .asi themselves, in place: the file is
+        // locked while the game runs and Insert leaves it alone. Not taking that
+        // first load leaves it to ViceHook, which loads a copy a moment later.
+        // Only once: a second load in place (no copy could be made) is taken.
+        {
+            wchar_t own[MAX_PATH]{}, seen[8]{};
+            const DWORD len = GetModuleFileNameW(module, own, MAX_PATH);
+            if (GetModuleHandleW(L"larp.exe") && len > 0 && len < MAX_PATH && GetModuleHandleW(own) == module &&
+                !GetEnvironmentVariableW(L"WHEELBRIDGE_LEFT_TO_VICEHOOK", seen, 8)) {
+                SetEnvironmentVariableW(L"WHEELBRIDGE_LEFT_TO_VICEHOOK", L"1");
+                return FALSE;
+            }
+        }
+#endif
         initPaths();
         if (!takeOverOldFiles(module)) return TRUE;   // stays loaded but idle this session
         registerScript(module, scriptMain);
