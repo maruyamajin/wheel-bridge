@@ -58,6 +58,9 @@ static void gears() {
     update(other, 3, false); assert(r->ret == 0x140001234ull && gbInt(other, kGbHighest) == 6);                               // another car's
     gbInt(gb, kGbHighest) = 99; update(gb, 3, false); assert(r->ret == 0x140001234ull && gbInt(gb, kGbHighest) == 99); gbInt(gb, kGbHighest) = 6;
     update(gb, 3, true); gearAfter(); assert(gbInt(gb, kGbDrive) == 3); replaylink::on.store(false); g_clutchIn.store(false); g_manualActive.store(false); update(gb, 3, false); assert(gbInt(gb, kGbDrive) == 1);     // over: the drive is back at the next update
+    // The game gives the car another gearbox when it is put at the start: that one is looked for.
+    for (auto& c : g_cands) c = {nullptr, 0, -1.0f}; g_playerGb = nullptr; g_playerGbPub.store(nullptr); g_roadCar.store(true); replaylink::on.store(true); update(other, 3, false); replaylink::on.store(false); g_roadCar.store(false);
+    assert(std::any_of(std::begin(g_cands), std::end(g_cands), [&](const GbCandidate& c) { return c.gb == other && c.updates == 1; })); for (auto& c : g_cands) c = {nullptr, 0, -1.0f};
     g_afterStub = stub; g_playerGb = nullptr; g_playerGbPub.store(nullptr); g_driving.store(false); replaylink::gear.store(-1);
 }
 
@@ -99,11 +102,11 @@ int main() {
         start(6); const auto& r = rp::g_run; assert(r.now.rate == 1 && r.show.phase == Show::kRunning && w.scale == 1);
         press(VK_RETURN); runFor(1); const double t = r.show.t(); const V at = w.car.pos;
         assert(w.car.frozen && w.scale < 0.02); runFor(20); assert(r.show.t() == t && wb::cam::length(w.car.pos - at) < 0.01);
-        press(VK_UP); runFor(1); assert(g_tvMode == 2 && w.scripted); press(VK_UP); runFor(1); assert(g_tvMode == 3 && w.scripted);
+        press('C'); runFor(1); assert(g_tvMode == 2 && w.scripted); press('C'); runFor(1); assert(g_tvMode == 3 && w.scripted);
         press(VK_RETURN); g_seen = {}; { const double end = g_simT + 3; loop([&] { look(); return g_simT < end; }); } SAY("after the pause: frozen %d, off %.3f, %.2f s on, put %d\n", w.car.frozen, g_seen.worst, r.show.t() - t, r.follow.puts); assert(!w.car.frozen && g_seen.worst < 0.12 && r.show.t() > t + 2.5);
-        press(VK_DOWN); const double t2 = r.show.t(); g_seen = {}; { const double end = g_simT + 6; loop([&] { look(); return g_simT < end; }); }
+        press('S'); const double t2 = r.show.t(); g_seen = {}; { const double end = g_simT + 6; loop([&] { look(); return g_simT < end; }); }
         assert(std::fabs(w.scale - 0.5) < 1e-6 && std::fabs(r.show.t() - t2 - 3) < 0.2 && g_seen.worst < 0.12);
-        press(VK_DOWN); runFor(1); assert(std::fabs(w.scale - 0.25) < 1e-6); press(VK_DOWN); runFor(0.5); assert(w.scale == 1);
+        press('S'); runFor(1); assert(std::fabs(w.scale - 0.25) < 1e-6); press('S'); runFor(0.5); assert(w.scale == 1);
         const double t3 = r.show.t(); press(VK_LEFT); press(VK_LEFT); runFor(2); assert(r.show.t() < t3 - 7 && w.seenJumps == 0);
         const double t4 = r.show.t(); press(VK_RIGHT); runFor(2); assert(r.show.t() > t4 + 4 && w.seenJumps == 0);
         replayKey(); runFor(3); assert(!rp::active() && asBefore(home, homeQ));
@@ -112,9 +115,9 @@ int main() {
     {   // the bar: there at the start and after a key, gone by itself, and staying while it is paused
         const auto bar = [&](double wait) { runFor(wait); return g_barAlpha; };
         written.clear(); g_tvMode = 0; start(1.5); assert(wrote("REPLAY") && wrote("Director") && wrote("Enter pause") && wrote("0:0"));
-        assert(bar(6) < 0.05); written.clear(); press(VK_DOWN); assert(bar(1) > 0.9 && wrote("Slow motion 1/2")); assert(bar(6) < 0.05);
+        assert(bar(6) < 0.05); written.clear(); press('S'); assert(bar(1) > 0.9 && wrote("Slow motion 1/2")); assert(bar(6) < 0.05);
         press(VK_RETURN); assert(bar(20) > 0.9 && wrote("Paused")); written.clear(); g_menuOpen = true; runFor(1); assert(!wrote("REPLAY")); g_menuOpen = false;
-        press(VK_RETURN); press(VK_DOWN); press(VK_DOWN); for (int i = 0; i < 40; ++i) { press(VK_RIGHT); runFor(0.7); } runFor(6); written.clear(); runFor(0.5); assert(wrote("The end"));
+        press(VK_RETURN); press('S'); press('S'); for (int i = 0; i < 40; ++i) { press(VK_RIGHT); runFor(0.7); } runFor(6); written.clear(); runFor(0.5); assert(wrote("The end"));
         press(VK_BACK); runFor(4); assert(!rp::active()); written.clear(); runFor(1); assert(!wrote("REPLAY"));
         w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);
     }
@@ -167,7 +170,7 @@ int main() {
         for (int round = 0; round < 25; ++round) {
             const V at = w.car.pos; const auto q = w.car.q; start(0.05 + (rng() % 100) * 0.02); const double end = g_simT + 6; int left = 3;
             loop([&] { if (rng() % 12 == 0) { const int k = keys[rng() % 8]; if (k != VK_BACK || --left < 0) press(k); } return g_simT < end; });
-            if (rp::active()) { press(VK_ESCAPE); runFor(4); }
+            if (rp::active()) { press(VK_ESCAPE); runFor(0.2); if (rp::active() && !rp::g_run.show.leaving()) press(VK_ESCAPE); runFor(4); }      // (the first may only close the tools)
             assert(!rp::active() && asBefore(at, q) && w.seenJumps == 0);
         }
         w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);

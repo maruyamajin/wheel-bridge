@@ -144,6 +144,7 @@ public:
     }
     void interrupt() { cut_ = true; }                  // nobody drives, or a replay runs
     void clear() { s_.clear(); cut_ = false; }
+    template <class All> void fill(const All& all) { clear(); s_.assign(all.begin(), all.end()); keep = 1e9; cut_ = true; }      // from a file
 
     bool empty() const { return s_.size() < 2; }
     size_t size() const { return s_.size(); }
@@ -438,17 +439,29 @@ public:
     bool longWay = false;                  // the last put was a long way: the road needs a moment
     bool late = false;                 // and never came
     int speed = 0;                     // of kSpeeds
+    bool loop = false;                 // at the end: again from the start
 
     // tapeStart: the first moment there is; from .. to: what is shown.
     void begin(double tapeStart, double from, double to) {
         *this = {};
-        first_ = tapeStart; from_ = from; to_ = to; cue_ = t_ = from;
+        first_ = tapeStart; from_ = all_from_ = from; to_ = all_to_ = to; cue_ = t_ = from;
         phase = kClosing;
     }
     double t() const { return t_; }
     double cue() const { return cue_; }        // the moment last asked for
     double from() const { return from_; }
     double to() const { return to_; }
+    double allFrom() const { return all_from_; }                       // everything there is; from() and to(): the part that is shown
+    double allTo() const { return all_to_; }
+    bool cut() const { return from_ > all_from_ + 0.01 || to_ < all_to_ - 0.01; }
+    // Only this part from now on, a second at least.
+    void part(double from, double to) {
+        from_ = std::clamp(from, all_from_, std::max(all_from_, all_to_ - 1));
+        to_ = std::clamp(to, from_ + 1, std::max(from_ + 1, all_to_));
+        if (phase == kOff || leave_) return;
+        const double now = phase == kRunning && !runIn_ ? t_ : cue_;
+        if (now < from_ - 0.05 || now > to_ + 0.05) seekTo(from_);
+    }
     bool on() const { return phase != kOff; }
     bool leaving() const { return leave_; }
     bool runningIn() const { return phase == kRunning && runIn_; }
@@ -474,7 +487,7 @@ public:
     Now step(double real, double game, bool ready) {
         Now n;
         real = std::clamp(real, 0.0, 0.25);
-        if (went_ && !black_) t_ = std::min(t_ + game, to_);      // it drove since then, whatever was pressed meanwhile
+        if (went_ && !black_) t_ = std::min(t_ + game, phase == kClosing ? all_to_ : to_);      // it drove since then, whatever was pressed meanwhile
         switch (phase) {
             case kOff: dark_ = std::max(0.0, dark_ - real / kFade); break;
             case kClosing:
@@ -505,7 +518,7 @@ public:
             case kRunning:
                 if (runIn_ && t_ >= cue_) runIn_ = false;
                 if (!runIn_) dark_ = std::max(0.0, dark_ - real / kFade);
-                if (t_ >= to_) ended = true;
+                if (t_ >= to_ && !ended) { if (loop && !paused && !runIn_) seekTo(from_); else ended = true; }
                 break;
         }
         const bool drives = (phase == kRunning || (phase == kClosing && started_)) && (runningIn() || (!paused && !ended));
@@ -524,7 +537,7 @@ private:
         if (phase == kPlacing) black_ = true;          // black already
         phase = kClosing;
     }
-    double first_ = 0, from_ = 0, to_ = 0, t_ = 0, cue_ = 0, dark_ = 0, held_ = 0;
+    double first_ = 0, all_from_ = 0, all_to_ = 0, from_ = 0, to_ = 0, t_ = 0, cue_ = 0, dark_ = 0, held_ = 0;
     bool leave_ = false, black_ = false, started_ = false, runIn_ = false, went_ = false;
 };
 

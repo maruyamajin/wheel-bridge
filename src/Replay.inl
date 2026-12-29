@@ -55,6 +55,19 @@ struct Home {                      // how it was before
 };
 struct Run {
     wb::replay::GameTime clock;
+    wb::replay::Reel reel;         // a saved drive
+    bool file = false;             // that one is shown, not the last drive
+    std::vector<wb::replay::Mark> marks;
+    std::vector<wb::replay::Cut> cuts;                 // the cameras set along the last drive
+    double partIn = 0, partOut = 0;                    // the part of it that was chosen (0, 0: all)
+    int cutOn = -1, pressesSeen = 0, stills = 0;
+    double baseMode = 1;           // the camera before the first cut
+    bool spotOn = false, freeOn = false, tools = false;
+    wb::replay::Cut spot;
+    wb::replay::FreeCam free;
+    double freeAt = 0;
+    int tool = 1;
+    bool hidden = false;           // H: nothing on the screen, also when it stands
     wb::replay::Tape tape;
     wb::replay::Skies skies;
     wb::replay::Show show;
@@ -81,27 +94,31 @@ struct Run {
     double realRun = 0, steerOff = 0, gasOff = 0, spinThen = 0, spinNow = 0;
 } g_run;
 std::mutex g_keyLock;
+constexpr DWORD kFromPad = 0x10000;
 std::vector<DWORD> g_keys;         // pressed since the last tick (onKey)
 
+wb::replay::Tape& film() { return g_run.file ? g_run.reel.tape : g_run.tape; }
+wb::replay::Skies& filmSkies() { return g_run.file ? g_run.reel.skies : g_run.skies; }
+std::vector<wb::replay::Cut>& cuts() { return g_run.file ? g_run.reel.cuts : g_run.cuts; }
 bool active() { return g_run.show.on(); }
 bool moving() { return g_run.show.on() && g_run.taken && (g_run.now.hold || g_run.now.put); }     // on the black screen: nothing to film yet
 double pace() { return g_run.show.on() && g_run.taken ? g_run.now.rate : 1.0; }
 Vec line(double t, Vec* heading) {
     const Run& r = g_run;
-    const State s = r.tape.at(std::min(r.show.t() + t, r.show.to()));
+    const State s = film().at(std::min(r.show.t() + t, r.show.allTo()));
     if (heading) {
         const Vec flat{s.vel.x, s.vel.y, 0};
         *heading = wb::cam::length(flat) > 0.5 ? wb::cam::unit(flat) : wb::cam::unit(wb::replay::rotate(s.q, {0, 1, 0}));
     }
     return s.pos;
 }
-Vec speed() { return g_run.tape.at(g_run.show.t()).vel; }
+Vec speed() { return film().at(g_run.show.t()).vel; }
 void leave() { g_run.show.leave(); }
 void key(DWORD k, bool repeat) {
     if (repeat && k != VK_LEFT && k != VK_RIGHT) return;
     g_run.hints = !g_keyFromPad ? 0 : g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2;
     std::lock_guard<std::mutex> lock(g_keyLock);
-    if (g_keys.size() < 16) g_keys.push_back(k);
+    if (g_keys.size() < 16) g_keys.push_back(g_keyFromPad ? k | kFromPad : k);
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +189,7 @@ void setRate(Natives& n, double rate) {           // held every tick while it is
 }
 
 #include "ReplayCars.inl"
+#include "ReplayGhost.inl"
 
 int whole(Natives& n, uint64_t id) { uint64_t* r = n.has(id) ? n.run(id, {}) : nullptr; return r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1; }
 wb::replay::Sky sky(Natives& n) {
@@ -399,7 +417,7 @@ void record(Natives& n, const Entity& veh, bool driving) {
     const double was = r.tape.end();
     const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
     if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
-    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.skies.clear(); others::forget(); forgetShapes(n); }
+    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.cuts.clear(); r.partIn = r.partOut = 0; r.skies.clear(); others::forget(); forgetShapes(n); }
     if (how == wb::replay::Tape::kStitched) others::cut();
     if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, s.vel, r.tape.end(), r.tape.start(), r.clock.now);
     watchShape(n, veh, r.tape.end(), r.tape.start(), r.clock.now);
@@ -432,19 +450,28 @@ void afterCrash() {
     toast("The game stopped during a replay: Other cars and Damage are off now");
 }
 
-void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed) {
+#include "ReplayFiles.inl"
+
+// saved: the drive that was read from a file (r.reel), not the last one.
+void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed, bool saved) {
     Run& r = g_run;
-    if (!g_cfg.replay.keep) { toast("Replay: switch on \"Keep the last minutes\" first"); return; }
+    if (!saved && !g_cfg.replay.keep) { toast("Replay: switch on \"Keep the last minutes\" first"); return; }
     if (!r.can) { toast("Replay: not in this game build"); return; }
     if (!driving) { toast("Replay: get in the car you drove"); return; }
     if (std::fabs(speed) > 3) { toast("Replay: stop the car first"); return; }
     if (g_hudBlocked.load() || flag(n, kCutscene, {}, false)) { toast("Replay: not now"); return; }
     if (flag(n, kIsDead, {veh.a, veh.b}, false)) { toast("Replay: this car is wrecked"); return; }
-    const auto part = r.tape.part(g_cfg.replay.minutes * 60);
+    auto part = r.tape.part(g_cfg.replay.minutes * 60);
+    if (saved) {
+        if (others::modelOf(n, veh) != r.reel.model) { toast("Replay: sit in the same kind of car first"); return; }
+        part.from = r.reel.from; part.to = r.reel.to; part.ok = true;
+    }
     Pose p;
-    if (!(veh == r.car) || !part.ok || !readPose(n, veh, p)) { toast("Replay: drive a little first"); return; }
+    if (!(veh == r.car || saved) || !part.ok || !readPose(n, veh, p)) { toast("Replay: drive a little first"); return; }
+    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.cuts.clear(); r.car = veh; r.gearWas = 1; }
+    r.file = saved;
     Home h;
-    h.at = r.tape[r.tape.size() - 1];
+    if (r.tape.size()) h.at = r.tape[r.tape.size() - 1];
     h.at.pos = p.pos; h.at.q = p.q;
     if (Vec e; vecOf(n.run(kGetEntityRot, {veh.a, veh.b, 2}), e)) { h.at.euler[0] = float(e.x); h.at.euler[1] = float(e.y); h.at.euler[2] = float(e.z); }
     h.ped = ped;
@@ -457,7 +484,8 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     h.sky = sky(n);
     if (g_gameCar.fresh(GetTickCount64()) && g_gameCar.tanksOk) { h.nitro = g_gameCar.tanks.nitro; h.fuel = g_gameCar.tanks.fuel; }
     r.home = h;
-    beginShapes(n, veh, part.from);
+    ghost::hide(n);
+    if (!saved) beginShapes(n, veh, part.from);
     r.tape.interrupt();
     r.taken = r.rolling = r.told = false;
     r.testStep = 0; r.tested = false;
@@ -471,14 +499,19 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     if (h.engineOff && n.engineControl) n.engineOn(veh, true, true, false);
     g_cruiseOn.store(false);
     if (g_tvMode == 0) g_tvMode = g_cfg.replay.camera;
-    r.show.begin(r.tape.start(), part.from, part.to);
-    others::begin(part.from, part.to);
+    r.show.begin(film().start(), part.from, part.to);
+    if (saved) r.show.part(r.reel.in, r.reel.out);
+    else if (r.partOut > r.partIn && r.partIn >= part.from - 0.01) r.show.part(r.partIn, r.partOut);
+    r.marks = wb::replay::findMarks(film(), part.from, part.to);
+    r.cutOn = -1; r.baseMode = g_tvMode; r.pressesSeen = g_tvPresses.load();
+    r.spotOn = r.freeOn = r.tools = false; r.tool = 1;
+    others::begin(part.from, part.to, saved ? r.reel.cars : others::g_watch.all());
     if (others::g_crew.on || g_shapes.home) mark(true);
     replaylink::at.store(0);
     replaylink::on.store(true);
     log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls; keeping it took %.2f ms a tick (%.2f at most).",
-            part.length(), static_cast<int>(r.tape.size()), r.tape.size() / std::max(1.0, r.tape.end() - r.tape.start()),
-            wb::cam::length(r.tape.at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's", r.keeping.mean(), r.keeping.most));
+            part.length(), static_cast<int>(film().size()), film().size() / std::max(1.0, film().end() - film().start()),
+            wb::cam::length(film().at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's", r.keeping.mean(), r.keeping.most));
     r.keeping = r.running = {};
 }
 
@@ -501,6 +534,8 @@ void restore(Natives& n, const Entity& veh) {
     hurt(n, r.home.ped, r.home.pedHurt);
     if (!r.home.wantedOff && n.has(kSetWantedOff)) n.run(kSetWantedOff, {r.home.ped.a, r.home.ped.b, 0});
     g_tvMode = r.home.tvMode;
+    r.spotOn = r.freeOn = r.tools = false;
+    if (!r.file) { r.partIn = r.show.cut() ? r.show.from() : 0; r.partOut = r.show.cut() ? r.show.to() : 0; }
     g_driftAngle.store(0); g_gLat.store(0); g_gLong.store(0);
     r.taken = r.rolling = false;
     r.tape.interrupt();
@@ -544,7 +579,10 @@ void give(Natives& n, const State& w) {
 // The driver's hands off: keys and buttons work the replay, not the game.
 void handsOff(Natives& n) {
     if (g_ui.block) g_ui.block(kBlockKeyboard | kBlockPadNav);
-    if (g_blockKey) for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE}) g_blockKey(vk);
+    if (g_blockKey) {
+        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE, VK_SHIFT}) g_blockKey(vk);
+        for (const char* k = "ADSCKXFIOLGVHWQERZ"; *k; ++k) g_blockKey(*k);
+    }
     if (!n.has(kDisableControl)) return;
     static const uint32_t ids[] = {joaat("INPUT_VEH_EXIT"), joaat("INPUT_ENTER"), joaat("INPUT_PHONE"), joaat("INPUT_VEH_NEXT_RADIO"), joaat("INPUT_VEH_PREV_RADIO"),
                                    joaat("INPUT_NEXT_CAMERA"), joaat("INPUT_LOOK_BEHIND"), joaat("INPUT_VEH_HEADLIGHT"), joaat("INPUT_AIM"), joaat("INPUT_ATTACK"),
@@ -553,19 +591,18 @@ void handsOff(Natives& n) {
                                    joaat("INPUT_SELECT_PREV_WEAPON"), joaat("INPUT_RELOAD"), joaat("INPUT_DUCK"), joaat("INPUT_SPECIAL_ABILITY")};
     for (uint32_t id : ids) n.run(kDisableControl, {0, id, 0});
 }
-void press(DWORD k) {
+void pressPlain(DWORD k) {
     Run& r = g_run;
     r.keyAt = GetTickCount64();
     switch (k) {
         case VK_RETURN: case VK_SPACE: r.show.pause(); break;
         case VK_LEFT: r.show.seek(-5); break;
         case VK_RIGHT: r.show.seek(5); break;
-        case VK_UP: g_tvPresses.fetch_add(1); break;
-        case VK_DOWN: r.show.nextSpeed(1); break;
         case VK_ESCAPE: case VK_BACK: r.show.leave(); break;
         default: break;
     }
 }
+#include "ReplayTools.inl"
 
 // The road under the car: there? From far away it takes the game a moment, and until
 // then nothing may be asked about the ground (that faults under some runtimes).
@@ -645,14 +682,19 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
 
     if (!r.show.on()) {
         r.now = r.show.step(realDt, game, true);      // (the last of the black going away)
-        if (pressed) begin(n, veh, ped, driving, speed);
+        if (pressed) begin(n, veh, ped, driving, speed, false);
+        if (const int wish = g_replayWish.exchange(0)) wanted(n, wish, veh, ped, driving, speed);
         if (!r.show.on()) {
             const double began = hudSeconds();
             record(n, veh, driving);
             if (driving) r.keeping.add((hudSeconds() - began) * 1000);
+            ghost::tick(n, veh, driving, r.clock.now, game);
             return false;
         }
-    } else if (pressed) r.show.leave();
+    } else {
+        if (pressed) r.show.leave();
+        if (const int wish = g_replayWish.exchange(0)) wanted(n, wish, veh, ped, driving, speed);
+    }
 
     // Still the same car, the same driver, and the game not busy with something else?
     if (!driving || !(veh == r.car)) { stop(n, veh, L"nobody drives that car any more", false); return false; }
@@ -664,7 +706,8 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     Pose at;
     Vec speedNow;
     if (!readPose(n, veh, at) || !readSpeed(n, veh, speedNow)) { stop(n, veh, L"the car can't be read", false); return false; }
-    for (DWORD k : keys) press(k);
+    for (DWORD k : keys) press(n, k);
+    cameras(n);
 
     double dt = game;
     if (r.rolling) {
@@ -681,7 +724,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     handsOff(n);
 
     if (go.put) {                                     // black: to its place
-        const State there = r.tape.at(go.t);
+        const State there = film().at(go.t);
         r.put = go.phase == Show::kReturning ? r.home.at : static_cast<const Sample&>(there);
         if (go.phase == Show::kPlacing) r.put.pos = there.pos;
         r.show.longWay = wb::cam::length(r.put.pos - at.pos) > 150;
@@ -693,11 +736,11 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     if (!r.taken) { setRate(n, 1); return true; }     // getting dark for the first time: still yours
     setRate(n, go.rate);
-    const State want = r.tape.at(go.t);
+    const State want = film().at(go.t);
     if (go.phase != Show::kReturning && !go.restore) {
         if (g_cfg.replay.hideMap && n.has(kMinimap)) { n.run(kMinimap, {0}); r.mapHidden = true; }
-        if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, r.skies.at(go.t), go.put); }
-        shapeOf(n, veh, go.t);
+        if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, filmSkies().at(go.t), go.put); }
+        if (!r.file) shapeOf(n, veh, go.t);
         if (go.put || now - r.tankAt >= 250) { r.tankAt = now; setTanks(want.nitro, -1); }
         emptyRoad(n, veh, ped, go.put);
         others::play(n, go, want.pos, go.put, dt);
@@ -746,7 +789,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     const Vec own = wb::replay::rotate(wb::cabin::conj(want.q), want.vel);
     g_camMotion = {want.turn.z * 57.29578, own.x, own.y, real};
     const double flat = std::hypot(own.x, own.y), slide = flat > 5 ? std::fabs(std::atan2(own.x, std::max(0.01, own.y))) * 57.29578 : 0;
-    const double gain = (wb::cam::length(r.tape.at(go.t + 0.1).vel) - wb::cam::length(r.tape.at(go.t - 0.1).vel)) / 0.2;
+    const double gain = (wb::cam::length(film().at(go.t + 0.1).vel) - wb::cam::length(film().at(go.t - 0.1).vel)) / 0.2;
     g_driftAngle.store(slide > 10 && !want.is(wb::replay::kAir) ? static_cast<float>(slide) : 0.0f);
     g_gLat.store(static_cast<float>(std::clamp(want.turn.z * flat / 9.81, -3.0, 3.0)));
     g_gLong.store(static_cast<float>(std::clamp(-gain / 9.81, -3.0, 3.0)));
@@ -761,6 +804,7 @@ bool timed(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
 // At once, wherever things are: a reload or the end of the plugin.
 void drop(Natives& n) {
     Run& r = g_run;
+    ghost::hide(n);
     if (!r.show.on()) return;
     const bool near_ = r.taken && wb::cam::length(r.put.pos - r.home.at.pos) < 150 && wb::cam::length(r.was - r.home.at.pos) < 150;
     stop(n, r.car, L"Wheel Bridge is being unloaded", near_);
@@ -769,71 +813,7 @@ void drop(Natives& n) {
 // ---------------------------------------------------------------------------
 // The screen: black where the car is moved, and the bar, which goes by itself while
 // the replay runs, so a recording of the screen stays clean.
-void bar(float shown) {
-    const Run& r = g_run;
-    const wb::replay::Show& s = r.show;
-    auto faded = [&](uint32_t rgba, float k) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>(std::lround((rgba & 0xFF) * k * shown)); };
-    const float w = 0.46f, x = 0.5f - w / 2, y = 0.868f, a = windowAspect();
-    MenuArt& art = menuArt();
-    const bool styled = art.ok && art.helptop >= 0;
-    const float in = styled ? 0.022f : 0.014f;
-    if (styled) {                                            // the menu's own box, in its theme
-        const float cap = w * a * 40.0f / 800.0f, h = std::max(2 * cap, 0.088f);
-        g_hudApi.image(art.helptop, x, y - 0.004f, w, cap, 0.96f * shown);
-        if (h > 2 * cap) g_hudApi.image(art.body, x, y - 0.004f + cap, w, h - 2 * cap, 0.96f * shown);
-        g_hudApi.image(art.bottom, x, y - 0.004f + h - cap, w, cap, 0.96f * shown);
-    } else {
-        g_ui.rect(x, y, w, 0.076f, faded(0x0E1116FF, 0.86f));
-        g_ui.rect(x, y, 0.003f, 0.076f, faded(themeAccent(), 1));
-    }
-    const bool blink = !s.paused && !s.ended && (GetTickCount64() / 600) % 2 == 0;
-    g_ui.rect(x + in, y + 0.0155f, 0.0065f, 0.0065f * a, faded(0xFF3B30FF, blink ? 1.0f : 0.45f));
-    themeText("REPLAY", x + in + 0.013f, y + 0.011f, 0.021f, 0, 0, shown);
-    static const char* const kSlow[] = {"", "Slow motion 1/2", "Slow motion 1/4"};
-    const int cam = std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1);
-    std::string state = s.leaving() ? "Going back..." : s.ended ? "The end" : s.paused ? "Paused" : cam ? wb::tv::kModeNames[cam] : "Your own view";
-    if (!s.leaving() && !s.ended && !s.paused && s.speed) state += std::string("   ") + kSlow[std::clamp(s.speed, 0, 2)];
-    themeText(state, 0.5f, y + 0.0125f, 0.018f, 1, 1, shown);
-    char at[16], all[16];
-    const double t = s.phase == Show::kPlacing || s.runningIn() ? s.cue() : s.t();
-    wb::replay::clockText(t - s.from(), at, sizeof at);
-    wb::replay::clockText(s.to() - s.from(), all, sizeof all);
-    themeText(std::string(at) + " / " + all, x + w - in, y + 0.011f, 0.021f, 2, 3, shown);
-    const float tx = x + in, tw = w - 2 * in, ty = y + 0.041f, th = 0.0055f;
-    const float k = static_cast<float>(std::clamp((t - s.from()) / std::max(0.1, s.to() - s.from()), 0.0, 1.0));
-    g_ui.rect(tx, ty, tw, th, faded(themeTrack(), 1));
-    g_ui.rect(tx, ty, tw * k, th, faded(themeAccent(), 1));
-    if (styled && art.knob >= 0) { const float ks = 0.024f; g_hudApi.image(art.knob, tx + tw * k - ks / a / 2, ty + th / 2 - ks / 2, ks / a, ks, shown); }
-    else g_ui.rect(tx + tw * k - 0.0012f, ty - 0.004f, 0.0024f, th + 0.008f, faded(0xFFFFFFFF, 1));
-    static const char* const kHints[3][2] = {
-        {"Enter pause     Left / Right 5 s     Up camera     Down slow motion     Backspace out", "Enter again     Left back     Backspace out"},
-        {"Cross pause     Left / Right 5 s     Up camera     Down slow motion     Circle out", "Cross again     Left back     Circle out"},
-        {"A pause     Left / Right 5 s     Up camera     Down slow motion     B out", "A again     Left back     B out"}};
-    const std::string hints = kHints[std::clamp(r.hints, 0, 2)][s.ended ? 1 : 0];
-    if (!styled) { themeText(hints, 0.5f, y + 0.0545f, 0.0145f, 1, 1, 0.8f * shown); return; }
-    // The keys in the theme's colour, what they do beside them.
-    const float size = 0.0155f, sx = size / a, gap = 0.016f;
-    struct Hint { std::string key, does; };
-    std::vector<Hint> parts;
-    float total = -gap;
-    for (size_t i = 0; i < hints.size();) {
-        size_t end = hints.find("     ", i);
-        if (end == std::string::npos) end = hints.size();
-        const std::string one = hints.substr(i, end - i);
-        size_t cut = one.find(' ');
-        if (one.rfind("Left / Right", 0) == 0) cut = 12;
-        parts.push_back({one.substr(0, cut), one.substr(cut + 1)});
-        total += glyphWidth(*art.accent, parts.back().key, sx) + 0.004f + glyphWidth(*art.text, parts.back().does, sx) + gap;
-        i = end + 5;
-    }
-    float hx = 0.5f - total / 2;
-    for (const Hint& p : parts) {
-        drawGlyphText(*art.accent, p.key, hx, y + 0.0545f, size, sx, 0, shown);
-        hx += glyphWidth(*art.accent, p.key, sx) + 0.004f;
-        drawGlyphText(*art.text, p.does, hx, y + 0.0545f, size, sx, 0, 0.7f * shown);
-        hx += glyphWidth(*art.text, p.does, sx) + gap;
-    }
-}
+#include "ReplayBar.inl"
 void draw() {
     Run& r = g_run;
     if (!g_ui.ok) return;
@@ -841,8 +821,9 @@ void draw() {
         g_ui.rect(0, 0, 1, 1, static_cast<uint32_t>(std::lround(std::clamp(r.now.dark, 0.0, 1.0) * 255)));
         if (r.show.on() && r.now.dark >= 1 && r.now.hold && (r.show.longWay || others::late())) themeText(others::late() ? "Getting the other cars ready..." : "Loading the road there...", 0.5f, 0.48f, 0.022f, 1, 1, 0.9f);
     }
+    if (!r.show.on()) ghost::draw();
     if (!r.show.on() || g_menuOpen) { r.barShown = 0; return; }
-    const bool wanted = r.show.paused || r.show.ended || GetTickCount64() - r.keyAt < 4000;
+    const bool wanted = !r.hidden && (r.tools || r.freeOn || r.show.paused || r.show.ended || GetTickCount64() - r.keyAt < 4000);
     const double real = hudSeconds();
     r.barShown = std::clamp(r.barShown + (wanted ? 1 : -1) * std::clamp(real - r.barAt, 0.0, 0.1) / 0.25, 0.0, 1.0);
     r.barAt = real;

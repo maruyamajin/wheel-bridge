@@ -44,12 +44,12 @@ namespace {
 // ---------------------------------------------------------------------------
 // The game.
 enum Arrives { kBoth, kByControl, kByPad, kNothing };           // which of our two ways reaches it
-struct SimCam { V pos, offset, target; bool hung = false, relative = false; double fov = 0; };
+struct SimCam { V pos, offset, target, angles; bool hung = false, relative = false, angled = false; double fov = 0; };
 struct Other {                                                   // another car
     Entity e; uint64_t model = 0; replaycar::Car car; Entity driver{};
     std::function<replaycar::Input(replaycar::Car&, double)> drive;      // somebody at the wheel
     std::set<uint32_t> parts;
-    bool ours = false, mission = false, listed = true, visible = true, solid = true, pulled = true, safe = false, siren = false, brakeLights = false, engine = true, passes = false, handbrake = false, towed = false;
+    bool ours = false, mission = false, listed = true, visible = true, solid = true, pulled = true, safe = false, siren = false, brakeLights = false, engine = true, passes = false, handbrake = false, towed = false, awake = false; int alpha = 255;
     int lights = 0; double steer = 0, born = 0;                  // steer: + left, as SET_VEHICLE_STEER_BIAS has it
 };
 struct SomePed { Entity e; uint64_t model = 0; bool ours = false, mission = false, visible = true, safe = false, deaf = false; uint64_t in = 0; };
@@ -80,6 +80,7 @@ static struct World {
     struct Body { double health = 1000, dirt = 0.1, fuel = 40; int dents = 0; } body;      // the shape of your car
     std::map<uint32_t, Body> records; uint32_t nextRecord = 0; int shapesPut = 0; bool noRecords = false, shapesFail = false;
     int spawnTicks = 5, made = 0, calls = 0, callsNow = 0, mostCalls = 0, partsPut = 0, partsTaken = 0;
+    bool asleep = false, deaf = false;                              // the cars a plugin makes: they only move once they are woken, or never
     bool spawnFails = false, pedFails = false, emptyBrakes = false;     // emptyBrakes: a car with nobody in it stands on its brakes
     std::mt19937 rng{4};
 } w;
@@ -129,7 +130,7 @@ static void frame(double real) {
     if (!loaded() && (w.loadT += real) > w.loadS) { w.loadedAt = w.car.pos; w.loadT = 0; }
     if (loaded()) { if (wb::cam::length(w.car.pos - w.loadedAt) > 200) w.loadedAt = w.car.pos; w.loadT = 0; }
     for (auto& [id, o] : w.others) {
-        if (o.car.frozen) { o.car.vel = o.car.w = {}; continue; }
+        if (o.car.frozen || (o.ours && (w.deaf || (w.asleep && !o.awake)))) { o.car.vel = o.car.w = {}; continue; }
         if (o.towed) { o.car.pos = w.car.pos - rotate(w.car.q, {0, 7, 0}); o.car.q = w.car.q; o.car.vel = w.car.vel; o.car.w = w.car.w; continue; }
         if (!o.ours && !o.drive && g_simT - o.born > 2 && wb::cam::length(o.car.vel) < 0.03) { o.car.vel = o.car.w = {}; continue; }      // (parked)
         if (!o.solid) {                                          // it touches nothing: it goes on as it was pushed
@@ -287,6 +288,12 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[kSetCamActive] = [=] { cam(); if (args[1]) w.onScreen = int(args[0]); };
     m[kSetCamActiveWithInterp] = [=] { cam(); w.onScreen = int(args[0]); };
     m[kAttachCamToEntity] = [=] { car(1); auto& c = cam(); c.hung = true; c.offset = vecArg(3); c.relative = args.at(5) != 0; };
+    m[kPlaceCam] = [=] { assert(args.size() == 4); cam().pos = vecArg(1); };
+    m[kSetCamRotation] = [=] { assert(args.size() == 5); cam().angles = vecArg(1); cam().angled = true; };
+    m[ot::kDynamic] = [] { assert(args.size() == 3); };
+    m[ot::kWake] = [] { assert(args.size() == 2); if (Other* o = otherOf(args[0], args[1])) o->awake = true; };
+    m[ot::kPressBrake] = [] { assert(args.size() == 3); };
+    m[rp::ghost::kSetAlpha] = [] { assert(args.size() == 4); Other* o = otherOf(args[0], args[1]); assert(o && o->ours); o->alpha = int(args[2]); };
     m[kPointCamAtEntity] = [=] { car(1); cam().target = vecArg(3); };
     m[kSetCamFov] = [=] { cam().fov = fArg(1); };
     m[kRenderScriptCams] = [] { w.scripted = args[0] != 0; };

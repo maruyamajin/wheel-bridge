@@ -3,7 +3,12 @@
 ## Unreleased
 
 - **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
-  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4) and the next camera, from the keyboard, the controller or the wheel. A bar in the look of your menu theme shows where you are and goes away by itself, so a screen recording stays clean.
+  - **A new replay screen:** one thin line across the bottom shows the drive, its drifts, hits and jumps, the clip and your cameras. **Up** opens a row of tools. It goes away by itself, so a screen recording stays clean; H hides it for good.
+  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4), the next camera, and jumps to the next or the last mark. From the keyboard, the controller or the wheel.
+  - **Your own cuts:** set which camera films from which moment on. **Free camera:** stop the replay, fly around the car, and keep that place as a camera that follows it.
+  - **Clip and loop:** choose a start and an end and let it play again and again.
+  - **Save replays** and watch them another day, in the same kind of car. They are files in `mods\WheelBridge\replays`. Dents are not in a saved one.
+  - **Ghost car:** race a see-through copy of your car on your last drive or on a clip, with the time between you on the screen. A faster run is the new ghost.
   - The other cars are there too: up to 24 at a time (12 unless you change it) that were around you drive the same way at the same moment, in their own colours, with a driver. **Other cars** sets how many; none gives you an empty road.
   - **Damage when it came:** the car starts in the shape it had then and gets each dent at the same moment again. Smoke and tyre marks come from the wheels, which get the same steering, gas, brake, handbrake and gears as in the drive.
   - The light and the weather are the ones of then. At the end you get your car, its nitro and fuel, the time, the weather and everything else back as they were.

@@ -25,6 +25,10 @@ constexpr uint64_t kHandbrake = 0x3B1668EF6E41AE51ull, kSteerBias = 0x1611B03C7B
 constexpr uint64_t kPutInSeat = 0x61E3F9C208A4F29Dull;            // SET_PED_INTO_VEHICLE (ped, vehicle, seat)
 constexpr uint64_t kDeaf = 0x9268240B607556B2ull;                 // SET_BLOCKING_OF_NON_TEMPORARY_EVENTS (ped, on)
 
+constexpr uint64_t kDynamic = 0x09931CBB0403BB8Cull;              // SET_ENTITY_DYNAMIC (entity, on)
+constexpr uint64_t kWake = 0x0F1DF8CF8EFCEE52ull;                 // ACTIVATE_PHYSICS (entity)
+constexpr uint64_t kPressBrake = 0xA1F1DEE0AEDBD5CFull;           // VI_SET_VEHICLE_BRAKE_AMOUNT (vehicle, 0..1)
+
 constexpr double kFar = 180;       // m: cars are watched as far as that
 constexpr double kLead = 4.5;      // s: a stand-in is made that long before it is seen
 constexpr double kUp = 25;         // m: and waits that high above its place, out of sight
@@ -91,6 +95,7 @@ struct Known {
     double rested = 0;
 };
 std::map<Key, Known> g_known;
+Entity g_notThis{};                    // the ghost: nobody to be watched
 Key g_cursor;
 double g_listAt = 0, g_since = -1;     // g_since: when the looking about began
 wb::traffic::Watch g_watch;
@@ -129,7 +134,7 @@ void watch(Natives& n, const Entity& mine, const Vec& at, const Vec& vel, double
         g_listAt = now;
         list(at, kFar + 30);
         for (auto& k : g_known) k.second.here = false;
-        for (const Entity& e : g_list) if (e.valid() && !(e == mine)) g_known[keyOf(e)].here = true;
+        for (const Entity& e : g_list) if (e.valid() && !(e == mine) && !(e == g_notThis)) g_known[keyOf(e)].here = true;
         for (auto it = g_known.begin(); it != g_known.end();) {
             if (it->second.here) { ++it; continue; }
             if (it->second.track) it->second.track->open = false;
@@ -222,7 +227,8 @@ struct StandIn {
     double since = 0;              // game seconds since its last push
     float steer = 0;
     int lights = -1;
-    Vec pushed;
+    Vec pushed, putAt;             // the speed it was given, and where it was put (carried along)
+    bool put = false, awake = false;
     wb::replay::Follower follow;
 };
 struct Crew {
@@ -232,6 +238,9 @@ struct Crew {
     int makers = 0;                // scripts started
     wb::traffic::RollTest roll;
     bool glide = false, settled = false;               // they don't roll: they are carried along instead
+    bool wake = false;                                 // they didn't at first: their physics are switched on first
+    double coastSum = 0, coastTime = 0;                // carried along: how much of its way one goes by itself between two ticks
+    double ahead() const { return coastTime > 0.3 && coastSum < 0.4 * coastTime ? 1 : 0; }     // not at all: it is put where it will be when the picture is drawn
     uint64_t sweptAt = 0, litAt = 0, placedAt = 0;
     std::vector<Entity> around;    // the cars in the world just now, and how far the looking has come
     size_t looked = 0;
@@ -254,7 +263,7 @@ void erase(Natives& n, Entity& e) {
 void remove(Natives& n, StandIn& s) {
     erase(n, s.ped);
     erase(n, s.veh);
-    s.made = s.out = s.shown = s.frozen = s.gliding = s.brakes = false;
+    s.made = s.out = s.shown = s.frozen = s.gliding = s.brakes = s.put = s.awake = false;
 }
 void hold(Natives& n, StandIn& s, bool on) { n.run(kFreeze, {s.veh.a, s.veh.b, on ? 1u : 0u}); s.frozen = on; }
 void place(Natives& n, StandIn& s, const Vec& pos, const float (&e)[3]) {
@@ -269,6 +278,14 @@ void show(Natives& n, StandIn& s, bool on) {
     switchOn(n, kSetEntityVisible, s.veh, on);
     switchOn(n, kSetEntityVisible, s.ped, on);
     s.shown = on;
+}
+// Its physics on, and nobody at its brakes: for a car that stands still however it is pushed.
+void wake(Natives& n, StandIn& s) {
+    s.awake = true;
+    switchOn(n, kDynamic, s.veh, true);
+    if (n.has(kWake)) n.run(kWake, {s.veh.a, s.veh.b});
+    switchOn(n, kHandbrake, s.veh, false);
+    if (n.has(kPressBrake)) n.run(kPressBrake, {s.veh.a, s.veh.b, fcell(0)});
 }
 // Carried along: it touches nothing, and nothing pulls at it.
 void glide(Natives& n, StandIn& s) {
@@ -373,9 +390,11 @@ std::shared_ptr<StandIn> nextJob() {
         }
     return best;
 }
+extern std::shared_ptr<StandIn> g_ghostCar;            // ReplayGhost.inl
 void maker() {
     for (;;) {
         std::shared_ptr<StandIn> job = nextJob();
+        if (!job && !g_broken && g_ghostCar && g_ghostCar->need && !g_ghostCar->busy && !g_ghostCar->made && !g_ghostCar->failed && !g_ghostCar->veh.valid()) job = g_ghostCar;
         if (!job || !g_natives) { waitMs(g_crew.on ? 0 : 200); continue; }
         job->busy = true;
         make(*g_natives, *job);
@@ -385,8 +404,10 @@ void maker() {
     }
 }
 
+void startMakers() { for (; g_crew.makers < kMakers; ++g_crew.makers) hook().script(g_module, maker); }
+
 // --- the replay ---
-void begin(double from, double to) {
+void begin(double from, double to, const std::list<Track>& them) {
     Crew& c = g_crew;
     c.all.clear();
     c.again.clear();
@@ -397,9 +418,9 @@ void begin(double from, double to) {
     c.tick = 0;
     c.sweptAt = 0;
     size_t seen = 0;
-    for (const Track& t : g_watch.all()) seen += t.end() > from && t.start() < to;
+    for (const Track& t : them) seen += t.end() > from && t.start() < to;
     if (g_cfg.replay.cars < 1 || !able()) return;
-    for (const Role& r : wb::traffic::cast(g_watch.all(), from, to, static_cast<int>(g_cfg.replay.cars), kLead)) {
+    for (const Role& r : wb::traffic::cast(them, from, to, static_cast<int>(g_cfg.replay.cars), kLead)) {
         auto s = std::make_shared<StandIn>();
         s->role = r;
         c.all.push_back(std::move(s));
@@ -407,7 +428,7 @@ void begin(double from, double to) {
     log(fmt(L"Replay: other cars: %d were near, %d take part.", static_cast<int>(seen), static_cast<int>(c.all.size())));
     if (c.all.empty()) return;
     c.on = true;
-    for (; c.makers < kMakers; ++c.makers) hook().script(g_module, maker);
+    startMakers();
 }
 // All of them go. Whoever is being made just now is deleted by its maker.
 void over(Natives& n) {
@@ -419,6 +440,7 @@ void over(Natives& n) {
         if (c.made || c.fails)
             log(fmt(L"Replay: other cars: %d made (%.0f ms each, %.0f at most), %d not, %d at a time; %ls (%.1f m/s lost a second); off their lines by %.2f m on average; %d moved out of the way.",
                     c.made, c.made ? c.makeMs / c.made : 0.0, c.makeMost, c.fails, c.most, c.glide ? L"carried along" : L"they roll", c.roll.loss(), ticks ? off / ticks : 0.0, c.swept));
+        if (c.glide && c.coastTime > 0.3) log(fmt(L"Replay: carried along, a car goes %.0f%% of its way by itself%ls.", 100 * c.coastSum / c.coastTime, c.ahead() > 0 ? L"; put a frame ahead" : L""));
     }
     c.all.clear();
     c.on = false;
@@ -455,7 +477,7 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
     const uint64_t now = GetTickCount64();
     const bool light = now - c.litAt > 1000;
     if (light) c.litAt = now;
-    const wb::replay::Sky sky = g_run.skies.at(go.t);
+    const wb::replay::Sky sky = filmSkies().at(go.t);
     const int lights = sky.ok() && (sky.h >= 19 || sky.h < 7) ? 2 : 0;
     ++c.tick;
     int there = 0;
@@ -501,16 +523,30 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
         s.since = 0;
         if (c.glide && !s.gliding) glide(n, s);
         if (s.gliding) {
-            place(n, s, w.pos, w.euler);
-            setSpeed(n, s.veh, w.vel);
+            // Does it go on by itself until the next tick? If not, it is put where it will be by then:
+            // at the place of this tick it would always be a frame behind your car, and shake.
+            if (Pose is; s.put && !s.fresh && speed > 5 && step > 0.004 && step < 0.2 && c.coastTime < 5 && readPose(n, s.veh, is)) {
+                const Vec gone = is.pos - s.putAt;
+                c.coastSum += std::clamp((gone.x * s.pushed.x + gone.y * s.pushed.y) / std::max(1.0, s.pushed.x * s.pushed.x + s.pushed.y * s.pushed.y), -0.2, 0.4);
+                c.coastTime += step;
+            }
+            const State there = c.ahead() > 0 ? r.track->where(go.t + g_run.tick) : w;
+            place(n, s, there.pos, there.euler);
+            setSpeed(n, s.veh, there.vel);
+            s.put = true; s.putAt = there.pos; s.pushed = there.vel;
         } else {
             Pose is;
             if (!readPose(n, s.veh, is) || nowhere(is.pos)) { s.failed = true; remove(n, s); continue; }
-            if (!c.settled && !s.fresh && away < 70) {
+            if (!c.settled && !s.fresh && away < 70 && (!c.wake || s.awake)) {
                 if (Vec v; readSpeed(n, s.veh, v)) c.roll.see(s.pushed, v, step);
                 if (c.roll.seconds() > 6) c.settled = true;
-                if (c.roll.known() && !c.roll.rolls()) { c.glide = c.settled = true; log(fmt(L"Replay: a car with nobody at its pedals brakes by itself (%.1f m/s a second): the others are carried along.", c.roll.loss())); }
+                if (c.roll.known() && !c.roll.rolls() && !c.wake) {
+                    c.wake = true;
+                    log(fmt(L"Replay: the other cars don't roll on when they are pushed (%.1f m/s lost a second): their physics are switched on.", c.roll.loss()));
+                    c.roll = {};
+                } else if (c.roll.known() && !c.roll.rolls()) { c.glide = c.settled = true; c.coastSum = c.coastTime = 0; log(fmt(L"Replay: a car with nobody at its pedals brakes by itself (%.1f m/s a second): the others are carried along.", c.roll.loss())); }
             }
+            if (c.wake && !s.awake) { wake(n, s); place(n, s, w.pos, w.euler); s.fresh = true; }
             wb::replay::Push p;
             if (s.fresh) { s.follow.reset(); p.vel = w.vel; p.turn = w.turn; }
             else p = s.follow.step(w, is, std::max(step, 0.005));

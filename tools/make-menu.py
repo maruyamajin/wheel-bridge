@@ -623,6 +623,132 @@ def write_ini(out, name):
         fh.write(THEME_INI[name])
 
 
+def replay_icons(root):
+    """White icons for the row of tools in a replay, and the shadow behind its line."""
+    out = os.path.join(root, "replay")
+    os.makedirs(out, exist_ok=True)
+
+    def icon(name, draw):
+        s, c = canvas(96, 96)
+        c.scale(1.5, 1.5)
+        c.set_source_rgba(1, 1, 1, 1)
+        c.set_line_width(4.6)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.set_line_join(cairo.LINE_JOIN_ROUND)
+        draw(c)
+        save(s, out, name + ".png")
+
+    def line(c, *pts, close=False, fill=False):
+        c.move_to(*pts[0])
+        for p in pts[1:]:
+            c.line_to(*p)
+        if close:
+            c.close_path()
+        c.fill_preserve() if fill else None
+        c.stroke()
+
+    def flag(c, x, d):
+        line(c, (x, 12), (x, 52))
+        line(c, (x, 14), (x + 15 * d, 21), (x, 28), close=True, fill=True)
+
+    def circle(c, x, y, r, fill=False):
+        c.new_sub_path()
+        c.arc(x, y, r, 0, 2 * math.pi)
+        c.fill() if fill else c.stroke()
+
+    def camera(c, dx=0, k=1.0):
+        c.save()
+        c.translate(dx, 0)
+        c.scale(k, k)
+        rounded(c, 7, 19, 34, 27, 5)
+        c.stroke()
+        line(c, (45, 29), (57, 21), (57, 44), (45, 36), close=True, fill=True)
+        c.restore()
+
+    icon("prev", lambda c: (flag(c, 46, -1), line(c, (22, 24), (12, 34), (22, 44))))
+    icon("next", lambda c: (flag(c, 18, 1), line(c, (42, 24), (52, 34), (42, 44))))
+    icon("play", lambda c: line(c, (20, 14), (50, 32), (20, 50), close=True, fill=True))
+    icon("pause", lambda c: (c.set_line_width(9), line(c, (22, 16), (22, 48)), line(c, (42, 16), (42, 48))))
+
+    def slow(c):
+        c.arc(32, 36, 21, math.pi * 0.92, math.pi * 2.08)
+        c.stroke()
+        line(c, (32, 36), (20, 26))
+        circle(c, 32, 36, 4, True)
+    icon("slow", slow)
+    icon("camera", camera)
+
+    def keep(c):
+        camera(c, 2, 0.72)
+        line(c, (49, 38), (49, 56))
+        line(c, (40, 47), (58, 47))
+    icon("keep", keep)
+
+    def drop(c):
+        camera(c, 2, 0.72)
+        line(c, (42, 41), (56, 55))
+        line(c, (56, 41), (42, 55))
+    icon("drop", drop)
+
+    def free(c):
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tip = (32 + 24 * dx, 32 + 24 * dy)
+            line(c, (32 + 9 * dx, 32 + 9 * dy), tip)
+            line(c, (tip[0] - 7 * dx - 6 * dy, tip[1] - 7 * dy - 6 * dx), tip, (tip[0] - 7 * dx + 6 * dy, tip[1] - 7 * dy + 6 * dx))
+    icon("free", free)
+    icon("in", lambda c: (line(c, (30, 12), (18, 12), (18, 52), (30, 52)), line(c, (32, 32), (50, 32)), line(c, (43, 25), (50, 32), (43, 39))))
+    icon("out", lambda c: (line(c, (34, 12), (46, 12), (46, 52), (34, 52)), line(c, (32, 32), (14, 32)), line(c, (21, 25), (14, 32), (21, 39))))
+
+    def loop(c):
+        c.arc(32, 32, 19, math.pi * 1.25, math.pi * 1.95)
+        c.stroke()
+        c.arc(32, 32, 19, math.pi * 0.25, math.pi * 0.95)
+        c.stroke()
+        line(c, (54, 18), (50.5, 29), (40, 25), close=True, fill=True)
+        line(c, (10, 46), (13.5, 35), (24, 39), close=True, fill=True)
+    icon("loop", loop)
+
+    def ghost(c):
+        c.move_to(14, 52)
+        c.line_to(14, 30)
+        c.arc(32, 30, 18, math.pi, 2 * math.pi)
+        c.line_to(50, 52)
+        for x, y in ((44, 46), (38, 52), (32, 46), (26, 52), (20, 46), (14, 52)):
+            c.line_to(x, y)
+        c.close_path()
+        c.stroke()
+        circle(c, 25, 30, 3.4, True)
+        circle(c, 39, 30, 3.4, True)
+    icon("ghost", ghost)
+
+    def disk(c):
+        line(c, (32, 10), (32, 36))
+        line(c, (21, 26), (32, 37), (43, 26))
+        line(c, (12, 40), (12, 52), (52, 52), (52, 40))
+    icon("save", disk)
+    icon("leave", lambda c: (line(c, (17, 17), (47, 47)), line(c, (47, 17), (17, 47))))
+
+    s, c = canvas(16, 256)
+    g = cairo.LinearGradient(0, 0, 0, 256)
+    for k in range(17):
+        x = k / 16
+        g.add_color_stop_rgba(x, 0.01, 0.012, 0.02, 0.86 * (x * x * (3 - 2 * x)))
+    c.set_source(g)
+    c.paint()
+    save(s, out, "shade.png")
+
+    # Behind the chosen one, in each theme.
+    for theme, stops in (("neon", (PINK, (0.78, 0.22, 0.85), PURPLE)), ("racing", (RED, RED, (0.70, 0.08, 0.12)))):
+        s, c = canvas(96, 96)
+        rounded(c, 3, 3, 90, 90, 22)
+        g = cairo.LinearGradient(0, 0, 96, 96)
+        for k, col in enumerate(stops):
+            g.add_color_stop_rgb(k / 2, *col)
+        c.set_source(g)
+        c.fill()
+        save(s, os.path.join(root, theme), "pick.png")
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "menu"
     out = os.path.join(root, "racing")
@@ -654,6 +780,7 @@ def main():
     toast(out)
     icons(out)
     write_ini(out, "neon")
+    replay_icons(root)
     print("menu artwork written to", root)
 
 

@@ -1,0 +1,88 @@
+// What can be done with a replay, in the real plugin code (Windows only): the tools and
+// their keys, cameras set along the way, the clip and the loop, the free camera, saving
+// and loading, and the ghost.
+#include "replay_world.h"
+namespace ot = rp::others;
+using wb::cam::length;
+
+static const auto& R = rp::g_run;
+static void start(double seconds = 3) { replayKey(); runFor(seconds); assert(rp::active() && R.show.phase == Show::kRunning && !R.show.runningIn()); }
+static void leave() { press(VK_BACK); if (rp::active() && !R.show.leaving() && R.show.phase != Show::kReturning) { runFor(0.2); if (!R.show.leaving()) press(VK_BACK); } runFor(4); assert(!rp::active() && w.cams.empty() && !w.scripted && w.scale == 1 && !w.car.frozen); }
+static void toPlace(double t) { rp::g_run.show.seek(t - rp::shownT()); runFor(2.0); assert(R.show.phase == Show::kRunning); }
+static int ours() { int n = 0; for (auto& [id, o] : w.others) n += o.ours; for (auto& [id, p] : w.peds) n += p.ours; return n; }
+static const SimCam& screen() { assert(w.scripted && w.cams.count(w.onScreen)); return w.cams[w.onScreen]; }
+static void menu(int action) { g_replayWish.store(action); runFor(0.3); }
+
+int main() {
+    setUp(L"replay-tools-files\\");
+    option(L"OtherCars", false);
+    driveFor(60);
+    const V home = w.car.pos;
+    {   // the row of tools, with the arrows and Enter as on a controller or a wheel
+        written.clear(); start(); assert(!R.tools); press(VK_UP); runFor(0.2); assert(R.tools && R.tool == rp::kToolPlay && wrote("Pause"));
+        press(VK_RETURN); runFor(0.3); assert(R.show.paused); const double t = R.show.t(); press(VK_RIGHT); press(VK_RIGHT); runFor(0.3); assert(R.tool == rp::kToolSlow && R.show.t() == t);      // (they choose, they don't wind)
+        press(VK_RETURN); runFor(0.2); assert(R.show.speed == 1); for (int i = 0; i < rp::kTools; ++i) press(VK_LEFT); runFor(0.2); assert(R.tool == rp::kToolSlow);
+        written.clear(); press(VK_BACK); runFor(0.3); assert(!R.tools && rp::active() && !R.show.leaving() && wrote("tools")); press(VK_RETURN); press('S'); press('S'); runFor(0.3); assert(!R.show.paused && R.show.speed == 0);
+        press('H'); runFor(1); written.clear(); runFor(0.5); assert(!wrote("REPLAY")); press('P'); press(VK_RETURN); runFor(0.6); written.clear(); runFor(0.3); assert(!wrote("REPLAY") && R.show.paused); press('H'); press(VK_RETURN); runFor(0.5);
+        leave();
+    }
+    {   // marks: this drive had its handbrake corners; to the next one and back
+        start(); SAY("%d marks\n", int(R.marks.size())); auto& marks = rp::g_run.marks; marks = {{wb::replay::Mark::kDrift, 15, 17, 30}, {wb::replay::Mark::kHit, 30, 30, 9}};
+        written.clear(); press('D'); runFor(2); assert(std::fabs(R.show.t() - 15) < 1.2 && wrote("Drift, 30 degrees")); press('D'); runFor(2); assert(std::fabs(R.show.t() - 30) < 1.2 && wrote("Hit, 32 km/h lost"));
+        press('D'); runFor(0.3); assert(wrote("No mark after this")); press('A'); runFor(2); const double t = R.show.t(); SAY("back to %.1f\n", t); assert(t < 30 && t > 14); assert(w.seenJumps == 0); leave();
+    }
+    {   // cameras along the way: they come by themselves, also after going back, and in the next replay
+        start(); toPlace(20); while (g_tvMode != 4) { press('C'); runFor(0.1); } press('K'); runFor(0.2); assert(R.cuts.size() == 1 && R.cuts[0].mode == 4);
+        toPlace(26); press('C'); runFor(0.1); assert(g_tvMode == 0); press('C'); press('C'); runFor(0.2); assert(g_tvMode == 2); press('K'); runFor(0.2); assert(R.cuts.size() == 2);
+        const double base = R.baseMode; toPlace(10); assert(g_tvMode == base); toPlace(21); assert(g_tvMode == 4); runFor(6.5); assert(g_tvMode == 2);
+        press('X'); runFor(0.3); assert(R.cuts.size() == 1 && g_tvMode == 4); leave(); start(); toPlace(24); assert(g_tvMode == 4 && R.cuts.size() == 1); toPlace(5); press('X'); runFor(0.2); assert(R.cuts.size() == 1); leave();
+    }
+    {   // the free camera: flown while it stands, and a place of your own kept from there on
+        start(); toPlace(30); press(VK_RETURN); runFor(0.5); press('F'); runFor(0.3); assert(R.freeOn && w.scripted && screen().angled); const V from = screen().pos; const V car = w.car.pos;
+        assert(length(from - car) < 61); const V ahead = R.free.ahead(); assert(length(wb::cam::unit(car + V{0, 0, 0.4} - from) - ahead) < 0.05);
+        g_padReadAt.store(~0ull >> 1); const auto sticks = [](double lx, double ly, double rx, double ry) { uint64_t v = 0; for (double d : {ry, rx, ly, lx}) v = v << 16 | uint64_t(std::clamp(d * 32767.5 + 32767.5, 0.0, 65535.0)); g_padSticks.store(v); };
+        sticks(0, -1, 0, 0); { const double end = g_simT + 1.5; loop([&] { g_padReadAt.store(GetTickCount64()); return g_simT < end; }); } sticks(0, 0, 0, 0); const V to = screen().pos; SAY("flown %.1f m\n", length(to - from)); assert(length(to - from) > 4 && wb::cam::dot(wb::cam::unit(to - from), ahead) > 0.98);
+        { const double yaw = R.free.yaw; sticks(0, 0, 1, 0); const double end = g_simT + 0.3; loop([&] { g_padReadAt.store(GetTickCount64()); return g_simT < end; }); sticks(0, 0, 0, 0); assert(std::remainder(R.free.yaw - yaw, 6.2831853) < -0.1); }
+        assert(w.car.frozen && length(w.car.pos - car) < 0.01); press(VK_LEFT); press('A'); runFor(0.3); assert(R.freeOn && R.show.paused);
+        const double t = R.show.t(); const V eye = R.free.at; press('K'); runFor(0.3); assert(!R.freeOn && R.spotOn && R.cuts.size() == 2 && !screen().angled && length(screen().pos - eye) < 1e-3);
+        press(VK_RETURN); runFor(3); assert(R.spotOn && length(screen().pos - eye) < 1e-3 && !R.show.paused); toPlace(t - 4); assert(!R.spotOn); runFor(5); assert(R.spotOn && length(screen().pos - eye) < 1e-3);
+        press('C'); runFor(1); assert(!R.spotOn && w.scripted); press('F'); runFor(0.5); assert(R.freeOn); press(VK_BACK); runFor(0.5); assert(!R.freeOn && rp::active() && w.scripted); g_padReadAt.store(0); leave();
+    }
+    {   // the clip and its loop, kept for the next replay
+        start(); toPlace(12); press('I'); runFor(0.1); toPlace(20); press('O'); runFor(0.2); const double a = R.show.from(), b = R.show.to(); SAY("clip %.1f to %.1f\n", a, b); assert(std::fabs(a - 13.5) < 1.6 && std::fabs(b - 21.5) < 1.6 && R.show.cut());
+        press('L'); double least = 1e9, most = 0; int rounds = 0; double was = 0; { const double end = g_simT + 40; loop([&] { if (R.now.phase == Show::kRunning && R.now.dark < 0.9 && !R.show.runningIn()) { least = std::min(least, R.now.t); most = std::max(most, R.now.t); rounds += R.now.t < was - 3; was = R.now.t; } return g_simT < end; }); }
+        SAY("%d rounds, %.2f to %.2f\n", rounds, least, most); assert(rounds >= 3 && least > a - 0.2 && most < b + 0.3 && w.seenJumps == 0 && !R.show.ended); press('L'); leave();
+        assert(length(w.car.pos - home) < 0.3); start(); assert(R.show.cut() && std::fabs(R.show.from() - a) < 0.01 && std::fabs(R.show.to() - b) < 0.01);
+    }
+    std::string name; double long_ = 0; size_t cutsThen = 0; V firstAt;
+    {   // save it, from the replay
+        written.clear(); press('V'); runFor(0.5); assert(wrote("Replay saved") && g_savedNames.size() == 1); name = g_savedNames[0]; SAY("saved: %s\n", name.c_str()); long_ = R.show.to() - R.show.from(); cutsThen = R.cuts.size(); firstAt = R.tape.at(R.show.from()).pos; leave();
+    }
+    {   // another day: nothing on the tape, somewhere else
+        unload(); rp::g_run = {}; g_savedNames.clear(); rp::listSaved(); assert(g_savedNames.size() == 1 && g_savedNames[0] == name);
+        w.car.pos = {200, 150, replaycar::hills(200, 150) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; w.driver = nullptr; w.human = {}; runFor(2); const V here = w.car.pos;
+        menu(kActReplayLoad); assert(rp::active() && R.file); assert(std::fabs(R.show.to() - R.show.from() - long_) < 0.01 && R.reel.cuts.size() == cutsThen);
+        double worst = 0; { const double end = g_simT + 30; bool first = true; loop([&] { if (R.rolling && R.show.phase == Show::kRunning && !R.show.runningIn()) { if (std::exchange(first, false)) assert(length(R.was - firstAt) < 3); worst = std::max(worst, length(R.was - R.reel.tape.at(R.now.t).pos)); } return !R.show.ended && g_simT < end; }); }
+        SAY("the saved one: off its line by %.3f m at most\n", worst); assert(R.show.ended && worst < 0.15); leave(); assert(length(w.car.pos - here) < 0.3);
+        // A broken file, and one from another car.
+        { std::fstream f(std::filesystem::path(rp::savedPath(name)), std::ios::in | std::ios::out | std::ios::binary); f.seekp(5000); f.put('?'); f.put('!'); } menu(kActReplayLoad); assert(!rp::active());
+        menu(kActReplayDelete); assert(g_savedNames.size() == 1); menu(kActReplayDelete); assert(g_savedNames.empty()); menu(kActReplayLoad); menu(kActReplayDelete); assert(!rp::active());
+    }
+    {   // the ghost: made from a clip, waits at its start, drives while you race it, and a faster run takes its place
+        w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(0.5); driveFor(70); const auto before = ours(); assert(before == 0);
+        menu(kActGhostSet); assert(g_ghostOn && rp::ghost::g.race.state == wb::replay::GhostRace::kWaiting); const double t0 = rp::ghost::g.race.length(); SAY("ghost of %.1f s\n", t0);
+        w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; g_driver.top *= 1.12; runFor(3); assert(ours() == 1);      // it stands at its start
+        const auto ghost = [&]() -> Other& { for (auto& [id, o] : w.others) if (o.ours) return o; assert(false); static Other none; return none; };
+        assert(!ghost().solid && ghost().alpha < 200 && length(ghost().car.pos - rp::ghost::g.race.startAt()) < 0.5);
+        written.clear(); driveFor(0.1); const double until = g_simT + 75; w.driver = [until](double dt) -> replaycar::Input { if (g_simT < until) return g_driver.drive(w.car, dt); return {0, 0, 0.7, false, false}; };
+        double worst = 0; int seen = 0; bool finished = false, best = false, shown = false; const double end = g_simT + 85;
+        loop([&] { using G = wb::replay::GhostRace; auto& g = rp::ghost::g; if (g.race.state == G::kRacing && ours() && ghost().car.pos.x != 0) { ++seen; const double t = g.race.startT() + g.race.elapsed(); worst = std::max(worst, length(ghost().car.pos - g.track.where(t).pos)); } finished = finished || g.resultAt > 0; best = best || wrote("New best run"); shown = shown || wrote("Ghost 1:"); written.clear(); return g_simT < end; });
+        SAY("raced: ghost seen for %d ticks, off by %.2f m; %.2f s against %.2f s\n", seen, worst, rp::ghost::g.race.result, rp::ghost::g.race.before);
+        assert(seen > 300 && worst < 3 && finished && rp::ghost::g.race.result < rp::ghost::g.race.before && best && shown);
+        SAY("the new ghost: %.2f s\n", rp::ghost::g.race.length()); assert(std::fabs(rp::ghost::g.race.length() - rp::ghost::g.race.result) < 0.35);
+        // Out of the way in a replay, and nothing of it left when it goes.
+        start(); assert(ours() == 0); leave(); menu(kActGhostOff); runFor(0.5); assert(!g_ghostOn && ours() == 0);
+        menu(kActGhostSet); runFor(1); unload(); assert(ours() == 0);
+    }
+    SAY("replay tools ok\n");
+}

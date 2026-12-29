@@ -23,6 +23,7 @@ struct TvCam {
     double lastT = 0, fovSet = 0;
     uint64_t rayAt = 0, glideAt = 0, checkAt = 0, since = 0;
     wb::cam::Vec offset;
+    int still = 0;                 // a camera somebody else places (tvStill): which one
 } g_tv;
 double g_tvMode = 0;                     // the menu's number (not kept between games)
 std::atomic<int> g_tvPresses{0};         // wheel thread: the "TV cameras" button
@@ -47,6 +48,7 @@ void tvHide(Natives& n) {
     if (c.rendering && n.has(kRenderScriptCams)) n.run(kRenderScriptCams, {0, 0, 0, 1, 0, 0});
     tvDestroy(n, c.cam); tvDestroy(n, c.spare);
     c.rendering = c.pending = false;
+    c.still = 0;
     c.lastT = 0;
 }
 // 1 nothing between the two points (our car aside), 0 something, -1 the game can't say.
@@ -161,6 +163,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
     const double pace = replay::pace(), world = dt * pace;      // a replay in slow motion: a shot is as long as the driving in it
     if (!clear) { if (c.cam >= 0 || c.rendering) tvHide(n); return; }
     c.lastT = t;
+    if (c.still) { c.still = 0; tvNext(mode); }       // (that one stays until the next shot is there)
     if (!(veh == c.veh)) { tvHide(n); c.lastT = t; c.veh = veh; c.drone.reset(); tvBody(n); }
     Car car;
     car.pos = pos;
@@ -265,4 +268,33 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         return;
     }
     if (c.attempt >= kTries) { c.want = kFollow; c.stopgap = true; }   // nowhere to stand: the drone, or the car itself
+}
+
+// A camera that stands where it is told: `id` names it (another number: a cut to a new one).
+// angles: which way it looks (pitch, yaw; radians); without them it stays on the car.
+constexpr uint64_t kPlaceCam = 0x611B6219061182BEull;       // SET_CAM_COORD (cam, point, 0)
+bool tvStill(Natives& n, const Entity& veh, int id, const wb::cam::Vec& eye, double fov, const double* angles) {
+    TvCam& c = g_tv;
+    if (!(veh == c.veh)) { tvHide(n); c.veh = veh; c.drone.reset(); tvBody(n); }
+    uint64_t a, b;
+    if (c.still != id || c.cam < 0) {
+        const int cam = tvMake(n, eye, fov);
+        if (cam < 0) return false;
+        if (!angles) tvAim(n, cam, veh, {0, 0, c.body.top * 0.35});
+        if (n.has(kSetCamActive)) { n.run(kSetCamActive, {icell(cam), 1}); if (c.cam >= 0) n.run(kSetCamActive, {icell(c.cam), 0}); }
+        tvDestroy(n, c.cam); tvDestroy(n, c.spare);
+        c.cam = cam;
+        if (!c.rendering) { n.run(kRenderScriptCams, {1, 0, 0, 1, 0, 0}); c.rendering = true; }
+        c.still = id; c.pending = false; c.since = GetTickCount64();
+        c.shot.begin(wb::tv::kRoadside, eye);
+    }
+    if (angles) {
+        vcells(eye, a, b);
+        if (n.has(kPlaceCam)) n.run(kPlaceCam, {icell(c.cam), a, b, 0});
+        vcells({angles[0], 0, angles[1]}, a, b);
+        if (n.has(kSetCamRotation)) n.run(kSetCamRotation, {icell(c.cam), a, b, 2, 1});
+    }
+    n.run(kSetCamFov, {icell(c.cam), fcell(fov)});
+    c.fovSet = fov;
+    return true;
 }

@@ -94,7 +94,7 @@ static void whole(const char* name, double bound) {                 // one repla
     const V home = w.car.pos; const size_t before = w.others.size(); (void)before;
     replayKey(); assert(until([] { return rp::active(); }, 2) && iniBool(L"Replay", L"Running", false) == ot::g_crew.on);
     assert(until([] { return rp::g_run.show.ended; }, 300)); say(name);
-    assert(g_v.n > 500 && g_v.worst < bound && g_v.turned < 12 && (g_lenient || g_v.late == 0) && g_v.nearest > 1.8);
+    assert(g_v.n > 500 && g_v.worst < bound && (g_v.turned < 12 || w.deaf || w.asleep) && (g_lenient || g_v.late == 0) && g_v.nearest > 1.8);
     if (!g_lenient) assert(g_v.missing == 0 && g_v.expected > 500);
     press(VK_BACK); go(4); assert(!rp::active() && ours() == 0 && length(w.car.pos - home) < 0.2 && !iniBool(L"Replay", L"Running", false));
 }
@@ -123,8 +123,11 @@ int main() {
         int still = 0, moving = 0; replayKey(); until([&] { int n = 0; for (auto& [id, o] : w.others) if (o.model == victim) { ++n; assert(o.ours || !rp::g_run.taken || !ot::g_crew.cleared); if (o.ours && o.visible) (o.car.frozen ? still : moving)++; } assert(n < 2 || !ot::g_crew.cleared); return rp::active() && rp::g_run.show.ended; }, 300);
         SAY("the one that was hit: stands for %d ticks, moves for %d\n", still, moving); assert(still > 20 && moving > 20); press(VK_BACK); go(4); assert(ours() == 0);
     }
-    const auto roll = [] { ot::g_crew.roll = {}; ot::g_crew.glide = ot::g_crew.settled = false; };
+    const auto roll = [] { ot::g_crew.roll = {}; ot::g_crew.glide = ot::g_crew.settled = ot::g_crew.wake = false; };
     w.emptyBrakes = true; roll(); whole("they stand on their brakes", 0.35); assert(ot::g_crew.glide); whole("carried along from the start", 0.35); w.emptyBrakes = false; roll();
+    // They don't move however they are pushed: their physics are asleep, or they never do. Then they are put a frame ahead, so they are where your car is in time.
+    w.asleep = true; roll(); whole("asleep: switched on", 6); assert(ot::g_crew.wake && !ot::g_crew.glide); whole("awake from the start", 0.35); assert(!ot::g_crew.glide); w.asleep = false; roll();
+    w.deaf = true; roll(); g_lenient = true; whole("they never move by themselves", 6); g_lenient = false; assert(ot::g_crew.glide && ot::g_crew.ahead() > 0); whole("put a frame ahead", 6); SAY("  on average %.3f m\n", g_v.sum / g_v.n); assert(g_v.sum / g_v.n < 0.25); w.deaf = false; roll();
     w.turns = wb::replay::TurnAxes::kNone; askAgain(); whole("turning speed does nothing", 0.6);
     w.turns = wb::replay::TurnAxes::kCar; askAgain(); whole("turned about their own axes", 0.35); w.turns = wb::replay::TurnAxes::kWorld; askAgain();
     w.fps = 30; w.tickMost = 1; whole("30 frames a second", 0.35); w.fps = 60; w.tickLeast = 2; w.tickMost = 4; whole("few ticks", 0.6); w.tickLeast = 1; w.tickMost = 2; w.hitches = true; whole("hitches", 0.6); w.hitches = false;
@@ -150,12 +153,12 @@ int main() {
     }
     {   // back and on, faster and slower: everybody is where they were at that moment
         g_lenient = true; g_v = {}; const auto& r = rp::g_run; replayKey(); until([&] { return r.show.t() > 22; }, 60); assert(g_v.n > 300);
-        press(VK_LEFT); press(VK_LEFT); go(4); press(VK_DOWN); go(5); press(VK_RETURN); go(3); { int n = 0; for (auto& [id, o] : w.others) if (o.ours && o.visible) { assert(o.car.frozen); ++n; } assert(n > 5); } press(VK_RETURN); go(3); press(VK_DOWN); go(3); press(VK_DOWN); go(2);
+        press(VK_LEFT); press(VK_LEFT); go(4); press('S'); go(5); press(VK_RETURN); go(3); { int n = 0; for (auto& [id, o] : w.others) if (o.ours && o.visible) { assert(o.car.frozen); ++n; } assert(n > 5); } press(VK_RETURN); go(3); press('S'); go(3); press('S'); go(2);
         say("back, slow, still"); assert(g_v.worst < 0.35 && g_v.missing < g_v.expected / 50 + 2); press(VK_BACK); go(4); assert(ours() == 0); again();
         std::mt19937 rng(21); static const int keys[] = {VK_RETURN, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RIGHT};
         for (int round = 0; round < 10; ++round) {
             g_v = {}; replayKey(); go(0.1 + (rng() % 100) * 0.03); const double end = g_simT + 12; runFor(12, [&] { watchAll(); if (rng() % 25 == 0) press(keys[rng() % 6]); }); (void)end;
-            assert(g_v.worst < 0.6); if (rp::active()) press(VK_ESCAPE); go(5); assert(!rp::active() && ours() == 0 && length(w.car.pos - home) < 0.3); again();
+            assert(g_v.worst < 0.6); if (rp::active()) { press(VK_ESCAPE); go(0.2); if (rp::active() && !rp::g_run.show.leaving()) press(VK_ESCAPE); } go(5); assert(!rp::active() && ours() == 0 && length(w.car.pos - home) < 0.3); again();
         }
         SAY("any keys: nobody out of place, and nobody left\n");
     }

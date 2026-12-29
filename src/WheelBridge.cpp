@@ -44,6 +44,7 @@
 #include "RecordViews.h"
 #include "TvCameras.h"
 #include "Replay.h"
+#include "ReplayEdit.h"
 #include "Traffic.h"
 #include "VehicleParts.h"
 #if WB_RESEARCH
@@ -846,6 +847,7 @@ std::atomic<bool> g_padGears{false};      // a DualSense drives with manual gear
 std::atomic<int> g_padShift{0};           // its shift steps waiting
 std::atomic<float> g_padR2{0}, g_padL2{0};   // its own triggers, 0..1
 std::atomic<uint64_t> g_padReadAt{0};
+std::atomic<uint64_t> g_padSticks{0};         // its two sticks, 16 bits each (for the free camera): left x, y, right x, y
 std::atomic<int> g_shiftReq{0};           // pending shift steps (+up / -down)
 std::atomic<int> g_reverseReq{0};         // Reverse button presses (sequential: R, again N)
 // Keyboard and controller bindings (wb::bind::Fn bits).
@@ -3961,6 +3963,11 @@ void runWheel() {
             g_studyPadAt.store(padRead ? now : 0);
             if (padRead) {
                 g_mirrorPad = gs; g_mirrorAt = now;
+                {
+                    uint64_t sticks = 0;
+                    for (long v : {gs.lRz, gs.lZ, gs.lY, gs.lX}) sticks = sticks << 16 | static_cast<uint64_t>(std::clamp(v, 0L, 65535L));
+                    g_padSticks.store(sticks);
+                }
                 static wb::padgears::Buttons shift;
                 const bool sony = g_padVid.load() == 0x054C;
                 g_padL2.store(sony ? std::clamp(gs.lRx / 65535.0f, 0.0f, 1.0f) : 0.0f);
@@ -5567,6 +5574,10 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
                 publishRevs(r, gb);
                 replayGearCore(r, gb);
             }
+        } else if (regs && g_roadCar.load(std::memory_order_relaxed)) {
+            // The game gave the car another gearbox when it was put at the start: found again by its place.
+            const int count = gbInt(gb, kGbCount), first = gbInt(gb, kGbFirst), engaged = gbInt(gb, kGbEngaged);
+            if (count >= 2 && count <= 16 && first >= 0 && first < count && engaged >= 0 && engaged < count) isPlayerGearbox(gb, 0.f, false, regs, true);
         }
         return;
     }
@@ -7085,7 +7096,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7150,6 +7161,12 @@ std::wstring buttonSection() {
 }
 bool g_menuOpen = false, g_menuDirty = false;
 std::string g_profileActive, g_profileSaved;   // the profile in use (ProfileMenu.inl), and when the menu opened
+// The saved replays (Replay.inl): their names for the menu, newest first, and what the menu asks for.
+std::vector<std::string> g_savedNames;
+double g_savedPick = 0;
+uint64_t g_savedAsked = 0;                      // "Delete it" was pressed once
+std::atomic<int> g_replayWish{0};
+std::atomic<bool> g_ghostOn{false};
 bool g_profileRows = false;                     // the Profiles page needs its rows made again
 int g_menuSel = 0;
 int g_category = -1;             // -1: the category list; else the open category's header item
@@ -7206,7 +7223,13 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
     {"Replay", "Your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras."},
-    {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. Enter or Cross: pause. Left / Right: 5 seconds back or on. Down: slow motion. Up: the next camera. Backspace or Circle: out, and your car is back where it stood."},
+    {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. Enter or Cross: pause. Left / Right: 5 seconds back or on. Up: the tools (cameras, clip, slow motion, save). Backspace or Circle: out, and your car is back where it stood."},
+    {"Saved replay", "Left / Right: choose one of the replays you saved, the newest first. They are files in mods\\WheelBridge\\replays."},
+    {"Watch this one", "Sit in the same kind of car and stop it first. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
+    {"Save the last drive", "Keeps the drive you could watch now, with the other cars, the light and the weather, and the cameras and the clip you set."},
+    {"Delete this one", "Press Enter twice to delete the replay chosen above."},
+    {"Race your last drive", "A ghost of your car drives your last drive (or the clip you set in the replay) while you race it. Go back to where it began: it starts when you cross its start. Faster than the ghost? Then that run is the new ghost."},
+    {"Stop the ghost", "The ghost car goes."},
     {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
     {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
     {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},
@@ -7755,6 +7778,14 @@ void buildMenu() {
         Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
+        sub("Saved replays"),
+        num("Saved replay", L"", L"", &g_savedPick, 1, 0, std::max(0.0, double(g_savedNames.size()) - 1), 1, "", 0),
+        Item{ItemKind::Run, "Watch this one", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplayLoad},
+        Item{ItemKind::Run, "Save the last drive", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplaySave},
+        Item{ItemKind::Run, "Delete this one", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplayDelete},
+        sub("Ghost car"),
+        Item{ItemKind::Run, "Race your last drive", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostSet},
+        Item{ItemKind::Run, "Stop the ghost", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostOff},
         sub("What you see again"),
         num("Other cars", L"Replay", L"OtherCars", &c.replay.cars, 1, 0, 24, 2, "", 0),
         tog("Damage when it came", L"Replay", L"Damage", &c.replay.damage),
@@ -8203,6 +8234,11 @@ std::string itemValue(const Item& it, bool learning) {
         if (it.action == kActShifterWizard && g_wizardStep >= 0) return "Shift as asked...";
         if (it.action == kActDetectHandbrake && g_hbDetectAt) return "Pull it all the way...";
         if (it.action >= 900) return profiles::rowText(it);   // the Profiles page
+        if (it.action == kActReplaySave) return "Enter to save";
+        if (it.action == kActReplayDelete) return g_savedNames.empty() ? "" : GetTickCount64() - g_savedAsked < 5000 ? "Enter again" : "Enter to delete";
+        if (it.action == kActReplayLoad) return g_savedNames.empty() ? "None saved yet" : "Enter to start";
+        if (it.action == kActGhostSet) return "Enter to race it";
+        if (it.action == kActGhostOff) return g_ghostOn.load() ? "Enter to end it" : "No ghost now";
         return "Enter to start";
     }
     if (it.value == &g_cfg.ffb.wheelType) {
@@ -8253,6 +8289,7 @@ std::string itemValue(const Item& it, bool learning) {
     }
     if (it.value == &g_cfg.replay.camera) { const int m = std::clamp(static_cast<int>(std::lround(g_cfg.replay.camera)), 0, wb::tv::kModes - 1); return m ? wb::tv::kModeNames[m] : "Your own view"; }
     if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
+    if (it.value == &g_savedPick) return g_savedNames.empty() ? "None" : g_savedNames[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(g_savedPick)), 0, static_cast<int>(g_savedNames.size()) - 1))];
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -9375,6 +9412,12 @@ void runAction(int action) {
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActModOff: setModOff(!g_modOff.load()); break;
+        case kActReplaySave: case kActReplayDelete: case kActGhostOff: g_replayWish.store(action); break;       // (stays in the menu)
+        case kActReplayLoad: case kActGhostSet:
+            g_replayWish.store(action);
+            if (g_menuDirty) { saveMenu(); g_menuDirty = false; }
+            g_menuOpen = false;
+            break;
         case kActReplay:
             replaylink::presses.fetch_add(1);
             if (g_menuDirty) { saveMenu(); g_menuDirty = false; }
@@ -12619,6 +12662,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
 #include "RecordViews.inl"
 #include "DriverPose.inl"
 
+namespace replay { bool view(Natives& n, const Entity& veh); }      // it has a camera of its own on the screen
 void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     {   // Brightness at speed (diagnostics): the game's screen effect (timecycle
         // modifier) and which camera renders, every 2 s while moving fast.
@@ -12687,6 +12731,14 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         return r && (r[0] & 0xFF) != 0;
     };
     const int filming = recordWanted();
+    if (!filming && replay::view(n, veh)) {                // the free camera of a replay, or a place set in it
+        gamefp::release();
+        if (c.cam >= 0) cockpitHide(n);
+        if (g_record.cam >= 0) recordHide(n);
+        if (g_track.open()) trackClose();
+        c.takeover.reset();
+        return;
+    }
     if (const int tv = tvWanted(); tv && !filming) {       // from outside: over any view, which comes back after it
         gamefp::release();
         if (c.cam >= 0) cockpitHide(n);
@@ -14828,6 +14880,7 @@ void scriptMain() {
     rememberSaved();
     loadUi();
     replay::afterCrash();
+    replay::listSaved();
     static Natives natives;              // (the scripts that make a replay's cars use it too)
     natives = loadNatives();
     g_natives = &natives;
