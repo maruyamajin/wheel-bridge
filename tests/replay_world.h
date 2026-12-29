@@ -49,7 +49,7 @@ struct Other {                                                   // another car
     Entity e; uint64_t model = 0; replaycar::Car car; Entity driver{};
     std::function<replaycar::Input(replaycar::Car&, double)> drive;      // somebody at the wheel
     std::set<uint32_t> parts;
-    bool ours = false, mission = false, listed = true, visible = true, solid = true, pulled = true, safe = false, siren = false, brakeLights = false, engine = true, passes = false, handbrake = false;
+    bool ours = false, mission = false, listed = true, visible = true, solid = true, pulled = true, safe = false, siren = false, brakeLights = false, engine = true, passes = false, handbrake = false, towed = false;
     int lights = 0; double steer = 0, born = 0;                  // steer: + left, as SET_VEHICLE_STEER_BIAS has it
 };
 struct SomePed { Entity e; uint64_t model = 0; bool ours = false, mission = false, visible = true, safe = false, deaf = false; uint64_t in = 0; };
@@ -77,6 +77,8 @@ static struct World {
     std::set<uint64_t> missing, unknown;
     double clock = 18 * 3600; uint32_t weather = 0xAA01, forced = 0; bool map = true; int cleared = 0, crowded = 0;
     std::map<uint64_t, Other> others; std::map<uint64_t, SomePed> peds; uint64_t nextEntity = 1000;
+    struct Body { double health = 1000, dirt = 0.1, fuel = 40; int dents = 0; } body;      // the shape of your car
+    std::map<uint32_t, Body> records; uint32_t nextRecord = 0; int shapesPut = 0; bool noRecords = false, shapesFail = false;
     int spawnTicks = 5, made = 0, calls = 0, callsNow = 0, mostCalls = 0, partsPut = 0, partsTaken = 0;
     bool spawnFails = false, pedFails = false, emptyBrakes = false;     // emptyBrakes: a car with nobody in it stands on its brakes
     std::mt19937 rng{4};
@@ -128,6 +130,7 @@ static void frame(double real) {
     if (loaded()) { if (wb::cam::length(w.car.pos - w.loadedAt) > 200) w.loadedAt = w.car.pos; w.loadT = 0; }
     for (auto& [id, o] : w.others) {
         if (o.car.frozen) { o.car.vel = o.car.w = {}; continue; }
+        if (o.towed) { o.car.pos = w.car.pos - rotate(w.car.q, {0, 7, 0}); o.car.q = w.car.q; o.car.vel = w.car.vel; o.car.w = w.car.w; continue; }
         if (!o.ours && !o.drive && g_simT - o.born > 2 && wb::cam::length(o.car.vel) < 0.03) { o.car.vel = o.car.w = {}; continue; }      // (parked)
         if (!o.solid) {                                          // it touches nothing: it goes on as it was pushed
             if (o.pulled) o.car.vel.z -= 9.81 * dt;
@@ -242,11 +245,17 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[rp::kMinimap] = [] { w.map = args.at(0) != 0; };
     m[rp::kClearArea] = [] { assert(args.size() == 4 && args[3] == 0 && fArg(2) > 5 && fArg(2) < 120); ++w.cleared;       // (traffic goes, a script's cars and parked ones stay)
         const V at = vecArg(0); for (auto i = w.others.begin(); i != w.others.end();) { if (!i->second.mission && i->second.drive && wb::cam::length(i->second.car.pos - at) < fArg(2)) { w.peds.erase(i->second.driver.a); i = w.others.erase(i); } else ++i; } };
+    m[rp::kBodyHealth] = [=] { car(0); retF(w.body.health); };
+    m[rp::kKeepShape] = [=] { car(0); assert(args.size() == 2); if (!w.noRecords) { w.records[++w.nextRecord] = w.body; ret[0] = w.nextRecord; } };
+    m[rp::kPutShape] = [=] { car(0); assert(args.size() == 4 && args[3] == 0 && w.carHurt); const auto i = w.records.find(uint32_t(args[2])); assert(i != w.records.end()); ++w.shapesPut; if (!w.shapesFail) w.body = i->second; ret[0] = 1; };
+    m[rp::kForgetShape] = [] { assert(args.size() == 1 && w.records.erase(uint32_t(args[0])) == 1); };
     // The other cars, and those the replay makes.
     namespace ot = rp::others;
     auto ours = [] { Other* o = otherOf(args.at(0), args.at(1)); assert(o && o->ours); return o; };
     m[ot::kIsCarModel] = [] { ret[0] = args.at(0) != kBikeModel; };
     for (uint64_t id : ot::kOtherModels) m[id] = [id] { ret[0] = id == ot::kOtherModels[0] && args.at(0) == kBikeModel; };
+    m[ot::kHolds] = [] { assert(args.size() == 4 && args[0] == kCar.a); Other* o = otherOf(args[2], args[3]); ret[0] = o && o->towed; };
+    m[ot::kAttached] = [] { assert(args.size() == 4 && args[2] == kCar.a); ret[0] = 0; };
     m[ot::kSirenOn] = [] { Other* o = otherOf(args.at(0), args.at(1)); ret[0] = o && o->siren; };
     m[ot::kSetSiren] = [=] { ours()->siren = args.at(2) != 0; };
     m[ot::kCarsNearPed] = [] { assert(args.at(0) == kPed.a && *reinterpret_cast<uint64_t*>(args.at(2)) == 0); alignas(16) static uint8_t array[0x28 + 16 * 64];

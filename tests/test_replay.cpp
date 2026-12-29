@@ -232,6 +232,19 @@ int main() {
             assert(!s.on() && restores == 1 && everPut && lastHold > 0);
         }
     }
+    {   // hits: one new shape each, when the car has come to rest from it
+        Hits h; int kept = 0; std::vector<double> since; double health = 1000; std::mt19937 rng(2);
+        for (int i = 0; i < 3000; ++i) {
+            const double t = i * 0.1;
+            health -= i == 400 ? 40 : i == 402 ? 25 : i == 403 ? 3 : 0;                 // one crash, in steps
+            if (i >= 900 && i < 960) health -= 1;                                                               // along a wall for six seconds
+            if (i == 1500) health = 1000;                                                                        // repaired
+            if (h.step(t, health + (rng() % 100) * 0.001)) { ++kept; since.push_back(h.since); assert(std::fabs(h.health() - health) < 0.2); }
+        }
+        assert(since.size() >= 4 && std::fabs(since.front() - 40) < 0.11 && std::fabs(since.back() - 150) < 0.11 && kept <= 7 && !h.moving());
+        std::deque<Shape> all; assert(shapeAt(all, 5) == -1); all = {{10, 1, 1000}, {40, 2, 932}, {90, 3, 900}};
+        assert(shapeAt(all, 0) == 0 && shapeAt(all, 39.9) == 0 && shapeAt(all, 40) == 1 && shapeAt(all, 89) == 1 && shapeAt(all, 500) == 2);
+    }
     {   // the light and the weather along the way
         assert(apart(10, 86390) == 20 && apart(86390, 10) == 20 && apart(0, 43200) == 43200 && apart(7200, 3600) == 3600);
         Skies k; assert(!k.at(5).ok()); k.add({}); assert(!k.size());                                 // (not read: nothing to keep)

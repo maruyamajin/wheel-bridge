@@ -113,6 +113,7 @@ inline bool decodeEngine(const uint8_t* p, size_t n, Engine& e) {
     return true;
 }
 
+constexpr int kNitroAt = 0xA4, kFuelAt = 0xD4;    // floats in the drive part: how much is left
 struct Tanks {
     double nitro = 0;        // left, 0..1
     double fuel = 0, tank = 0;   // litres; tank 0: this vehicle has none
@@ -123,7 +124,7 @@ struct Tanks {
 inline bool decodeTanks(const uint8_t* p, size_t n, uint64_t engine, Tanks& out) {
     using namespace detail;
     if (!p || n < kDriveLen || !engine || ptr(p, 0xF0) != engine) return false;
-    const double nitro = at(p, 0xA4), tank = at(p, 0xD0), fuel = at(p, 0xD4);
+    const double nitro = at(p, kNitroAt), tank = at(p, 0xD0), fuel = at(p, kFuelAt);
     if (!in(nitro, -0.001, 1.001) || !in(tank, 0, 20000) || !in(fuel, -0.01, tank + 0.01)) return false;
     out.nitro = std::clamp(nitro, 0.0, 1.0);
     out.tank = tank;

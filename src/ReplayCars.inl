@@ -10,6 +10,8 @@ constexpr uint64_t kIsCarModel = 0x53852E42645E00E9ull;           // IS_THIS_MOD
 constexpr uint64_t kOtherModels[] = {0xDEDA33888CCE42E0ull, 0xA48BC4EA86630383ull, 0x6241EB3F464A92E9ull, 0x535078529427C5E3ull,      // a bike, a boat, a helicopter, a plane,
                                      0xB9874E62FB539C94ull, 0x3E120E8B03F73707ull, 0xEAFCEB0E8164EABFull};                            // a jet ski, a train, a quad
 constexpr uint64_t kSirenOn = 0x2BD8340A7E0612F6ull, kSetSiren = 0xBF8DB1700AE93DC1ull;
+constexpr uint64_t kHolds = 0xCF8C9C9D77880E7Aull;                // VI_IS_VEHICLE_ATTACHED_TO_VEHICLE (the one that holds, the other)
+constexpr uint64_t kAttached = 0x6B68FAC1EAB5C3ADull;             // IS_ENTITY_ATTACHED_TO_ENTITY (entity, entity)
 constexpr uint64_t kCarsNearPed = 0x05DEF27D30079634ull;          // GET_PED_NEARBY_VEHICLES (ped, address): a script array
 constexpr uint64_t kMission = 0xF7D1A79123E63D77ull;              // SET_ENTITY_AS_MISSION_ENTITY (entity, 1, 1)
 constexpr uint64_t kIsMission = 0xB24B442EEC7E6F09ull;
@@ -112,11 +114,16 @@ bool carModel(Natives& n, uint64_t model) {
     for (uint64_t id : kOtherModels) if (flag(n, id, {model}, false)) return false;
     return !answers;
 }
+// Is it on your hook? Then it goes along with your car anyway.
+bool onHook(Natives& n, const Entity& mine, const Entity& e) {
+    if (!n.has(kHolds) && !n.has(kAttached)) return true;
+    return flag(n, kHolds, {mine.a, mine.b, e.a, e.b}, false) || flag(n, kAttached, {e.a, e.b, mine.a, mine.b}, false);
+}
 uint64_t modelOf(Natives& n, const Entity& e) { uint64_t* r = n.has(kGetEntityModel) ? n.run(kGetEntityModel, {e.a, e.b}) : nullptr; return r ? r[0] : 0; }
 
 // One tick: at most a couple of dozen questions, however many cars there are.
-// at, fast: your car. tape: the tape's time, now: the game's clock.
-void watch(Natives& n, const Entity& mine, const Vec& at, double fast, double tape, double from, double now) {
+// at, vel: your car. tape: the tape's time, now: the game's clock.
+void watch(Natives& n, const Entity& mine, const Vec& at, const Vec& vel, double tape, double from, double now) {
     if (g_cfg.replay.cars < 1 || !able()) { if (!g_watch.all().empty()) forget(); return; }
     if (now - g_listAt >= 0.25 || now < g_listAt) {
         g_listAt = now;
@@ -163,9 +170,10 @@ void watch(Natives& n, const Entity& mine, const Vec& at, double fast, double ta
             if (wb::cam::length(v) < 0.6) {
                 if (!k.stood) { calls += 5; k.stood = see(n, e, tape, k.parked); for (float& c : k.parked.vel) c = 0; }
                 k.rested = tape;
-                k.again = now + (d < 40 ? std::clamp(d / (fast + 5) * 0.5, 0.07, 0.7) : 2.5);      // (before you can be there)
+                k.again = now + (d < 40 ? std::clamp(d / (wb::cam::length(vel) + 5) * 0.5, 0.07, 0.7) : 2.5);      // (before you can be there)
                 continue;
             }
+            if (d < 16 && wb::cam::length(v - vel) < 3 && onHook(n, mine, e)) { k.again = now + 0.5; continue; }
         }
         k.track = &g_watch.open(e.a, e.b, k.model);
         if (driver.valid()) { k.track->driver = modelOf(n, driver); ++calls; }
@@ -378,20 +386,6 @@ void maker() {
 }
 
 // --- the replay ---
-// Marks in the ini that a replay with other cars runs. Still there at the next start, it
-// says that the game stopped in one: then they stay off until somebody wants them again.
-void mark(bool on) { iniWrite(L"Replay", L"OtherCarsRunning", on ? L"1" : nullptr, iniFile().c_str()); }
-bool g_asked = false;              // (once, when Wheel Bridge is loaded)
-void afterCrash() {
-    if (std::exchange(g_asked, true) || !iniBool(L"Replay", L"OtherCarsRunning", false)) return;
-    mark(false);
-    if (g_cfg.replay.cars < 1) return;
-    g_cfg.replay.cars = 0;
-    iniWrite(L"Replay", L"OtherCars", L"0", iniFile().c_str());
-    log(L"Replay: the game stopped during a replay with other cars. They are off now (View > Replay > Other cars).");
-    toast("Replay: the game stopped in the last one, so Other cars are off now");
-}
-
 void begin(double from, double to) {
     Crew& c = g_crew;
     c.all.clear();
@@ -413,7 +407,6 @@ void begin(double from, double to) {
     log(fmt(L"Replay: other cars: %d were near, %d take part.", static_cast<int>(seen), static_cast<int>(c.all.size())));
     if (c.all.empty()) return;
     c.on = true;
-    mark(true);
     for (; c.makers < kMakers; ++c.makers) hook().script(g_module, maker);
 }
 // All of them go. Whoever is being made just now is deleted by its maker.
@@ -426,7 +419,6 @@ void over(Natives& n) {
         if (c.made || c.fails)
             log(fmt(L"Replay: other cars: %d made (%.0f ms each, %.0f at most), %d not, %d at a time; %ls (%.1f m/s lost a second); off their lines by %.2f m on average; %d moved out of the way.",
                     c.made, c.made ? c.makeMs / c.made : 0.0, c.makeMost, c.fails, c.most, c.glide ? L"carried along" : L"they roll", c.roll.loss(), ticks ? off / ticks : 0.0, c.swept));
-        if (c.on) mark(false);
     }
     c.all.clear();
     c.on = false;

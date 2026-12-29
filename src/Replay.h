@@ -81,6 +81,7 @@ struct Sample {
     float euler[3] = {};                               // the game's own three numbers for the direction, handed back as they came
     float steer = 0, gas = 0, brake = 0;               // as the car took them: -1 left..1 right, 0..1
     float revs = 0, rim = 0;                           // rad/s; the driver's wheel, degrees
+    float nitro = -1, spin = 0;                        // nitro left, 0..1 (-1 not known); how much faster than the road the driven wheels turn, m/s
     int8_t gear = -1;                                  // 0 reverse, 1.. forward, -1 neutral or not known
     uint8_t flags = 0;
     bool is(Flag f) const { return (flags & f) != 0; }
@@ -186,6 +187,7 @@ public:
         o.brake = a.brake + (b.brake - a.brake) * f;
         o.revs = a.revs + (b.revs - a.revs) * f;
         o.rim = a.rim + (b.rim - a.rim) * f;
+        o.spin = a.spin + (b.spin - a.spin) * f;
         return o;
     }
 
@@ -248,6 +250,43 @@ public:
     }
 private:
     std::deque<Sky> all_;
+};
+
+// The shape the car is in, along the drive: records of it that the game keeps, one from the
+// start and one after every hit.
+struct Shape {
+    double t = 0;                                      // from then on
+    uint32_t record = 0;
+    double health = 0;                                 // the car's health with it
+};
+// Which one it has at `t` (before the first one: that one). -1: there is none.
+inline int shapeAt(const std::deque<Shape>& all, double t) {
+    int at = all.empty() ? -1 : 0;
+    for (size_t i = 1; i < all.size() && all[i].t <= t; ++i) at = static_cast<int>(i);
+    return at;
+}
+// The car's health, looked at several times a second. A hit takes some of it, often in a
+// few steps: there is a new shape to keep when it has come to rest.
+class Hits {
+public:
+    double since = 0;                                  // when the last one began
+    bool step(double t, double health) {
+        if (!known_) { known_ = true; health_ = health; last_ = t; return false; }
+        if (std::fabs(health - health_) > 0.5) {
+            if (!moving_) { moving_ = true; since = (last_ + t) / 2; }
+            health_ = health; calm_ = t;
+        }
+        last_ = t;
+        if (!moving_ || (t - calm_ < 0.35 && t - since < 2)) return false;
+        moving_ = false;
+        return true;
+    }
+    bool moving() const { return moving_; }
+    double health() const { return health_; }
+    void rest() { moving_ = false; }
+private:
+    bool known_ = false, moving_ = false;
+    double health_ = 0, last_ = 0, calm_ = 0;
 };
 
 // ---------------------------------------------------------------------------

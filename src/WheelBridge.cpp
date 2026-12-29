@@ -559,6 +559,7 @@ struct Config {
         double camera = 1;             // filmed by: a TV camera mode, 0 = your own view
         bool sky = true;               // the time of day and the weather of then
         bool hideMap = true;           // no minimap while it runs
+        bool damage = true;            // the car's damage comes when it came
         double cars = 12;              // other cars in it, at most so many at a time
         bool drivers = true;           // with somebody at the wheel
     } replay;
@@ -1605,6 +1606,7 @@ void loadConfig(Config& c = g_cfg) {
     c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
     c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
     c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
+    c.replay.damage = iniBool(L"Replay", L"Damage", true);
     c.replay.cars = std::round(std::clamp(iniDouble(L"Replay", L"OtherCars", 12.0), 0.0, 24.0));
     c.replay.drivers = iniBool(L"Replay", L"Drivers", true);
     c.replay.camera = std::round(std::clamp(iniDouble(L"Replay", L"Camera", 1.0), 0.0, wb::tv::kModes - 1.0));
@@ -7208,6 +7210,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
     {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},
     {"Other cars", "The traffic that was around you drives along in the replay, the nearest cars first, at most so many at a time. Fewer cost less. None: an empty road."},
+    {"Damage when it came", "Your car starts the replay in the shape it had then, and gets its dents and broken glass at the same moments again. Afterwards it is as you left it."},
     {"Time and weather of then", "The replay has the light and the weather your drive had. Yours come back after it."},
     {"Hide the minimap", "No minimap of the game's while a replay runs."},
     {"Keep the last minutes", "Wheel Bridge remembers your driving while you drive, in memory only. Off: nothing is kept, and there is no replay."},
@@ -7751,6 +7754,7 @@ void buildMenu() {
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         num("Filmed by", L"Replay", L"Camera", &c.replay.camera, 1, 0, wb::tv::kModes - 1, 1, "", 0),
         num("Other cars", L"Replay", L"OtherCars", &c.replay.cars, 1, 0, 24, 2, "", 0),
+        tog("Damage when it came", L"Replay", L"Damage", &c.replay.damage),
         tog("Time and weather of then", L"Replay", L"TimeAndWeather", &c.replay.sky),
         tog("Hide the minimap", L"Replay", L"HideMinimap", &c.replay.hideMap),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
@@ -14324,7 +14328,7 @@ void onPluginUnload() {
     finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
-    if (g_natives) { replay::drop(*g_natives); recordHide(*g_natives); tvHide(*g_natives); }
+    if (g_natives) { replay::drop(*g_natives); replay::forgetShapes(*g_natives); recordHide(*g_natives); tvHide(*g_natives); }
     recordSave();
     if (g_stalled.load() && g_natives && g_reloadVeh.valid() && g_reloadVeh==g_stalledVeh) {
         g_natives->engineOn(g_reloadVeh, false, true, false);
@@ -14780,7 +14784,7 @@ void scriptMain() {
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
     loadUi();
-    replay::others::afterCrash();
+    replay::afterCrash();
     static Natives natives;              // (the scripts that make a replay's cars use it too)
     natives = loadNatives();
     g_natives = &natives;

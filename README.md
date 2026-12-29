@@ -201,6 +201,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.
 - **Recording views.** Eight fixed cameras inside the car for filming: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. Switch with one button, move each one to taste, or let them cut by themselves.
 - **TV cameras.** Your car from outside, cut like a race broadcast while you drive: cameras beside the road, a drone, mounts on the car, or a director that mixes them all. They find their own places on any road.
+- **Replay.** Your last minutes of driving once more, on the real road and filmed by the TV cameras. Stop, open **View → Replay** and choose **Watch the replay**. Your own car drives the same line again, and the traffic that was around you, the damage, the light and the weather are there as they were. Pause, go back, slow it down, change the camera. Afterwards you have your car back where it stood.
 - **Cabin sounds** (shift, grind, indicators) are optional, and so are **turbo sounds**: a spool whistle and a blow-off that follow the game's real boost, in cars that have a turbo.
 
 ### 🎮 DualSense
@@ -238,7 +239,7 @@ The first page has **Profiles** and six folders, plus Save, Undo, Save & close a
 | **Profiles** | Easy drive · Drift ready · Racing ready · your own |
 | **Wheel & force feedback** | Steering · Force feedback · Driving feel preset · Simulation · DualSense |
 | **Driving** | Gearbox & clutch · Stalls & hill starts · Assists · Handbrake |
-| **View** | Camera · Cabin |
+| **View** | Replay · Camera · Cabin |
 | **HUD** | Speedometer · RPM LEDs · Telemetry |
 | **Button mapping** | Gear buttons · Car buttons · Camera buttons · Controller buttons · Button test |
 | **Setup & tools** | Setup guide · Calibrate pedals · Show advanced settings · Copy / Read / Apply setup code · Record drive (advanced) · Create local report ZIP · Change menu key · Menu theme |

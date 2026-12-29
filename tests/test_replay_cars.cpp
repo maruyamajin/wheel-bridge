@@ -92,11 +92,11 @@ static void say(const char* name) {
 static void whole(const char* name, double bound) {                 // one replay, start to end, and out
     g_v = {}; w.mostCalls = 0; g_callSum = g_callTicks = 0;
     const V home = w.car.pos; const size_t before = w.others.size(); (void)before;
-    replayKey(); assert(until([] { return rp::active(); }, 2));
+    replayKey(); assert(until([] { return rp::active(); }, 2) && iniBool(L"Replay", L"Running", false) == ot::g_crew.on);
     assert(until([] { return rp::g_run.show.ended; }, 300)); say(name);
     assert(g_v.n > 500 && g_v.worst < bound && g_v.turned < 12 && (g_lenient || g_v.late == 0) && g_v.nearest > 1.8);
     if (!g_lenient) assert(g_v.missing == 0 && g_v.expected > 500);
-    press(VK_BACK); go(4); assert(!rp::active() && ours() == 0 && length(w.car.pos - home) < 0.2 && !iniBool(L"Replay", L"OtherCarsRunning", false));
+    press(VK_BACK); go(4); assert(!rp::active() && ours() == 0 && length(w.car.pos - home) < 0.2 && !iniBool(L"Replay", L"Running", false));
 }
 
 static uint64_t g_victim = 0;
@@ -162,7 +162,7 @@ int main() {
     {   // stopped short, by anything, also while they are being made: nobody is left
         const std::pair<const char*, std::function<void()>> ends[] = {{"the driver gets out", [] { w.inCar = false; }}, {"the driver dies", [] { w.dead = true; }}, {"a cutscene", [] { w.cutscene = true; }}, {"out", [] { press(VK_BACK); }}, {"unloaded", [] { unload(); }}};
         for (int slow : {5, 25}) for (const auto& e : ends) for (double after : {0.3, 0.55, 0.8, 1.4, 6.0}) {
-            w.spawnTicks = slow; replayKey(); go(after); e.second(); if (!std::strcmp(e.first, "unloaded")) assert(ours() == 0); go(3); assert(!rp::active()); if (ours()) SAY("%s after %.2f s: %d left\n", e.first, after, ours()); assert(ours() == 0 && !iniBool(L"Replay", L"OtherCarsRunning", false)); again();
+            w.spawnTicks = slow; replayKey(); go(after); e.second(); if (!std::strcmp(e.first, "unloaded")) assert(ours() == 0); go(3); assert(!rp::active()); if (ours()) SAY("%s after %.2f s: %d left\n", e.first, after, ours()); assert(ours() == 0 && !iniBool(L"Replay", L"Running", false)); again();
         }
         w.spawnTicks = 5; SAY("stopped short: nobody is left\n");
     }
@@ -177,9 +177,14 @@ int main() {
         go(31); whole("the newer list", 0.35);
         const int made = w.made; ot::hook().around = nullptr; const auto all = ot::hook().all; ot::hook().all = nullptr; g_lenient = true; replayKey(); go(10); assert(rp::active() && w.made == made); press(VK_BACK); go(4); ot::hook().all = all; go(1);
     }
+    {   // a car on your own hook: it comes along by itself, nobody plays it, and it is still yours afterwards
+        clean(); g_lenient = true; Other& o = addCar({0, 30, 0}, 0, g_nextModel++, false); o.towed = true; const uint64_t id = o.e.a, model = o.model; traffic(3, 0, 4);
+        w.car.pos = {0, 40, replaycar::hills(0, 40) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver.next = 0; const double end = g_simT + 15; w.driver = [end](double dt) -> replaycar::Input { if (g_simT < end) return g_driver.drive(w.car, dt); const double v = replaycar::dot(w.car.vel, replaycar::rotate(w.car.q, {0, 1, 0})); return {0, 0, std::fabs(v) > 0.3 ? 0.7 : 1.0, false, false}; };
+        go(20); for (const auto& t : ot::g_watch.all()) assert(t.model != model); replayKey(); go(10); assert(rp::active() && w.others.count(id) && g_v.most >= 1); press(VK_BACK); go(4); assert(!rp::active() && w.others.count(id) && ours() == 0); w.others.erase(id);
+    }
     {   // the game stopped in the middle of one: they are off at the next start
-        iniWrite(L"Replay", L"OtherCarsRunning", L"1", iniFile().c_str()); ot::g_asked = false; go(0.5); assert(g_cfg.replay.cars == 0 && iniDouble(L"Replay", L"OtherCars", 12) == 0 && !iniBool(L"Replay", L"OtherCarsRunning", false));
-        setNumber(L"OtherCars", L"12"); go(0.5); assert(g_cfg.replay.cars == 12);
+        iniWrite(L"Replay", L"Running", L"1", iniFile().c_str()); rp::g_askedCrash = false; go(0.5); assert(g_cfg.replay.cars == 0 && !g_cfg.replay.damage && iniDouble(L"Replay", L"OtherCars", 12) == 0 && !iniBool(L"Replay", L"Running", false));
+        setNumber(L"OtherCars", L"12"); setNumber(L"Damage", L"1"); go(0.5); assert(g_cfg.replay.cars == 12 && g_cfg.replay.damage);
     }
     SAY("replay cars ok\n");
 }

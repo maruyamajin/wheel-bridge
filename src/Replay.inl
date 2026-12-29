@@ -48,6 +48,7 @@ const uint32_t* controls() {
 struct Home {                      // how it was before
     Sample at;
     Entity ped{};
+    double nitro = -1, fuel = -1;
     bool carHurt = true, pedHurt = true, wantedOff = false, engineOff = false;
     double scale = 1, tvMode = 0;
     wb::replay::Sky sky;
@@ -64,20 +65,20 @@ struct Run {
     Home home;
     Entity car{};                  // whose drive is on the tape
     Sample put;                    // where the car was put last
-    bool asked = false, can = false, paused = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
+    bool asked = false, can = false, paused = false, marked = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
     int presses = 0, testStep = 0, nones = 0, gearWas = -1;      // nones: how often the turn test said "no effect" (3: it is settled)
     double real = 0, tick = 0.03, fineWas = 0, rate = 1, barShown = 0, barAt = 0;
     Vec was, pushed;               // where the car was a tick ago, and the speed it was given
     wb::cabin::Quat testWas;
     TurnAxes axes = TurnAxes::kUnknown;
-    uint64_t loadedAt = 0, blockedAt = 0, keyAt = 0, clearedAt = 0, skyAt = 0;
+    uint64_t loadedAt = 0, blockedAt = 0, keyAt = 0, clearedAt = 0, skyAt = 0, tankAt = 0;
     uint32_t weatherSet = 0;       // the weather it has set, 0 none
-    bool clockSet = false;
+    bool clockSet = false, mapHidden = false;
     int hints = 0;                 // whose keys the bar names: 0 keyboard, 1 PlayStation, 2 a wheel or another controller
     // For the log.
     wb::replay::Cost keeping, running;                 // what a tick of it takes: while you drive, and in a replay
-    int ticks = 0, inputTicks = 0;
-    double realRun = 0, steerOff = 0, gasOff = 0;
+    int ticks = 0, inputTicks = 0, spinTicks = 0;
+    double realRun = 0, steerOff = 0, gasOff = 0, spinThen = 0, spinNow = 0;
 } g_run;
 std::mutex g_keyLock;
 std::vector<DWORD> g_keys;         // pressed since the last tick (onKey)
@@ -227,6 +228,129 @@ void emptyRoad(Natives& n, const Entity& veh, const Entity& ped, bool cut) {
 }
 
 // ---------------------------------------------------------------------------
+// The shape the car is in. The game keeps records of it for us (its damage, dirt and
+// fuel; for this session, they never go into a save): one from the start of the drive,
+// one after every hit. A replay puts them on again at the same moments, and at the end
+// the one the car had before.
+constexpr uint64_t kKeepShape = 0x22F74E670A7452D6ull;            // VI_STORE_VEHICLE_CONDITION (vehicle) -> record
+constexpr uint64_t kPutShape = 0x14E5F2782BB15189ull;             // VI_RESTORE_VEHICLE_CONDITION (vehicle, record, 0: leave nothing out) -> done
+constexpr uint64_t kForgetShape = 0x18E5C2204FFA7A1Full;          // VI_REMOVE_TEMPORARY_STORED_VEHICLE (record)
+constexpr uint64_t kBodyHealth = 0x81CC3E91BDEEC47Aull;           // GET_VEHICLE_BODY_HEALTH (vehicle)
+struct Shapes {
+    std::deque<wb::replay::Shape> all;
+    wb::replay::Hits hits;
+    uint32_t home = 0;             // how it was before the replay
+    double homeHealth = 0;
+    int on = -1;                   // which one it has on, -1 its own
+    int put = 0, fails = 0;
+    double lookAt = 0;
+    bool off = false;              // the game doesn't do it: not again this session
+} g_shapes;
+void hurt(Natives& n, const Entity& e, bool on) { if (e.valid() && n.has(kSetCanBeHurt)) n.run(kSetCanBeHurt, {e.a, e.b, on ? 1u : 0u}); }
+
+bool shapesWork(Natives& n) { return !g_shapes.off && n.has(kKeepShape) && n.has(kPutShape) && n.has(kForgetShape) && n.has(kBodyHealth); }
+void forgetShape(Natives& n, uint32_t& record) { if (record && n.has(kForgetShape)) n.run(kForgetShape, {record}); record = 0; }
+void forgetShapes(Natives& n) {
+    for (auto& s : g_shapes.all) forgetShape(n, s.record);
+    g_shapes.all.clear();
+    g_shapes.hits = {};
+}
+uint32_t keepShape(Natives& n, const Entity& veh) {
+    uint64_t* const r = n.run(kKeepShape, {veh.a, veh.b});
+    const uint32_t record = r ? static_cast<uint32_t>(r[0]) : 0;
+    if (!record && ++g_shapes.fails >= 2) { g_shapes.off = true; log(L"Replay: the game keeps no record of this car's damage; replays show it as it is now."); }
+    return record;
+}
+// While you drive. t: the tape's time, from: its first moment, now: the game's clock.
+void watchShape(Natives& n, const Entity& veh, double t, double from, double now) {
+    Shapes& g = g_shapes;
+    if (!g_cfg.replay.damage || !shapesWork(n)) { if (!g.all.empty()) forgetShapes(n); return; }
+    if (now - g.lookAt < 0.1 && now >= g.lookAt) return;
+    g.lookAt = now;
+    const double health = number(n, kBodyHealth, {veh.a, veh.b}, -1);
+    if (health < 0) return;
+    const bool hit = g.hits.step(t, health);
+    if (g.all.empty() ? !g.hits.moving() && t - from > 3 : hit) {
+        if (const uint32_t record = keepShape(n, veh)) g.all.push_back({g.all.empty() && !hit ? from : g.hits.since, record, health});
+    }
+    while (g.all.size() > 1 && (g.all[1].t <= from || g.all.size() > 24)) { forgetShape(n, g.all.front().record); g.all.pop_front(); }
+}
+bool putShape(Natives& n, const Entity& veh, uint32_t record, double health) {
+    hurt(n, veh, true);
+    uint64_t* const r = n.run(kPutShape, {veh.a, veh.b, record, 0});
+    const bool done = r && (r[0] & 0xFF) != 0;
+    hurt(n, veh, false);
+    return done && std::fabs(number(n, kBodyHealth, {veh.a, veh.b}, health) - health) < 60;
+}
+// Did it change on the way? Then the shape it has now is kept, to come back to.
+void beginShapes(Natives& n, const Entity& veh, double from) {
+    Shapes& g = g_shapes;
+    g.on = -1; g.put = 0;
+    if (!g_cfg.replay.damage || !shapesWork(n) || g.all.empty()) return;
+    const double health = number(n, kBodyHealth, {veh.a, veh.b}, -1);
+    if (health < 0) return;
+    if (g.hits.moving()) {                             // hit just now
+        g.hits.rest();
+        if (const uint32_t record = keepShape(n, veh)) g.all.push_back({g.hits.since, record, health});
+    }
+    if (wb::replay::shapeAt(g.all, from) == static_cast<int>(g.all.size()) - 1 && std::fabs(g.all.back().health - health) <= 0.5) return;
+    g.home = keepShape(n, veh);
+    g.homeHealth = health;
+}
+void homeShape(Natives& n, const Entity& veh) {
+    Shapes& g = g_shapes;
+    if (g.home && g.on >= 0 && veh.valid()) {
+        const bool back = putShape(n, veh, g.home, g.homeHealth);
+        log(fmt(L"Replay: its shape changed %d times; its own is %ls (health %.0f, before %.0f).", g.put, back ? L"back" : L"NOT back",
+                number(n, kBodyHealth, {veh.a, veh.b}, -1), g.homeHealth));
+    }
+    forgetShape(n, g.home);
+    g.on = -1;
+}
+void shapeOf(Natives& n, const Entity& veh, double t) {
+    Shapes& g = g_shapes;
+    if (!g.home) return;
+    const int at = wb::replay::shapeAt(g.all, t);
+    if (at < 0 || at == g.on) return;
+    g.on = at;
+    ++g.put;
+    if (putShape(n, veh, g.all[static_cast<size_t>(at)].record, g.all[static_cast<size_t>(at)].health)) return;
+    log(fmt(L"Replay: the car didn't take the shape it had then (health %.0f, wanted %.0f); replays show it as it is now.",
+            number(n, kBodyHealth, {veh.a, veh.b}, -1), g.all[static_cast<size_t>(at)].health));
+    homeShape(n, veh);
+    g.off = true;
+}
+// Nitro and fuel: the car's own numbers (GameCar.h), as they were. Below 0: left alone.
+bool setTanks(double nitro, double fuel) {
+    const GameCar& g = g_gameCar;
+    if (!g.fresh(GetTickCount64()) || !g.tanksOk || !g.engineAt) return false;
+    const uint64_t part = g.engineAt - wb::gamecar::kDriveBack;
+    uint8_t now[wb::gamecar::kDriveLen];
+    wb::gamecar::Tanks is;
+    if (!readGame(part, now, sizeof now, nullptr) || !wb::gamecar::decodeTanks(now, sizeof now, g.engineAt, is)) return false;
+    auto set = [&](int at, double v) {
+        const float f = static_cast<float>(v);
+        SIZE_T did = 0;
+        return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(part + static_cast<uint64_t>(at)), &f, sizeof f, &did) && did == sizeof f;
+    };
+    bool ok = true;
+    if (nitro >= 0 && std::fabs(nitro - is.nitro) > 0.005) ok = set(wb::gamecar::kNitroAt, std::clamp(nitro, 0.0, 1.0));
+    if (fuel >= 0 && std::fabs(fuel - is.fuel) > 0.01) ok = set(wb::gamecar::kFuelAt, std::clamp(fuel, 0.0, is.tank)) && ok;
+    return ok;
+}
+
+// How much faster than the road the driven wheels turn (m/s); 0 where that can't be read.
+float spinOf(const Entity& veh, double speed) {
+    struct Wheel { float radius, rotation, load, driveShare; uint32_t driven; };      // ViceHook's VhWheel
+    static const auto wheels = proc<int (*)(Entity, Wheel*, int)>(GetModuleHandleW(L"ViceHook.dll"), "vehicleWheels");
+    Wheel w[8] = {};
+    const int count = wheels ? std::min(wheels(veh, w, 8), 8) : 0;
+    double most = 0;
+    for (int i = 0; i < count; ++i) if (w[i].driven && std::isfinite(w[i].rotation) && w[i].radius > 0.1f && w[i].radius < 2) most = std::max(most, std::fabs(double(w[i].rotation) * w[i].radius) - speed);
+    return static_cast<float>(std::min(most, 100.0));
+}
+
+// ---------------------------------------------------------------------------
 // The tape.
 void ask(Natives& n) {
     Run& r = g_run;
@@ -238,12 +362,12 @@ void ask(Natives& n) {
 }
 void record(Natives& n, const Entity& veh, bool driving) {
     Run& r = g_run;
-    if (!g_cfg.replay.keep) { if (r.tape.size()) { r.tape.clear(); others::forget(); } return; }
+    if (!g_cfg.replay.keep) { if (r.tape.size()) { r.tape.clear(); others::forget(); forgetShapes(n); } return; }
     Pose p;
     Sample s;
     auto pause = [&] { if (!r.paused) { r.paused = true; r.tape.interrupt(); others::cut(); } };
     if (!r.can || !driving || g_hudBlocked.load() || !readPose(n, veh, p) || !readSpeed(n, veh, s.vel)) { pause(); return; }
-    if (!(veh == r.car)) { r.tape.clear(); others::forget(); r.car = veh; r.gearWas = 1; }
+    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.car = veh; r.gearWas = 1; }
     r.tape.keep = g_cfg.replay.minutes * 60 + 20;
     s.t = r.clock.now;
     s.pos = p.pos; s.q = p.q;
@@ -270,11 +394,15 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (revs && gear < 0) s.flags |= wb::replay::kFree;
     if (!padDrives() && g_manualActive.load() && (g_clutchIn.load() || g_neutral.load() || g_stalled.load())) s.flags |= wb::replay::kFree;
     if (!padDrives()) { s.flags |= wb::replay::kRim; s.rim = wb::probe::g_wheelDeg.load(); }
+    if (g_gameCar.fresh(now) && g_gameCar.tanksOk) s.nitro = static_cast<float>(g_gameCar.tanks.nitro);
+    s.spin = spinOf(veh, wb::cam::length(s.vel));
     const double was = r.tape.end();
     const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
     if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
-    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.skies.clear(); others::forget(); }
-    if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, wb::cam::length(s.vel), r.tape.end(), r.tape.start(), r.clock.now);
+    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.skies.clear(); others::forget(); forgetShapes(n); }
+    if (how == wb::replay::Tape::kStitched) others::cut();
+    if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, s.vel, r.tape.end(), r.tape.start(), r.clock.now);
+    watchShape(n, veh, r.tape.end(), r.tape.start(), r.clock.now);
     if (now - r.skyAt >= 1000 || !r.skies.size()) {
         r.skyAt = now;
         wb::replay::Sky k = sky(n);
@@ -286,7 +414,23 @@ void record(Natives& n, const Entity& veh, bool driving) {
 
 // ---------------------------------------------------------------------------
 // The replay.
-void hurt(Natives& n, const Entity& e, bool on) { if (e.valid() && n.has(kSetCanBeHurt)) n.run(kSetCanBeHurt, {e.a, e.b, on ? 1u : 0u}); }
+// A mark in the ini while one runs that asks more of the game than usual: other cars, or
+// the car's damage. Still there at the next start, it says that the game stopped in one:
+// both stay off then, until somebody wants them again.
+void mark(bool on) {
+    if (std::exchange(g_run.marked, on) != on) iniWrite(L"Replay", L"Running", on ? L"1" : nullptr, iniFile().c_str());
+}
+bool g_askedCrash = false;         // (once, when Wheel Bridge is loaded)
+void afterCrash() {
+    if (std::exchange(g_askedCrash, true) || !iniBool(L"Replay", L"Running", false)) return;
+    iniWrite(L"Replay", L"Running", nullptr, iniFile().c_str());
+    g_cfg.replay.cars = 0;
+    g_cfg.replay.damage = false;
+    iniWrite(L"Replay", L"OtherCars", L"0", iniFile().c_str());
+    iniWrite(L"Replay", L"Damage", L"0", iniFile().c_str());
+    log(L"Replay: the game stopped during a replay. \"Other cars\" and \"Damage when it came\" are off now (View > Replay).");
+    toast("The game stopped during a replay: Other cars and Damage are off now");
+}
 
 void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed) {
     Run& r = g_run;
@@ -311,12 +455,14 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     h.engineOff = !flag(n, kEngineRuns, {veh.a, veh.b}, true);
     h.tvMode = g_tvMode;
     h.sky = sky(n);
+    if (g_gameCar.fresh(GetTickCount64()) && g_gameCar.tanksOk) { h.nitro = g_gameCar.tanks.nitro; h.fuel = g_gameCar.tanks.fuel; }
     r.home = h;
+    beginShapes(n, veh, part.from);
     r.tape.interrupt();
     r.taken = r.rolling = r.told = false;
     r.testStep = 0; r.tested = false;
     r.follow = {};
-    r.ticks = r.inputTicks = 0; r.realRun = r.steerOff = r.gasOff = 0;
+    r.ticks = r.inputTicks = r.spinTicks = 0; r.realRun = r.steerOff = r.gasOff = r.spinThen = r.spinNow = 0;
     r.blockedAt = 0;
     r.keyAt = GetTickCount64();
     { std::lock_guard<std::mutex> lock(g_keyLock); g_keys.clear(); }
@@ -327,6 +473,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     if (g_tvMode == 0) g_tvMode = g_cfg.replay.camera;
     r.show.begin(r.tape.start(), part.from, part.to);
     others::begin(part.from, part.to);
+    if (others::g_crew.on || g_shapes.home) mark(true);
     replaylink::at.store(0);
     replaylink::on.store(true);
     log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls; keeping it took %.2f ms a tick (%.2f at most).",
@@ -340,11 +487,14 @@ void restore(Natives& n, const Entity& veh) {
     Run& r = g_run;
     replaylink::on.store(false);
     others::over(n);
+    mark(false);
     setRate(n, 1);
     resetSky(n);
-    if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {1});
+    if (std::exchange(r.mapHidden, false)) n.run(kMinimap, {1});
+    homeShape(n, veh);
     if (veh.valid()) {
         if (r.frozen) freeze(n, veh, false);
+        setTanks(r.home.nitro, r.home.fuel);
         hurt(n, veh, r.home.carHurt);
         if (r.home.engineOff && n.engineControl) n.engineOn(veh, false, true, g_car.ignition.off);
     }
@@ -361,6 +511,8 @@ void restore(Natives& n, const Entity& veh) {
                 r.realRun, r.ticks / std::max(0.1, r.realRun), r.running.mean(), r.running.most, f.mean(), f.worst, f.meanTurn() * 57.3, f.worstTurn * 57.3, f.puts));
         if (r.inputTicks > 20)
             log(fmt(L"Replay: the car took the inputs with %.3f of steering and %.3f of throttle difference on average.", r.steerOff / r.inputTicks, r.gasOff / r.inputTicks));
+        if (r.spinTicks > 10)
+            log(fmt(L"Replay: where the driven wheels spun, they turned %.1f m/s faster than the road then, %.1f now (smoke and marks come from that).", r.spinThen / r.spinTicks, r.spinNow / r.spinTicks));
     }
 }
 // Stopped short: the car stays where it is, unless it is to go home. veh: what is driven now, if anything.
@@ -543,8 +695,10 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     setRate(n, go.rate);
     const State want = r.tape.at(go.t);
     if (go.phase != Show::kReturning && !go.restore) {
-        if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {0});
+        if (g_cfg.replay.hideMap && n.has(kMinimap)) { n.run(kMinimap, {0}); r.mapHidden = true; }
         if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, r.skies.at(go.t), go.put); }
+        shapeOf(n, veh, go.t);
+        if (go.put || now - r.tankAt >= 250) { r.tankAt = now; setTanks(want.nitro, -1); }
         emptyRoad(n, veh, ped, go.put);
         others::play(n, go, want.pos, go.put, dt);
     } else if (go.put) {                              // home: the others go, and nobody has parked there meanwhile
@@ -586,6 +740,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
             r.steerOff += std::fabs(std::copysign(std::pow(std::fabs(want.steer), 1.2), want.steer) - g_gameCar.car.steer);
             r.gasOff += std::fabs(std::max(want.gas, want.brake) - std::max(g_gameCar.car.throttle, g_gameCar.car.brake));
         }
+        if (want.spin > 1.5 && !r.show.runningIn()) { ++r.spinTicks; r.spinThen += want.spin; r.spinNow += spinOf(veh, wb::cam::length(speedNow)); }
     }
     // For the cameras and the telemetry: the car's own movement, as the drive had it.
     const Vec own = wb::replay::rotate(wb::cabin::conj(want.q), want.vel);

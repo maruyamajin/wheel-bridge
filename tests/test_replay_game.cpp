@@ -127,6 +127,41 @@ int main() {
         option(L"TimeAndWeather", false); option(L"HideMinimap", false); start(5); assert(wb::replay::apart(int(w.clock), 3 * 3600) < 600 && w.forced == 0 && w.map); press(VK_BACK); runFor(4); assert(!rp::active() && w.map);
         option(L"TimeAndWeather", true); option(L"HideMinimap", true);
     }
+    {   // the car's shape: it starts as it was, gets each dent when it came, and has all of them again afterwards
+        const auto& r = rp::g_run; std::vector<std::pair<double, World::Body>> truth; const auto before = r.tape; const auto skies = r.skies; const auto who = w.driver;
+        w.car.pos = {10, 40, replaycar::hills(10, 40) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver.next = 1; w.body = {}; runFor(0.5); assert(r.tape.end() < 1 && w.records.empty());       // (moved: a new drive)
+        const double t0 = g_simT; int hits = 0;
+        const double until = g_simT + 40; w.driver = [until](double dt) -> replaycar::Input { if (g_simT < until) return g_driver.drive(w.car, dt); return {0, 0, 0.7, false, false}; };
+        runFor(46, [&] { const double t = g_simT - t0; for (double at : {12.0, 12.2, 25.0}) if (t >= at && t - 0.05 < at && hits < 3 && (at < 12.1 ? hits == 0 : at < 20 ? hits == 1 : hits == 2)) { ++hits; w.body.health -= 60 * hits; w.body.dents += hits; } w.body.fuel -= 0.0005; if (r.tape.size() > 2) truth.push_back({r.tape.end(), w.body}); });
+        assert(hits == 3 && w.records.size() == 3 && rp::g_shapes.all.size() == 3); const auto now = w.body; const V at = w.car.pos; const auto q = w.car.q;
+        int looked = 0, wrong = 0; std::set<int> seen; replayKey(); const double end = g_simT + 60;
+        loop([&] { if (rp::active() && r.show.phase == Show::kRunning && !r.show.runningIn()) { const auto i = std::lower_bound(truth.begin(), truth.end(), r.now.t, [](const auto& a, double t) { return a.first < t; }); if (i != truth.end()) { ++looked; wrong += i->second.dents != w.body.dents; seen.insert(w.body.dents); } } return !r.show.ended && g_simT < end; });
+        SAY("its shape: %d looks, %d of them not as then, %d shapes put on\n", looked, wrong, w.shapesPut); assert(looked > 800 && wrong < 16 && seen == (std::set<int>{0, 3, 6}) && w.shapesPut == 3);
+        press(VK_BACK); runFor(4); assert(!rp::active() && asBefore(at, q) && w.body.dents == now.dents && w.body.health == now.health && w.body.fuel == now.fuel && w.records.size() == 3);
+        // Back and on, and out in the middle.
+        start(20); assert(w.body.dents == 3); press(VK_LEFT); press(VK_LEFT); press(VK_LEFT); runFor(2); assert(w.body.dents == 0); runFor(14); assert(w.body.dents == 3); press(VK_BACK); runFor(4); assert(w.body.dents == now.dents);
+        const auto tape = r.tape; const auto shapes = rp::g_shapes; const auto records = w.records;
+        for (int how = 0; how < 3; ++how) {
+            rp::g_run.tape = tape; rp::g_shapes = shapes; w.records = records; start(8); assert(w.body.dents == 0);
+            if (how == 0) w.dead = true; else if (how == 1) w.cutscene = true; else unload();
+            if (how == 2) assert(w.records.empty());
+            runFor(1.5); assert(!rp::active() && w.body.dents == now.dents && w.body.health == now.health);
+            w.dead = w.cutscene = false; w.car.pos = at; w.car.q = q; w.car.vel = w.car.w = {}; runFor(1);
+        }
+        // It has no such records, or they do nothing: it stays as it is.
+        rp::g_shapes.all.clear(); w.records.clear(); w.noRecords = true; rp::g_shapes.hits = {}; runFor(8); assert(rp::g_shapes.off && w.records.empty()); start(6); assert(w.body.dents == now.dents); press(VK_BACK); runFor(4); w.noRecords = false; rp::g_shapes.off = false; rp::g_shapes.fails = 0;
+        runFor(1); rp::forgetShapes(*g_natives); { rp::g_shapes.all = {{0, 501, 1000}, {15, 502, 500}}; w.records[501] = {1000, 0, 40, 0}; w.records[502] = {500, 0, 40, 9}; } w.shapesFail = true; const auto held = w.body; start(4); assert(rp::g_shapes.off && w.body.dents == held.dents); press(VK_BACK); runFor(4); w.shapesFail = false; rp::g_shapes.off = false; assert(w.records.empty());
+        // No hit on the way: nothing is touched.
+        rp::forgetShapes(*g_natives); assert(w.records.empty()); w.car.pos = {10, 40, replaycar::hills(10, 40) + 0.6}; w.car.vel = {}; w.car.q = {}; g_driver.next = 1; driveFor(16); const int put = w.shapesPut; assert(w.records.size() == 1); start(6); press(VK_BACK); runFor(4); assert(w.shapesPut == put && w.records.size() == 1);
+        option(L"Damage", false); runFor(1); assert(w.records.empty()); option(L"Damage", true);
+        // What is left in the tanks: read and put back in the car's own numbers, and only when they check out.
+        alignas(16) uint8_t part[wb::gamecar::kDriveLen + 16] = {}; const uint64_t engine = reinterpret_cast<uint64_t>(part) + wb::gamecar::kDriveBack; auto put32 = [&](int o, float v) { std::memcpy(part + o, &v, 4); }; auto get32 = [&](int o) { float v; std::memcpy(&v, part + o, 4); return v; };
+        std::memcpy(part + 0xF0, &engine, 8); put32(wb::gamecar::kNitroAt, 0.4f); put32(0xD0, 60); put32(wb::gamecar::kFuelAt, 31);
+        const auto was = g_gameCar; g_gameCar.at = GetTickCount64(); g_gameCar.engineAt = engine; g_gameCar.tanksOk = true;
+        assert(rp::setTanks(0.9, 33) && get32(wb::gamecar::kNitroAt) == 0.9f && get32(wb::gamecar::kFuelAt) == 33.0f && rp::setTanks(-1, 200) && get32(wb::gamecar::kNitroAt) == 0.9f && get32(wb::gamecar::kFuelAt) == 60.0f);
+        const uint64_t other = engine + 8; std::memcpy(part + 0xF0, &other, 8); assert(!rp::setTanks(0.1, 1) && get32(wb::gamecar::kNitroAt) == 0.9f); std::memcpy(part + 0xF0, &engine, 8); g_gameCar.tanksOk = false; assert(!rp::setTanks(0.1, 1)); g_gameCar = was;
+        w.body = {}; w.driver = who; w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1); rp::g_run.tape = before; rp::g_run.skies = skies; runFor(1); assert(r.tape.part(180).ok); w.jumps = w.seenJumps = 0;
+    }
     {   // any keys, at any moment
         std::mt19937 rng(11); static const int keys[] = {VK_RETURN, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SPACE, 'K', VK_BACK};
         for (int round = 0; round < 25; ++round) {
