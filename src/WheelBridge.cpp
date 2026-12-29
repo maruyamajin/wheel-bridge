@@ -648,6 +648,7 @@ std::atomic<float> g_helpCar{0}, g_helpWheels{0}, g_helpAdd{0}, g_wantSteer{0};
 std::atomic<uint64_t> g_helpAt{0};
 std::atomic<uint32_t> g_helpSeq{0};
 std::atomic<float> g_directSteer{0}, g_directGas{0}, g_directBrake{0};
+std::atomic<float> g_carGas{0}, g_carBrake{0};   // for the car's own pedals: gas -1 = leave them alone
 std::atomic<uint64_t> g_directAt{0};
 // From the engine's own readings (EngineDash.inl), for the other threads.
 std::atomic<float> g_autoShift{0};       // this car's shift point in this gear, % of the redline; 0 = not learned
@@ -4704,6 +4705,12 @@ void runWheel() {
                 g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(rt));
                 g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(lt));
                 g_directGas.store(static_cast<float>(rt)); g_directBrake.store(static_cast<float>(lt));
+                {
+                    const bool manual = g_manualActive.load(std::memory_order_relaxed) && !g_brakeReverses.load(std::memory_order_relaxed) &&
+                                        g_playerGbPub.load(std::memory_order_relaxed) && gearNo != -2;
+                    const auto own = wb::gamecar::carPedals(manual, gearNo == 0, throttle, brake, rt, lt, g_forwardMs.load(std::memory_order_relaxed));
+                    g_carGas.store(own.on ? static_cast<float>(own.gas) : -1.f); g_carBrake.store(static_cast<float>(own.brake));
+                }
                 g_directAt.store(now);
                 const int timedGear = g_manualActive.load() ? gearNo : g_gearShown.load();
                 // Input check (issue #7): throttle or brake sent, but neither the
@@ -14892,12 +14899,14 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
         // time, so they come up by themselves when this stops.
         using Pedal = BOOL (*)(Entity, int, float, int);
         static const auto press = proc<Pedal>(GetModuleHandleW(L"ViceHook.dll"), "vehiclePedal");
-        const float gas = std::clamp(g_directGas.load(), 0.f, 1.f), brake = std::clamp(g_directBrake.load(), 0.f, 1.f);
+        const float ownGas = g_carGas.load();
+        const float gas = std::clamp(ownGas, 0.f, 1.f), brake = std::clamp(g_carBrake.load(), 0.f, 1.f);
         static bool pedalSaid = false;
         bool pressed = false, askedPedal = false;
-        if (press && veh.valid()) {
-            if (gas > 0.01f) { askedPedal = true; pressed = press(veh, 0, gas, 100) != FALSE; }
-            if (brake > 0.01f) { askedPedal = true; pressed = press(veh, 1, brake, 100) != FALSE || pressed; }
+        if (press && veh.valid() && ownGas >= 0.f) {   // a released pedal is said too, or the last press lasts on
+            askedPedal = gas > 0.01f || brake > 0.01f;
+            pressed = press(veh, 0, gas, 100) != FALSE;
+            pressed = press(veh, 1, brake, 100) != FALSE && pressed;
         }
         if (!pedalSaid && (askedPedal || !press)) {
             pedalSaid = true;
@@ -14914,8 +14923,8 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
                 if (r) std::memcpy(&f, r, sizeof(f));
                 return double(f);
             };
-            log(fmt(L"Direct input check: asked steering %.2f gas %.2f brake %.2f handbrake %d (gear %d); the game's controls %.2f %.2f %.2f; pedals pressed %d; the car has %.2f %.2f %.2f %d (read %d, object %llX), engine %.0f rad/s, %.0f km/h.",
-                    steer, double(gas), double(brake), int(g_studyHandbrake.load()), g_gearShown.load(), control(steerId), control(gasId), control(brakeId), int(pressed),
+            log(fmt(L"Direct input check: asked steering %.2f, triggers %.2f %.2f, pedals gas %.2f brake %.2f, handbrake %d (gear %d); the game's controls %.2f %.2f %.2f; pedals pressed %d; the car has %.2f %.2f %.2f %d (read %d, object %llX), engine %.0f rad/s, %.0f km/h.",
+                    steer, double(g_directGas.load()), double(g_directBrake.load()), double(ownGas), double(brake), int(g_studyHandbrake.load()), g_gearShown.load(), control(steerId), control(gasId), control(brakeId), int(pressed),
                     double(g_gameCar.car.steer), double(g_gameCar.car.throttle), double(g_gameCar.car.brake), int(g_gameCar.car.handbrake), int(g_gameCar.fresh(now) && g_gameCar.carOk),
                     static_cast<unsigned long long>(g_gameCar.object), double(g_engineRadS.load()), g_speedMs.load() * 3.6));
         }

@@ -180,6 +180,18 @@ inline double pedalControl(double pedal) {
 }
 // And back: how far a pedal the game was asked for that way moves the car.
 inline double pedalOf(double control) { return control > 0.03 ? std::min(1.0, (control - 0.03) / 0.97) : 0.0; }
+// The car's own pedals (pressed past the controller) for what the driver does.
+// They aren't triggers: the brake only ever brakes and the gas drives in the
+// gear that is in, reverse too. A trigger means the other one going backward.
+// With the game's own gears it is the game that turns the brake trigger into
+// reverse: near standstill and backward its controls are left to do that (off).
+struct CarPedals { bool on = false; double gas = 0, brake = 0; };
+inline CarPedals carPedals(bool manual, bool reverseGear, double throttle, double brake, double rt, double lt, double forwardMs) {
+    auto unit = [](double v) { return v > 0.0 ? std::min(1.0, v) : 0.0; };
+    if (manual) return {true, unit(throttle), unit(reverseGear ? brake : std::max(brake, lt))};
+    if (forwardMs < -0.3 || (lt > 0.01 && forwardMs < 1.0)) return {};
+    return {true, unit(rt), unit(lt)};
+}
 // Does the car follow what it is asked for? Fed steady moments with the wheel
 // turned; decides after 40: 1 follows, -1 does not, 0 not known yet.
 class Follows {

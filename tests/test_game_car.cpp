@@ -191,5 +191,15 @@ int main() {
         assert(!f.step(0x2000, q, 5, 5210));                                              // the live one
         for (uint64_t t = 5240; t < 9000; t += 30) { q[1] = uint8_t(t / 30); assert(!f.step(0x2000, q, 5, t)); }
     }
+    {   // The car's own pedals. Reverse is the gas in reverse gear, never the brake (29 December, 22:14:48).
+        auto is = [](CarPedals p, bool on, double g, double b) { return p.on == on && (!on || (near_(p.gas, g, 1e-9) && near_(p.brake, b, 1e-9))); };
+        assert(is(carPedals(true, true, 1.0, 0, 0, 1.0, 0), true, 1, 0));                 // reverse gear, gas: the triggers say LT
+        assert(is(carPedals(true, true, 0, 0.6, 0.6, 0, -3), true, 0, 0.6));              // braking while rolling backward: the triggers say RT
+        assert(is(carPedals(true, false, 0.8, 0, 0.8, 0, 5), true, 0.8, 0) && is(carPedals(true, false, 0, 0.5, 0, 0.5, 5), true, 0, 0.5));
+        assert(is(carPedals(true, false, 0, 0, 0, 0.12, 20), true, 0, 0.12));             // engine braking
+        assert(is(carPedals(true, false, 0, 1, 0, 0, 0), true, 0, 1));                    // held at rest
+        assert(is(carPedals(false, false, 0, 1, 0, 1, 0), false, 0, 0) && is(carPedals(false, false, 0, 1, 1, 0, -4), false, 0, 0));   // the game's own gears: it reverses
+        assert(is(carPedals(false, false, 0, 1, 0, 1, 9), true, 0, 1) && is(carPedals(false, false, 1, 0, 1, 0, 0), true, 1, 0) && is(carPedals(true, false, NAN, -1, 0, 0, 0), true, 0, 0));
+    }
     std::puts("game_car ok");
 }
