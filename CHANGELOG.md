@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
-  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4) and the next camera, from the keyboard, the controller or the wheel. A bar shows where you are and goes away by itself, so a screen recording stays clean.
+  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4) and the next camera, from the keyboard, the controller or the wheel. A bar in the look of your menu theme shows where you are and goes away by itself, so a screen recording stays clean.
   - The other cars are there too: up to 24 at a time (12 unless you change it) that were around you drive the same way at the same moment, in their own colours, with a driver. **Other cars** sets how many; none gives you an empty road.
   - **Damage when it came:** the car starts in the shape it had then and gets each dent at the same moment again. Smoke and tyre marks come from the wheels, which get the same steering, gas, brake, handbrake and gears as in the drive.
   - The light and the weather are the ones of then. At the end you get your car, its nitro and fuel, the time, the weather and everything else back as they were.

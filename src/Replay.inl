@@ -773,9 +773,19 @@ void bar(float shown) {
     const Run& r = g_run;
     const wb::replay::Show& s = r.show;
     auto faded = [&](uint32_t rgba, float k) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>(std::lround((rgba & 0xFF) * k * shown)); };
-    const float w = 0.46f, h = 0.076f, x = 0.5f - w / 2, y = 0.876f, in = 0.014f, a = windowAspect();
-    g_ui.rect(x, y, w, h, faded(0x0E1116FF, 0.86f));
-    g_ui.rect(x, y, 0.003f, h, faded(themeAccent(), 1));
+    const float w = 0.46f, x = 0.5f - w / 2, y = 0.868f, a = windowAspect();
+    MenuArt& art = menuArt();
+    const bool styled = art.ok && art.helptop >= 0;
+    const float in = styled ? 0.022f : 0.014f;
+    if (styled) {                                            // the menu's own box, in its theme
+        const float cap = w * a * 40.0f / 800.0f, h = std::max(2 * cap, 0.088f);
+        g_hudApi.image(art.helptop, x, y - 0.004f, w, cap, 0.96f * shown);
+        if (h > 2 * cap) g_hudApi.image(art.body, x, y - 0.004f + cap, w, h - 2 * cap, 0.96f * shown);
+        g_hudApi.image(art.bottom, x, y - 0.004f + h - cap, w, cap, 0.96f * shown);
+    } else {
+        g_ui.rect(x, y, w, 0.076f, faded(0x0E1116FF, 0.86f));
+        g_ui.rect(x, y, 0.003f, 0.076f, faded(themeAccent(), 1));
+    }
     const bool blink = !s.paused && !s.ended && (GetTickCount64() / 600) % 2 == 0;
     g_ui.rect(x + in, y + 0.0155f, 0.0065f, 0.0065f * a, faded(0xFF3B30FF, blink ? 1.0f : 0.45f));
     themeText("REPLAY", x + in + 0.013f, y + 0.011f, 0.021f, 0, 0, shown);
@@ -793,12 +803,36 @@ void bar(float shown) {
     const float k = static_cast<float>(std::clamp((t - s.from()) / std::max(0.1, s.to() - s.from()), 0.0, 1.0));
     g_ui.rect(tx, ty, tw, th, faded(themeTrack(), 1));
     g_ui.rect(tx, ty, tw * k, th, faded(themeAccent(), 1));
-    g_ui.rect(tx + tw * k - 0.0012f, ty - 0.004f, 0.0024f, th + 0.008f, faded(0xFFFFFFFF, 1));
+    if (styled && art.knob >= 0) { const float ks = 0.024f; g_hudApi.image(art.knob, tx + tw * k - ks / a / 2, ty + th / 2 - ks / 2, ks / a, ks, shown); }
+    else g_ui.rect(tx + tw * k - 0.0012f, ty - 0.004f, 0.0024f, th + 0.008f, faded(0xFFFFFFFF, 1));
     static const char* const kHints[3][2] = {
         {"Enter pause     Left / Right 5 s     Up camera     Down slow motion     Backspace out", "Enter again     Left back     Backspace out"},
         {"Cross pause     Left / Right 5 s     Up camera     Down slow motion     Circle out", "Cross again     Left back     Circle out"},
         {"A pause     Left / Right 5 s     Up camera     Down slow motion     B out", "A again     Left back     B out"}};
-    themeText(kHints[std::clamp(r.hints, 0, 2)][s.ended ? 1 : 0], 0.5f, y + 0.0545f, 0.0145f, 1, 1, 0.8f * shown);
+    const std::string hints = kHints[std::clamp(r.hints, 0, 2)][s.ended ? 1 : 0];
+    if (!styled) { themeText(hints, 0.5f, y + 0.0545f, 0.0145f, 1, 1, 0.8f * shown); return; }
+    // The keys in the theme's colour, what they do beside them.
+    const float size = 0.0155f, sx = size / a, gap = 0.016f;
+    struct Hint { std::string key, does; };
+    std::vector<Hint> parts;
+    float total = -gap;
+    for (size_t i = 0; i < hints.size();) {
+        size_t end = hints.find("     ", i);
+        if (end == std::string::npos) end = hints.size();
+        const std::string one = hints.substr(i, end - i);
+        size_t cut = one.find(' ');
+        if (one.rfind("Left / Right", 0) == 0) cut = 12;
+        parts.push_back({one.substr(0, cut), one.substr(cut + 1)});
+        total += glyphWidth(*art.accent, parts.back().key, sx) + 0.004f + glyphWidth(*art.text, parts.back().does, sx) + gap;
+        i = end + 5;
+    }
+    float hx = 0.5f - total / 2;
+    for (const Hint& p : parts) {
+        drawGlyphText(*art.accent, p.key, hx, y + 0.0545f, size, sx, 0, shown);
+        hx += glyphWidth(*art.accent, p.key, sx) + 0.004f;
+        drawGlyphText(*art.text, p.does, hx, y + 0.0545f, size, sx, 0, 0.7f * shown);
+        hx += glyphWidth(*art.text, p.does, sx) + gap;
+    }
 }
 void draw() {
     Run& r = g_run;
