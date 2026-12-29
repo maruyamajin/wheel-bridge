@@ -26,6 +26,7 @@ struct Verdict { double worst = 0, sum = 0, turned = 0, nearest = 1e9; int n = 0
 static int g_reach = 60;                                         // everybody as near as that has to be there
 static bool g_lenient = false;                                   // (they need not all be there)
 static bool g_looks = true;                                      // each looks as it did
+static int g_soft = 0;                                             // how many came into the picture that way
 static void watchAll() {
     const auto& r = rp::g_run;
     g_callSum += w.calls; ++g_callTicks;
@@ -58,6 +59,8 @@ static void watchAll() {
             if (!(o.safe && o.mission && !o.handbrake && o.passes && o.siren == u.siren && o.engine == u.driven)) { SAY("%llX: safe %d mission %d handbrake %d passes %d siren %d/%d engine %d/%d\n", static_cast<unsigned long long>(o.model), o.safe, o.mission, o.handbrake, o.passes, o.siren, u.siren, o.engine, u.driven); assert(false); }
             if (o.driver.valid()) { const SomePed* d = pedOf(o.driver.a, o.driver.b); assert(d && d->deaf && d->safe && d->visible && d->model); } else assert(!u.driven || w.pedFails);
         }
+        // Nobody pops up in the picture: whoever comes then is see-through first.
+        if (w.black < 0.5 && w.blackNow < 0.5) for (auto& [id, o] : w.others) if (o.ours && o.visible) { const auto b = g_before.find(id); if (b != g_before.end() && !b->second.seen) { ++g_soft; assert(o.alpha <= 34); } }
         // Nobody appears out of nothing in the middle of the picture.
         if (w.black < 0.5) for (auto& [id, o] : w.others) if (o.ours && o.visible) { const auto b = g_before.find(id); V p; wb::cabin::Quat q; if (b != g_before.end() && !b->second.seen && was(g_truth[o.model], r.now.t - 1.0, p, q) && length(p - w.car.pos) < 145) { ++g_v.late; if (!g_lenient) SAY("  late: %llX at %.2f, %.0f m away\n", static_cast<unsigned long long>(o.model), r.now.t, length(p - w.car.pos)); } }
     }
@@ -117,13 +120,14 @@ int main() {
     assert(g_callSum / g_callTicks < alone + 20 && w.mostCalls < aloneMost + 60);
     const uint64_t victim = g_victim;
     assert(g_truth.count(victim));
-    whole("as it is", 0.35);
+    const auto roll = [] { ot::g_crew.roll = {}; ot::g_crew.glide = ot::g_crew.settled = ot::g_crew.wake = false; };
+    whole("carried along, as it comes", 0.35); assert(ot::g_crew.glide && g_soft > 0); roll();
+    whole("on their own wheels", 0.35);
     assert(w.made > 10 && w.partsPut > 10 && w.partsTaken >= w.made * 5 && !ot::g_crew.glide && ot::g_crew.roll.known());
     {   // pushed away by you: it stands there until then, and nobody is there twice
         int still = 0, moving = 0; replayKey(); until([&] { int n = 0; for (auto& [id, o] : w.others) if (o.model == victim) { ++n; assert(o.ours || !rp::g_run.taken || !ot::g_crew.cleared); if (o.ours && o.visible) (o.car.frozen ? still : moving)++; } assert(n < 2 || !ot::g_crew.cleared); return rp::active() && rp::g_run.show.ended; }, 300);
         SAY("the one that was hit: stands for %d ticks, moves for %d\n", still, moving); assert(still > 20 && moving > 20); press(VK_BACK); go(4); assert(ours() == 0);
     }
-    const auto roll = [] { ot::g_crew.roll = {}; ot::g_crew.glide = ot::g_crew.settled = ot::g_crew.wake = false; };
     w.emptyBrakes = true; roll(); whole("they stand on their brakes", 0.35); assert(ot::g_crew.glide); whole("carried along from the start", 0.35); w.emptyBrakes = false; roll();
     // They don't move however they are pushed: their physics are asleep, or they never do. Then they are put a frame ahead, so they are where your car is in time.
     w.asleep = true; roll(); whole("asleep: switched on", 6); assert(ot::g_crew.wake && !ot::g_crew.glide); whole("awake from the start", 0.35); assert(!ot::g_crew.glide); w.asleep = false; roll();

@@ -149,7 +149,7 @@ struct Role {
 inline std::vector<Role> cast(const std::list<Track>& all, double from, double to, int most, double lead) {
     std::vector<const Track*> order;
     for (const Track& t : all)
-        if (!t.at.empty() && t.model && std::min(t.end(), to) - std::max(t.start(), from) > 0.7) order.push_back(&t);
+        if (!t.at.empty() && t.model && std::min(t.end(), to) - std::max(t.start(), from) > 2) order.push_back(&t);
     std::stable_sort(order.begin(), order.end(), [](const Track* a, const Track* b) { return a->nearest < b->nearest; });
     std::vector<Role> chosen;
     for (const Track* t : order) {

@@ -27,10 +27,12 @@ constexpr uint64_t kDeaf = 0x9268240B607556B2ull;                 // SET_BLOCKIN
 
 constexpr uint64_t kDynamic = 0x09931CBB0403BB8Cull;              // SET_ENTITY_DYNAMIC (entity, on)
 constexpr uint64_t kWake = 0x0F1DF8CF8EFCEE52ull;                 // ACTIVATE_PHYSICS (entity)
+constexpr uint64_t kSetAlpha = 0xE2618458F20896D4ull;             // SET_ENTITY_ALPHA (entity, 0..255, 0)
+constexpr double kFadeS = 0.6;     // s: to fade in or out
 constexpr uint64_t kPressBrake = 0xA1F1DEE0AEDBD5CFull;           // VI_SET_VEHICLE_BRAKE_AMOUNT (vehicle, 0..1)
 
 constexpr double kFar = 180;       // m: cars are watched as far as that
-constexpr double kLead = 4.5;      // s: a stand-in is made that long before it is seen
+constexpr double kLead = 10;       // s: a stand-in is made that long before it is seen
 constexpr double kUp = 25;         // m: and waits that high above its place, out of sight
 constexpr int kMakers = 4;         // scripts that make them
 
@@ -227,6 +229,8 @@ struct StandIn {
     double since = 0;              // game seconds since its last push
     float steer = 0;
     int lights = -1;
+    int alpha = 255;               // how solid it is: it fades in and out where it would pop up
+    double came = -1e9;            // the replay's time when it came on the screen
     Vec pushed, putAt;             // the speed it was given, and where it was put (carried along)
     bool put = false, awake = false;
     wb::replay::Follower follow;
@@ -237,7 +241,10 @@ struct Crew {
     bool on = false, cleared = false;
     int makers = 0;                // scripts started
     wb::traffic::RollTest roll;
-    bool glide = false, settled = false;               // they don't roll: they are carried along instead
+    // Carried along, not rolling on their own wheels: in the real game a car that was pushed
+    // stood still or trailed its line by 2 m, and one that was carried was on it to the
+    // centimetre. The other way is still here for a game that does it better.
+    bool glide = true, settled = true;
     bool wake = false;                                 // they didn't at first: their physics are switched on first
     double coastSum = 0, coastTime = 0;                // carried along: how much of its way one goes by itself between two ticks
     double ahead() const { return coastTime > 0.3 && coastSum < 0.4 * coastTime ? 1 : 0; }     // not at all: it is put where it will be when the picture is drawn
@@ -264,6 +271,7 @@ void remove(Natives& n, StandIn& s) {
     erase(n, s.ped);
     erase(n, s.veh);
     s.made = s.out = s.shown = s.frozen = s.gliding = s.brakes = s.put = s.awake = false;
+    s.alpha = 255; s.came = -1e9;
 }
 void hold(Natives& n, StandIn& s, bool on) { n.run(kFreeze, {s.veh.a, s.veh.b, on ? 1u : 0u}); s.frozen = on; }
 void place(Natives& n, StandIn& s, const Vec& pos, const float (&e)[3]) {
@@ -278,6 +286,11 @@ void show(Natives& n, StandIn& s, bool on) {
     switchOn(n, kSetEntityVisible, s.veh, on);
     switchOn(n, kSetEntityVisible, s.ped, on);
     s.shown = on;
+}
+void solid(Natives& n, StandIn& s, int alpha) {
+    if (alpha == s.alpha || !n.has(kSetAlpha)) return;
+    s.alpha = alpha;
+    for (const Entity& e : {s.veh, s.ped}) if (e.valid()) n.run(kSetAlpha, {e.a, e.b, static_cast<uint64_t>(alpha), 0});
 }
 // Its physics on, and nobody at its brakes: for a car that stands still however it is pushed.
 void wake(Natives& n, StandIn& s) {
@@ -447,7 +460,7 @@ void over(Natives& n) {
 }
 // On the black screen: is everybody there who is seen as soon as it gets light?
 bool ready(double t) {
-    if (!g_crew.on || g_broken || GetTickCount64() - g_crew.placedAt > 5000) return true;
+    if (!g_crew.on || g_broken || GetTickCount64() - g_crew.placedAt > 9000) return true;
     for (const auto& s : g_crew.all) if (t + 0.5 >= s->role.seen && t < s->role.to && !s->made && !s->failed) return false;
     return true;
 }
@@ -503,6 +516,8 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
         if (!s.out) {                                  // to its place, and there it is
             place(n, s, w.pos, w.euler);
             if (!s.shown) {
+                if (go.dark < 0.9 && !standing) { s.came = go.t; solid(n, s, 0); }      // into the picture: not all at once
+                else s.came = -1e9;
                 show(n, s, true);
                 s.lights = -1;
                 if (r.track->driver && n.engineControl && !flag(n, kEngineRuns, {s.veh.a, s.veh.b}, false)) n.engineOn(s.veh, true, true, false);
@@ -511,6 +526,10 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
             if (standing) { setSpeed(n, s.veh, {}); hold(n, s, true); }
         }
         if (s.lights != lights || light) { s.lights = lights; if (s.ped.valid() || r.track->driver) n.vehicle(kSetVehicleLights, s.veh, {static_cast<uint64_t>(lights)}); }
+        {   // into the picture and out of it bit by bit (it was the game that put it there or took it away then)
+            const double in = s.came > go.t ? 1 : (go.t - s.came) / kFadeS, left = (r.to - go.t) / kFadeS;
+            solid(n, s, static_cast<int>(std::lround(std::clamp(std::min(in, left), 0.0, 1.0) * 15)) * 17);
+        }
         const double speed = wb::cam::length(w.vel);
         if (standing || (speed < 0.05 && wb::cam::length(w.turn) < 0.02 && wb::cam::length(r.track->where(go.t + 0.2).vel) < 0.05)) {
             if (!s.frozen) { if (!standing) place(n, s, w.pos, w.euler); setSpeed(n, s.veh, {}); hold(n, s, true); }
@@ -593,6 +612,15 @@ void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<
     }
     const double now = hudSeconds();
     int calls = 0;
+    // The way of the others, some seconds on: whatever is parked there now goes before anybody drives through it.
+    std::vector<Vec> theirs;
+    for (const auto& s : c.all) if (s->out) for (double t : {0.0, 0.4, 0.8, 1.3, 1.9, 2.6, 3.4}) {
+        const double at = c.t + t;
+        if (at > s->role.to) break;
+        const State w = s->role.track->where(at);
+        if (t > 0 && wb::cam::length(w.vel) < 0.3) continue;
+        theirs.push_back(w.pos);
+    }
     for (; c.looked < c.around.size() && (all || calls < 25); ++c.looked) {
         const Entity e = c.around[c.looked];
         if (!e.valid() || e == mine) continue;
@@ -604,7 +632,7 @@ void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<
         if (!n.coords(e, p) || nowhere({p[0], p[1], p[2]})) { again = now + 1; continue; }
         const Vec pos{p[0], p[1], p[2]};
         double off = wb::traffic::offLine(pos, line);
-        for (const auto& s : c.all) if (s->out) off = std::min(off, wb::cam::length(s->role.track->where(c.t).pos - pos) + 0.6);
+        for (const Vec& v : theirs) off = std::min(off, wb::cam::length(v - pos) + 0.3);
         if (off > 2.6) { again = now + std::clamp((off - 3) / 60, 0.2, 1.5); continue; }
         again = now + 1;
         if (flag(n, kIsMission, {e.a, e.b}, false)) {  // somebody's: it stays, and lets you through

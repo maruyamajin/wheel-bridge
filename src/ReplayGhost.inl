@@ -4,7 +4,7 @@
 namespace others { std::shared_ptr<StandIn> g_ghostCar; }
 namespace ghost {
 using others::StandIn; using others::Track;
-constexpr uint64_t kSetAlpha = 0xE2618458F20896D4ull;             // SET_ENTITY_ALPHA (entity, 0..255, 0)
+using others::kSetAlpha;
 struct Ghost {
     wb::replay::GhostRace race;
     Track track;

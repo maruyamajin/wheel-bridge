@@ -10,7 +10,7 @@
   - **Clip and loop:** choose a start and an end and let it play again and again.
   - **Save replays** and watch them another day, in the same kind of car. They are files in `mods\WheelBridge\replays`. Dents are not in a saved one.
   - **Ghost car:** race a see-through copy of your car on your last drive or on a clip, with the time between you on the screen. A faster run is the new ghost.
-  - The other cars are there too: up to 24 at a time (12 unless you change it) that were around you drive the same way at the same moment, in their own colours, with a driver. **Other cars** sets how many; none gives you an empty road.
+  - The other cars are there too: up to 24 at a time (12 unless you change it) that were around you drive the same way at the same moment, in their own colours, with a driver. **Other cars** sets how many; none gives you an empty road. They are made before the replay starts, fade in and out instead of popping up, follow their recorded way exactly, and parked cars in their way go before anybody gets there.
   - **Damage when it came:** the car starts in the shape it had then and gets each dent at the same moment again. Smoke and tyre marks come from the wheels, which get the same steering, gas, brake, handbrake and gears as in the drive.
   - The light and the weather are the ones of then. At the end you get your car, its nitro and fuel, the time, the weather and everything else back as they were.
   - If the game ever stops during a replay, the other cars and the damage are off at the next start; switch them on again under View > Replay.

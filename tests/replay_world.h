@@ -295,7 +295,7 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kDynamic] = [] { assert(args.size() == 3); };
     m[ot::kWake] = [] { assert(args.size() == 2); if (Other* o = otherOf(args[0], args[1])) o->awake = true; };
     m[ot::kPressBrake] = [] { assert(args.size() == 3); };
-    m[rp::ghost::kSetAlpha] = [] { assert(args.size() == 4); Other* o = otherOf(args[0], args[1]); assert(o && o->ours); o->alpha = int(args[2]); };
+    m[rp::ghost::kSetAlpha] = [] { assert(args.size() == 4); if (const auto p = w.peds.find(args[0]); p != w.peds.end() && p->second.ours) return; Other* o = otherOf(args[0], args[1]); assert(o && o->ours); o->alpha = int(args[2]); };
     m[kPointCamAtEntity] = [=] { car(1); cam().target = vecArg(3); };
     m[kSetCamFov] = [=] { cam().fov = fArg(1); };
     m[kRenderScriptCams] = [] { w.scripted = args[0] != 0; };

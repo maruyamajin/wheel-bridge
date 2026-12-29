@@ -243,7 +243,7 @@ void emptyRoad(Natives& n, const Entity& veh, const Entity& ped, bool cut) {
     if (!cut && now - r.clearedAt < 500) return;
     r.clearedAt = now;
     if (cut) { clear(n, r.put.pos, 80); for (double t : {1.5, 3.0, 4.5}) clear(n, line(t, nullptr), 45); }
-    clear(n, line(6, nullptr), 45);
+    if (!others::sees()) clear(n, line(6, nullptr), 45);      // (else every car in the way is seen and goes by itself: this took parked ones away in plain view, and new ones came)
 }
 
 // ---------------------------------------------------------------------------

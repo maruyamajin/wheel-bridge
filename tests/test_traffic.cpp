@@ -89,7 +89,7 @@ int main() {
             auto at = [&](double when, double nearer) { int n = 0; for (const Role& r : c) n += r.seen <= when && when < r.to && r.track->nearest <= nearer; return n; };
             for (double when = 0; when < 200; when += 0.25) assert(at(when, 1e9) <= most);
             // Whoever was left out: at some moment of it enough nearer ones are there.
-            for (const Track& t : all) if (t.model && !in.count(&t) && std::min(t.end(), 160.0) - std::max(t.start(), 20.0) > 0.7) {
+            for (const Track& t : all) if (t.model && !in.count(&t) && std::min(t.end(), 160.0) - std::max(t.start(), 20.0) > 2) {
                 int busiest = 0; for (double when = t.start(); when < t.end(); when += 0.01) busiest = std::max(busiest, at(when, t.nearest)); for (const Role& r : c) if (r.seen >= t.start() && r.seen < t.end()) busiest = std::max(busiest, at(r.seen, t.nearest)); assert(busiest >= most);
             }
             assert(cast(all, 20, 160, 0, 4.5).empty());
