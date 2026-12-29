@@ -48,7 +48,7 @@ target_include_directories(test_tv_game PRIVATE src)
 target_compile_features(test_tv_game PRIVATE cxx_std_17)
 target_compile_definitions(test_tv_game PRIVATE UNICODE _UNICODE)
 target_link_libraries(test_tv_game PRIVATE dinput8 dxguid user32 gdi32 setupapi advapi32 psapi ws2_32)
-add_test(NAME profile_menu COMMAND test_tv_game WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME tv_game COMMAND test_tv_game WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(test_gear_study tests/test_gear_study.cpp)
 target_include_directories(test_gear_study PRIVATE src)
