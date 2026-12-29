@@ -249,6 +249,24 @@ int main() {
         MotionInput parked; parked.vRight = 0.3; parked.vForward = 0.2;
         const HeadPose p = settle(parked);
         assert(near(p.yaw, 0, 1e-6) && near(p.x, 0, 1e-6));
+        // A drift that comes all the way round to sideways and past it: the look
+        // stays with it (it used to jump forward at 88 degrees), also as the
+        // angle comes down to 50 again, and lets go when the slide really ends.
+        for (const double side : {1.0, -1.0}) {
+            MotionConfig f = cfg; f.driftLook = 1.0; f.returnSpeed = 2.0; f.maxYaw = 45;
+            HeadMotion h; HeadPose p; const double dt = 1.0 / 35; double least = 99, jump = 0, was = 0;
+            for (int i = 0; i < 35 * 9; ++i) {
+                const double t = i * dt;
+                const double slip = t < 1.5 ? 80 * t / 1.5 : t < 3 ? 80 + 25 * (t - 1.5) / 1.5 : t < 4 ? 105 : t < 5.5 ? 105 - 55 * (t - 4) / 1.5 : t < 6.5 ? 50 : t < 7.5 ? 50 * (7.5 - t) : 0;
+                MotionInput in; in.dt = dt; in.speed = 14;
+                in.vForward = 14 * std::cos(slip * kDeg); in.vRight = side * 14 * std::sin(slip * kDeg);
+                p = h.step(in, f);
+                if (t > 2 && t < 6.5) least = std::min(least, -side * p.yaw);
+                jump = std::max(jump, std::fabs(p.yaw - was)); was = p.yaw;
+            }
+            assert(least > 38 && jump < 12 && std::fabs(p.yaw) < 2);
+        }
+        assert(near(slipDeg(10, 0), 85, 1e-9) && near(slipDeg(-10, -1), -85, 1e-9) && slipDeg(1, -10) == 0.0);
         // Reversing never counts as a slide.
         assert(slipDeg(2, -5) == 0.0);
         // Sensitivity scales it all; the limit can be narrow.
