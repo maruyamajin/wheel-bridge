@@ -123,6 +123,13 @@ public:
             const double dt = clock - clock_, off = cam::length(s.pos - l.pos);
             if (!cut_ && dt < kLeast) return kNext;    // too soon after the last one
             const double speed = std::max(cam::length(l.vel), cam::length(s.vel));
+            // Parked, for longer than at a red light: time that isn't kept, or the drive
+            // before it would be gone after a few minutes in a menu.
+            const bool same = off < 0.05 && speed < 0.08 && cam::length(turnBetween(l.q, s.q)) < 0.01;
+            if (!same) stood_ = -1;
+            else if (stood_ < 0) stood_ = l.t;
+            else if (l.t - stood_ > kStands) { clock_ = clock; parked_ = true; cut_ = false; return kNext; }
+            if (parked_) { parked_ = false; cut_ = true; }                   // off again: what was around then has moved on
             if (!cut_ && dt < 1.0 && off < 2.5 + speed * dt * 1.7) {
                 how = kNext;
                 time_.slack = slack;
@@ -135,11 +142,13 @@ public:
                 how = kNew;
             }
         }
-        if (s_.empty()) time_.set(s.t = 0);
+        if (s_.empty()) { time_.set(s.t = 0); stood_ = -1; parked_ = false; }
         clock_ = clock;
         cut_ = false;
         s_.push_back(s);
-        while (s_.size() > 2 && s_.back().t - s_[1].t > keep) s_.pop_front();
+        // How far back it goes counts from where it last drove, not from standing about since.
+        if (s_.size() == 1 || cam::length(s.vel) > 0.7) moved_ = s.t;
+        while (s_.size() > 2 && (moved_ - s_[1].t > keep || s.t - s_[1].t > keep + 600)) s_.pop_front();
         return how;
     }
     void interrupt() { cut_ = true; }                  // nobody drives, or a replay runs
@@ -197,11 +206,12 @@ public:
     Part part(double seconds) const {
         Part p;
         if (empty()) return p;
-        p.from = std::max(start(), end() - seconds);
-        p.to = end();
-        size_t first = before(p.from), last = s_.size() - 1;
+        size_t last = s_.size() - 1;
+        while (last > 0 && speed(last) < 0.7) --last;
+        p.to = std::min(end(), s_[last].t + 1.5);
+        p.from = std::max(start(), p.to - seconds);
+        size_t first = before(p.from);
         while (first < last && speed(first) < 0.7) ++first;
-        while (last > first && speed(last) < 0.7) --last;
         if (first >= last) return p;                   // it stood all the time
         p.from = std::max(p.from, s_[first].t - 1.0);
         p.to = std::min(p.to, s_[last].t + 1.5);
@@ -213,6 +223,10 @@ public:
 
 private:
     static constexpr double kLeast = 0.012;            // at most about 80 a second
+    static constexpr double kStands = 20;              // s of standing that are kept
+    double stood_ = -1;                                // since when it stands (the tape's time)
+    bool parked_ = false;
+    double moved_ = 0;
     double speed(size_t i) const { return cam::length(s_[i].vel); }
     Vec rate(size_t i) const {                         // between sample i and the next
         if (i + 1 >= s_.size()) return {};

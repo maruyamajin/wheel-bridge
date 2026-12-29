@@ -50,6 +50,12 @@ int main() {
         assert(seen.size() == 5 && nextMark({}, 5, 1) == -1);
         assert(nextMark(m, m[1].t - kMarkLead + 0.9, -1) == 0 && nextMark(m, m[1].t - kMarkLead + 1.4, -1) == 1);
     }
+    {   // parked for a long time: the drive before it stays, a red light too, and it goes on without a jump
+        Tape t; t.keep = 200; double clock = 5; Vec p; auto go = [&](double seconds, double v) { Tape::Join last = Tape::kNext; for (int i = 0; i < seconds * 25; ++i) { Sample s; s.t = clock += 0.04; s.vel = {0, v, 0}; p = p + s.vel * 0.04; s.pos = p; const auto how = t.add(s); if (how != Tape::kNext) last = how; } return last; };
+        go(30, 15); go(12, 0); assert(go(20, 15) == Tape::kNext); const double red = t.end(); assert(std::fabs(red - 62) < 0.5);
+        go(3000, 0); assert(t.end() - red < 21 && t.size() < 2200); const auto part = t.part(180); assert(part.ok && std::fabs(part.length() - 63.5) < 1);
+        assert(go(10, 15) == Tape::kStitched && t.part(180).length() > 90 && length(t[t.size() - 1].pos - p) < 1e-9);
+    }
     {   // cameras along the way
         std::vector<Cut> c; assert(cutAt(c, 5) == -1);
         assert(setCut(c, {10, 2, {}, 0}) && setCut(c, {5, 1, {}, 0}) && setCut(c, {20, kSpot, {1, 2, 3}, 30}) && c.size() == 3 && c[0].t == 5);
