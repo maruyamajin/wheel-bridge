@@ -68,6 +68,8 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -1753,6 +1755,7 @@ std::atomic<bool> hand{false}, horn{false}, freed{false};
 std::atomic<int> gear{-1};                          // 0 reverse, 1.. forward, -1 the game's choice
 std::atomic<uint64_t> at{0};
 std::atomic<int> presses{0};                        // the "Replay" button
+std::atomic<uint64_t> car{0};                       // the car's own object, checked this tick (0: not known)
 std::atomic<bool> byWheel{false};                   // the last of its keys came from the wheel
 }
 bool replayToPad(uint64_t now) {
@@ -3721,6 +3724,8 @@ void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
         if (g_padKeys.size() < 64) g_padKeys.push_back({static_cast<int>(e.key), e.repeat});
 }
 
+#include "GameMute.inl"
+
 void runWheel() {
     g_inputEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_ledWant.store(0);
@@ -3789,6 +3794,7 @@ void runWheel() {
         }
         const uint64_t now = GetTickCount64();
         const uint64_t age = ageMs(now, g_heartbeat.load());
+        gamemute::step(g_muteWanted.load() && age < 60000, now);
         if (supersededByReload()) { log(L"A reloaded copy took over: this copy lets the wheel go and ends."); break; }
         {   // Switched off: everything let go, so the game reads the controller itself.
             static bool wasOff = false;
@@ -5007,6 +5013,7 @@ void runWheel() {
                                   FALSE, timeout, QS_ALLINPUT);
     }
 
+    gamemute::set(false);
     stopLedThread();
     stopSimThread();
     stopTurboThread();
@@ -5546,6 +5553,26 @@ void replayGearCore(wb::hook::Regs* r, uint8_t* gb) {
     r->ret = g_afterStub;
 }
 
+// A replay: the pedals and the steering of then, put into the car itself. What the
+// game made of the driver's own controller a moment ago is gone with that, whichever
+// way the controller reached it. Only when the car's object checks out (as in GameCar.h).
+void replayInputs(const uint8_t* gb) {
+    using namespace replaylink;
+    const uint64_t o = car.load(std::memory_order_relaxed);
+    if (!o || ageMs(GetTickCount64(), at.load(std::memory_order_relaxed)) > 200) return;
+    uint64_t box = 0;
+    SIZE_T did = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(o + 0x2A8), &box, sizeof box, &did) || did != sizeof box || box != reinterpret_cast<uint64_t>(gb)) return;
+    auto put = [&](uint64_t off, double v) {
+        const float f = static_cast<float>(v);
+        WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(o + off), &f, sizeof f, &did);
+    };
+    const double g = std::clamp<double>(gas.load(std::memory_order_relaxed), 0, 1), s = std::clamp<double>(steer.load(std::memory_order_relaxed), -1, 1);
+    put(0x1A8, gear.load(std::memory_order_relaxed) == 0 ? -g : g);
+    put(0x1AC, std::clamp<double>(brake.load(std::memory_order_relaxed), 0, 1));
+    put(0x1BC, -std::copysign(std::pow(std::fabs(s), 1.2), s));
+}
+
 // Called by the entry thunk for every vehicle's gearbox update. `regs`: the
 // caller's own registers (null with a hook block that does not save them).
 void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
@@ -5572,6 +5599,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             if (regs && gb == mine) noteRegs(gb, regs, true);
             if (followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64())) {
                 publishRevs(r, gb);
+                replayInputs(gb);
                 replayGearCore(r, gb);
             }
         } else if (regs && g_roadCar.load(std::memory_order_relaxed)) {
@@ -14879,6 +14907,7 @@ void scriptMain() {
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
     loadUi();
+    if (iniBool(L"Replay", L"Muted", false)) g_muteLeft.store(true);
     replay::afterCrash();
     replay::listSaved();
     static Natives natives;              // (the scripts that make a replay's cars use it too)

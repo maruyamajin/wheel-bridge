@@ -5,6 +5,7 @@
 - **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
   - **A new replay screen:** one thin line across the bottom shows the drive, its drifts, hits and jumps, the clip and your cameras. **Up** opens a row of tools. It goes away by itself, so a screen recording stays clean; H hides it for good.
   - Pause, 5 seconds back or on, slow motion (1/2 and 1/4), the next camera, and jumps to the next or the last mark. From the keyboard, the controller or the wheel.
+  - **Your controls are off while it plays,** as in the pause menu: no revs and no steering from your controller, wheel or keyboard. While it is paused, slower or black there is no sound, and the radio is off all the way.
   - **Your own cuts:** set which camera films from which moment on. **Free camera:** stop the replay, fly around the car, and keep that place as a camera that follows it.
   - **Clip and loop:** choose a start and an end and let it play again and again.
   - **Save replays** and watch them another day, in the same kind of car. They are files in `mods\WheelBridge\replays`. Dents are not in a saved one.

@@ -24,6 +24,7 @@ constexpr uint64_t kIsDead = 0x18AFB44582A4E077ull;               // (entity)
 constexpr uint64_t kExists = 0xD1F0E9882BD42914ull;               // DOES_ENTITY_EXIST (entity)
 constexpr uint64_t kDisableControl = 0xF863094301664992ull;       // (0, control, 0)
 constexpr uint64_t kControlNow = 0xACD84A9C13C36472ull;           // GET_CONTROL_NORMAL (0, control)
+constexpr uint64_t kRadioVolume = 0x3ABE57D595F9AD3Full;          // VI_SET_ENTITY_RADIO_VOLUME (vehicle, 0..1, 0)
 constexpr uint64_t kControlNext = 0x045C4FA1175DA798ull;          // SET_CONTROL_VALUE_NEXT_FRAME (0, control, value)
 constexpr uint64_t kCutscene = 0x5729033625EDA6F2ull;
 constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;           // (vehicle)
@@ -509,6 +510,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     if (others::g_crew.on || g_shapes.home) mark(true);
     replaylink::at.store(0);
     replaylink::on.store(true);
+    if (n.has(kRadioVolume)) n.run(kRadioVolume, {veh.a, veh.b, fcell(0), 0});
     log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls; keeping it took %.2f ms a tick (%.2f at most).",
             part.length(), static_cast<int>(film().size()), film().size() / std::max(1.0, film().end() - film().start()),
             wb::cam::length(film().at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's", r.keeping.mean(), r.keeping.most));
@@ -519,6 +521,8 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
 void restore(Natives& n, const Entity& veh) {
     Run& r = g_run;
     replaylink::on.store(false);
+    replaylink::car.store(0);
+    g_muteWanted.store(false);
     others::over(n);
     mark(false);
     setRate(n, 1);
@@ -526,6 +530,7 @@ void restore(Natives& n, const Entity& veh) {
     if (std::exchange(r.mapHidden, false)) n.run(kMinimap, {1});
     homeShape(n, veh);
     if (veh.valid()) {
+        if (n.has(kRadioVolume)) n.run(kRadioVolume, {veh.a, veh.b, fcell(1), 0});
         if (r.frozen) freeze(n, veh, false);
         setTanks(r.home.nitro, r.home.fuel);
         hurt(n, veh, r.home.carHurt);
@@ -576,8 +581,12 @@ void give(Natives& n, const State& w) {
         for (int i = 0; i < kControls; ++i) n.run(kControlNext, {0, c[i], fcell(v[i])});
     }
 }
-// The driver's hands off: keys and buttons work the replay, not the game.
+// The driver's hands off: keys, buttons, sticks and triggers work the replay, not the
+// game, as in its pause menu. ViceHook keeps the whole controller from the game (0.31
+// and later; all but Options, which opens the pause menu).
 void handsOff(Natives& n) {
+    static const auto hold = proc<BOOL (*)(HMODULE, const char*, uint32_t)>(GetModuleHandleW(L"ViceHook.dll"), "holdGamePad");
+    if (hold) hold(g_module, "Wheel Bridge replay", 0xF3EF | 0xF0000);
     if (g_ui.block) g_ui.block(kBlockKeyboard | kBlockPadNav);
     if (g_blockKey) {
         for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE, VK_SHIFT}) g_blockKey(vk);
@@ -722,6 +731,10 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     if (testing) { if (r.testStep == 0) { r.testStep = 1; r.test = {}; r.tested = true; } turnTest(n, veh, at, game); }
     const Show::Now go = r.now = r.show.step(realDt, dt, road && !testing && (!placing || others::ready(r.show.t())));
     handsOff(n);
+    replaylink::car.store(g_gameCar.fresh(now) && g_gameCar.carOk ? g_gameCar.object : 0);
+    // Not at normal speed (paused, slower, at its end, or black while the car is moved): engine,
+    // street and radio make no sense then, so nothing is heard, as in the pause menu.
+    g_muteWanted.store(r.taken && !go.restore && (go.rate < 0.99 || go.hold || go.put || go.dark > 0.6));
 
     if (go.put) {                                     // black: to its place
         const State there = film().at(go.t);
@@ -758,13 +771,14 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     if (go.hold) {
         r.rolling = false;
         if (!testing && !r.frozen && !go.put) { put(n, veh, r.put.pos, r.put.euler); setSpeed(n, veh, {}); freeze(n, veh, true); }
-        if (go.phase == Show::kPlacing && !testing) give(n, want);
+        if (go.phase == Show::kPlacing && !testing) { State ready = want; ready.gas = 0; give(n, ready); }
         else { State none; none.gear = r.home.at.gear; none.brake = 1; give(n, none); }
         return true;
     }
     if (r.show.late && !r.told) { r.told = true; log(L"Replay: the road didn't load in time."); toast("Replay: the road there didn't load"); r.show.leave(); }
-    give(n, want);
     const bool still = go.rate <= 0;
+    if (still) { State rest = want; rest.gas = 0; rest.flags &= static_cast<uint8_t>(~wb::replay::kHorn); give(n, rest); }      // (no revs while it stands)
+    else give(n, want);
     if (still) {
         if (!r.frozen) freeze(n, veh, true);
         r.rolling = false;

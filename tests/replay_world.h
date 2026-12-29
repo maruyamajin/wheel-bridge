@@ -179,6 +179,7 @@ static uint64_t fn; static std::vector<uint64_t> args; alignas(16) static uint64
 static void fInit(uint64_t id) { fn = id; args.clear(); }
 static void fPush(uint64_t v) { args.push_back(v); }
 static V vecArg(size_t i) { float f[4]; std::memcpy(f, &args.at(i + 1) - 1, 16); return {f[0], f[1], f[2]}; }
+[[maybe_unused]] static double g_radio = 1;
 static double fArg(size_t i) { float f; std::memcpy(&f, &args.at(i), 4); return f; }
 static void retVec(const V& v) { const float f[4] = {float(v.x), float(v.y), float(v.z), 0}; std::memcpy(ret, f, 16); }
 static void retF(double v) { const float f = float(v); std::memcpy(ret, &f, 4); }
@@ -288,6 +289,7 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[kSetCamActive] = [=] { cam(); if (args[1]) w.onScreen = int(args[0]); };
     m[kSetCamActiveWithInterp] = [=] { cam(); w.onScreen = int(args[0]); };
     m[kAttachCamToEntity] = [=] { car(1); auto& c = cam(); c.hung = true; c.offset = vecArg(3); c.relative = args.at(5) != 0; };
+    m[rp::kRadioVolume] = [] { assert(args.size() == 4 && args[0] == kCar.a); g_radio = fArg(2); };
     m[kPlaceCam] = [=] { assert(args.size() == 4); cam().pos = vecArg(1); };
     m[kSetCamRotation] = [=] { assert(args.size() == 5); cam().angles = vecArg(1); cam().angled = true; };
     m[ot::kDynamic] = [] { assert(args.size() == 3); };
@@ -334,6 +336,7 @@ static BOOL hMakeCar(uint64_t model, Point p, float heading, Ref* out) {
     *out = {o.e.a, o.e.b}; return TRUE;
 }
 static BOOL hMakePed(uint64_t model, Point, float, Ref* out) { someTicks(w.spawnTicks); if (w.pedFails) return FALSE; const uint64_t a = w.nextEntity++; SomePed& p = w.peds[a]; p.e = {a, a * 31 + 5}; p.model = model; p.ours = true; *out = {p.e.a, p.e.b}; return TRUE; }
+static uint64_t g_heldFrame = 0; static BOOL dHold(HMODULE, const char*, uint32_t mask) { assert(mask == 0xFF3EFu + 0u); g_heldFrame = w.frames; return TRUE; }
 static BOOL hOwner(Ref v, const char* who) { assert(otherOf(v.a, v.b) && who); return TRUE; }
 }  // namespace
 static FARPROC hookFunction(const char* name) {
@@ -342,7 +345,7 @@ static FARPROC hookFunction(const char* name) {
         {"drawRect", reinterpret_cast<void*>(dRect)}, {"drawText", reinterpret_cast<void*>(dText)}, {"keyboardHandlerRegister", reinterpret_cast<void*>(dReg)}, {"keyboardHandlerUnregister", reinterpret_cast<void*>(dReg)},
         {"worldGetAll", reinterpret_cast<void*>(hAll)}, {"getVehicleParts", reinterpret_cast<void*>(hParts)}, {"addVehiclePart", reinterpret_cast<void*>(hAddPart)}, {"removeVehiclePart", reinterpret_cast<void*>(hRemovePart)},
         {"spawnVehicle", reinterpret_cast<void*>(hMakeCar)}, {"spawnPed", reinterpret_cast<void*>(hMakePed)}, {"scriptRegisterAdditionalThread", reinterpret_cast<void*>(addScript)}, {"entityOwnerSet", reinterpret_cast<void*>(hOwner)},
-        {"blockGameInput", reinterpret_cast<void*>(dBlock)}, {"blockGameKey", reinterpret_cast<void*>(dKey)}, {"getHookVersion", reinterpret_cast<void*>(dVersion)}};
+        {"blockGameInput", reinterpret_cast<void*>(dBlock)}, {"blockGameKey", reinterpret_cast<void*>(dKey)}, {"holdGamePad", reinterpret_cast<void*>(dHold)}, {"getHookVersion", reinterpret_cast<void*>(dVersion)}};
     const auto i = k.find(name);
     return i == k.end() ? nullptr : reinterpret_cast<FARPROC>(i->second);
 }

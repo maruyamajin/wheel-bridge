@@ -58,6 +58,13 @@ static void gears() {
     update(other, 3, false); assert(r->ret == 0x140001234ull && gbInt(other, kGbHighest) == 6);                               // another car's
     gbInt(gb, kGbHighest) = 99; update(gb, 3, false); assert(r->ret == 0x140001234ull && gbInt(gb, kGbHighest) == 99); gbInt(gb, kGbHighest) = 6;
     update(gb, 3, true); gearAfter(); assert(gbInt(gb, kGbDrive) == 3); replaylink::on.store(false); g_clutchIn.store(false); g_manualActive.store(false); update(gb, 3, false); assert(gbInt(gb, kGbDrive) == 1);     // over: the drive is back at the next update
+    {   // the pedals and the steering of then go into the car itself, whatever its driver presses now; never into anything else
+        alignas(16) static uint8_t body[0x300] = {}; auto f = [&](int at) { float v; std::memcpy(&v, body + at, 4); return v; }; const auto set = [&](int at, float v) { std::memcpy(body + at, &v, 4); };
+        const uint64_t mine = reinterpret_cast<uint64_t>(gb), its = reinterpret_cast<uint64_t>(body); std::memcpy(body + 0x2A8, &mine, 8); replaylink::on.store(true); g_playerGb = gb; g_playerGbPub.store(gb);
+        replaylink::gas.store(0.25f); replaylink::brake.store(0.5f); replaylink::steer.store(-0.5f); replaylink::at.store(GetTickCount64()); replaylink::car.store(its); set(0x1A8, 1); update(gb, 3, false); gearAfter();
+        assert(f(0x1A8) == 0.25f && f(0x1AC) == 0.5f && std::fabs(f(0x1BC) - 0.435f) < 0.001f); update(gb, 0, false); gearAfter(); assert(f(0x1A8) == -0.25f);
+        set(0x1A8, 1); std::memset(body + 0x2A8, 0, 8); update(gb, 3, false); gearAfter(); assert(f(0x1A8) == 1); replaylink::car.store(0x7ff000000000ull); update(gb, 3, false); gearAfter(); replaylink::car.store(0); replaylink::on.store(false);
+    }
     // The game gives the car another gearbox when it is put at the start: that one is looked for.
     for (auto& c : g_cands) c = {nullptr, 0, -1.0f}; g_playerGb = nullptr; g_playerGbPub.store(nullptr); g_roadCar.store(true); replaylink::on.store(true); update(other, 3, false); replaylink::on.store(false); g_roadCar.store(false);
     assert(std::any_of(std::begin(g_cands), std::end(g_cands), [&](const GbCandidate& c) { return c.gb == other && c.updates == 1; })); for (auto& c : g_cands) c = {nullptr, 0, -1.0f};
@@ -165,12 +172,19 @@ int main() {
         const uint64_t other = engine + 8; std::memcpy(part + 0xF0, &other, 8); assert(!rp::setTanks(0.1, 1) && get32(wb::gamecar::kNitroAt) == 0.9f); std::memcpy(part + 0xF0, &engine, 8); g_gameCar.tanksOk = false; assert(!rp::setTanks(0.1, 1)); g_gameCar = was;
         w.body = {}; w.driver = who; w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1); rp::g_run.tape = before; rp::g_run.skies = skies; runFor(1); assert(r.tape.part(180).ok); w.jumps = w.seenJumps = 0;
     }
+    {   // as in the pause menu: the whole controller is kept from the game, no gas and no sound while it stands or isn't at normal speed, and no radio
+        start(4); auto& r = rp::g_run; assert(g_radio == 0 && !g_muteWanted.load()); const double end = g_simT + 3; loop([&] { assert(w.frames - g_heldFrame <= 2); return g_simT < end; });
+        press(VK_RETURN); runFor(0.4); assert(r.show.paused && g_muteWanted.load() && replaylink::gas.load() == 0); press(VK_RETURN); runFor(0.4); assert(!g_muteWanted.load()); press('S'); runFor(0.4); assert(g_muteWanted.load()); press('S'); press('S'); runFor(0.4); assert(!g_muteWanted.load());
+        press(VK_RIGHT); runFor(0.45); assert(g_muteWanted.load()); runFor(3); assert(!g_muteWanted.load()); press(VK_BACK); runFor(5); assert(!rp::active() && !g_muteWanted.load() && g_radio == 1 && replaylink::car.load() == 0);
+        gamemute::step(true, 1000); assert(iniBool(L"Replay", L"Muted", false)); gamemute::step(false, 1010); assert(!iniBool(L"Replay", L"Muted", false) && gamemute::g_held.empty()); g_muteLeft.store(true); gamemute::step(false, 2000); gamemute::step(false, 70000);
+    }
     {   // any keys, at any moment
         std::mt19937 rng(11); static const int keys[] = {VK_RETURN, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SPACE, 'K', VK_BACK};
         for (int round = 0; round < 25; ++round) {
             const V at = w.car.pos; const auto q = w.car.q; start(0.05 + (rng() % 100) * 0.02); const double end = g_simT + 6; int left = 3;
             loop([&] { if (rng() % 12 == 0) { const int k = keys[rng() % 8]; if (k != VK_BACK || --left < 0) press(k); } return g_simT < end; });
-            if (rp::active()) { press(VK_ESCAPE); runFor(0.2); if (rp::active() && !rp::g_run.show.leaving()) press(VK_ESCAPE); runFor(4); }      // (the first may only close the tools)
+            if (rp::active()) { press(VK_ESCAPE); runFor(0.2); if (rp::active() && !rp::g_run.show.leaving()) press(VK_ESCAPE); runFor(6); }      // (the first may only close the tools)
+            runFor(1);                                               // (it may have ended just now: the black goes away)
             assert(!rp::active() && asBefore(at, q) && w.seenJumps == 0);
         }
         w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);
