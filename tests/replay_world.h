@@ -221,7 +221,7 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[rp::kRoadLoaded] = [=] { car(0); ret[0] = loaded(); };
     m[rp::kAskRoad] = [] { assert(args.size() == 2); };
     m[rp::kGameTimer] = [] { ret[0] = static_cast<uint32_t>(w.ms); };
-    m[rp::kSetTimeScale] = [] { w.scale = fArg(0); assert(w.scale >= 0 && w.scale <= 1.5); };
+    m[rp::kSetTimeScale] = [] { w.scale = fArg(0); assert(w.scale >= 0 && w.scale <= 2); };
     m[rp::kGetTimeScale] = [] { retF(w.scale); };
     m[rp::kCanBeHurt] = [=] { ret[0] = isCar(0) ? w.carHurt : w.pedHurt; };
     m[rp::kSetCanBeHurt] = [=] { (isCar(0) ? w.carHurt : w.pedHurt) = args.at(2) != 0; };

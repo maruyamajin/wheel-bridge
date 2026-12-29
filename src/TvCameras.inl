@@ -121,7 +121,7 @@ double tvDroneFov() { return 56 - g_cfg.cam.tvZoom * 0.18; }
 bool tvCut(Natives& n, const Entity& veh, const wb::tv::Car& car, wb::tv::Kind kind, const wb::cam::Vec& eye) {
     TvCam& c = g_tv;
     using namespace wb::tv;
-    const Mount m = mount(c.order.mounts, c.body);
+    const Mount m = mount(c.mode == kWheels ? c.order.mounts % 2 * 2 : c.order.mounts, c.body);      // (the wheels: the front one, then the rear one)
     c.zoom = {};
     double fov = 45;
     wb::cam::Vec at = eye;

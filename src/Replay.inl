@@ -71,6 +71,10 @@ struct Run {
     wb::replay::FreeCam free;
     double freeAt = 0;
     int tool = 1;
+    double fastReal = 0, fastGame = 0;                 // twice as fast: does the game do that?
+    double clipIn = 0, clipOut = 0;                    // only this part of it, this once (a moment from the gallery)
+    std::vector<wb::replay::Moment> moments;
+    bool clipped = false, openTools = false;           // openTools: from the gallery, to work on it at once
     bool hidden = false;           // H: nothing on the screen, also when it stands
     wb::replay::Tape tape;
     wb::replay::Skies skies;
@@ -85,6 +89,7 @@ struct Run {
     bool asked = false, can = false, paused = false, marked = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
     int presses = 0, testStep = 0, nones = 0, gearWas = -1;      // nones: how often the turn test said "no effect" (3: it is settled)
     wb::replay::Frames frames;
+    wb::replay::Cost traffic, screen;                  // of a tick in a replay: the other cars; what is drawn
     wb::replay::Error steerErr, gasErr, brakeErr, revsErr;
     uint64_t model = 0;            // the kind of car on the tape
     std::vector<wb::replay::Reel> earlier;             // drives that ended when the car was moved or changed, the newest first
@@ -110,6 +115,7 @@ wb::replay::Tape& film() { return g_run.file ? g_run.reel.tape : g_run.tape; }
 wb::replay::Skies& filmSkies() { return g_run.file ? g_run.reel.skies : g_run.skies; }
 std::vector<wb::replay::Cut>& cuts() { return g_run.file ? g_run.reel.cuts : g_run.cuts; }
 bool active() { return g_run.show.on(); }
+bool filming() { return g_run.hidden; }          // nothing of ours in the picture
 bool moving() { return g_run.show.on() && g_run.taken && (g_run.now.hold || g_run.now.put); }     // on the black screen: nothing to film yet
 double pace() { return g_run.show.on() && g_run.taken ? g_run.now.rate : 1.0; }
 Vec line(double t, Vec* heading) {
@@ -531,7 +537,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     r.testStep = 0; r.tested = false;
     r.follow = {};
     r.ticks = r.inputTicks = r.spinTicks = 0; r.realRun = r.spinThen = r.spinNow = 0;
-    r.frames.clear(); r.steerErr = r.gasErr = r.brakeErr = r.revsErr = {};
+    r.frames.clear(); r.traffic = r.screen = {}; r.steerErr = r.gasErr = r.brakeErr = r.revsErr = {};
     others::g_readyMs = {};
     r.blockedAt = 0;
     r.keyAt = GetTickCount64();
@@ -545,8 +551,13 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     if (saved) r.show.part(r.reel.in, r.reel.out);
     else if (r.partOut > r.partIn && r.partIn >= part.from - 0.01) r.show.part(r.partIn, r.partOut);
     r.marks = wb::replay::findMarks(film(), part.from, part.to);
+    r.moments = wb::replay::findMoments(film(), part.from, part.to);
+    if ((r.clipped = r.clipOut > r.clipIn)) r.show.part(r.clipIn, r.clipOut);
+    r.clipIn = r.clipOut = 0;
+    r.fastReal = r.fastGame = 0;
     r.cutOn = -1; r.baseMode = g_tvMode; r.pressesSeen = g_tvPresses.load();
-    r.spotOn = r.freeOn = r.tools = false; r.tool = 1;
+    r.spotOn = r.freeOn = false; r.tool = 1; r.hidden = false;
+    r.tools = std::exchange(r.openTools, false);
     {   // the gallery's picture: the first drift or jump of it if that comes soon, else after a few seconds
         double when = r.show.from() + 3;
         for (const auto& m : r.marks) if (m.kind != wb::replay::Mark::kHit && m.t > r.show.from() + 2 && m.t < r.show.from() + 25) { when = m.t + 0.6; break; }
@@ -600,7 +611,7 @@ void restore(Natives& n, const Entity& veh) {
     if (!r.home.wantedOff && n.has(kSetWantedOff)) n.run(kSetWantedOff, {r.home.ped.a, r.home.ped.b, 0});
     g_tvMode = r.home.tvMode;
     r.spotOn = r.freeOn = r.tools = false;
-    if (!r.file) { r.partIn = r.show.cut() ? r.show.from() : 0; r.partOut = r.show.cut() ? r.show.to() : 0; }
+    if (!r.file && !r.clipped) { r.partIn = r.show.cut() ? r.show.from() : 0; r.partOut = r.show.cut() ? r.show.to() : 0; }
     g_driftAngle.store(0); g_gLat.store(0); g_gLong.store(0);
     r.taken = r.rolling = false;
     r.tape.interrupt();
@@ -614,7 +625,7 @@ void restore(Natives& n, const Entity& veh) {
                     r.steerErr.mean(), r.steerErr.most, r.steerErr.when, r.gasErr.mean(), r.gasErr.most, r.gasErr.when, r.brakeErr.mean(), r.brakeErr.most, r.brakeErr.when,
                     r.revsErr.mean() * 9.5493, r.revsErr.most * 9.5493, r.revsErr.when));
         if (r.frames.count() > 20)
-            log(fmt(L"Replay: a picture every %.1f ms in the middle, 95%% within %.1f, 99%% within %.1f, the longest %.1f (%d of them).", r.frames.at(0.5), r.frames.at(0.95), r.frames.at(0.99), r.frames.at(1), r.frames.count()));
+            log(fmt(L"Replay: a picture every %.1f ms in the middle, 95%% within %.1f, 99%% within %.1f, the longest %.1f (%d of them). The other cars take %.2f ms a tick (%.2f at most), the screen %.2f (%.2f).", r.frames.at(0.5), r.frames.at(0.95), r.frames.at(0.99), r.frames.at(1), r.frames.count(), r.traffic.mean(), r.traffic.most, r.screen.mean(), r.screen.most));
         if (r.spinTicks > 10)
             log(fmt(L"Replay: where the driven wheels spun, they turned %.1f m/s faster than the road then, %.1f now (smoke and marks come from that).", r.spinThen / r.spinTicks, r.spinNow / r.spinTicks));
     }
@@ -654,8 +665,8 @@ void handsOff(Natives& n) {
     if (hold) hold(g_module, "Wheel Bridge replay", 0xF3EF | 0xF0000);
     if (g_ui.block) g_ui.block(kBlockKeyboard | kBlockPadNav);
     if (g_blockKey) {
-        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE, VK_SHIFT}) g_blockKey(vk);
-        for (const char* k = "ADSCKXFIOLGVHWQERZ"; *k; ++k) g_blockKey(*k);
+        for (int vk : {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_SPACE, VK_BACK, VK_ESCAPE, VK_SHIFT, VK_TAB, VK_DELETE, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_COMMA}) g_blockKey(vk);
+        for (const char* k = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; *k; ++k) g_blockKey(*k);
     }
     if (!n.has(kDisableControl)) return;
     static const uint32_t ids[] = {joaat("INPUT_VEH_EXIT"), joaat("INPUT_ENTER"), joaat("INPUT_PHONE"), joaat("INPUT_VEH_NEXT_RADIO"), joaat("INPUT_VEH_PREV_RADIO"),
@@ -829,14 +840,20 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     if (!r.taken) { setRate(n, 1); return true; }     // getting dark for the first time: still yours
     setRate(n, go.rate);
+    if (go.rate > 1.5 && go.phase == Show::kRunning && r.fastReal < 1.5) {      // some games run no faster than they do
+        r.fastReal += realDt; r.fastGame += game;
+        if (r.fastReal >= 1.5 && r.fastGame < 1.4 * r.fastReal) { r.show.speed = 0; note("This game doesn't run faster than normal"); log(fmt(L"Replay: asked to run twice as fast, the game ran %.2f times.", r.fastGame / r.fastReal)); }
+    }
     const State want = film().at(go.t);
     if (go.phase != Show::kReturning && !go.restore) {
         if (g_cfg.replay.hideMap && n.has(kMinimap)) { n.run(kMinimap, {0}); r.mapHidden = true; }
         if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, filmSkies().at(go.t), go.put); }
         if (!r.file) shapeOf(n, veh, go.t);
         if (go.put || now - r.tankAt >= 250) { r.tankAt = now; setTanks(want.nitro, -1); }
+        const double from = hudSeconds();
         emptyRoad(n, veh, ped, go.put);
         others::play(n, go, want.pos, go.put, dt);
+        if (!go.put) r.traffic.add((hudSeconds() - from) * 1000);
     } else if (go.put) {                              // home: the others go, and nobody has parked there meanwhile
         others::over(n);
         clear(n, r.home.at.pos, 8);
@@ -930,6 +947,8 @@ void draw() {
     const double real = hudSeconds();
     r.barShown = std::clamp(r.barShown + (wanted ? 1 : -1) * std::clamp(real - r.barAt, 0.0, 0.1) / 0.25, 0.0, 1.0);
     r.barAt = real;
+    if (r.hidden) { r.barShown = 0; return; }
     if (r.barShown > 0.01) bar(static_cast<float>(r.barShown));
+    r.screen.add((hudSeconds() - real) * 1000);
 }
 }  // namespace replay

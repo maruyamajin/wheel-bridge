@@ -212,7 +212,7 @@ int main() {
         run(3, false); assert(n.hold && n.dark == 1 && !cuts);                                       // the road isn't there yet
         run(0.1); assert(cuts == 1 && n.phase == Show::kRunning && s.runningIn() && n.dark == 1 && n.rate == 1);
         run(1.0); assert(lit && firstLight >= 9.99 && firstLight < 10.1 && n.dark == 0);
-        s.nextSpeed(1); run(1); assert(n.rate == 0.5); s.nextSpeed(1); assert(kSpeeds[s.speed] == 0.25); s.nextSpeed(1); assert(s.speed == 0);
+        s.nextSpeed(1); run(1); assert(n.rate == 0.5); s.nextSpeed(1); assert(kSpeeds[s.speed] == 0.25); s.nextSpeed(1); run(1); assert(n.rate == 2); s.nextSpeed(1); assert(s.speed == 0);
         s.pause(); run(0.1); const double held = n.t; run(5); assert(n.t == held && n.rate == 0 && n.dark == 0);
         s.seek(-5); run(2); assert(puts == 2 && s.paused && n.rate == 0 && std::fabs(n.t - std::max(10.0, held - 5)) < 0.05 && n.dark == 0);
         s.pause(); run(0.5); assert(n.rate == 1 && n.t > held - 5);
@@ -236,7 +236,7 @@ int main() {
                 n = s.step(0.005 + (rng() % 40) * 0.001, 0.03 * n.rate, rng() % 4 != 0);
                 if (n.put) { assert(before == 1 && n.dark == 1); everPut = true; }
                 if (n.hold) { assert(n.dark == 1); lastHold += 1; }
-                assert(n.t >= 0 && n.t <= s.to() + 1e-9 && n.dark >= 0 && n.dark <= 1 && n.rate >= 0 && n.rate <= 1);
+                assert(n.t >= 0 && n.t <= s.to() + 1e-9 && n.dark >= 0 && n.dark <= 1 && n.rate >= 0 && n.rate <= 2);
                 restores += n.restore; before = n.dark;
             }
             assert(!s.on() && restores == 1 && everPut && lastHold > 0);

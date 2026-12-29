@@ -726,6 +726,19 @@ def replay_icons(root):
         line(c, (21, 26), (32, 37), (43, 26))
         line(c, (12, 40), (12, 52), (52, 52), (52, 40))
     icon("save", disk)
+    def eye(c):
+        c.move_to(8, 32); c.curve_to(18, 16, 46, 16, 56, 32); c.curve_to(46, 48, 18, 48, 8, 32)
+        c.stroke()
+        circle(c, 32, 32, 6)
+        line(c, (14, 52), (50, 12))
+    icon("hide", eye)
+
+    def glide(c):
+        circle(c, 13, 46, 5, True)
+        c.move_to(20, 42); c.curve_to(34, 40, 26, 20, 46, 19)
+        c.stroke()
+        line(c, (39, 11), (49, 18.5), (41, 28))
+    icon("glide", glide)
     icon("leave", lambda c: (line(c, (17, 17), (47, 47)), line(c, (47, 17), (17, 47))))
 
     s, c = canvas(16, 256)

@@ -13,8 +13,8 @@
 namespace wb::tv {
 using cam::Vec;
 
-enum Mode { kOff, kDirector, kTrackside, kDrone, kOnCar, kModes };
-constexpr const char* kModeNames[kModes] = {"Off", "Director", "Trackside", "Drone", "On the car"};
+enum Mode { kOff, kDirector, kTrackside, kDrone, kOnCar, kWheels, kModes };
+constexpr const char* kModeNames[kModes] = {"Off", "Director", "Trackside", "Drone", "On the car", "Wheels"};
 
 enum Kind { kRoadside, kLow, kCrane, kFollow, kBeside, kMount };
 constexpr const char* kKindNames[] = {"roadside", "low", "crane", "drone behind", "drone beside", "on the car"};
@@ -187,7 +187,7 @@ struct Order {
         switch (mode) {
             case kTrackside: return track[i % 4];
             case kDrone: return drone[i % 2];
-            case kOnCar: return kMount;
+            case kOnCar: case kWheels: return kMount;
             default: return director[i % 10];
         }
     }

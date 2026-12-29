@@ -1,11 +1,11 @@
 // What the keys and the row of tools do in a replay, and its own cameras. Part of Replay.inl.
-enum Tool { kToolPrev, kToolPlay, kToolNext, kToolSlow, kToolCamera, kToolKeep, kToolDrop, kToolFree, kToolIn, kToolOut, kToolLoop, kToolGhost, kToolSave, kToolLeave, kTools };
+enum Tool { kToolPrev, kToolPlay, kToolNext, kToolSlow, kToolCamera, kToolKeep, kToolGlide, kToolDrop, kToolFree, kToolIn, kToolOut, kToolLoop, kToolGhost, kToolSave, kToolHide, kToolLeave, kTools };
 struct ToolInfo { const char* icon; const char* name; char key; bool gap; };
 constexpr ToolInfo kTool[kTools] = {
-    {"prev", "Mark before", 'A', false}, {"pause", "Pause / play", ' ', false}, {"next", "Next mark", 'D', false}, {"slow", "Slow motion", 'S', false},
-    {"camera", "Next camera", 'C', true}, {"keep", "Use this camera from here on", 'K', false}, {"drop", "Take that camera out", 'X', false}, {"free", "Free camera", 'F', false},
+    {"prev", "Mark before", 'A', false}, {"pause", "Pause / play", ' ', false}, {"next", "Next mark", 'D', false}, {"slow", "Speed: 1/2, 1/4, 2x", 'S', false},
+    {"camera", "Next camera", 'C', true}, {"keep", "Use this camera from here on", 'K', false}, {"glide", "Glide to this camera, or cut", 'M', false}, {"drop", "Take that camera out", 'X', false}, {"free", "Free camera", 'F', false},
     {"in", "Clip starts here", 'I', true}, {"out", "Clip ends here", 'O', false}, {"loop", "Play it in a loop", 'L', false},
-    {"ghost", "Race this as a ghost", 'G', true}, {"save", "Save this replay", 'V', false}, {"leave", "Leave the replay", 'B', false}};
+    {"ghost", "Race this as a ghost", 'G', true}, {"save", "Save this replay", 'V', false}, {"hide", "Hide everything for filming", 'H', false}, {"leave", "Leave the replay", 'B', false}};
 std::string g_note;
 double g_noteAt = -100;
 void note(const std::string& s) { g_note = s; g_noteAt = hudSeconds(); }
@@ -17,7 +17,7 @@ void useCut(int at) {
     r.cutOn = at;
     if (at < 0) { toMode(static_cast<int>(std::lround(r.baseMode))); return; }
     const auto& c = cuts()[static_cast<size_t>(at)];
-    if (c.mode == wb::replay::kSpot) { r.spot = c; r.spotOn = true; ++r.stills; } else toMode(c.mode);
+    if (c.mode >= wb::replay::kSpot) { r.spot = c; r.spotOn = true; ++r.stills; } else toMode(c.mode);
 }
 // Every tick: the camera that was set for this moment.
 void cameras(Natives& n) {
@@ -56,8 +56,19 @@ wb::replay::FreeInput freeInput(Natives& n) {
 bool view(Natives& n, const Entity& veh) {
     Run& r = g_run;
     if (!r.show.on() || !r.taken || !(r.freeOn || r.spotOn)) return false;
+    float at_[3];
     if (moving()) { if (g_tv.cam >= 0 || g_tv.rendering) tvHide(n); return true; }
-    if (!r.freeOn) return tvStill(n, veh, 1000 + r.stills, r.spot.eye, r.spot.fov, nullptr);
+    if (!r.freeOn) {
+        if (r.cutOn < 0 || static_cast<size_t>(r.cutOn) >= cuts().size()) return tvStill(n, veh, 1000 + r.stills, r.spot.eye, r.spot.fov, nullptr);
+        const wb::replay::Cut c = wb::replay::placeAt(cuts(), r.cutOn, r.now.t);
+        const bool glides = static_cast<size_t>(r.cutOn) + 1 < cuts().size() && cuts()[static_cast<size_t>(r.cutOn) + 1].mode == wb::replay::kGlide;
+        if (!glides && cuts()[static_cast<size_t>(r.cutOn)].mode != wb::replay::kGlide) return tvStill(n, veh, 1000 + r.stills, c.eye, c.fov, nullptr);
+        // On its way: it looks at the car itself, as a camera that is moved every tick would shake if the game aimed it.
+        if (!n.coords(veh, at_)) return false;
+        const Vec d = Vec{at_[0], at_[1], at_[2] + 0.4} - c.eye;
+        const double angles[2] = {std::atan2(d.z, std::hypot(d.x, d.y)), std::atan2(-d.x, d.y)};
+        return tvStill(n, veh, 2, c.eye, c.fov, angles);
+    }
     float p[3];
     if (!n.coords(veh, p)) return false;
     const double t = hudSeconds();
@@ -103,7 +114,11 @@ void act(Natives& n, int tool) {
             break;
         }
         case kToolPlay: s.pause(); break;
-        case kToolSlow: s.nextSpeed(1); break;
+        case kToolSlow:
+            s.nextSpeed(1);
+            if (s.speed) note(s.speed == 3 ? "Twice as fast, without sound" : "Slow motion, without sound");
+            r.fastReal = r.fastGame = 0;
+            break;
         case kToolCamera: {
             const bool own = r.freeOn || r.spotOn;
             r.freeOn = false;
@@ -123,6 +138,15 @@ void act(Natives& n, int tool) {
             note("This camera from here on");
             break;
         }
+        case kToolGlide: {                             // between two places of your own: smoothly, or at once
+            const int at = wb::replay::cutAt(cuts(), t + 0.02);
+            if (at < 1 || cuts()[static_cast<size_t>(at)].mode < wb::replay::kSpot || cuts()[static_cast<size_t>(at) - 1].mode < wb::replay::kSpot) { note("Needs two free cameras, one after the other"); break; }
+            auto& c = cuts()[static_cast<size_t>(at)];
+            c.mode = c.mode == wb::replay::kGlide ? wb::replay::kSpot : wb::replay::kGlide;
+            note(c.mode == wb::replay::kGlide ? "The camera glides to this place" : "The camera cuts to this place");
+            break;
+        }
+        case kToolHide: r.hidden = true; r.tools = false; break;
         case kToolDrop: {
             const int at = wb::replay::cutAt(cuts(), t + 0.02);
             if (at < 0) { note("No camera was set here"); break; }
@@ -168,7 +192,8 @@ void press(Natives& n, DWORD k) {
         if (pad && (k == VK_UP || k == VK_DOWN)) r.free.fov = std::clamp(r.free.fov * (k == VK_UP ? 0.85 : 1 / 0.85), 8.0, 90.0);
         return;
     }
-    if (k == VK_UP || k == VK_DOWN) { r.tools = !r.tools; r.hidden = false; return; }
+    if (r.hidden && (k == VK_UP || k == VK_DOWN)) { r.hidden = false; return; }      // everything back first
+    if (k == VK_UP || k == VK_DOWN) { r.tools = !r.tools; return; }
     if (r.tools) {
         if (k == VK_LEFT || k == VK_RIGHT) { r.tool = (r.tool + (k == VK_RIGHT ? 1 : kTools - 1)) % kTools; return; }
         if (k == VK_RETURN) { act(n, r.tool); return; }

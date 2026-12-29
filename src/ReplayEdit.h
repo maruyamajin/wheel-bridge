@@ -78,11 +78,31 @@ inline int nextMark(const std::vector<Mark>& all, double t, int dir) {
 struct Cut {
     double t = 0;
     int mode = 0;                                      // a TV camera mode (0: your own view); kSpot: a place of your own
-    Vec eye;                                           // that place
+    Vec eye;                                           // that place (kSpot and kGlide)
     double fov = 45;
 };
 constexpr int kSpot = 100;
+constexpr int kGlide = 101;                            // the same, and the camera glides there from the place before
 constexpr size_t kCutsMost = 64;
+// A place that is reached smoothly from the place before it (kGlide): where the camera is at t.
+inline Cut placeAt(const std::vector<Cut>& all, int at, double t) {
+    const size_t i = static_cast<size_t>(at);
+    Cut c = all[i];
+    if (c.mode < kSpot || i + 1 >= all.size() || all[i + 1].mode != kGlide) return c;
+    const Cut& next = all[i + 1];
+    const double k = std::clamp((t - c.t) / std::max(0.1, next.t - c.t), 0.0, 1.0), e = k * k * (3 - 2 * k);
+    // Through the places before and after as well, so it doesn't stop at each of them.
+    const Vec p0 = i > 0 && c.mode == kGlide && all[i - 1].mode >= kSpot ? all[i - 1].eye : c.eye, p3 = i + 2 < all.size() && all[i + 2].mode == kGlide ? all[i + 2].eye : next.eye;
+    const bool passes = !(p0.x == c.eye.x && p0.y == c.eye.y && p0.z == c.eye.z), goes = !(p3.x == next.eye.x && p3.y == next.eye.y && p3.z == next.eye.z);
+    if (!passes && !goes) c.eye = c.eye + (next.eye - c.eye) * e;
+    else {
+        const Vec m0 = passes ? (next.eye - p0) * 0.5 : Vec{}, m1 = goes ? (p3 - c.eye) * 0.5 : Vec{};
+        const double k2 = k * k, k3 = k2 * k;
+        c.eye = c.eye * (2 * k3 - 3 * k2 + 1) + m0 * (k3 - 2 * k2 + k) + next.eye * (3 * k2 - 2 * k3) + m1 * (k3 - k2);
+    }
+    c.fov += (next.fov - c.fov) * e;
+    return c;
+}
 inline int cutAt(const std::vector<Cut>& all, double t) {
     int at = -1;
     for (size_t i = 0; i < all.size() && all[i].t <= t + 1e-6; ++i) at = static_cast<int>(i);
@@ -345,7 +365,7 @@ inline bool readReel(const std::string& file, Reel& r) {
     }
     for (size_t n = g.count(kCutsMost, 40); n-- > 0 && g.ok;) {
         Cut c; c.t = g.get<double>(); c.mode = g.get<int32_t>(); c.eye = g.vec(); c.fov = std::clamp(g.get<double>(), 8.0, 90.0);
-        if (c.mode < 0 || (c.mode > 20 && c.mode != kSpot)) return false;
+        if (c.mode < 0 || (c.mode > 20 && c.mode != kSpot && c.mode != kGlide)) return false;
         setCut(r.cuts, c);
     }
     int ids = 0;
@@ -379,10 +399,13 @@ struct Facts {
     double length = 0, way = 0, top = 0, widest = 0;   // s, m, m/s, degrees
     int drifts = 0, hits = 0, jumps = 0, cars = 0;
     uint64_t model = 0;
+    bool liked = false;                                // a favourite
+    std::string title;                                 // the name it was given
     struct Dot { float x = 0, y = 0; int kind = 0; };  // the way it went, seen from above; kind: 0 driven, 1 drifting, 2 a hit
     std::vector<Dot> line;
 };
 constexpr int kDots = 160;
+constexpr size_t kTitleMost = 32;
 inline Facts factsOf(const Tape& tape, double from, double to) {
     Facts f;
     if (tape.empty() || !(to > from)) return f;
@@ -408,6 +431,8 @@ inline std::string writeFacts(const Facts& f) {
     std::snprintf(b, sizeof b, "wbcard 1 %.2f %.1f %.2f %.1f %d %d %d %d %llu %d\n", f.length, f.way, f.top, f.widest, f.drifts, f.hits, f.jumps, f.cars, static_cast<unsigned long long>(f.model), static_cast<int>(f.line.size()));
     std::string out = b;
     for (const auto& d : f.line) { std::snprintf(b, sizeof b, "%.1f %.1f %d\n", d.x, d.y, d.kind); out += b; }
+    if (f.liked) out += "liked\n";
+    if (!f.title.empty()) out += "title " + f.title.substr(0, kTitleMost) + "\n";
     return out;
 }
 inline bool readFacts(const std::string& text, Facts& f) {
@@ -426,17 +451,25 @@ inline bool readFacts(const std::string& text, Facts& f) {
         p += used;
         f.line.push_back(d);
     }
+    f.liked = std::strstr(p, "\nliked") != nullptr;
+    if (const char* q = std::strstr(p, "\ntitle ")) {
+        for (q += 7; *q && *q != '\n' && *q != '\r' && f.title.size() < kTitleMost; ++q) if (*q >= 32 && *q < 127) f.title += *q;
+    }
     return true;
 }
-// The way as a picture, north up: premultiplied 0xAARRGGBB, row after row. rgb: the line's colour.
-inline std::vector<uint32_t> mapPicture(const Facts& f, int w, int h, uint32_t rgb) {
-    std::vector<float> r(static_cast<size_t>(w) * h), g(r), b(r);
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {      // a dark ground with a faint grid
-        const size_t i = static_cast<size_t>(y) * w + x;
-        const float k = 1 - 0.45f * y / h, grid = x % 40 == 20 || y % 40 == 20 ? 7.0f : 0.0f;
-        r[i] = 22 * k + grid; g[i] = 27 * k + grid; b[i] = 36 * k + grid;
+// A picture to draw lines on: a dark ground with a faint grid.
+class Canvas {
+public:
+    const int w, h;
+    Canvas(int wide, int high) : w(wide), h(high), r_(static_cast<size_t>(wide) * high), g_(r_), b_(r_) {
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(y) * w + x;
+            const float k = 1 - 0.45f * y / h, grid = x % 40 == 20 || y % 40 == 20 ? 7.0f : 0.0f;
+            r_[i] = 22 * k + grid; g_[i] = 27 * k + grid; b_[i] = 36 * k + grid;
+        }
     }
-    auto stroke = [&](double ax, double ay, double bx, double by, double wide, uint32_t c, double strong) {
+    // Half as wide as `wide` to either side, round at its ends. c: 0xRRGGBB, strong: 0..1.
+    void stroke(double ax, double ay, double bx, double by, double wide, uint32_t c, double strong) {
         const int x0 = std::max(0, static_cast<int>(std::min(ax, bx) - wide - 1)), x1 = std::min(w - 1, static_cast<int>(std::max(ax, bx) + wide + 2));
         const int y0 = std::max(0, static_cast<int>(std::min(ay, by) - wide - 1)), y1 = std::min(h - 1, static_cast<int>(std::max(ay, by) + wide + 2));
         const double dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
@@ -445,9 +478,22 @@ inline std::vector<uint32_t> mapPicture(const Facts& f, int w, int h, uint32_t r
             const float k = static_cast<float>(strong * std::clamp(wide - std::hypot(x - ax - dx * t, y - ay - dy * t) + 0.5, 0.0, 1.0));
             if (k <= 0) continue;
             const size_t i = static_cast<size_t>(y) * w + x;
-            r[i] += (((c >> 16) & 255) - r[i]) * k; g[i] += (((c >> 8) & 255) - g[i]) * k; b[i] += ((c & 255) - b[i]) * k;
+            r_[i] += (((c >> 16) & 255) - r_[i]) * k; g_[i] += (((c >> 8) & 255) - g_[i]) * k; b_[i] += ((c & 255) - b_[i]) * k;
         }
-    };
+    }
+    std::vector<uint32_t> pixels() const {
+        std::vector<uint32_t> out(r_.size());
+        auto byte = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 255.0f))); };
+        for (size_t i = 0; i < out.size(); ++i) out[i] = 0xFF000000u | byte(r_[i]) << 16 | byte(g_[i]) << 8 | byte(b_[i]);
+        return out;
+    }
+private:
+    std::vector<float> r_, g_, b_;
+};
+// The way as a picture, north up: premultiplied 0xAARRGGBB, row after row. rgb: the line's colour.
+inline std::vector<uint32_t> mapPicture(const Facts& f, int w, int h, uint32_t rgb) {
+    Canvas c(w, h);
+    auto stroke = [&](double ax, double ay, double bx, double by, double wide, uint32_t rgb_, double strong) { c.stroke(ax, ay, bx, by, wide, rgb_, strong); };
     if (f.line.size() > 1) {
         float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
         for (const auto& d : f.line) { lx = std::min(lx, d.x); hx = std::max(hx, d.x); ly = std::min(ly, d.y); hy = std::max(hy, d.y); }
@@ -455,17 +501,14 @@ inline std::vector<uint32_t> mapPicture(const Facts& f, int w, int h, uint32_t r
         auto px = [&](const Facts::Dot& d) { return w / 2.0 + (d.x - (lx + hx) / 2) * size; };
         auto py = [&](const Facts::Dot& d) { return h * 0.46 - (d.y - (ly + hy) / 2) * size; };
         for (int pass = 0; pass < 2; ++pass) for (size_t i = 1; i < f.line.size(); ++i) {
-            const auto &a = f.line[i - 1], &c = f.line[i];
-            stroke(px(a), py(a), px(c), py(c), pass ? 1.6 : 4.0, pass ? (a.kind == 1 && c.kind >= 1 ? 0xFFC23A : rgb) : 0x05070A, pass ? 1 : 0.6);
+            const auto &a = f.line[i - 1], &z = f.line[i];
+            stroke(px(a), py(a), px(z), py(z), pass ? 1.6 : 4.0, pass ? (a.kind == 1 && z.kind >= 1 ? 0xFFC23A : rgb) : 0x05070A, pass ? 1 : 0.6);
         }
         for (const auto& d : f.line) if (d.kind == 2) stroke(px(d), py(d), px(d), py(d), 3.4, 0xFF4B3E, 1);
         const auto &a = f.line.front(), &z = f.line.back();
         stroke(px(a), py(a), px(a), py(a), 4.2, 0xFFFFFF, 1); stroke(px(a), py(a), px(a), py(a), 2.2, 0x14181F, 1);
         stroke(px(z), py(z), px(z), py(z), 3.6, 0xFFFFFF, 1);
     }
-    std::vector<uint32_t> out(r.size());
-    auto byte = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 255.0f))); };
-    for (size_t i = 0; i < out.size(); ++i) out[i] = 0xFF000000u | byte(r[i]) << 16 | byte(g[i]) << 8 | byte(b[i]);
-    return out;
+    return c.pixels();
 }
 }  // namespace wb::replay

@@ -32,8 +32,8 @@ void keysRow(std::initializer_list<std::pair<const char*, const char*>> list, fl
     }
 }
 constexpr uint32_t kMarkColor[] = {0xFF4B3EFF, 0xFFC23AFF, 0xF2F4F8FF};      // a hit, a drift, a jump
-// The cameras: your own view, Director, Trackside, Drone, On the car; and a place of your own.
-constexpr uint32_t kCamColor[] = {0x9AA3B2FF, 0x7C6CFFFF, 0x2FC6E8FF, 0x4BD88AFF, 0xFF8A3AFF, 0xFF4FA0FF};
+// The cameras: your own view, Director, Trackside, Drone, On the car, Wheels; and a place of your own.
+constexpr uint32_t kCamColor[] = {0x9AA3B2FF, 0x7C6CFFFF, 0x2FC6E8FF, 0x4BD88AFF, 0xFF8A3AFF, 0xD0E04AFF, 0xFF4FA0FF};
 
 void bar(float shown) {
     const Run& r = g_run;
@@ -59,11 +59,13 @@ void bar(float shown) {
         if (m.kind == wb::replay::Mark::kDrift) g_ui.rect(at(m.t), ly - 0.0085f, std::max(0.002f, at(m.to) - at(m.t)), 0.0035f, faded(c, 0.95f));
         else g_ui.rect(at(m.t) - 0.001f, ly - 0.0165f, 0.002f, 0.0135f, faded(c, 1));
     }
+    // The moments worth watching: a light line over the rest.
+    for (const auto& m : r.moments) g_ui.rect(at(m.t), ly - 0.021f, std::max(0.0025f, at(m.to) - at(m.t)), 0.0025f, faded(0xFFE27AFF, 1));
     // The cameras that were set, under it.
     const auto& cs = cuts();
     for (size_t i = 0; i < cs.size(); ++i) {
         const float a0 = at(cs[i].t), a1 = i + 1 < cs.size() ? at(cs[i + 1].t) : x1;
-        g_ui.rect(a0, y + 0.0095f, std::max(0.002f, a1 - a0 - 0.0012f), 0.0045f, faded(kCamColor[cs[i].mode == wb::replay::kSpot ? 5 : std::clamp(cs[i].mode, 0, 4)], 0.95f));
+        g_ui.rect(a0, y + 0.0095f, std::max(0.002f, a1 - a0 - 0.0012f), 0.0045f, faded(kCamColor[cs[i].mode >= wb::replay::kSpot ? 6 : std::clamp(cs[i].mode, 0, 5)], 0.95f));
     }
     // The clip's two ends.
     if (s.cut()) for (int k = 0; k < 2; ++k) {
@@ -83,9 +85,9 @@ void bar(float shown) {
     themeText("REPLAY", x0 + 0.012f, ty + 0.0035f, 0.020f, 0, 0, shown);
     themeText(std::string(now) + " / " + all, x0 + 0.075f, ty + 0.0035f, 0.020f, 0, 3, shown);
     const int cam = std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1);
-    static const char* const kSlow[] = {"", "Slow motion 1/2", "Slow motion 1/4"};
+    static const char* const kSlow[] = {"", "Slow motion 1/2, no sound", "Slow motion 1/4, no sound", "Twice as fast, no sound"};
     std::string state = r.freeOn ? "Free camera" : r.spotOn ? "Your camera" : cam ? wb::tv::kModeNames[cam] : "Your own view";
-    if (s.speed) state = std::string(kSlow[std::clamp(s.speed, 0, 2)]) + "     " + state;
+    if (s.speed) state = std::string(kSlow[std::clamp(s.speed, 0, 3)]) + "     " + state;
     if (s.loop) state = "Loop     " + state;
     if (s.leaving()) state = "Going back...";
     else if (s.ended) state = "The end     " + state;

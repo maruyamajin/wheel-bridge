@@ -113,7 +113,7 @@ int main() {
         press(VK_RETURN); g_seen = {}; { const double end = g_simT + 3; loop([&] { look(); return g_simT < end; }); } SAY("after the pause: frozen %d, off %.3f, %.2f s on, put %d\n", w.car.frozen, g_seen.worst, r.show.t() - t, r.follow.puts); assert(!w.car.frozen && g_seen.worst < 0.12 && r.show.t() > t + 2.5);
         press('S'); const double t2 = r.show.t(); g_seen = {}; { const double end = g_simT + 6; loop([&] { look(); return g_simT < end; }); }
         assert(std::fabs(w.scale - 0.5) < 1e-6 && std::fabs(r.show.t() - t2 - 3) < 0.2 && g_seen.worst < 0.12);
-        press('S'); runFor(1); assert(std::fabs(w.scale - 0.25) < 1e-6); press('S'); runFor(0.5); assert(w.scale == 1);
+        press('S'); runFor(1); assert(std::fabs(w.scale - 0.25) < 1e-6); press('S'); const double tFast = r.show.t(); g_seen = {}; { const double end = g_simT + 4; loop([&] { look(); return g_simT < end; }); } SAY("twice as fast: %.2f s in 4, off %.3f\n", r.show.t() - tFast, g_seen.worst); assert(w.scale == 2 && std::fabs(r.show.t() - tFast - 8) < 0.4 && g_seen.worst < 0.2); press('S'); runFor(0.5); assert(w.scale == 1);
         const double t3 = r.show.t(); press(VK_LEFT); press(VK_LEFT); runFor(2); assert(r.show.t() < t3 - 7 && w.seenJumps == 0);
         const double t4 = r.show.t(); press(VK_RIGHT); runFor(2); assert(r.show.t() > t4 + 4 && w.seenJumps == 0);
         replayKey(); runFor(3); assert(!rp::active() && asBefore(home, homeQ));

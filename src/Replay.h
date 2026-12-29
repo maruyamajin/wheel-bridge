@@ -441,8 +441,8 @@ private:
 // and held until the road is there; it runs that little in the black, so its
 // wheels are up to speed; light. At the end black once more, and the car back
 // where it stood. The game's side does what `Now` says.
-constexpr double kSpeeds[] = {1.0, 0.5, 0.25};
-constexpr int kSpeedCount = 3;
+constexpr double kSpeeds[] = {1.0, 0.5, 0.25, 2.0};
+constexpr int kSpeedCount = 4;
 class Show {
 public:
     enum Phase { kOff, kClosing, kPlacing, kRunning, kReturning };

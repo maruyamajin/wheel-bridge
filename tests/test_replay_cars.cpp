@@ -157,7 +157,7 @@ int main() {
     }
     {   // back and on, faster and slower: everybody is where they were at that moment
         g_lenient = true; g_v = {}; const auto& r = rp::g_run; replayKey(); until([&] { return r.show.t() > 22; }, 60); assert(g_v.n > 300);
-        press(VK_LEFT); press(VK_LEFT); go(4); press('S'); go(5); press(VK_RETURN); go(3); { int n = 0; for (auto& [id, o] : w.others) if (o.ours && o.visible) { assert(o.car.frozen); ++n; } assert(n > 5); } press(VK_RETURN); go(3); press('S'); go(3); press('S'); go(2);
+        press(VK_LEFT); press(VK_LEFT); go(4); press('S'); go(5); press(VK_RETURN); go(3); { int n = 0; for (auto& [id, o] : w.others) if (o.ours && o.visible) { assert(o.car.frozen); ++n; } assert(n > 5); } press(VK_RETURN); go(3); press('S'); go(3); press('S'); go(2); press('S'); go(2);
         say("back, slow, still"); assert(g_v.worst < 0.35 && g_v.missing < g_v.expected / 50 + 2); press(VK_BACK); go(4); assert(ours() == 0); again();
         std::mt19937 rng(21); static const int keys[] = {VK_RETURN, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RIGHT};
         for (int round = 0; round < 10; ++round) {

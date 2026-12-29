@@ -13,11 +13,12 @@
 namespace wb {
 namespace padmenu {
 
-enum Key { kNone = 0, kUp, kDown, kLeft, kRight, kConfirm, kBack, kToggle, kGallery };
+enum Key { kNone = 0, kUp, kDown, kLeft, kRight, kConfirm, kBack, kToggle, kGallery, kSquare, kTriangle };
 
 struct Pad {
     bool up = false, down = false, left = false, right = false;
     bool confirm = false, back = false, toggle = false;
+    bool square = false, triangle = false;             // only looked at in the gallery
     bool gallery = false;   // R1 (Xbox: View) + D-pad left: the replay gallery
 };
 
@@ -110,6 +111,8 @@ struct Nav {
             }
             if (p.confirm && !last.confirm) out.push_back({kConfirm, false});
             if (p.back && !last.back) out.push_back({kBack, false});
+            if (p.square && !last.square) out.push_back({kSquare, false});
+            if (p.triangle && !last.triangle) out.push_back({kTriangle, false});
         }
     }
 };

@@ -74,7 +74,7 @@ void tick(Natives& n, const Entity& veh, bool driving, double clock, double dt) 
         const double by = g.race.result - g.race.before;
         g.resultAt = hudSeconds();
         log(fmt(L"Ghost: you %.2f s, the ghost %.2f s.", g.race.result, g.race.before));
-        if (by < -0.005 && r.tape.size() > 2) {        // your run is the new ghost
+        if (by < -0.005 && !g_cfg.replay.ghostStays && r.tape.size() > 2) {        // your run is the new ghost
             const double v0 = std::max(2.0, wb::cam::length(r.tape.at(r.tape.end() - g.race.result).vel)), v1 = std::max(2.0, wb::cam::length(vel));
             g.renewFrom = r.tape.end() - g.race.result - 4.2 / v0;
             g.renewTo = r.tape.end() + 4.2 / v1;
