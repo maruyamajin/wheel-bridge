@@ -17,10 +17,19 @@
 
 namespace wb::probe {
 
+// Asked several times a frame. Not with VirtualQuery: that looks for the end of
+// the block the address is in, which takes milliseconds in the gigabytes a layer
+// may map in one piece (Larp More Better). One byte of each page is read instead.
 inline bool readable(const void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mi{};
-    if (!p || !VirtualQuery(p, &mi, sizeof(mi)) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return static_cast<const char*>(p) + n <= static_cast<const char*>(mi.BaseAddress) + mi.RegionSize;
+    if (!p || !n) return false;
+    const auto from = reinterpret_cast<uintptr_t>(p), last = from + n - 1;
+    if (last < from) return false;
+    for (uintptr_t at = from;;) {
+        char c; SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at), &c, 1, &got) || got != 1) return false;
+        at = (at | 4095) + 1;
+        if (at > last || at < from) return true;
+    }
 }
 
 // One match of a "48 8B ? ?" pattern in the executable regions of the

@@ -14102,11 +14102,7 @@ struct NitroScan {
 
     uint8_t* base() const { return gb - kSpan; }
     bool pageOk(uint8_t* page) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (!VirtualQuery(page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
-        const DWORD p = mbi.Protect & 0xFF;
-        return !(mbi.Protect & PAGE_GUARD) && (p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
-                                               p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE);
+        return wb::probe::readable(page, 1);
     }
     void reset(uint8_t* g) {
         gb = g; havePrev = held = false; uses = 0;
@@ -14273,10 +14269,7 @@ struct ScriptNitroScan {
     int uses = 0;
 
     static bool readable(const uint8_t* page) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (!VirtualQuery(page, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & PAGE_GUARD)) return false;
-        const DWORD p = mbi.Protect & 0xFF;
-        return p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE;
+        return wb::probe::readable(page, 1);
     }
     // Unreadable pages read as 0xFFFFFFFF in every snapshot, so they never count.
     static void snap(const Win& w, std::vector<uint32_t>& out) {
@@ -15839,13 +15832,16 @@ void scriptMain() {
                 g_load.store(0.0f); g_grip.store(1.0f); g_rough.store(0.0f);
             }
             const double camStart = hudSeconds();
-            cockpitTick(natives, camVeh, ped);
-            cabinWheelTick(natives, camVeh);
+            static double partCost[6]{};
+            double partAt = camStart;
+            const auto part = [&](int k) { const double t = hudSeconds(); partCost[k] += t - partAt; partAt = t; };
+            cockpitTick(natives, camVeh, ped); part(0);
+            cabinWheelTick(natives, camVeh); part(1);
             driverpose::othersTick(natives, camVeh, driving);
-            driverpose::headTick(natives, ped, driving);
-            driverpose::tick(natives, camVeh, ped, driving);
-            radarTick(natives, camVeh);
-            simhubTick(natives, replaying ? Entity{} : camVeh, speed);
+            driverpose::headTick(natives, ped, driving); part(2);
+            driverpose::tick(natives, camVeh, ped, driving); part(3);
+            radarTick(natives, camVeh); part(4);
+            simhubTick(natives, replaying ? Entity{} : camVeh, speed); part(5);
             nativeSwingTick(natives, camVeh, camStart);
             gameLookTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
@@ -15858,13 +15854,16 @@ void scriptMain() {
                 windowStart = driving && !g_hudBlocked.load() ? camEnd : 0;
                 samples = 0;
                 tickCost = 0;
+                std::fill(std::begin(partCost), std::end(partCost), 0.0);
                 wasCockpit = showing;
             } else {
                 ++samples;
                 tickCost += camEnd - camStart;
                 if (camEnd - windowStart >= 5.0) {
-                    log(fmt(L"Camera timing: %ls, %.1f script ticks/s, camera calls %.3f ms/tick.",
-                            showing ? L"cockpit" : L"game", samples / (camEnd - windowStart), 1000 * tickCost / samples));
+                    log(fmt(L"Camera timing: %ls, %.1f script ticks/s, camera calls %.3f ms/tick (camera %.2f, cabin wheel %.2f, head %.2f, driver %.2f, radar %.2f, SimHub %.2f).",
+                            showing ? L"cockpit" : L"game", samples / (camEnd - windowStart), 1000 * tickCost / samples, 1000 * partCost[0] / samples, 1000 * partCost[1] / samples,
+                            1000 * partCost[2] / samples, 1000 * partCost[3] / samples, 1000 * partCost[4] / samples, 1000 * partCost[5] / samples));
+                    std::fill(std::begin(partCost), std::end(partCost), 0.0);
                     windowStart = camEnd;
                     samples = 0;
                     tickCost = 0;
