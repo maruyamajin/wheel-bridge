@@ -196,6 +196,20 @@ inline CarPedals carPedals(bool manual, bool reverseGear, double throttle, doubl
 // On, the gas goes to the gearbox below zero and its clutch closes in reverse;
 // off, the clutch stays open there and only the engine revs (23 December).
 constexpr int kBackwardAt = 0x14E;
+// The clutch for reverse, closed by hand where the game leaves it open (Larp More
+// Better: its target stays 0 with the gas down). Once each physics step (about 140
+// a second): from where the game has it to closed in a third of a second.
+class ReverseClutch {
+public:
+    // What to set; `game` back unchanged when it is closed further already.
+    float step(bool on, float game) {
+        if (!on || !std::isfinite(game)) { at_ = 0; return game; }
+        at_ = std::min(1.0f, std::max(at_, std::clamp(game, 0.0f, 1.0f)) + 0.02f);
+        return std::max(game, at_);
+    }
+private:
+    float at_ = 0;
+};
 // Reverse on a game that ignores the controls. The ways to ask for it, tried in
 // turn while the gas is held and the car stands still; what moves it is kept.
 class ReverseWay {

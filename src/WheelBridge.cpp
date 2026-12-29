@@ -5162,6 +5162,7 @@ enum : size_t {
 wb::study::Slot gearSlot;
 float studyRoad[4]{},studySpin[4]{};
 inline int32_t& gbInt(uint8_t* gb, size_t off) { return *reinterpret_cast<int32_t*>(gb + off); }
+inline float& gbFloat(uint8_t* gb, size_t off) { return *reinterpret_cast<float*>(gb + off); }
 
 std::atomic<int> g_hookState{0};          // 0 not installed, 1 installed, -1 refused
 uint64_t g_afterStub = 0;
@@ -5179,6 +5180,8 @@ struct CallSlot {
     int32_t hi = 0, lo = 0;
     bool cut = false;  // no drive this update (the game tried to reverse on the brake)
     bool freed = false;  // the same for a replay: the clutch was in, or it was in neutral
+    bool back = false;   // reverse with the gas down, on the car's own pedals: the clutch is closed for it
+    int32_t reverse = -1;
 };
 CallSlot g_slots[64];
 CallSlot* mySlot() {
@@ -5836,6 +5839,9 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     // held (brake held when stopped), it gets no drive, so it cannot creep.
     slot->cut = !brakeReverses && !rev && !st.neutral && wanted == reverse && reverse >= 0;
     slot->freed = false;
+    slot->back = rev && !st.neutral && !g_clutchIn.load(std::memory_order_relaxed) && !g_stalled.load(std::memory_order_relaxed) &&
+                 g_backward.load(std::memory_order_relaxed) && std::fabs(throttle) > 0.02f;
+    slot->reverse = reverse;
     slot->ret = r->ret;
     slot->gb = gb;
     slot->hi = hiGame;
@@ -5856,6 +5862,17 @@ uint64_t gearAfter() {
     uint8_t* gb = slot->gb;
     gbInt(gb, kGbHighest) = slot->hi;
     gbInt(gb, kGbLowest) = slot->lo;
+    if (g_backward.load(std::memory_order_relaxed) || slot->back) {
+        static wb::gamecar::ReverseClutch clutch;   // (one gearbox: the player's)
+        const float game = gbFloat(gb, kGbClutch), now = clutch.step(slot->back, game);
+        if (slot->back && now > game && gbInt(gb, kGbEngaged) == slot->reverse) {
+            gbFloat(gb, kGbClutch) = now;
+            gbFloat(gb, 0x54) = now;                // as in a recording of the game's own reversing
+            gbFloat(gb, 0x5c) = 0.0f;
+            gbFloat(gb, kGbClutchTo) = 1.0f;
+            gb[0x6c] = 0;                           // "the clutch is open"
+        }
+    }
     if (slot->freed ||
         ((g_clutchIn.load(std::memory_order_relaxed) || g_neutral.load(std::memory_order_relaxed) ||
           g_stalled.load(std::memory_order_relaxed) || slot->cut) &&

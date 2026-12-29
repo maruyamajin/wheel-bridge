@@ -223,5 +223,12 @@ int main() {
         ReverseWay h; t = 9000;                                                           // already rolling backward down a hill proves nothing
         assert(h.step(t += 30, 1, -2, 2) == 0 && h.step(t += 30, 1, -3, 3) == 0 && !h.found());
     }
+    {   // The clutch for reverse: closes smoothly, never opens what the game has closed, starts anew after a pause.
+        ReverseClutch c; float was = 0; int n = 0;
+        for (; was < 1.0f; ++n) { const float v = c.step(true, 0.0f); assert(v > was && v - was < 0.021f && v <= 1.0f); was = v; }
+        assert(n >= 49 && n <= 52 && c.step(true, 0.0f) == 1.0f);                         // 50 physics steps
+        assert(c.step(false, 0.3f) == 0.3f && c.step(true, 0.0f) < 0.03f);
+        assert(c.step(true, 0.9f) >= 0.9f && c.step(true, 1.0f) == 1.0f && std::isnan(c.step(true, NAN)));
+    }
     std::puts("game_car ok");
 }
