@@ -723,6 +723,7 @@ std::atomic<float> g_studyStick{0},g_studyRimTarget{0},g_studyForce{0},g_studyFo
 std::atomic<float> g_csTarget{0.0f};      // counter-steer: front-wheel angle along the travel (deg, right +)
 std::atomic<float> g_csAmount{0.0f};      // how much the wheel pulls toward it, 0..1 (0 = to centre)
 std::atomic<float> g_vibOut{0.0f};        // vibration now sent (road, rumble, ABS, engine), 0..1 of full force
+std::atomic<bool> g_padIgnored{false};   // the game doesn't take the virtual controller: Direct input drives until the game closes
 std::atomic<int> g_inputProblem{0};       // wheel thread -> script: 1 throttle, 2 brake don't reach the game (toast)
 std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: the runtime has no SDL3 loaded (toast, once)
 
@@ -4730,6 +4731,7 @@ void runWheel() {
                                 thr ? L"throttle" : L"brake", (thr ? rt : lt) * 100.0,
                                 thr ? L"the engine and the car don't respond" : L"the car doesn't slow down",
                                 g_runtime == Runtime::Vodka ? L"VODKA > Settings > Controls (PlayStation controller input)" : L"your runtime's controller settings"));
+                        g_padIgnored.store(true);
                         g_inputProblem.store(thr ? 1 : 2);
                     }
                 }
@@ -7512,7 +7514,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Swap indicators", "Only if the left indicator button lights the right side."},
     {"Engine only with its button", "Blocks pedal starts when parked with the engine off. Entry never switches off a running engine. The game can still start a car itself."},
     {"Steering speed (gain)", "How much the car steers per degree of wheel. Higher = quicker steering."},
-    {"Direct input (test)", "Gives the game your steering, throttle and brake itself, through its own control function: full precision, no stick dead zone. The virtual controller stays underneath, and it switches itself off if the car doesn't follow. Off by default."},
+    {"Direct input (test)", "Gives the game your steering, throttle and brake itself, through its own control function: full precision, no stick dead zone. The virtual controller stays underneath, and it switches itself off if the car doesn't follow. Off by default, but on by itself on Larp More Better and wherever the game ignores the virtual controller."},
     {"Real steering ratio", "Like a real steering rack: the front wheels turn by your rim's angle divided by Steering ratio, the same at any speed and in every car. The game cuts steering as you go faster; this takes the cut out, up to what the game allows. Replaces Steering speed and the boost. Off by default."},
     {"Steering ratio", "Real steering ratio: how far you turn the rim for one degree at the front wheels. 12 to 16 is a road car, 8 to 11 a race or drift car."},
     {"Small-turn boost", "Skips the game's stick dead zone so small wheel turns already steer. Lower if the car darts around center."},
@@ -14830,6 +14832,9 @@ void nitroTick(double dt, double accel, double speed, uint64_t now) {
 // game by its own function, on top of the virtual controller, which still
 // carries them (a missed tick changes nothing). The car's own steering input is
 // compared with what was asked; if it doesn't follow, this stops for the session.
+// Needed, not chosen, where the game listens to one controller only and that is
+// another one (larp and its forks with a DualSense plugged in): there it is the
+// only way in, so it stays on, and brings the handbrake and the horn too.
 void directTick(Natives& n, bool driving) {
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
     static bool off = false, said = false, confirmed = false;
@@ -14837,13 +14842,19 @@ void directTick(Natives& n, bool driving) {
     static double was = 0;
     static int refused[3] = {};
     static uint64_t car = 0, lastAt = 0;
-    if (!g_cfg.directInput) { off = said = confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0); return; }
+    const bool needed = g_runtime == Runtime::Larp || g_padIgnored.load();
+    static bool neededSaid = false;
+    if (!g_cfg.directInput && !needed) { off = said = confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0); return; }
     const uint64_t now = GetTickCount64();
     if (off || !driving || g_wheelPaused.load() || !g_wheelConnected.load() || g_hudBlocked.load() || !g_directAt.load() || ageMs(now, g_directAt.load()) > 100) return;
     if (car != g_driverSession.load() || now - lastAt > 500) {   // another car, or a pause: judged afresh
         car = g_driverSession.load(); confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0);
     }
     lastAt = now;
+    if (needed && !neededSaid) {
+        neededSaid = true;
+        log(fmt(L"Direct input: on by itself (%ls).", g_padIgnored.load() ? L"the game doesn't take the virtual controller" : L"this runtime can listen to another controller"));
+    }
     if (!n.has(kSetNext)) { off = true; log(L"Direct input: not in this game build; the virtual controller drives."); return; }
     static const uint32_t steerId = joaat("INPUT_VEH_MOVE_LR"), gasId = joaat("INPUT_VEH_ACCELERATE"), brakeId = joaat("INPUT_VEH_BRAKE");
     auto give = [&](uint32_t id, double v) {
@@ -14858,7 +14869,10 @@ void directTick(Natives& n, bool driving) {
     if (g_gameCar.fresh(now) && g_gameCar.carOk && std::fabs(steer - was) < 0.01) {
         const int f = follows.step(steer, g_gameCar.car.steer);
         if (f > 0 && !confirmed) { confirmed = true; log(fmt(L"Direct input: accepted by the game, and the car's steering matches (off by %.3f on average). The virtual controller sends the same, so this alone doesn't show which one it follows.", follows.error)); }
-        if (f < 0) {
+        static int badSaid = 0;
+        if (f < 0 && needed) {
+            if (badSaid < 5) { ++badSaid; log(fmt(L"Direct input: the car follows only partly (off by %.2f on average); it stays on, nothing else reaches this game.", follows.error)); }
+        } else if (f < 0) {
             off = true;
             log(fmt(L"Direct input: the car doesn't follow (off by %.2f on average); off, the virtual controller drives.", follows.error));
             toast("Direct input off: the car didn't follow");
@@ -14868,6 +14882,18 @@ void directTick(Natives& n, bool driving) {
     was = steer;
     const bool took[3] = {give(steerId, wb::gamecar::steerControl(steer)), give(gasId, wb::gamecar::pedalControl(g_directGas.load())),
                           give(brakeId, wb::gamecar::pedalControl(g_directBrake.load()))};
+    if (needed) {
+        static const uint32_t handId = joaat("INPUT_VEH_HANDBRAKE"), hornId = joaat("INPUT_VEH_HORN");
+        if (g_studyHandbrake.load()) give(handId, 1.0);
+        if (g_nitroHeld.load()) give(hornId, 1.0);
+        // The first half minute: what was asked and what the car took, to check a runtime by its log.
+        static uint64_t sayAt = 0; static int says = 0;
+        if (says < 30 && now - sayAt > 1000 && g_gameCar.fresh(now) && g_gameCar.carOk && (std::fabs(steer) > 0.1 || g_directGas.load() > 0.1f || g_directBrake.load() > 0.1f)) {
+            sayAt = now; ++says;
+            log(fmt(L"Direct input check: asked steering %.2f gas %.2f brake %.2f handbrake %d; the car has %.2f %.2f %.2f %d.", steer, double(g_directGas.load()), double(g_directBrake.load()),
+                    int(g_studyHandbrake.load()), double(g_gameCar.car.steer), double(g_gameCar.car.throttle), double(g_gameCar.car.brake), int(g_gameCar.car.handbrake)));
+        }
+    }
     static const wchar_t* const kWhat[3] = {L"steering", L"throttle", L"brake"};
     for (int i = 0; i < 3; ++i) {
         refused[i] = took[i] ? 0 : refused[i] + 1;
