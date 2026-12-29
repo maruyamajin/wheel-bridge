@@ -34,8 +34,9 @@ constexpr uint64_t kSetWeather = 0x01F6A4A5A6E8B0E5ull;           // SET_WEATHER
 constexpr uint64_t kReleaseWeather = 0xECE1B51627A201A3ull;       // CLEAR_WEATHER_TYPE_PERSIST
 constexpr uint64_t kClearArea = 0x15882A4EC477D569ull;            // (point, radius, 0)
 constexpr uint64_t kMinimap = 0xA1EA197B49682366ull;              // (shown): the game puts it back by itself, so it is said every tick
-// How much traffic and how many people there are, for one frame.
+// How much traffic there is, how many cars are parked and how many people there are, for one frame.
 constexpr uint64_t kDensity[] = {0x03D84ECC9F9C8B14ull, 0x6F1E15F3E06E2BBBull, 0xC729E2B501205689ull, 0x20E10293D13ADD21ull, 0x5E3FC76785AA9EBCull};
+constexpr uint64_t kParkedDensity = kDensity[2];
 
 enum { kSteer, kGas, kBrake, kHandbrake, kNitroHorn, kControls };
 const uint32_t* controls() {
@@ -63,7 +64,7 @@ struct Run {
     Home home;
     Entity car{};                  // whose drive is on the tape
     Sample put;                    // where the car was put last
-    bool asked = false, can = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
+    bool asked = false, can = false, paused = false, taken = false, frozen = false, rolling = false, told = false, tested = false;
     int presses = 0, testStep = 0, nones = 0, gearWas = -1;      // nones: how often the turn test said "no effect" (3: it is settled)
     double real = 0, tick = 0.03, fineWas = 0, rate = 1, barShown = 0, barAt = 0;
     Vec was, pushed;               // where the car was a tick ago, and the speed it was given
@@ -74,6 +75,7 @@ struct Run {
     bool clockSet = false;
     int hints = 0;                 // whose keys the bar names: 0 keyboard, 1 PlayStation, 2 a wheel or another controller
     // For the log.
+    wb::replay::Cost keeping, running;                 // what a tick of it takes: while you drive, and in a replay
     int ticks = 0, inputTicks = 0;
     double realRun = 0, steerOff = 0, gasOff = 0;
 } g_run;
@@ -168,6 +170,8 @@ void setRate(Natives& n, double rate) {           // held every tick while it is
     n.run(kSetTimeScale, {fcell(rate == 1 ? r.home.scale : rate)});
 }
 
+#include "ReplayCars.inl"
+
 int whole(Natives& n, uint64_t id) { uint64_t* r = n.has(id) ? n.run(id, {}) : nullptr; return r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1; }
 wb::replay::Sky sky(Natives& n) {
     wb::replay::Sky k;
@@ -201,16 +205,25 @@ void resetSky(Natives& n) {
     r.clockSet = false; r.weatherSet = 0;
 }
 // Nobody in the way: no new traffic and no people while it runs, and what is there
-// goes, around the car and along the way ahead.
-void emptyRoad(Natives& n, bool cut) {
+// goes, around the car and along the way ahead. Parked cars may stay beside the road
+// (where the ones on the line can be told and taken away).
+void clear(Natives& n, const Vec& at, double radius) {
+    if (!n.has(kClearArea)) return;
+    uint64_t a, b;
+    vcells(at, a, b);
+    n.run(kClearArea, {a, b, fcell(radius), 0});
+}
+void emptyRoad(Natives& n, const Entity& veh, const Entity& ped, bool cut) {
     Run& r = g_run;
-    for (uint64_t id : kDensity) if (n.has(id)) n.run(id, {fcell(0)});
+    for (uint64_t id : kDensity) if (n.has(id) && !(id == kParkedDensity && others::sees())) n.run(id, {fcell(0)});
+    std::vector<Vec> way;
+    for (double t = 0; t <= 5; t += 0.25) way.push_back(line(t, nullptr));
+    others::sweep(n, veh, ped, way, cut);
     const uint64_t now = GetTickCount64();
-    if (!n.has(kClearArea) || (!cut && now - r.clearedAt < 500)) return;
+    if (!cut && now - r.clearedAt < 500) return;
     r.clearedAt = now;
-    auto clear = [&](const Vec& at, double radius) { uint64_t a, b; vcells(at, a, b); n.run(kClearArea, {a, b, fcell(radius), 0}); };
-    if (cut) { clear(r.put.pos, 80); for (double t : {1.5, 3.0, 4.5}) clear(line(t, nullptr), 45); }
-    clear(line(6, nullptr), 45);
+    if (cut) { clear(n, r.put.pos, 80); for (double t : {1.5, 3.0, 4.5}) clear(n, line(t, nullptr), 45); }
+    clear(n, line(6, nullptr), 45);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,16 +238,18 @@ void ask(Natives& n) {
 }
 void record(Natives& n, const Entity& veh, bool driving) {
     Run& r = g_run;
-    if (!g_cfg.replay.keep) { if (r.tape.size()) r.tape.clear(); return; }
+    if (!g_cfg.replay.keep) { if (r.tape.size()) { r.tape.clear(); others::forget(); } return; }
     Pose p;
     Sample s;
-    if (!r.can || !driving || g_hudBlocked.load() || !readPose(n, veh, p) || !readSpeed(n, veh, s.vel)) { r.tape.interrupt(); return; }
-    if (!(veh == r.car)) { r.tape.clear(); r.car = veh; r.gearWas = 1; }
+    auto pause = [&] { if (!r.paused) { r.paused = true; r.tape.interrupt(); others::cut(); } };
+    if (!r.can || !driving || g_hudBlocked.load() || !readPose(n, veh, p) || !readSpeed(n, veh, s.vel)) { pause(); return; }
+    if (!(veh == r.car)) { r.tape.clear(); others::forget(); r.car = veh; r.gearWas = 1; }
     r.tape.keep = g_cfg.replay.minutes * 60 + 20;
     s.t = r.clock.now;
     s.pos = p.pos; s.q = p.q;
     if (Vec e; vecOf(n.run(kGetEntityRot, {veh.a, veh.b, 2}), e)) { s.euler[0] = float(e.x); s.euler[1] = float(e.y); s.euler[2] = float(e.z); }
-    else { r.tape.interrupt(); return; }
+    else { pause(); return; }
+    r.paused = false;
     // What the game was given: the same for a wheel, a controller and the keyboard.
     const uint32_t* const c = controls();
     const uint64_t now = GetTickCount64();
@@ -255,9 +270,11 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (revs && gear < 0) s.flags |= wb::replay::kFree;
     if (!padDrives() && g_manualActive.load() && (g_clutchIn.load() || g_neutral.load() || g_stalled.load())) s.flags |= wb::replay::kFree;
     if (!padDrives()) { s.flags |= wb::replay::kRim; s.rim = wb::probe::g_wheelDeg.load(); }
+    const double was = r.tape.end();
     const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
     if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
-    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) r.skies.clear();
+    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.skies.clear(); others::forget(); }
+    if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, wb::cam::length(s.vel), r.tape.end(), r.tape.start(), r.clock.now);
     if (now - r.skyAt >= 1000 || !r.skies.size()) {
         r.skyAt = now;
         wb::replay::Sky k = sky(n);
@@ -309,16 +326,20 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     g_cruiseOn.store(false);
     if (g_tvMode == 0) g_tvMode = g_cfg.replay.camera;
     r.show.begin(r.tape.start(), part.from, part.to);
+    others::begin(part.from, part.to);
     replaylink::at.store(0);
     replaylink::on.store(true);
-    log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls.", part.length(), static_cast<int>(r.tape.size()),
-            r.tape.size() / std::max(1.0, r.tape.end() - r.tape.start()), wb::cam::length(r.tape.at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's"));
+    log(fmt(L"Replay: %.0f s of driving, %d moments kept (%.0f a second), from %.0f m away; the clock is %ls; keeping it took %.2f ms a tick (%.2f at most).",
+            part.length(), static_cast<int>(r.tape.size()), r.tape.size() / std::max(1.0, r.tape.end() - r.tape.start()),
+            wb::cam::length(r.tape.at(part.from).pos - h.at.pos), r.clock.good() ? L"the game's timer" : L"the PC's", r.keeping.mean(), r.keeping.most));
+    r.keeping = r.running = {};
 }
 
 // Everything as it was. The car is home already, or stays where it is.
 void restore(Natives& n, const Entity& veh) {
     Run& r = g_run;
     replaylink::on.store(false);
+    others::over(n);
     setRate(n, 1);
     resetSky(n);
     if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {1});
@@ -333,10 +354,11 @@ void restore(Natives& n, const Entity& veh) {
     g_driftAngle.store(0); g_gLat.store(0); g_gLong.store(0);
     r.taken = r.rolling = false;
     r.tape.interrupt();
+    others::cut();
     if (r.ticks > 0) {
         const auto& f = r.follow;
-        log(fmt(L"Replay: over. %.0f s, %.0f ticks a second; off the line by %.3f m on average (%.2f at most), turned by %.2f degrees (%.1f at most), put back %d times.",
-                r.realRun, r.ticks / std::max(0.1, r.realRun), f.mean(), f.worst, f.meanTurn() * 57.3, f.worstTurn * 57.3, f.puts));
+        log(fmt(L"Replay: over. %.0f s, %.0f ticks a second, %.2f ms each (%.2f at most); off the line by %.3f m on average (%.2f at most), turned by %.2f degrees (%.1f at most), put back %d times.",
+                r.realRun, r.ticks / std::max(0.1, r.realRun), r.running.mean(), r.running.most, f.mean(), f.worst, f.meanTurn() * 57.3, f.worstTurn * 57.3, f.puts));
         if (r.inputTicks > 20)
             log(fmt(L"Replay: the car took the inputs with %.3f of steering and %.3f of throttle difference on average.", r.steerOff / r.inputTicks, r.gasOff / r.inputTicks));
     }
@@ -472,7 +494,12 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     if (!r.show.on()) {
         r.now = r.show.step(realDt, game, true);      // (the last of the black going away)
         if (pressed) begin(n, veh, ped, driving, speed);
-        if (!r.show.on()) { record(n, veh, driving); return false; }
+        if (!r.show.on()) {
+            const double began = hudSeconds();
+            record(n, veh, driving);
+            if (driving) r.keeping.add((hudSeconds() - began) * 1000);
+            return false;
+        }
     } else if (pressed) r.show.leave();
 
     // Still the same car, the same driver, and the game not busy with something else?
@@ -498,7 +525,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     const bool road = (placing || r.show.phase == Show::kReturning) && r.testStep == 0 && roadThere(n, veh, r.show.longWay);
     const bool testing = placing && (r.testStep > 0 || (road && r.nones < 3 && !r.tested && n.has(kSetTurnSpeed)));
     if (testing) { if (r.testStep == 0) { r.testStep = 1; r.test = {}; r.tested = true; } turnTest(n, veh, at, game); }
-    const Show::Now go = r.now = r.show.step(realDt, dt, road && !testing);
+    const Show::Now go = r.now = r.show.step(realDt, dt, road && !testing && (!placing || others::ready(r.show.t())));
     handsOff(n);
 
     if (go.put) {                                     // black: to its place
@@ -514,12 +541,17 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     if (!r.taken) { setRate(n, 1); return true; }     // getting dark for the first time: still yours
     setRate(n, go.rate);
+    const State want = r.tape.at(go.t);
     if (go.phase != Show::kReturning && !go.restore) {
         if (g_cfg.replay.hideMap && n.has(kMinimap)) n.run(kMinimap, {0});
         if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, r.skies.at(go.t), go.put); }
-        emptyRoad(n, go.put);
+        emptyRoad(n, veh, ped, go.put);
+        others::play(n, go, want.pos, go.put, dt);
+    } else if (go.put) {                              // home: the others go, and nobody has parked there meanwhile
+        others::over(n);
+        clear(n, r.home.at.pos, 8);
+        others::sweep(n, veh, ped, {r.home.at.pos}, true);
     }
-    const State want = r.tape.at(go.t);
     if (go.restore) {
         put(n, veh, r.home.at.pos, r.home.at.euler);
         setSpeed(n, veh, {});
@@ -564,6 +596,12 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     g_gLat.store(static_cast<float>(std::clamp(want.turn.z * flat / 9.81, -3.0, 3.0)));
     g_gLong.store(static_cast<float>(std::clamp(-gain / 9.81, -3.0, 3.0)));
     return true;
+}
+bool timed(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed) {
+    const double began = hudSeconds();
+    const bool on = tick(n, veh, ped, driving, speed);
+    if (on && g_run.now.dark < 1) g_run.running.add((hudSeconds() - began) * 1000);
+    return on;
 }
 // At once, wherever things are: a reload or the end of the plugin.
 void drop(Natives& n) {
@@ -612,7 +650,7 @@ void draw() {
     if (!g_ui.ok) return;
     if (r.now.dark > 0) {
         g_ui.rect(0, 0, 1, 1, static_cast<uint32_t>(std::lround(std::clamp(r.now.dark, 0.0, 1.0) * 255)));
-        if (r.show.on() && r.now.dark >= 1 && r.now.hold && r.show.longWay) themeText("Loading the road there...", 0.5f, 0.48f, 0.022f, 1, 1, 0.9f);
+        if (r.show.on() && r.now.dark >= 1 && r.now.hold && (r.show.longWay || others::late())) themeText(others::late() ? "Getting the other cars ready..." : "Loading the road there...", 0.5f, 0.48f, 0.022f, 1, 1, 0.9f);
     }
     if (!r.show.on() || g_menuOpen) { r.barShown = 0; return; }
     const bool wanted = r.show.paused || r.show.ended || GetTickCount64() - r.keyAt < 4000;

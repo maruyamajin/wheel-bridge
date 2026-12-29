@@ -489,6 +489,14 @@ private:
     bool leave_ = false, black_ = false, started_ = false, runIn_ = false, went_ = false;
 };
 
+// What something costs, milliseconds a time.
+struct Cost {
+    double sum = 0, most = 0;
+    int n = 0;
+    void add(double ms) { sum += ms; most = std::max(most, ms); ++n; }
+    double mean() const { return n ? sum / n : 0; }
+};
+
 inline void clockText(double s, char* out, size_t n) {
     const int k = static_cast<int>(std::max(0.0, s) + 1e-6);
     std::snprintf(out, n, "%d:%02d", k / 60, k % 60);

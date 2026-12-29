@@ -44,6 +44,7 @@
 #include "RecordViews.h"
 #include "TvCameras.h"
 #include "Replay.h"
+#include "Traffic.h"
 #include "VehicleParts.h"
 #if WB_RESEARCH
 #include <set>
@@ -558,6 +559,8 @@ struct Config {
         double camera = 1;             // filmed by: a TV camera mode, 0 = your own view
         bool sky = true;               // the time of day and the weather of then
         bool hideMap = true;           // no minimap while it runs
+        double cars = 12;              // other cars in it, at most so many at a time
+        bool drivers = true;           // with somebody at the wheel
     } replay;
     struct SimHub {
         bool enabled = false;          // send the car to SimHub (Forza Horizon format, 127.0.0.1 only)
@@ -649,6 +652,7 @@ int g_lightStep = 0;
 extern double g_recordView;              // RecordViews.inl
 extern double g_tvMode;                  // TvCameras.inl
 thread_local bool g_keyFromPad = false;  // onKey was called for a controller's or a wheel's button (processPadKeys)
+void waitMs(DWORD ms);
 namespace replay {                       // Replay.inl
 bool active();                           // a replay is on
 bool moving();                           // its car is being put somewhere, behind a black screen
@@ -1601,6 +1605,8 @@ void loadConfig(Config& c = g_cfg) {
     c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
     c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
     c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
+    c.replay.cars = std::round(std::clamp(iniDouble(L"Replay", L"OtherCars", 12.0), 0.0, 24.0));
+    c.replay.drivers = iniBool(L"Replay", L"Drivers", true);
     c.replay.camera = std::round(std::clamp(iniDouble(L"Replay", L"Camera", 1.0), 0.0, wb::tv::kModes - 1.0));
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
@@ -7201,6 +7207,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
     {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
     {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},
+    {"Other cars", "The traffic that was around you drives along in the replay, the nearest cars first, at most so many at a time. Fewer cost less. None: an empty road."},
     {"Time and weather of then", "The replay has the light and the weather your drive had. Yours come back after it."},
     {"Hide the minimap", "No minimap of the game's while a replay runs."},
     {"Keep the last minutes", "Wheel Bridge remembers your driving while you drive, in memory only. Off: nothing is kept, and there is no replay."},
@@ -7743,6 +7750,7 @@ void buildMenu() {
         Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         num("Filmed by", L"Replay", L"Camera", &c.replay.camera, 1, 0, wb::tv::kModes - 1, 1, "", 0),
+        num("Other cars", L"Replay", L"OtherCars", &c.replay.cars, 1, 0, 24, 2, "", 0),
         tog("Time and weather of then", L"Replay", L"TimeAndWeather", &c.replay.sky),
         tog("Hide the minimap", L"Replay", L"HideMinimap", &c.replay.hideMap),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
@@ -8236,6 +8244,7 @@ std::string itemValue(const Item& it, bool learning) {
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
     if (it.value == &g_cfg.replay.camera) { const int m = std::clamp(static_cast<int>(std::lround(g_cfg.replay.camera)), 0, wb::tv::kModes - 1); return m ? wb::tv::kModeNames[m] : "Your own view"; }
+    if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -14771,7 +14780,9 @@ void scriptMain() {
     selectPreset(static_cast<int>(g_cfg.feelPreset));
     rememberSaved();
     loadUi();
-    Natives natives = loadNatives();
+    replay::others::afterCrash();
+    static Natives natives;              // (the scripts that make a replay's cars use it too)
+    natives = loadNatives();
     g_natives = &natives;
     if (HMODULE hook = GetModuleHandleW(L"ViceHook.dll")) {
         if (auto reg = proc<UnloadHandlerRegister>(hook, "unloadHandlerRegister")) {
@@ -15448,7 +15459,7 @@ void scriptMain() {
                     }
                 }
             }
-            const bool replaying = replay::tick(natives, camVeh, ped, driving, speed);
+            const bool replaying = replay::timed(natives, camVeh, ped, driving, speed);
             directTick(natives, driving && !replaying);
             gyroTick(natives, driving && !replaying);
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
