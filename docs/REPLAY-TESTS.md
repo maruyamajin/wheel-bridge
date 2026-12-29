@@ -9,7 +9,7 @@
 | Hands off, then all controls | Same drive both times, no force in the wheel | Pass (inputs, test_replay_game); the wheel's force: Untested | Untested |
 | Pause, Alt+Tab, unplug, leave while loading, Insert during a replay | Control comes back; no sound, black, camera or force stuck | Pass but for Alt+Tab and unplugging: Untested | Untested |
 | Park, menus, teleport twice, another car | The drive before is there as "Earlier drive", once | Pass (test_replay, test_replay_tools) | Untested |
-| Quick seeking, a clip ten times round | Camera, cars and sound together; no more cars than before | Pass for cars and camera (test_replay_cars, test_replay_tools); sound: Untested | Untested |
+| Quick seeking, a clip ten times round | Camera, cars and sound together; no more cars than before | Partly: a clip four times round, and ten replays with random keys, no car left over (test_replay_tools, test_replay_cars); ten loops and sound: Untested | Untested |
 | Gallery with the controller, then mouse, then keyboard | One step a press; Back goes where it should | Pass for keys and controller (test_replay_tools, test_padmenu); mouse: Untested | Untested |
 | Wrong car, broken file, failed save | Says why; the others still work; nothing is written over | Pass for the car and the file; a full disk: Untested | Untested |
 | All speeds, recorded with OBS | Clean picture, right length, "no sound" is said | Pass for speeds and hiding (test_replay_game); OBS: Untested | Untested |
