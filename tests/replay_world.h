@@ -2,8 +2,8 @@
 
 // A small game for the replay's tests (Windows only): the plugin's own script loop runs
 // against it. A car that drives by its inputs, other cars, a clock, a road that takes a
-// moment to load, cameras, and ViceHook's calls. Used by tests/test_replay_game.cpp and
-// tests/test_replay_cars.cpp.
+// moment to load, cameras, and ViceHook's calls. Used by tests/test_replay_game.cpp,
+// tests/test_replay_cars.cpp and tests/test_radar.cpp.
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -308,7 +308,7 @@ static uint64_t* fCall() { ++w.callsNow; std::memset(ret, 0, sizeof ret); if (w.
 static std::vector<std::string> written;
 static void dRect(float x, float y, float cx, float cy, uint32_t rgba) { if (x == 0 && y == 0 && cx == 1 && cy == 1) w.blackNow = (rgba & 0xFF) / 255.0; }
 static void dText(const char* s, float, float, float, uint32_t c, int) { if (written.size() < 4000) written.push_back(s); if (!std::strcmp(s, "REPLAY")) g_barNow = (c & 0xFF) / 255.0; }
-static bool wrote(const char* part) { for (const auto& s : written) if (s.find(part) != std::string::npos) return true; return false; }
+[[maybe_unused]] static bool wrote(const char* part) { for (const auto& s : written) if (s.find(part) != std::string::npos) return true; return false; }
 static void dReg(void*) {}
 static void dBlock(uint32_t) {}
 static void dKey(int) {}
@@ -352,13 +352,13 @@ static void runFor(double seconds, const std::function<void()>& each = {}) {
     const double end = g_simT + seconds;
     loop([&] { if (each) each(); return g_simT < end; });
 }
-static void press(int vk) { onKey(vk, 0, 0, FALSE, FALSE, FALSE, FALSE); onKey(vk, 0, 0, FALSE, FALSE, TRUE, TRUE); }
-static void askAgain() { rp::g_run.axes = wb::replay::TurnAxes::kUnknown; rp::g_run.nones = 0; }
-static void replayKey() { replaylink::presses.fetch_add(1); }
+[[maybe_unused]] static void press(int vk) { onKey(vk, 0, 0, FALSE, FALSE, FALSE, FALSE); onKey(vk, 0, 0, FALSE, FALSE, TRUE, TRUE); }
+[[maybe_unused]] static void askAgain() { rp::g_run.axes = wb::replay::TurnAxes::kUnknown; rp::g_run.nones = 0; }
+[[maybe_unused]] static void replayKey() { replaylink::presses.fetch_add(1); }
 static void option(const wchar_t* key, bool on) { iniWrite(L"Replay", key, on ? L"1" : L"0", iniFile().c_str()); }      // (read again by every loop)
-static void unload() { loop([] { onPluginUnload(); g_stopWorker.store(false); return false; }); endScripts(); rp::others::g_crew.makers = 0; }      // as Insert does, between two ticks
+[[maybe_unused]] static void unload() { loop([] { onPluginUnload(); g_stopWorker.store(false); return false; }); endScripts(); rp::others::g_crew.makers = 0; }      // as Insert does, between two ticks
 static replaycar::Driver g_driver;
-static void driveFor(double seconds) {                              // drives, then stops and waits
+[[maybe_unused]] static void driveFor(double seconds) {                              // drives, then stops and waits
     const double until = g_simT + seconds;
     w.driver = [until](double dt) -> replaycar::Input {
         if (g_simT < until) return g_driver.drive(w.car, dt);

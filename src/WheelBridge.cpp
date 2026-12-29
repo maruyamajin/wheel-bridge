@@ -68,6 +68,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 
@@ -14441,12 +14442,63 @@ void simhubTick(Natives& n, const Entity& veh, float speed) {
     g_simSnap = s;
 }
 
+using VehicleList=int(*)(int,Entity*,int);
+VehicleList vehicleList() {
+    static const auto list=proc<VehicleList>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
+    return list;
+}
+// The vehicles within 25 m of `at`, for the car radar and the tandem check. In a city the
+// game's list has hundreds of them, in no order. All of them are looked at, but the far
+// ones again only when they could have come near, and no more than `most` of those in one go.
+struct NearVehicle { Entity e; float at[3]; double away; };
+const std::vector<NearVehicle>& nearVehicles(Natives& n, const float (&at)[3], int most) {
+    struct Seen { Entity e; bool close=false; double again=0; };
+    static std::vector<Seen> all, was;                  // in the order of their numbers
+    static std::vector<NearVehicle> near_;
+    static std::vector<Entity> got;
+    static double listAt=0;
+    static size_t turn=0;
+    const auto less=[](const Seen& x,const Seen& y) { return std::tie(x.e.a,x.e.b)<std::tie(y.e.a,y.e.b); };
+    const double now=hudSeconds();
+    if (all.empty() || now-listAt>=0.5 || now<listAt) {
+        listAt=now;
+        got.assign(1024,Entity{});
+        got.resize(static_cast<size_t>(std::clamp(vehicleList()(1,got.data(),1024),0,1024)));
+        was.swap(all);
+        all.clear();
+        for (const Entity& e : got) {
+            if (!e.valid()) continue;
+            const Seen fresh{e};
+            const auto old=std::lower_bound(was.begin(),was.end(),fresh,less);
+            all.push_back(old!=was.end() && old->e==e ? *old : fresh);
+        }
+        std::sort(all.begin(),all.end(),less);
+    }
+    near_.clear();
+    int asked=0;
+    const size_t first=all.empty() ? 0 : turn%all.size();
+    for (size_t i=0;i<all.size();++i) {
+        const size_t k=(first+i)%all.size();
+        Seen& s=all[k];
+        if (!s.close) {
+            if (now<s.again || asked>=most) continue;
+            ++asked;
+            turn=k+1;
+        }
+        float q[3];
+        if (!n.coords(s.e,q) || (!q[0] && !q[1] && !q[2])) { s.close=false; s.again=now+1; continue; }      // (zeros: it is gone)
+        const double d=std::hypot(q[0]-at[0],q[1]-at[1],q[2]-at[2]);
+        s.close=d<35;
+        if (!s.close) s.again=now+std::clamp((d-30)/90,0.05,3.0);
+        else if (d<=25) near_.push_back({s.e,{q[0],q[1],q[2]},d});
+    }
+    return near_;
+}
+
 void radarTick(Natives& n, const Entity& car) {
-    using List=int(*)(int,Entity*,int);
-    static auto list=proc<List>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
     static uint64_t due=0;
     const uint64_t now=GetTickCount64();
-    if (!(g_cfg.tele.enabled && g_cfg.tele.radar) || !list || !car.valid() || !n.has(kGetOffsetGivenWorld) || !n.has(kGetEntityCoords)) {
+    if (!(g_cfg.tele.enabled && g_cfg.tele.radar) || !vehicleList() || !car.valid() || !n.has(kGetOffsetGivenWorld) || !n.has(kGetEntityCoords)) {
         std::lock_guard<std::mutex> lock(g_radarLock); g_radarCars.clear(); return;
     }
     if (now<due) return;
@@ -14456,14 +14508,9 @@ void radarTick(Natives& n, const Entity& car) {
     const double myHeading=n.heading(car);
     std::vector<RadarCar> before;
     { std::lock_guard<std::mutex> lock(g_radarLock); before=g_radarCars; }
-    Entity cars[64]{};
-    const int count=std::min(64,list(1,cars,64));
     std::vector<RadarCar> found;
-    for (int i=0;i<count;++i) {
-        float q[3];
-        const auto other=cars[i];
-        if (!other.valid() || other==car || !n.coords(other,q)) continue;
-        if (std::hypot(q[0]-p[0],q[1]-p[1])>22 || std::fabs(q[2]-p[2])>4) continue;
+    for (const auto& [other,q,away] : nearVehicles(n,p,40)) {
+        if (other==car || std::hypot(q[0]-p[0],q[1]-p[1])>22 || std::fabs(q[2]-p[2])>4) continue;
         uint64_t a,b; wb::cam::Vec l;
         vcells({q[0],q[1],q[2]},a,b);
         if (!vecOf(n.run(kGetOffsetGivenWorld,{car.a,car.b,a,b}),l)) continue;
@@ -14479,10 +14526,8 @@ void radarTick(Natives& n, const Entity& car) {
 }
 
 void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {
-    using List=int(*)(int,Entity*,int);
-    static auto list=proc<List>(GetModuleHandleW(L"ViceHook.dll"),"worldGetAll");
     static uint64_t due=0;
-    if (!g_cfg.gear.tandem || !g_sessionDrift.run.sliding || !list) {
+    if (!g_cfg.gear.tandem || !g_sessionDrift.run.sliding || !vehicleList()) {
         g_tandemDistance=0;
         return;
     }
@@ -14491,16 +14536,11 @@ void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {
     g_tandemDistance=0;
     float p[3];
     if (!n.has(kGetEntityCoords) || !n.coords(car,p)) return;
-    Entity cars[64]{};
-    const int count=std::min(64,list(1,cars,64));
-    for (int i=0;i<count;++i) {
-        float q[3],x,y,z;
-        const auto other=cars[i];
-        if (!other.valid() || other==car || !n.coords(other,q)) continue;
-        const double d=std::hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]);
-        if (d>25 || (g_tandemDistance && d>=g_tandemDistance) || !n.localVelocity(other,x,y,z)) continue;
-        if (wb::drift::tandem(d,q[2]-p[2],wb::headingDelta(heading,n.heading(other)),x,y))
-            g_tandemDistance=d;
+    for (const auto& [other,q,away] : nearVehicles(n,p,150)) {
+        float x,y,z;
+        if (other==car || (g_tandemDistance && away>=g_tandemDistance) || !n.localVelocity(other,x,y,z)) continue;
+        if (wb::drift::tandem(away,q[2]-p[2],wb::headingDelta(heading,n.heading(other)),x,y))
+            g_tandemDistance=away;
     }
 }
 

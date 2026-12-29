@@ -16,6 +16,7 @@
 - **Switch Wheel Bridge off without removing it** (first page of the menu, or **Ctrl + the menu key**): the game plays as if it weren't installed. The wheel, the virtual controller, the gearbox, the camera, the driver and the screen all go back to the game. Your settings stay, and it stays off after a restart until you switch it on again.
 - **Playing with a controller:** while a controller drives, the driver, the steering wheel in the cabin and the gear stick are the game's own again. Before, the cabin wheel stayed frozen at the angle of your real wheel, and **Driver sits still** kept holding the driver, on motorbikes too.
 - **Less work each frame with a controller:** Wheel Bridge's camera and driver code rests after three seconds of controller driving in the game's own views. In one player log it took about 12 ms of every frame in one vehicle.
+- **Car radar in busy streets:** it could miss the cars right beside you when the game had more than 64 vehicles about. Now it finds all of them, with less work each frame. The same goes for the distance to the other car in a tandem drift.
 
 ## 0.9.5-beta (2026-12-28)
 
