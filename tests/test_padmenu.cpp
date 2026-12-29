@@ -80,15 +80,15 @@ int main() {
     // Held value keys step faster the longer they are held.
     assert(repeatSteps(0) == 1 && repeatSteps(12) == 1 && repeatSteps(13) == 2 && repeatSteps(31) == 5);
 
-    {   // R1 + left: the gallery, once, also over the menu, and the left doesn't move it as well
-        Nav g; Pad r1left; r1left.left = r1left.gallery = true; Pad left; left.left = true;
+    {   // R1 + down: the gallery, once, also over the menu, and the down doesn't move it as well
+        Nav g; Pad r1down; r1down.down = r1down.gallery = true; Pad down; down.down = true;
         for (uint64_t hold : {uint64_t(0), kToggleHoldMs}) for (bool showing : {false, true}) {
             g.reset();
-            auto e = g.step(r1left, 1000, showing, hold); assert(e.size() == 1 && e[0].key == kGallery);
-            for (uint64_t t = 1004; t < 2500; t += 4) assert(g.step(r1left, t, showing, hold).empty());
-            assert(g.step(left, 2600, showing, hold).empty());                  // R1 let go first
+            auto e = g.step(r1down, 1000, showing, hold); assert(e.size() == 1 && e[0].key == kGallery);
+            for (uint64_t t = 1004; t < 2500; t += 4) assert(g.step(r1down, t, showing, hold).empty());
+            assert(g.step(down, 2600, showing, hold).empty());                  // R1 let go first
             assert(g.step(Pad{}, 2700, showing, hold).empty());
-            assert(count(g.step(left, 2800, showing, hold), kLeft, false) == (showing ? 1 : 0));
+            assert(count(g.step(down, 2800, showing, hold), kDown, false) == (showing ? 1 : 0));
         }
     }
     std::puts("Pad menu tests passed.");

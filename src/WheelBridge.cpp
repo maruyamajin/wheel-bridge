@@ -3728,7 +3728,7 @@ void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
     p.back = (gs->rgbButtons[lay.back] & 0x80) != 0;
     p.toggle = (gs->rgbButtons[lay.toggleA] & 0x80) && (lay.toggleB < 0 || (gs->rgbButtons[lay.toggleB] & 0x80)) &&
                (!lay.withRight || p.right);
-    p.gallery = (gs->rgbButtons[lay.toggleA] & 0x80) && p.left && !wb::bind::valid(g_live.binds.pad[wb::bind::kGallery]);
+    p.gallery = (gs->rgbButtons[lay.toggleA] & 0x80) && p.down && !wb::bind::valid(g_live.binds.pad[wb::bind::kGallery]);
     if (g_galleryOpen.load()) {                        // the left stick moves there too
         const long sx = gs->lX - 32768, sy = gs->lY - 32768;
         static int leaned = 0;                         // 1 left, 2 right, 3 up, 4 down: let go well before the next
@@ -7279,8 +7279,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
     {"Replay", "Your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras."},
     {"Keep this ghost", "On: the ghost you chose stays, also when you beat it. Off: a faster run becomes the new ghost. Your saved replays are never changed by either."},
-    {"Replay gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad left on the controller (Xbox: View + D-pad left), or Shift + the menu key."},
-    {"Open the gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad left on the controller (Xbox: View + D-pad left), or Shift + the menu key."},
+    {"Replay gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad down on the controller (Xbox: View + D-pad down), or Shift + the menu key."},
+    {"Open the gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad down on the controller (Xbox: View + D-pad down), or Shift + the menu key."},
     {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. Enter or Cross: pause. Left / Right: 5 seconds back or on. Up: the tools (cameras, clip, slow motion, save). Backspace or Circle: out, and your car is back where it stood."},
     {"Saved replay", "Left / Right: choose one of the replays you saved, the newest first. They are files in mods\\WheelBridge\\replays."},
     {"Watch this one", "Sit in the same kind of car and stop it first. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
@@ -7288,7 +7288,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Delete this one", "Press Enter twice to delete the replay chosen above."},
     {"Race your last drive", "A ghost of your car drives your last drive (or the clip you set in the replay) while you race it. Go back to where it began: it starts when you cross its start. Faster than the ghost? Then that run is the new ghost."},
     {"Stop the ghost", "The ghost car goes."},
-    {"Replay gallery on / off", "Opens and closes the replay gallery. A wheel button, a key or two controller buttons together. On a controller R1 + D-pad left does it too (Xbox: View + D-pad left), until you choose two buttons here."},
+    {"Replay gallery on / off", "Opens and closes the replay gallery. A wheel button, a key or two controller buttons together. On a controller R1 + D-pad down does it too (Xbox: View + D-pad down), until you choose two buttons here."},
     {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
     {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
     {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},

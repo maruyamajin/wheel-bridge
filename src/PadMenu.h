@@ -19,7 +19,7 @@ struct Pad {
     bool up = false, down = false, left = false, right = false;
     bool confirm = false, back = false, toggle = false;
     bool square = false, triangle = false;             // only looked at in the gallery
-    bool gallery = false;   // R1 (Xbox: View) + D-pad left: the replay gallery
+    bool gallery = false;   // R1 (Xbox: View) + D-pad down: the replay gallery
 };
 
 struct Event {
@@ -62,10 +62,10 @@ struct Nav {
     std::vector<Event> step(const Pad& p, uint64_t now, bool menuShowing, uint64_t holdMs = kToggleHoldMs) {
         std::vector<Event> out;
         if (p.gallery && !last.gallery) out.push_back({kGallery, false});
-        galleryFired = p.gallery || (galleryFired && p.left);      // the pair's left press doesn't also move the menu
+        galleryFired = p.gallery || (galleryFired && p.down);      // the pair's down press doesn't also move the menu
         if (galleryFired) {
             Pad q = p;
-            q.left = q.gallery = false;
+            q.down = q.gallery = false;
             auto more = step(q, now, menuShowing, holdMs);
             out.insert(out.end(), more.begin(), more.end());
             galleryFired = true;

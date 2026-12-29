@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad left** on a DualSense (Xbox: View + D-pad left), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.
+- **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad down** on a DualSense (Xbox: View + D-pad down), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.
   - Every replay has a picture: a photo from the first time you watched it, or a map of the way you drove, with its drifts and hits.
   - **All, Favourites, Drift, Recent,** and sort by date, length, drift angle or speed. Give a replay a name, make it a favourite, see how much space they take. Works with the D-pad, the left stick, the keyboard and the mouse.
   - **Best moments:** best and longest drift, biggest save, reverse entry, cleanest switch, fastest launch and clutch kick, found in the drive itself. Choose one to watch just that part.
