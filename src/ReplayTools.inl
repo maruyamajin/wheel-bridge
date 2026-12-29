@@ -183,6 +183,7 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
     Run& r = g_run;
     const bool on = r.show.on();
     switch (what) {
+        case kActReplay: if (!on) begin(n, veh, ped, driving, speed, false); break;
         case kActReplayLoad:
             if (on) { toast("Replay: end this one first"); break; }
             if (g_savedNames.empty()) { toast("No replay is saved yet"); break; }
@@ -196,7 +197,10 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
             const uint64_t now = GetTickCount64();
             if (now - g_savedAsked >= 5000) { g_savedAsked = now; break; }
             g_savedAsked = 0;
-            toast(DeleteFileW(savedPath(name).c_str()) ? "Replay deleted" : "Could not delete it");
+            if (const bool gone = DeleteFileW(savedPath(name).c_str()) != FALSE; true) {
+                if (gone) for (const wchar_t* end : {L".wbcard", L".png"}) DeleteFileW(savedPart(name, end).c_str());
+                toast(gone ? "Replay deleted" : "Could not delete it");
+            }
             listSaved();
             break;
         }
@@ -208,6 +212,15 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
                       ? "Ghost ready: go back and cross its start" : "Ghost: drive a little longer first");
             break;
         }
+        case kActGhostLoad: {
+            wb::replay::Reel k;
+            if (on || !driving) { toast("Ghost: get in the car first"); break; }
+            if (!readReelFile(picked(), k)) { toast("That replay can't be read"); break; }
+            if (others::modelOf(n, veh) != k.model) { toast("Ghost: sit in the same kind of car first"); break; }
+            toast(ghost::set(n, k.tape, k.in, k.out, k.model, ghost::partsOf(veh)) ? "Ghost ready: drive to its start and cross it" : "Too short for a ghost");
+            break;
+        }
+        case kActReplayPage: openMenuPage("Replay"); break;
         case kActGhostOff: if (g_ghostOn.load()) { ghost::off(n); toast("The ghost is gone"); } break;
         default: break;
     }

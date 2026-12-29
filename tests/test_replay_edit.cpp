@@ -132,7 +132,18 @@ int main() {
         int in = 0; Reel small; small.tape = drive(6, [](Sample&) {}); small.from = small.in = 1; small.to = small.out = 5; small.model = 1; for (int c = 0; c < 3; ++c) { small.cars.emplace_back(); small.cars.back().model = 1; small.cars.back().see(wb::traffic::look(2, {}, {}, {}), 1); }
         const std::string base = writeReel(small);
         for (int i = 0; i < 20000; ++i) { std::string b = base; for (int k = 0; k < 3; ++k) b[20 + rng() % (rng() % 2 ? 60 : b.size() - 20)] = char(rng()); const uint32_t c = checkOf(b.data() + 20, b.size() - 20); std::memcpy(&b[16], &c, 4); in += readReel(b, o); if (i % 50 == 0 && o.tape.size()) (void)o.tape.at(3); }
-        std::printf("  %d of 20000 broken ones could still be read\n", in);
+        {   // the gallery's card: what it says, there and back, and its picture
+        std::vector<Sample> v;
+        for (double t = 0; t <= 60; t += 0.05) { Sample k; k.t = t; k.pos = {20 * t, t < 30 ? 0.0 : 5 * (t - 30), 0}; k.vel = {20, t < 30 ? 0.0 : 5.0, 0}; const double yaw = (t > 10 && t < 14 ? 0.6 : 0) - 1.5707963; k.q = {0, 0, std::sin(yaw / 2), std::cos(yaw / 2)}; v.push_back(k); }
+        Tape t; t.fill(v);
+        const Facts f = factsOf(t, 0, 60);
+        assert(std::fabs(f.length - 60) < 1e-9 && std::fabs(f.way - (600 + 30 * std::hypot(20.0, 5.0))) < 2 && std::fabs(f.top - std::hypot(20.0, 5.0)) < 0.01 && f.drifts == 1 && f.widest > 30 && f.line.size() == kDots);
+        Facts g; assert(readFacts(writeFacts(f), g) && std::fabs(g.way - f.way) < 0.1 && g.drifts == 1 && g.line.size() == f.line.size() && g.line[30].kind == f.line[30].kind);
+        std::string cut = writeFacts(f); cut.resize(cut.size() / 2); assert(!readFacts(cut, g) && !readFacts("", g) && !readFacts("wbcard 1 nan 1 1 1 0 0 0 0 1 0", g) && !readFacts("wbcard 1 1 1 1 1 0 0 0 0 1 99999999", g));
+        const auto px = mapPicture(f, 384, 216, 0x00FF00); int line = 0, drift = 0; for (uint32_t c : px) { assert((c >> 24) == 255); line += (c & 0xFFFFFF) == 0x00FF00; drift += (c & 0xFFFFFF) == 0xFFC23A; } assert(px.size() == 384u * 216 && line > 100 && drift > 20);
+        assert(mapPicture({}, 64, 36, 0).size() == 64u * 36);
+    }
+    std::printf("  %d of 20000 broken ones could still be read\n", in);
     }
     std::puts("replay edit ok");
 }

@@ -2,6 +2,35 @@
 // Replay.inl; script thread.
 std::wstring savedDir() { return g_dir + L"WheelBridge\\replays\\"; }
 std::wstring savedPath(const std::string& name) { return savedDir() + widen(name.c_str()) + L".wbreplay"; }
+std::wstring savedPart(const std::string& name, const wchar_t* end) { return savedDir() + widen(name.c_str()) + end; }       // what the gallery keeps beside it
+bool readWhole(const std::wstring& path, long long most, std::string& data) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    bool ok = GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= most;
+    if (ok) {
+        DWORD did = 0;
+        data.resize(static_cast<size_t>(size.QuadPart));
+        ok = ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size();
+    }
+    CloseHandle(h);
+    return ok;
+}
+bool writeWhole(const std::wstring& to, const std::string& data) {
+    const std::wstring tmp = to + L".tmp";
+    const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD did = 0;
+    bool ok = h != INVALID_HANDLE_VALUE;
+    if (ok) { ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size(); CloseHandle(h); }
+    if (!(ok && MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))) { const DWORD e = GetLastError(); DeleteFileW(tmp.c_str()); SetLastError(e); return false; }
+    return true;
+}
+wb::replay::Facts reelFacts(const wb::replay::Reel& k) {
+    wb::replay::Facts f = wb::replay::factsOf(k.tape, k.in, k.out);
+    f.model = k.model;
+    f.cars = static_cast<int>(k.cars.size());
+    return f;
+}
 // The list for the menu, newest first (the names begin with the date).
 void listSaved(const std::string& pick = "") {
     std::vector<std::string> names;
@@ -44,31 +73,25 @@ const char* saveReel(Natives& n, const Entity& veh) {
     std::snprintf(name, sizeof name, "%04d-%02d-%02d %02d.%02d.%02d  %dm%02ds", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, s / 60, s % 60);
     CreateDirectoryW((g_dir + L"WheelBridge").c_str(), nullptr);
     CreateDirectoryW(savedDir().c_str(), nullptr);
-    const std::wstring to = savedPath(name), tmp = to + L".tmp";
-    const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    DWORD did = 0;
-    bool ok = h != INVALID_HANDLE_VALUE;
-    if (ok) { ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size(); CloseHandle(h); }
-    ok = ok && MoveFileExW(tmp.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING);
-    if (!ok) { log(fmt(L"Replay: could not be saved (error %lu).", GetLastError())); DeleteFileW(tmp.c_str()); return "Could not save it"; }
+    const std::wstring to = savedPath(name);
+    if (!writeWhole(to, data)) { log(fmt(L"Replay: could not be saved (error %lu).", GetLastError())); return "Could not save it"; }
+    writeWhole(savedPart(name, L".wbcard"), wb::replay::writeFacts(reelFacts(k)));
+    const std::wstring shot = r.file && on ? savedPart(r.reelName, L".png") : r.photo;       // its picture goes with it
+    if (!shot.empty()) CopyFileW(shot.c_str(), savedPart(name, L".png").c_str(), TRUE);
     log(fmt(L"Replay: saved as %ls (%.1f MB, %d other cars).", to.c_str(), data.size() / 1048576.0, static_cast<int>(k.cars.size())));
     listSaved(name);
     return "Replay saved";
 }
-bool loadReel(const std::string& name) {
-    const HANDLE h = CreateFileW(savedPath(name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    LARGE_INTEGER size{};
+bool readReelFile(const std::string& name, wb::replay::Reel& k) {
     std::string data;
-    bool ok = GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= static_cast<long long>(wb::replay::kFileMost);
-    if (ok) {
-        DWORD did = 0;
-        data.resize(static_cast<size_t>(size.QuadPart));
-        ok = ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &did, nullptr) && did == data.size();
-    }
-    CloseHandle(h);
+    if (readWhole(savedPath(name), static_cast<long long>(wb::replay::kFileMost), data) && wb::replay::readReel(data, k)) return true;
+    log(L"Replay: " + savedPath(name) + L" can't be read (broken, or from another version).");
+    return false;
+}
+bool loadReel(const std::string& name) {
     wb::replay::Reel k;
-    if (!ok || !wb::replay::readReel(data, k)) { log(L"Replay: " + savedPath(name) + L" can't be read (broken, or from another version)."); return false; }
+    if (!readReelFile(name, k)) return false;
     g_run.reel = std::move(k);
+    g_run.reelName = name;
     return true;
 }

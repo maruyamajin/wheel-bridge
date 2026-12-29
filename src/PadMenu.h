@@ -13,11 +13,12 @@
 namespace wb {
 namespace padmenu {
 
-enum Key { kNone = 0, kUp, kDown, kLeft, kRight, kConfirm, kBack, kToggle };
+enum Key { kNone = 0, kUp, kDown, kLeft, kRight, kConfirm, kBack, kToggle, kGallery };
 
 struct Pad {
     bool up = false, down = false, left = false, right = false;
     bool confirm = false, back = false, toggle = false;
+    bool gallery = false;   // R1 (Xbox: View) + D-pad left: the replay gallery
 };
 
 struct Event {
@@ -48,7 +49,7 @@ struct Nav {
     uint64_t heldSince[5] = {};    // up, down, left, right, (unused)
     uint64_t nextRepeat[4] = {};
     uint64_t toggleSince = 0;
-    bool toggleFired = false;
+    bool toggleFired = false, galleryFired = false;
 
     void reset() { *this = Nav{}; }
 
@@ -59,6 +60,17 @@ struct Nav {
     // also sent to the menu.
     std::vector<Event> step(const Pad& p, uint64_t now, bool menuShowing, uint64_t holdMs = kToggleHoldMs) {
         std::vector<Event> out;
+        if (p.gallery && !last.gallery) out.push_back({kGallery, false});
+        galleryFired = p.gallery || (galleryFired && p.left);      // the pair's left press doesn't also move the menu
+        if (galleryFired) {
+            Pad q = p;
+            q.left = q.gallery = false;
+            auto more = step(q, now, menuShowing, holdMs);
+            out.insert(out.end(), more.begin(), more.end());
+            galleryFired = true;
+            last.gallery = p.gallery;
+            return out;
+        }
         // Open / close: once per hold.
         if (p.toggle) {
             if (!last.toggle) { toggleSince = now; toggleFired = false; }

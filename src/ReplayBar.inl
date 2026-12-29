@@ -17,6 +17,20 @@ BarArt& barArt() {
     a.pick = tex(theme == 1 ? L"neon\\pick" : L"racing\\pick");
     return a;
 }
+// Keys and what they do, side by side, the keys in the theme's colour.
+void keysRow(std::initializer_list<std::pair<const char*, const char*>> list, float cx, float ky, float shown) {
+    const float a = windowAspect();
+    MenuArt& m = menuArt();
+    const float size = 0.0165f, sx = size / a, gap = 0.015f;
+    if (!m.ok) { std::string one; for (const auto& [k, d] : list) one += (one.empty() ? "" : "     ") + std::string(k) + " " + d; themeText(one, cx, ky, size, 1, 1, 0.9f * shown); return; }
+    float w = -gap;
+    for (const auto& [k, d] : list) w += glyphWidth(*m.accent, k, sx) + 0.004f + glyphWidth(*m.text, d, sx) + gap;
+    float hx = cx - w / 2;
+    for (const auto& [k, d] : list) {
+        drawGlyphText(*m.accent, k, hx, ky, size, sx, 0, shown); hx += glyphWidth(*m.accent, k, sx) + 0.004f;
+        drawGlyphText(*m.text, d, hx, ky, size, sx, 0, 0.75f * shown); hx += glyphWidth(*m.text, d, sx) + gap;
+    }
+}
 constexpr uint32_t kMarkColor[] = {0xFF4B3EFF, 0xFFC23AFF, 0xF2F4F8FF};      // a hit, a drift, a jump
 // The cameras: your own view, Director, Trackside, Drone, On the car; and a place of your own.
 constexpr uint32_t kCamColor[] = {0x9AA3B2FF, 0x7C6CFFFF, 0x2FC6E8FF, 0x4BD88AFF, 0xFF8A3AFF, 0xFF4FA0FF};
@@ -80,18 +94,7 @@ void bar(float shown) {
 
     // The middle: what was just done, the tools, or the keys.
     const bool noted = hudSeconds() - g_noteAt < 2.2 && !g_note.empty();
-    auto keys = [&](std::initializer_list<std::pair<const char*, const char*>> list, float ky) {      // the keys in the theme's colour
-        MenuArt& m = menuArt();
-        const float size = 0.0165f, sx = size / a, gap = 0.015f;
-        if (!m.ok) { std::string one; for (const auto& [k, d] : list) one += (one.empty() ? "" : "     ") + std::string(k) + " " + d; themeText(one, 0.5f, ky, size, 1, 1, 0.9f * shown); return; }
-        float w = -gap;
-        for (const auto& [k, d] : list) w += glyphWidth(*m.accent, k, sx) + 0.004f + glyphWidth(*m.text, d, sx) + gap;
-        float hx = 0.5f - w / 2;
-        for (const auto& [k, d] : list) {
-            drawGlyphText(*m.accent, k, hx, ky, size, sx, 0, shown); hx += glyphWidth(*m.accent, k, sx) + 0.004f;
-            drawGlyphText(*m.text, d, hx, ky, size, sx, 0, 0.75f * shown); hx += glyphWidth(*m.text, d, sx) + gap;
-        }
-    };
+    auto keys = [&](std::initializer_list<std::pair<const char*, const char*>> list, float ky) { keysRow(list, 0.5f, ky, shown); };
     static const char* const kYes[] = {"Enter", "Cross", "A"};
     static const char* const kNo[] = {"Backspace", "Circle", "B"};
     const int h = std::clamp(r.hints, 0, 2);

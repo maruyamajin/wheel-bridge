@@ -58,6 +58,9 @@ struct Run {
     wb::replay::GameTime clock;
     wb::replay::Reel reel;         // a saved drive
     bool file = false;             // that one is shown, not the last drive
+    std::string reelName;
+    std::wstring photo;            // the last drive's picture for the gallery
+    bool fromGallery = false;      // it was started there, and goes back there
     std::vector<wb::replay::Mark> marks;
     std::vector<wb::replay::Cut> cuts;                 // the cameras set along the last drive
     double partIn = 0, partOut = 0;                    // the part of it that was chosen (0, 0: all)
@@ -418,7 +421,7 @@ void record(Natives& n, const Entity& veh, bool driving) {
     const double was = r.tape.end();
     const auto how = r.tape.add(s, r.clock.good() ? 0.0012 : 0.010);
     if (how == wb::replay::Tape::kNew) log(L"Replay: the car was moved; the drive before that is gone.");
-    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.cuts.clear(); r.partIn = r.partOut = 0; r.skies.clear(); others::forget(); forgetShapes(n); }
+    if (how == wb::replay::Tape::kNew || how == wb::replay::Tape::kFirst) { r.cuts.clear(); r.photo.clear(); r.partIn = r.partOut = 0; r.skies.clear(); others::forget(); forgetShapes(n); }
     if (how == wb::replay::Tape::kStitched) others::cut();
     if (how != wb::replay::Tape::kNext || r.tape.end() > was) others::watch(n, veh, p.pos, s.vel, r.tape.end(), r.tape.start(), r.clock.now);
     watchShape(n, veh, r.tape.end(), r.tape.start(), r.clock.now);
@@ -451,7 +454,9 @@ void afterCrash() {
     toast("The game stopped during a replay: Other cars and Damage are off now");
 }
 
+namespace gallery { extern bool held; extern double scale; void open(Natives& n, float speed, bool again); void close(Natives& n); bool hold(Natives& n); }
 #include "ReplayFiles.inl"
+#include "ReplayPhoto.inl"
 
 // saved: the drive that was read from a file (r.reel), not the last one.
 void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed, bool saved) {
@@ -469,7 +474,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     }
     Pose p;
     if (!(veh == r.car || saved) || !part.ok || !readPose(n, veh, p)) { toast("Replay: drive a little first"); return; }
-    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.cuts.clear(); r.car = veh; r.gearWas = 1; }
+    if (!(veh == r.car)) { r.tape.clear(); others::forget(); forgetShapes(n); r.cuts.clear(); r.photo.clear(); r.car = veh; r.gearWas = 1; }
     r.file = saved;
     Home h;
     if (r.tape.size()) h.at = r.tape[r.tape.size() - 1];
@@ -479,7 +484,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     h.carHurt = flag(n, kCanBeHurt, {veh.a, veh.b}, true);
     h.pedHurt = flag(n, kCanBeHurt, {ped.a, ped.b}, true);
     h.wantedOff = flag(n, kIsWantedOff, {ped.a, ped.b}, false);
-    h.scale = std::clamp(number(n, kGetTimeScale, {}, 1), 0.1, 2.0);
+    h.scale = r.fromGallery ? gallery::scale : std::clamp(number(n, kGetTimeScale, {}, 1), 0.1, 2.0);
     h.engineOff = !flag(n, kEngineRuns, {veh.a, veh.b}, true);
     h.tvMode = g_tvMode;
     h.sky = sky(n);
@@ -506,6 +511,19 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     r.marks = wb::replay::findMarks(film(), part.from, part.to);
     r.cutOn = -1; r.baseMode = g_tvMode; r.pressesSeen = g_tvPresses.load();
     r.spotOn = r.freeOn = r.tools = false; r.tool = 1;
+    {   // the gallery's picture: the first drift or jump of it if that comes soon, else after a few seconds
+        double when = r.show.from() + 3;
+        for (const auto& m : r.marks) if (m.kind != wb::replay::Mark::kHit && m.t > r.show.from() + 2 && m.t < r.show.from() + 25) { when = m.t + 0.6; break; }
+        if (!saved && r.photo.empty()) {               // (the ones of drives that are gone: away with them)
+            WIN32_FIND_DATAW f;
+            if (const HANDLE h2 = FindFirstFileW((savedDir() + L"~last-*.png").c_str(), &f); h2 != INVALID_HANDLE_VALUE) {
+                do DeleteFileW((savedDir() + f.cFileName).c_str()); while (FindNextFileW(h2, &f));
+                FindClose(h2);
+            }
+        }
+        if (!saved && r.photo.empty()) r.photo = savedDir() + fmt(L"~last-%llu.png", static_cast<unsigned long long>(GetTickCount64()));
+        photo::begin(saved ? savedPart(r.reelName, L".png") : r.photo, when);
+    }
     others::begin(part.from, part.to, saved ? r.reel.cars : others::g_watch.all());
     if (others::g_crew.on || g_shapes.home) mark(true);
     replaylink::at.store(0);
@@ -565,6 +583,7 @@ void stop(Natives& n, const Entity& veh, const wchar_t* why, bool goHome) {
     restore(n, car);
     r.show = {};
     r.now = {};
+    r.fromGallery = false;
 }
 
 // The car's inputs of that moment, for this frame and until the next tick.
@@ -687,12 +706,26 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     const bool pressed = presses != r.presses;
     r.presses = presses;
     std::vector<DWORD> keys;
-    { std::lock_guard<std::mutex> lock(g_keyLock); keys.swap(g_keys); }
+    if (!g_galleryOpen.load()) { std::lock_guard<std::mutex> lock(g_keyLock); keys.swap(g_keys); }      // (the gallery takes its own, where it is drawn)
 
     if (!r.show.on()) {
         r.now = r.show.step(realDt, game, true);      // (the last of the black going away)
-        if (pressed) begin(n, veh, ped, driving, speed, false);
-        if (const int wish = g_replayWish.exchange(0)) wanted(n, wish, veh, ped, driving, speed);
+        if (g_galleryAsked.exchange(false)) { if (g_galleryOpen.load()) g_galleryOpen.store(false); else gallery::open(n, speed, false); }
+        if ((g_galleryOpen.load() || gallery::held) && gallery::hold(n)) {      // the game stands still behind it
+            record(n, veh, driving);                  // (a game may creep on a little even then: the drive stays whole)
+            const int wish = g_replayWish.exchange(0);
+            const bool leaves = wish == kActReplay || wish == kActReplayLoad || pressed;
+            if (!wish && !pressed) return false;
+            if (leaves || wish == kActReplayPage) { gallery::close(n); r.fromGallery = leaves; }
+            wanted(n, leaves && !wish ? static_cast<int>(kActReplay) : wish, veh, ped, driving, leaves ? 0 : speed);      // (it stands: that is as good as stopped)
+            if (!r.show.on()) {
+                if (leaves) { r.fromGallery = false; g_galleryOpen.store(true); gallery::held = true; setRate(n, 0); }       // it said why not
+                return false;
+            }
+        } else {
+            if (pressed) begin(n, veh, ped, driving, speed, false);
+            if (const int wish = g_replayWish.exchange(0)) wanted(n, wish, veh, ped, driving, speed);
+        }
         if (!r.show.on()) {
             const double began = hudSeconds();
             record(n, veh, driving);
@@ -702,6 +735,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
         }
     } else {
         if (pressed) r.show.leave();
+        if (g_galleryAsked.exchange(false)) { r.fromGallery = true; r.show.leave(); }       // back to the gallery
         if (const int wish = g_replayWish.exchange(0)) wanted(n, wish, veh, ped, driving, speed);
     }
 
@@ -766,8 +800,10 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
         put(n, veh, r.home.at.pos, r.home.at.euler);
         setSpeed(n, veh, {});
         restore(n, veh);
+        if (std::exchange(r.fromGallery, false)) gallery::open(n, 0, true);
         return false;
     }
+    photo::tick(go.phase == Show::kRunning && !go.hold && !go.put && go.dark <= 0 && go.rate > 0.9 && !r.show.runningIn() && !g_menuOpen, go.t);
     if (go.hold) {
         r.rolling = false;
         if (!testing && !r.frozen && !go.put) { put(n, veh, r.put.pos, r.put.euler); setSpeed(n, veh, {}); freeze(n, veh, true); }
@@ -818,6 +854,7 @@ bool timed(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
 // At once, wherever things are: a reload or the end of the plugin.
 void drop(Natives& n) {
     Run& r = g_run;
+    if (g_galleryOpen.exchange(false) || gallery::held) gallery::close(n);
     ghost::hide(n);
     if (!r.show.on()) return;
     const bool near_ = r.taken && wb::cam::length(r.put.pos - r.home.at.pos) < 150 && wb::cam::length(r.was - r.home.at.pos) < 150;
@@ -828,9 +865,11 @@ void drop(Natives& n) {
 // The screen: black where the car is moved, and the bar, which goes by itself while
 // the replay runs, so a recording of the screen stays clean.
 #include "ReplayBar.inl"
+#include "ReplayGallery.inl"
 void draw() {
     Run& r = g_run;
     if (!g_ui.ok) return;
+    if (g_galleryOpen.load()) { gallery::draw(); return; }
     if (r.now.dark > 0) {
         g_ui.rect(0, 0, 1, 1, static_cast<uint32_t>(std::lround(std::clamp(r.now.dark, 0.0, 1.0) * 255)));
         if (r.show.on() && r.now.dark >= 1 && r.now.hold && (r.show.longWay || others::late())) themeText(others::late() ? "Getting the other cars ready..." : "Loading the road there...", 0.5f, 0.48f, 0.022f, 1, 1, 0.9f);

@@ -84,5 +84,28 @@ int main() {
         start(); assert(ours() == 0); leave(); menu(kActGhostOff); runFor(0.5); assert(!g_ghostOn && ours() == 0);
         menu(kActGhostSet); runFor(1); unload(); assert(ours() == 0);
     }
+    {   // the gallery: opened at speed, the game stands still behind it; watch, save and delete from it
+        namespace G = rp::gallery;
+        w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(0.5); rp::g_run.tape.clear();
+        const auto ask = [] { g_galleryAsked.store(true); runFor(0.4); };
+        for (const auto& name : std::vector<std::string>(g_savedNames)) { DeleteFileW(rp::savedPath(name).c_str()); } rp::listSaved();
+        w.driver = nullptr; w.human = {}; ask(); assert(g_galleryOpen && G::cards.empty() && wrote("No replays yet")); press(VK_BACK); runFor(0.3); assert(!g_galleryOpen && w.scale == 1 && !g_muteWanted);
+        w.driver = [](double dt) { return g_driver.drive(w.car, dt); }; runFor(40); assert(length(w.car.vel) > 5);
+        const double tapeEnd = R.tape.end(); written.clear(); ask(); assert(g_galleryOpen && w.scale == 0 && g_muteWanted && wrote("REPLAYS") && wrote("Last drive") && G::cards.size() == 1);
+        const V at = w.car.pos; const V vel = w.car.vel; runFor(2); assert(length(w.car.pos - at) < 1 && std::fabs(R.tape.end() - tapeEnd) < 0.6);
+        ask(); assert(!g_galleryOpen && w.scale == 1 && !g_muteWanted); runFor(0.2); assert(length(w.car.vel - vel) < 6 && R.tape.end() > tapeEnd && R.tape.start() < tapeEnd - 30);      // on it goes, and the tape with it
+        ask(); press(VK_RIGHT); press(VK_DOWN); runFor(0.2); assert(G::pane && G::act == 1); press(VK_DOWN); press(VK_RETURN); runFor(0.5); assert(g_toast == "Replay saved" && g_savedNames.size() == 1 && G::cards.size() == 2 && g_galleryOpen && G::cards[0].name.empty());
+        const std::string name = g_savedNames[0]; wb::replay::Facts f; std::string text; assert(rp::readWhole(rp::savedPart(name, L".wbcard"), 1 << 20, text) && wb::replay::readFacts(text, f) && f.way > 100 && f.length > 20);
+        press(VK_BACK); press(VK_RIGHT); runFor(0.3); assert(!G::pane && G::sel == 1 && G::cards[1].asked && !G::cards[1].broken && std::fabs(G::cards[1].facts.way - f.way) < 1);
+        // Watch the saved one; it comes back here by itself, with the car where it was.
+        const V home = w.car.pos; press(VK_RETURN); press(VK_RETURN); runFor(6); assert(rp::active() && R.file && !g_galleryOpen && w.scale == 1 && !g_muteWanted); press(VK_BACK); runFor(5);
+        assert(!rp::active() && g_galleryOpen && w.scale == 0 && G::sel == 1 && length(w.car.pos - home) < 0.3);
+        // From within a replay the same buttons lead back too.
+        press(VK_BACK); runFor(0.2); assert(!G::pane); press(VK_LEFT); press(VK_RETURN); press(VK_RETURN); runFor(5); assert(rp::active() && !R.file); g_galleryAsked.store(true); runFor(5); assert(!rp::active() && g_galleryOpen);
+        // Deleting asks again, and only counts for the one that was asked about.
+        press(VK_BACK); press(VK_RIGHT); press(VK_DELETE); runFor(0.2); assert(g_savedNames.size() == 1); press(VK_LEFT); press(VK_RIGHT); press(VK_DELETE); runFor(0.2); assert(g_savedNames.size() == 1); press(VK_DELETE); runFor(0.3);
+        assert(g_savedNames.empty() && G::cards.size() == 1 && GetFileAttributesW(rp::savedPart(name, L".wbcard").c_str()) == INVALID_FILE_ATTRIBUTES);
+        unload(); assert(!g_galleryOpen && w.scale == 1);
+    }
     SAY("replay tools ok\n");
 }

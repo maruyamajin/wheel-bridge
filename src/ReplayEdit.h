@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdio>
 
 // What can be done with a replay (Replay.h) besides watching it: its marks (hits, drifts,
 // jumps), cameras set along the way, a free camera, a file to keep it in, and the ghost
@@ -369,5 +370,101 @@ inline bool readReel(const std::string& file, Reel& r) {
     if (!g.done() || !(r.to - r.from >= 1) || r.from < r.tape.start() - 1 || r.to > r.tape.end() + 1) return false;
     if (!(r.in >= r.from - 1e-6 && r.out <= r.to + 1e-6 && r.out - r.in >= 0.9)) { r.in = r.from; r.out = r.to; }
     return true;
+}
+// ---------------------------------------------------------------------------
+// What the gallery says and shows about a drive. It is kept beside the replay's file
+// (.wbcard), so the list doesn't have to read all of them.
+struct Facts {
+    double length = 0, way = 0, top = 0, widest = 0;   // s, m, m/s, degrees
+    int drifts = 0, hits = 0, jumps = 0, cars = 0;
+    uint64_t model = 0;
+    struct Dot { float x = 0, y = 0; int kind = 0; };  // the way it went, seen from above; kind: 0 driven, 1 drifting, 2 a hit
+    std::vector<Dot> line;
+};
+constexpr int kDots = 160;
+inline Facts factsOf(const Tape& tape, double from, double to) {
+    Facts f;
+    if (tape.empty() || !(to > from)) return f;
+    f.length = to - from;
+    const size_t a = tape.before(from), b = tape.before(to);
+    for (size_t i = a + 1; i <= b; ++i) { f.way += cam::length(tape[i].pos - tape[i - 1].pos); f.top = std::max(f.top, std::hypot(tape[i].vel.x, tape[i].vel.y)); }
+    const auto marks = findMarks(tape, from, to);
+    for (const Mark& m : marks) {
+        if (m.kind == Mark::kDrift) { ++f.drifts; f.widest = std::max(f.widest, m.size); }
+        else ++(m.kind == Mark::kHit ? f.hits : f.jumps);
+    }
+    for (int i = 0; i < kDots; ++i) {
+        const double t = from + (to - from) * i / (kDots - 1), half = (to - from) / (kDots - 1) / 2;
+        const State s = tape.at(t);
+        Facts::Dot d{static_cast<float>(s.pos.x), static_cast<float>(s.pos.y), 0};
+        for (const Mark& m : marks) if (m.kind == Mark::kDrift && t >= m.t && t <= m.to) d.kind = std::max(d.kind, 1); else if (m.kind == Mark::kHit && std::fabs(m.t - t) <= half) d.kind = 2;
+        f.line.push_back(d);
+    }
+    return f;
+}
+inline std::string writeFacts(const Facts& f) {
+    char b[200];
+    std::snprintf(b, sizeof b, "wbcard 1 %.2f %.1f %.2f %.1f %d %d %d %d %llu %d\n", f.length, f.way, f.top, f.widest, f.drifts, f.hits, f.jumps, f.cars, static_cast<unsigned long long>(f.model), static_cast<int>(f.line.size()));
+    std::string out = b;
+    for (const auto& d : f.line) { std::snprintf(b, sizeof b, "%.1f %.1f %d\n", d.x, d.y, d.kind); out += b; }
+    return out;
+}
+inline bool readFacts(const std::string& text, Facts& f) {
+    f = {};
+    unsigned long long model = 0;
+    int dots = 0, used = 0;
+    if (std::sscanf(text.c_str(), "wbcard 1 %lf %lf %lf %lf %d %d %d %d %llu %d%n", &f.length, &f.way, &f.top, &f.widest, &f.drifts, &f.hits, &f.jumps, &f.cars, &model, &dots, &used) != 10) return false;
+    for (double v : {f.length, f.way, f.top, f.widest}) if (!std::isfinite(v) || v < 0 || v > 1e7) return false;
+    for (int v : {f.drifts, f.hits, f.jumps, f.cars}) if (v < 0 || v > 100000) return false;
+    if (dots < 0 || dots > 1000) return false;
+    f.model = model;
+    const char* p = text.c_str() + used;
+    for (int i = 0; i < dots; ++i) {
+        Facts::Dot d;
+        if (std::sscanf(p, "%f %f %d%n", &d.x, &d.y, &d.kind, &used) != 3 || !std::isfinite(d.x) || !std::isfinite(d.y)) return false;
+        p += used;
+        f.line.push_back(d);
+    }
+    return true;
+}
+// The way as a picture, north up: premultiplied 0xAARRGGBB, row after row. rgb: the line's colour.
+inline std::vector<uint32_t> mapPicture(const Facts& f, int w, int h, uint32_t rgb) {
+    std::vector<float> r(static_cast<size_t>(w) * h), g(r), b(r);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {      // a dark ground with a faint grid
+        const size_t i = static_cast<size_t>(y) * w + x;
+        const float k = 1 - 0.45f * y / h, grid = x % 40 == 20 || y % 40 == 20 ? 7.0f : 0.0f;
+        r[i] = 22 * k + grid; g[i] = 27 * k + grid; b[i] = 36 * k + grid;
+    }
+    auto stroke = [&](double ax, double ay, double bx, double by, double wide, uint32_t c, double strong) {
+        const int x0 = std::max(0, static_cast<int>(std::min(ax, bx) - wide - 1)), x1 = std::min(w - 1, static_cast<int>(std::max(ax, bx) + wide + 2));
+        const int y0 = std::max(0, static_cast<int>(std::min(ay, by) - wide - 1)), y1 = std::min(h - 1, static_cast<int>(std::max(ay, by) + wide + 2));
+        const double dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+            const double t = l > 0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / l, 0.0, 1.0) : 0;
+            const float k = static_cast<float>(strong * std::clamp(wide - std::hypot(x - ax - dx * t, y - ay - dy * t) + 0.5, 0.0, 1.0));
+            if (k <= 0) continue;
+            const size_t i = static_cast<size_t>(y) * w + x;
+            r[i] += (((c >> 16) & 255) - r[i]) * k; g[i] += (((c >> 8) & 255) - g[i]) * k; b[i] += ((c & 255) - b[i]) * k;
+        }
+    };
+    if (f.line.size() > 1) {
+        float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
+        for (const auto& d : f.line) { lx = std::min(lx, d.x); hx = std::max(hx, d.x); ly = std::min(ly, d.y); hy = std::max(hy, d.y); }
+        const double size = std::min((w - 0.2 * w) / std::max(20.0f, hx - lx), (h - 0.28 * h) / std::max(20.0f, hy - ly));
+        auto px = [&](const Facts::Dot& d) { return w / 2.0 + (d.x - (lx + hx) / 2) * size; };
+        auto py = [&](const Facts::Dot& d) { return h * 0.46 - (d.y - (ly + hy) / 2) * size; };
+        for (int pass = 0; pass < 2; ++pass) for (size_t i = 1; i < f.line.size(); ++i) {
+            const auto &a = f.line[i - 1], &c = f.line[i];
+            stroke(px(a), py(a), px(c), py(c), pass ? 1.6 : 4.0, pass ? (a.kind == 1 && c.kind >= 1 ? 0xFFC23A : rgb) : 0x05070A, pass ? 1 : 0.6);
+        }
+        for (const auto& d : f.line) if (d.kind == 2) stroke(px(d), py(d), px(d), py(d), 3.4, 0xFF4B3E, 1);
+        const auto &a = f.line.front(), &z = f.line.back();
+        stroke(px(a), py(a), px(a), py(a), 4.2, 0xFFFFFF, 1); stroke(px(a), py(a), px(a), py(a), 2.2, 0x14181F, 1);
+        stroke(px(z), py(z), px(z), py(z), 3.6, 0xFFFFFF, 1);
+    }
+    std::vector<uint32_t> out(r.size());
+    auto byte = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 255.0f))); };
+    for (size_t i = 0; i < out.size(); ++i) out[i] = 0xFF000000u | byte(r[i]) << 16 | byte(g[i]) << 8 | byte(b[i]);
+    return out;
 }
 }  // namespace wb::replay

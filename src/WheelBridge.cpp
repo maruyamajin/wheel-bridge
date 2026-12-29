@@ -989,6 +989,8 @@ std::atomic<float> g_engineRadS{0.0f};    // player's engine speed (rad/s), from
 std::atomic<float> g_topRadS{0.0f};       // its top engine speed (redline, rad/s)
 std::atomic<uint64_t> g_revsAt{0};        // when they were last updated     // the bridge pad's left stick (horn / nitro) is pressed
 std::atomic<bool> g_menuOpenNow{false};   // the menu is open: wheel buttons don't shift
+std::atomic<bool> g_galleryOpen{false};   // the replay gallery is on the screen
+std::atomic<bool> g_galleryAsked{false};  // open it, or close it
 std::atomic<bool> g_menuUiNow{false};     // the menu or its setup guide is on screen (the pad drives it)
 std::atomic<uint16_t> g_padVid{0};        // the watched gamepad's vendor (Sony or Xbox-style buttons)
 // Menu keys from the gamepad, for the script thread (key, held repeat).
@@ -3716,6 +3718,15 @@ void padMenuTick(const DIJOYSTATE2* gs, uint64_t now) {
     p.back = (gs->rgbButtons[lay.back] & 0x80) != 0;
     p.toggle = (gs->rgbButtons[lay.toggleA] & 0x80) && (lay.toggleB < 0 || (gs->rgbButtons[lay.toggleB] & 0x80)) &&
                (!lay.withRight || p.right);
+    p.gallery = (gs->rgbButtons[lay.toggleA] & 0x80) && p.left;
+    if (g_galleryOpen.load()) {                        // the left stick moves there too
+        const long sx = gs->lX - 32768, sy = gs->lY - 32768;
+        static int leaned = 0;                         // 1 left, 2 right, 3 up, 4 down: let go well before the next
+        const long most = std::max(std::abs(sx), std::abs(sy));
+        if (most < 13000) leaned = 0;
+        else if (!leaned && most > 20000) leaned = std::abs(sx) > std::abs(sy) ? (sx < 0 ? 1 : 2) : (sy < 0 ? 3 : 4);
+        p.left |= leaned == 1; p.right |= leaned == 2; p.up |= leaned == 3; p.down |= leaned == 4;
+    }
     const auto events = nav.step(p, now, g_menuUiNow.load(), lay.withRight ? 0 : wb::padmenu::kToggleHoldMs);
     if (events.empty()) return;
     replaylink::byWheel.store(false);
@@ -4293,7 +4304,7 @@ void runWheel() {
         {   // While it runs, the wheel's D-pad and its A and B work it (a controller's do through the menu's way).
             static uint32_t hatWas=~0u;
             uint32_t d=0;
-            if (replaying && ok && !g_menuOpenNow.load()) {
+            if (ok && (g_galleryOpen.load() || (replaying && !g_menuOpenNow.load()))) {
                 const DWORD a=ws.rgdwPOV[0];
                 const bool hat=LOWORD(a)!=0xFFFF;
                 d|=(hat && (a>=31500 || a<=4500)) || rawDown(g_live.buttonSource[11]) ? 1u : 0u;
@@ -7124,7 +7135,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff, kActGhostLoad, kActGallery, kActReplayPage };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7251,6 +7262,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
     {"Replay", "Your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras."},
+    {"Replay gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad left on the controller (Xbox: View + D-pad left), or Shift + the menu key."},
+    {"Open the gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: R1 + D-pad left on the controller (Xbox: View + D-pad left), or Shift + the menu key."},
     {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. Enter or Cross: pause. Left / Right: 5 seconds back or on. Up: the tools (cameras, clip, slow motion, save). Backspace or Circle: out, and your car is back where it stood."},
     {"Saved replay", "Left / Right: choose one of the replays you saved, the newest first. They are files in mods\\WheelBridge\\replays."},
     {"Watch this one", "Sit in the same kind of car and stop it first. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
@@ -7803,6 +7816,7 @@ void buildMenu() {
         num("Surface feel", L"Simulation", L"SurfaceFeel", &c.ffb.surfaceFeel, 1, 0, 100, 5, "%", 0),
         head("Replay"),
         sub("Your last drive"),
+        Item{ItemKind::Run, "Open the gallery", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGallery},
         Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
@@ -8023,6 +8037,7 @@ void buildMenu() {
         Item{ItemKind::Info, "", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
         head("Menu"),
         num("Menu theme", L"Menu", L"Theme", &c.menuTheme, 1, 0, 1, 1, "", 0),
+        Item{ItemKind::Action, "Replay gallery", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGallery},
         Item{ItemKind::Action, g_modLabel, nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActModOff},
         Item{ItemKind::Action, "Save", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSave},
         Item{ItemKind::Action, "Undo changes (since menu opened)", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActUndo},
@@ -9440,6 +9455,11 @@ void runAction(int action) {
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActModOff: setModOff(!g_modOff.load()); break;
+        case kActGallery:
+            if (g_menuDirty) { saveMenu(); rememberSaved(); g_menuDirty = false; }
+            g_menuOpen = false;
+            g_galleryAsked.store(true);
+            break;
         case kActReplaySave: case kActReplayDelete: case kActGhostOff: g_replayWish.store(action); break;       // (stays in the menu)
         case kActReplayLoad: case kActGhostSet:
             g_replayWish.store(action);
@@ -9846,9 +9866,12 @@ std::vector<int> visibleItems() {
         for (int i = g_groupFirst; i < n; ++i) rows.push_back(i);
         int modSwitch = -1;
         for (int i = 0; i < std::min(n, g_groupFirst); ++i) if (g_items[i].label == g_modLabel) modSwitch = i;
+        int gallery = -1;
+        for (int i = 0; i < std::min(n, g_groupFirst); ++i) if (g_items[i].kind == ItemKind::Action && g_items[i].action == kActGallery) gallery = i;
+        if (gallery >= 0) rows.insert(rows.begin() + (profilesPage >= 0 ? 1 : 0), gallery);        // the replays, near the top
         if (modSwitch >= 0) rows.push_back(modSwitch);              // the switch, right after them
         for (int i = 0; i < std::min(n, g_groupFirst); ++i)
-            if (i != profilesPage && i != modSwitch && topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
+            if (i != profilesPage && i != modSwitch && i != gallery && topLevel(i) && groupIndexOf(i) < 0) rows.push_back(i);
     } else if (g_category < 0) {
         const MenuGroup& gr = kGroups[g_group - g_groupFirst];
         for (const char* m : gr.members)                             // in the folder's own order
@@ -9911,6 +9934,17 @@ void closeCategory() {
     if (g_group >= 0) { g_menuSel = g_group; g_group = -1; }
 }
 
+// Opens the menu on one of its pages (by the page's name).
+void openMenuPage(const char* label) {
+    const int i = itemIndex(label);
+    if (i < 0) return;
+    if (!g_menuOpen) rememberSaved();
+    g_menuOpen = true;
+    const int in = groupIndexOf(i);
+    g_group = in < 0 ? -1 : g_groupFirst + in;
+    g_category = i;
+    for (int row : visibleItems()) if (g_items[row].kind != ItemKind::Sub) { g_menuSel = row; break; }
+}
 wb::layout::Editor g_edit;
 void finishLayout(bool save);
 void startLayout();
@@ -9958,6 +9992,15 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
     if (menuKey && !g_menuOpen && !g_edit.active && g_guideStep < 0 && (GetKeyState(VK_CONTROL) & 0x8000)) {   // the switch
         if (!wasDownBefore) setModOff(!g_modOff.load());
         return;
+    }
+    if (menuKey && !g_edit.active && g_guideStep < 0 && !g_clutchOnly && !g_keyFromPad && (GetKeyState(VK_SHIFT) & 0x8000)) {      // the replay gallery
+        if (!wasDownBefore) g_galleryAsked.store(true);
+        return;
+    }
+    if (g_galleryOpen.load()) {                       // its keys; the menu key leaves it for the menu
+        if (!menuKey) { replay::key(key, wasDownBefore != FALSE); return; }
+        if (wasDownBefore) return;
+        g_galleryOpen.store(false);
     }
     if (replay::active() && !g_menuOpen && !menuKey && g_guideStep < 0) { replay::key(key, wasDownBefore != FALSE); return; }
     if (g_edit.active) {
@@ -11460,6 +11503,7 @@ void processPadKeys() {
             case kConfirm: vk = VK_RETURN; break;
             case kBack: vk = profiles::naming ? VK_ESCAPE : (g_menuOpen && g_category < 0 && g_group < 0 && g_learning < 0 && g_guideStep < 0) ? VK_ESCAPE : VK_BACK; break;
             case kToggle: vk = g_menuKey ? g_menuKey : VK_OEM_5; break;
+            case kGallery: if (!repeat && g_guideStep < 0 && !g_edit.active) g_galleryAsked.store(true); break;
             default: break;
         }
         g_keyFromPad = true;
@@ -11473,8 +11517,8 @@ void drawMenu() {
     handbrakeDetectTick();
     if (g_profilePresses.exchange(0) && !g_menuOpen) profiles::next();
     profiles::tick();
-    g_menuOpenNow.store(g_menuOpen);
-    g_menuUiNow.store(g_menuOpen || g_guideStep >= 0 || replay::active());
+    g_menuOpenNow.store(g_menuOpen || g_galleryOpen.load());
+    g_menuUiNow.store(g_menuOpen || g_guideStep >= 0 || g_galleryOpen.load() || replay::active());
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     roadCaptureStatus();
@@ -14305,6 +14349,7 @@ struct ScriptNitroScan {
 #include "SteerStudy.inl"
 #endif
 
+namespace pointer { bool want(); }
 #include "Replay.inl"
 
 Natives loadNatives() {
@@ -15682,13 +15727,12 @@ void scriptMain() {
         if(g_edit.active && !mousehud::canEdit()) finishLayout(false);
         mousehud::early();
         glyphs::tick();
-        drawHud();
-        drawTelemetry();
+        if (!g_galleryOpen.load()) { drawHud(); drawTelemetry(); }
 #if WB_RESEARCH
         carresearch::draw();
 #endif
         // (the small gear box at the bottom right is gone: the gear shows in the speedometer)
-        drawWheelStatus();
+        if (!g_galleryOpen.load()) drawWheelStatus();
         replay::draw();
         // Changes save themselves a moment after they are made, so a reload
         // (Insert, or an update) never loses them.
