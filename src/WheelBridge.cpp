@@ -43,6 +43,7 @@
 #include "TrueSteer.h"
 #include "RecordViews.h"
 #include "TvCameras.h"
+#include "Replay.h"
 #include "VehicleParts.h"
 #if WB_RESEARCH
 #include <set>
@@ -401,7 +402,7 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
     L"CarHeadlights", L"CarHighBeam", L"CarFlash", L"CarIndicatorLeft", L"CarIndicatorRight", L"CarHazards",
     L"CarInteriorLight", L"CarDriverDoor", L"CarPassengerDoor", L"CarHood", L"CarTrunk", L"CarWindows", L"CarEngine",
     L"CarCruise", L"CarLimiter", L"CameraCycle", L"CameraCockpit", L"CameraTracked", L"CameraGame", L"CameraRecord",
-    L"LookLeft", L"LookRight", L"LookBack", L"ProfileNext", L"TvCameras"};
+    L"LookLeft", L"LookRight", L"LookBack", L"ProfileNext", L"TvCameras", L"Replay"};
 
 struct Config {
     GearConfig gear;
@@ -439,6 +440,7 @@ struct Config {
     int lookButton[3] = {-1, -1, -1};   // look left, right, back while held
     int profileButton = -1;             // Next profile
     int tvButton = -1;                  // TV cameras
+    int replayButton = -1;              // Replay on / off
     bool onlyWhenDriving = true;
     double wheelRotation = 900;  // lock-to-lock degrees, as set in Pit House
     FfbConfig ffb;
@@ -550,6 +552,11 @@ struct Config {
         bool headBoneTest = true;     // test: the camera rides the driver's head bone; the game moves it, we never do    // test: the camera moves (g-forces) but never turns or re-aims         // test: turn with SET_CAM_ROT from the car's own angles, never re-aim    // test: head turns, but the camera never moves (attached once)      // test: no head motion at all, so the camera is never moved after it is placed
         bool takeOverGameFp = false;    // the game's own first person (VODKA F7, Kerosene): ours takes its place
     } cam;
+    struct Replay {
+        bool keep = true;              // the last minutes of driving are kept, for a replay
+        double minutes = 3;            // so many
+        double camera = 1;             // filmed by: a TV camera mode, 0 = your own view
+    } replay;
     struct SimHub {
         bool enabled = false;          // send the car to SimHub (Forza Horizon format, 127.0.0.1 only)
         double port = wb::simhub::kDefaultPort;
@@ -571,7 +578,7 @@ struct Live {
     int carButton[kCarFnCount];
     int povDpad = 0;
     int lookButton[3] = {-1, -1, -1};
-    int profileButton = -1, tvButton = -1;
+    int profileButton = -1, tvButton = -1, replayButton = -1;
     int shifterGear[8];
     int shifterHbAxis = 0;
     int shifterHbDevice = 0;
@@ -639,6 +646,15 @@ bool g_lightTest = false;
 int g_lightStep = 0;
 extern double g_recordView;              // RecordViews.inl
 extern double g_tvMode;                  // TvCameras.inl
+namespace replay {                       // Replay.inl
+bool active();                           // a replay is on
+bool moving();                           // its car is being put somewhere, behind a black screen
+double pace();                           // how fast it runs: 1, slower, 0 paused
+wb::cam::Vec line(double t, wb::cam::Vec* heading);   // where it will be, so many seconds from now
+wb::cam::Vec speed();
+void leave();
+void key(DWORD k, bool repeat);
+}
 extern std::atomic<int> g_tvPresses;
 extern wb::cam::RecordAdjust g_recordAdjust;
 extern std::atomic<int> g_recordPresses;
@@ -1398,6 +1414,8 @@ void loadConfig(Config& c = g_cfg) {
         c.profileButton = v >= 0 && v < kButtonLimit ? static_cast<int>(v) : -1;
         const long tv = iniLong(L"Buttons", kBindKey[wb::bind::kTvCameras], -1);
         c.tvButton = tv >= 0 && tv < kButtonLimit ? static_cast<int>(tv) : -1;
+        const long rp = iniLong(L"Buttons", kBindKey[wb::bind::kReplay], -1);
+        c.replayButton = rp >= 0 && rp < kButtonLimit ? static_cast<int>(rp) : -1;
     }
     c.ffb.enabled = iniBool(L"ForceFeedback", L"Enabled", true);
     c.ffb.smoothG920 = iniBool(L"ForceFeedback", L"G920SmoothFFB", true);
@@ -1576,6 +1594,9 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.tvShot = std::clamp(iniDouble(L"Camera", L"TvShot", 9.0), 3.0, 60.0);
     c.cam.tvZoom = std::clamp(iniDouble(L"Camera", L"TvZoom", 50.0), 0.0, 100.0);
     c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
+    c.replay.keep = iniBool(L"Replay", L"Keep", true);
+    c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
+    c.replay.camera = std::round(std::clamp(iniDouble(L"Replay", L"Camera", 1.0), 0.0, wb::tv::kModes - 1.0));
     c.cam.hideDriver = iniBool(L"Camera", L"HideDriver", true);
     c.cam.nativeSwing = false;
     c.cam.holdFirstPerson = iniBool(L"Camera", L"HoldFirstPerson", false);
@@ -1706,6 +1727,30 @@ uint64_t g_mirrorAt = 0;
 namespace gyrosteer {
 std::atomic<float> stick{0};                   // what the game gets, -1..1, with the left stick
 std::atomic<uint64_t> stickAt{0};
+}
+// A replay (Replay.inl) drives the car: what the game was given then, for this
+// thread and the gearbox hook.
+namespace replaylink {
+std::atomic<bool> on{false};
+std::atomic<float> steer{0}, gas{0}, brake{0};      // the game's own control values
+std::atomic<bool> hand{false}, horn{false}, freed{false};
+std::atomic<int> gear{-1};                          // 0 reverse, 1.. forward, -1 the game's choice
+std::atomic<uint64_t> at{0};
+std::atomic<int> presses{0};                        // the "Replay" button
+}
+bool replayToPad(uint64_t now) {
+    using namespace replaylink;
+    if (!g_pad || !on.load()) return false;
+    if (ageMs(now, at.load()) > 300) { if (!g_padNeutral) writeNeutral(); return true; }     // the pause menu, or loading
+    constexpr double kGap = 0.21;                   // of the stick, which the game skips (0.278 gives 0.05, 0.737 gives 0.61)
+    const double c = std::clamp(static_cast<double>(steer.load()), -1.0, 1.0);
+    g_sdl.setAxis(g_pad, kLeftX, static_cast<int16_t>(std::lround((std::fabs(c) < 0.004 ? 0.0 : std::copysign(kGap + (1 - kGap) * std::fabs(c), c)) * 32767.0)));
+    for (int a : {kLeftY, kRightX, kRightY}) g_sdl.setAxis(g_pad, a, wb::kStickNeutral);
+    g_sdl.setAxis(g_pad, kRightTrigger, wb::pressureToTrigger(gas.load()));
+    g_sdl.setAxis(g_pad, kLeftTrigger, wb::pressureToTrigger(brake.load()));
+    for (int b = 0; b < kPadButtonCount; ++b) g_sdl.setButton(g_pad, b, b == 0 ? hand.load() : b == 7 && horn.load());   // A: handbrake, left stick: horn / nitro
+    g_padNeutral = false;
+    return true;
 }
 bool mirrorControllerToPad(uint64_t now) {
     if (!g_pad || !g_mirrorAt || now - g_mirrorAt > 200 || g_menuUiNow.load()) return false;
@@ -3701,6 +3746,7 @@ void runWheel() {
             std::copy(std::begin(g_cfg.lookButton), std::end(g_cfg.lookButton), std::begin(g_live.lookButton));
             g_live.profileButton = g_cfg.profileButton;
             g_live.tvButton = g_cfg.tvButton;
+            g_live.replayButton = g_cfg.replayButton;
             g_live.cameraKeys=g_cfg.cameraKeys;
             g_live.binds=g_cfg.binds;
             g_live.cameraCycle={g_cfg.cam.enabled,int(std::lround(g_cfg.cam.gameViews)),g_cfg.cam.headTracking};
@@ -3754,7 +3800,8 @@ void runWheel() {
         const bool calibrating = g_calibrating.load();
         if (g_wheel && g_reloadPedals.exchange(false)) loadPedalSetup(g_setup.profile, false);
         const bool wasPausedForPad = g_wheelPaused.load();
-        const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !wasPausedForPad;
+        const bool replaying = replaylink::on.load();                // a replay drives; the wheel and pedals rest
+        const bool driving = live && !calibrating && (!g_cfg.onlyWhenDriving || g_driving.load()) && !wasPausedForPad && !replaying;
         if (age > kHeartbeatReleaseMs && !keepThroughPause) {
             // No ticks (paused, loading, or this copy was reloaded): give the
             // wheel back so a reloaded copy can take exclusive access.
@@ -3771,6 +3818,7 @@ void runWheel() {
         }
         if (driving != wasDriving) {
             log(driving ? L"In the driver seat: wheel active."
+                        : replaying ? L"Replay: wheel neutral, forces off."
                         : g_wheelPaused.load() ? L"Controller in use: wheel neutral, forces off."
                                                : L"Not driving: wheel neutral, forces off.");
             wasDriving = driving;
@@ -4203,6 +4251,7 @@ void runWheel() {
         }
         if (rawDown(g_live.profileButton)) vHeld|=1u<<wb::bind::kProfileNext;
         if (rawDown(g_live.tvButton)) vHeld|=1u<<wb::bind::kTvCameras;
+        if (rawDown(g_live.replayButton)) vHeld|=1u<<wb::bind::kReplay;
         static uint32_t vLast=0;
         const uint32_t vPressed=vHeld&~vLast;
         if (g_padGears.load() && !g_menuOpenNow.load()) {      // Shift up / down mapped to two controller buttons or a key
@@ -4211,6 +4260,25 @@ void runWheel() {
         }
         if (((vPressed>>wb::bind::kProfileNext)&1) && !calibrating && !g_menuOpenNow.load()) g_profilePresses.fetch_add(1);
         if (((vPressed>>wb::bind::kTvCameras)&1) && !calibrating && !g_menuOpenNow.load() && g_driving.load()) g_tvPresses.fetch_add(1);
+        if (((vPressed>>wb::bind::kReplay)&1) && live && !calibrating && !g_menuOpenNow.load()) replaylink::presses.fetch_add(1);
+        {   // While it runs, the wheel's D-pad and its A and B work it (a controller's do through the menu's way).
+            static uint32_t hatWas=~0u;
+            uint32_t d=0;
+            if (replaying && ok && !g_menuOpenNow.load()) {
+                const DWORD a=ws.rgdwPOV[0];
+                const bool hat=LOWORD(a)!=0xFFFF;
+                d|=(hat && (a>=31500 || a<=4500)) || rawDown(g_live.buttonSource[11]) ? 1u : 0u;
+                d|=(hat && a>=13500 && a<=22500) || rawDown(g_live.buttonSource[12]) ? 2u : 0u;
+                d|=(hat && a>=22500 && a<=31500) || rawDown(g_live.buttonSource[13]) ? 4u : 0u;
+                d|=(hat && a>=4500 && a<=13500) || rawDown(g_live.buttonSource[14]) ? 8u : 0u;
+                d|=rawDown(g_live.buttonSource[0]) ? 16u : 0u;
+                d|=rawDown(g_live.buttonSource[1]) ? 32u : 0u;
+                static const int kKeys[6]={wb::padmenu::kUp,wb::padmenu::kDown,wb::padmenu::kLeft,wb::padmenu::kRight,wb::padmenu::kConfirm,wb::padmenu::kBack};
+                std::lock_guard<std::mutex> lock(g_padKeyLock);
+                for (int i=0;i<6;++i) if (((d&~hatWas)>>i)&1 && g_padKeys.size()<64) g_padKeys.push_back({kKeys[i],false});
+                hatWas=d;
+            } else hatWas=~0u;
+        }
         vLast=vHeld;
         constexpr int kVirt=100000;   // a camera key with only a key / combo / second button
         wb::cam::Bindings camKeys=g_live.cameraKeys;
@@ -4248,7 +4316,8 @@ void runWheel() {
             if (fns) g_carFnPressed.fetch_or(fns);
         }
         if (!g_wheel && g_pad) {
-            if (mirrorControllerToPad(now)) {
+            if (replayToPad(now)) {
+            } else if (mirrorControllerToPad(now)) {
                 static bool said = false;
                 if (!said) { said = true; log(L"Controller: no wheel connected; it drives through Wheel Bridge's virtual pad, and the menu."); }
                 g_padNeutral = false;
@@ -4262,7 +4331,7 @@ void runWheel() {
                 g_clutchIn.store(false);
                 g_clutchPct.store(0.0f);
             }
-            if (!g_padNeutral) { writeNeutral(); log(L"Input lost; gamepad set to neutral."); }
+            if (!replayToPad(now) && !g_padNeutral) { writeNeutral(); log(L"Input lost; gamepad set to neutral."); }
             stopForces();
             if (!failingSince) failingSince = now;
             else if (now - failingSince > 3000) {
@@ -4639,6 +4708,7 @@ void runWheel() {
                     g_sdl.setButton(g_pad, b, down);
                 }
                 g_padNeutral = false;
+            } else if (replayToPad(now)) {
             } else if (mirrorControllerToPad(now)) {
                 // The wheel isn't driving the pad (controller in use, or on foot): the controller is.
                 static bool said = false;
@@ -4905,7 +4975,7 @@ void runWheel() {
                 gyrosteer::stickAt.store(now);
             }
         }
-        dsout::update(live && g_driving.load(), now);      // (driving is false once the controller has paused the wheel)
+        dsout::update(live && g_driving.load() && !replaying, now);      // (driving is false once the controller has paused the wheel)
         pumpMessages();
         // Wake on any controller report. Shorten the fallback only for
         // active polled inputs or a driver that refused event notification.
@@ -5042,6 +5112,7 @@ struct CallSlot {
     uint8_t* gb = nullptr;
     int32_t hi = 0, lo = 0;
     bool cut = false;  // no drive this update (the game tried to reverse on the brake)
+    bool freed = false;  // the same for a replay: the clutch was in, or it was in neutral
 };
 CallSlot g_slots[64];
 CallSlot* mySlot() {
@@ -5427,9 +5498,28 @@ void padGearCore(wb::hook::Regs* r, uint8_t* gb) {
     if (!slot || !g_afterStub) return;
     int newLo = 0, newHi = 0;
     wb::heldLimits(o.held, in.first, lo, true, newLo, newHi);       // 1st keeps the game's reverse: stop, then hold the brake
-    slot->cut = false; slot->ret = r->ret; slot->gb = gb; slot->hi = hi; slot->lo = lo;
+    slot->cut = slot->freed = false; slot->ret = r->ret; slot->gb = gb; slot->hi = hi; slot->lo = lo;
     gbInt(gb, kGbHighest) = newHi;
     gbInt(gb, kGbLowest) = newLo;
+    r->ret = g_afterStub;
+}
+
+// A replay: the gear the car was in then, held by the same limits. The revs and
+// the pull are the game's own.
+void replayGearCore(wb::hook::Regs* r, uint8_t* gb) {
+    const int gear = replaylink::gear.load(std::memory_order_relaxed);
+    const int count = gbInt(gb, kGbCount), first = gbInt(gb, kGbFirst), reverse = gbInt(gb, kGbReverse), engaged = gbInt(gb, kGbEngaged);
+    const int hi = gbInt(gb, kGbHighest), lo = gbInt(gb, kGbLowest);
+    if (gear < 0 || count < 2 || count > 16 || first < 0 || first >= count || engaged < 0 || engaged >= count || hi < 0 || hi >= count || lo < 0 || lo >= count) return;
+    if (gear == 0 && (reverse < 0 || reverse >= count)) return;
+    const int held = gear == 0 ? reverse : std::clamp(first + gear - 1, first, std::max(first, hi));
+    const bool freed = replaylink::freed.load(std::memory_order_relaxed);
+    quickenShift(gb, held, freed);
+    CallSlot* slot = mySlot();
+    if (!slot || !g_afterStub) return;
+    slot->cut = false; slot->freed = freed; slot->ret = r->ret; slot->gb = gb; slot->hi = hi; slot->lo = lo;
+    gbInt(gb, kGbHighest) = held;
+    gbInt(gb, kGbLowest) = held;
     r->ret = g_afterStub;
 }
 
@@ -5452,6 +5542,18 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
             gbInt(gb, kGbDrive) = g_savedDrive.load();
     }
     if (!g_driving.load(std::memory_order_relaxed)) return;
+    if (replaylink::on.load(std::memory_order_relaxed)) {
+        g_gearFromGame.store(true, std::memory_order_relaxed);          // afterwards: on in the gear the car is in
+        if (uint8_t* mine = g_playerGbPub.load(std::memory_order_relaxed)) {
+            const int oj = regs ? g_ownerReg.load(std::memory_order_relaxed) : -1;
+            if (regs && gb == mine) noteRegs(gb, regs, true);
+            if (followPlayerGearbox(gb, mine, oj >= 0 ? regs[oj] : 0, GetTickCount64())) {
+                publishRevs(r, gb);
+                replayGearCore(r, gb);
+            }
+        }
+        return;
+    }
     if (g_wheelPaused.load(std::memory_order_relaxed)) {
         g_gearFromGame.store(true, std::memory_order_relaxed);
         // Keep position matching and owner telemetry alive even if the driver
@@ -5633,6 +5735,7 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
     // Brake only brakes: if the game wants reverse while a forward gear is
     // held (brake held when stopped), it gets no drive, so it cannot creep.
     slot->cut = !brakeReverses && !rev && !st.neutral && wanted == reverse && reverse >= 0;
+    slot->freed = false;
     slot->ret = r->ret;
     slot->gb = gb;
     slot->hi = hiGame;
@@ -5653,10 +5756,12 @@ uint64_t gearAfter() {
     uint8_t* gb = slot->gb;
     gbInt(gb, kGbHighest) = slot->hi;
     gbInt(gb, kGbLowest) = slot->lo;
-    if ((g_clutchIn.load(std::memory_order_relaxed) || g_neutral.load(std::memory_order_relaxed) ||
-         g_stalled.load(std::memory_order_relaxed) || slot->cut) &&
-        !g_padGears.load(std::memory_order_relaxed) &&
-        g_manualActive.load(std::memory_order_relaxed)) {
+    if (slot->freed ||
+        ((g_clutchIn.load(std::memory_order_relaxed) || g_neutral.load(std::memory_order_relaxed) ||
+          g_stalled.load(std::memory_order_relaxed) || slot->cut) &&
+         !g_padGears.load(std::memory_order_relaxed) &&
+         !replaylink::on.load(std::memory_order_relaxed) &&
+         g_manualActive.load(std::memory_order_relaxed))) {
         // Never remember our own "no drive" as the game's value.
         const int32_t current = gbInt(gb, kGbDrive);
         if (current != 3) g_savedDrive.store(current);
@@ -6790,7 +6895,7 @@ void gameCarTick(const Entity& veh, bool driving, double speed) {
 struct DashInputs { bool wheel = true; float throttle = 0, brake = 0, clutch = 0, steer = 0; };
 DashInputs dashInputs(uint64_t now) {
     DashInputs d;
-    d.wheel = g_wheelConnected.load() && !g_wheelPaused.load();
+    d.wheel = g_wheelConnected.load() && !g_wheelPaused.load() && !replaylink::on.load();
     if (d.wheel) {
         d.throttle = std::clamp(g_padThrottle.load(), 0.0f, 1.0f);
         d.brake = std::clamp(g_padBrake.load(), 0.0f, 1.0f);
@@ -6964,7 +7069,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7013,6 +7118,7 @@ int bindIdOf(const Item& it) {
     for (int k = 0; k < 3; ++k) if (it.button == &c.lookButton[k]) return wb::bind::kLookLeft + k;
     if (it.button == &c.profileButton) return wb::bind::kProfileNext;
     if (it.button == &c.tvButton) return wb::bind::kTvCameras;
+    if (it.button == &c.replayButton) return wb::bind::kReplay;
     return -1;
 }
 bool padIsSony() { return g_padVid.load() == 0x054C || g_padVid.load() == 0; }
@@ -7041,7 +7147,7 @@ const MenuGroup kGroups[] = {
      {"Steering", "Force feedback", "*preset", "Simulation", "DualSense"}},
     {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists and the handbrake.",
      {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake"}},
-    {"View", "camera", "First-person camera, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Camera", "Cabin"}},
+    {"View", "camera", "Watch your last drive again, first-person and TV cameras, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Replay", "Camera", "Cabin"}},
     {"HUD", "speedo", "Speedometer, RPM LEDs, telemetry and SimHub output. EDIT HUD (or H) moves them with the mouse.", {"Speedometer", "RPM LEDs", "Telemetry"}},
     {"Button mapping", "buttons", "Every wheel and shifter button: gears, car functions, cameras, controller buttons, and the button test.",
      {"Gear buttons", "Car buttons", "Camera buttons", "Controller buttons", "Button test"}},
@@ -7083,6 +7189,12 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Recording view", "A fixed camera inside the car for filming, on top of any view you drive in: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat or dashboard. Map Next recording view to a button to switch while you drive. Always off when the game starts."},
     {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
+    {"Replay", "Your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras."},
+    {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. Enter or Cross: pause. Left / Right: 5 seconds back or on. Down: slow motion. Up: the next camera. Backspace or Circle: out, and your car is back where it stood."},
+    {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
+    {"How far back", "How many of the last minutes a replay shows. Standing about at the start and the end is left out."},
+    {"Filmed by", "The camera a replay starts with. Up, or your Next TV camera mode button, changes it while it runs."},
+    {"Keep the last minutes", "Wheel Bridge remembers your driving while you drive, in memory only. Off: nothing is kept, and there is no replay."},
     {"Longest TV shot", "A shot ends when the car has gone by or can't be seen any more, and at the latest after about this many seconds."},
     {"TV zoom", "How close the cameras by the road zoom in on the car, and how close the drone looks."},
     {"Next recording view", "Shows the next recording view, and after the last one your own view again. Your driving view underneath doesn't change."},
@@ -7618,6 +7730,11 @@ void buildMenu() {
         num("Light over crests", L"Simulation", L"ExtensionLight", &c.ffb.extensionLight, 1, 0, 100, 5, "%", 0),
         num("Suspension texture", L"Simulation", L"SuspensionTexture", &c.ffb.suspTexture, 1, 0, 100, 5, "%", 0),
         num("Surface feel", L"Simulation", L"SurfaceFeel", &c.ffb.surfaceFeel, 1, 0, 100, 5, "%", 0),
+        head("Replay"),
+        Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
+        num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
+        num("Filmed by", L"Replay", L"Camera", &c.replay.camera, 1, 0, wb::tv::kModes - 1, 1, "", 0),
+        tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
         head("Camera"),
         sub("Camera settings"),
         tog("Wheel Bridge cameras", L"Camera", L"Enabled", &c.cam.enabled),
@@ -7791,6 +7908,7 @@ void buildMenu() {
         btn("Return to game view", L"CameraGame", &c.cameraKeys.game, L"Buttons"),
         btn("Next recording view", L"CameraRecord", &c.cameraKeys.record, L"Buttons"),
         btn("Next TV camera mode", L"TvCameras", &c.tvButton, L"Buttons"),
+        btn("Replay on / off", L"Replay", &c.replayButton, L"Buttons"),
         sub("Look around"),
         num("Wheel D-pad", L"Buttons", L"WheelDpad", &c.povDpad, 1, 0, 2, 1, "", 0),
         btn("Look left", L"LookLeft", &c.lookButton[0], L"Buttons"),
@@ -8106,6 +8224,7 @@ std::string itemValue(const Item& it, bool learning) {
         static const char* modes[]={"Custom","Off","Street","Training"};
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
+    if (it.value == &g_cfg.replay.camera) { const int m = std::clamp(static_cast<int>(std::lround(g_cfg.replay.camera)), 0, wb::tv::kModes - 1); return m ? wb::tv::kModeNames[m] : "Your own view"; }
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -8584,6 +8703,7 @@ void toast(const char* text) {
 // gives the car, the camera and the driver back the way getting out does.
 void showModLabel() { std::snprintf(g_modLabel, sizeof(g_modLabel), "Wheel Bridge: %s", g_modOff.load() ? "Off" : "On"); }
 void setModOff(bool off) {
+    if (off && replay::active()) { replay::leave(); toast("Leaving the replay first"); return; }
     if (g_modOff.exchange(off) == off) return;
     showModLabel();
     iniWrite(L"Menu", L"Off", off ? L"1" : L"0", iniFile().c_str());
@@ -9227,6 +9347,11 @@ void runAction(int action) {
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActModOff: setModOff(!g_modOff.load()); break;
+        case kActReplay:
+            replaylink::presses.fetch_add(1);
+            if (g_menuDirty) { saveMenu(); g_menuDirty = false; }
+            g_menuOpen = false;
+            break;
         case kActAdvanced:
             g_showAdvanced = !g_showAdvanced;
             std::snprintf(g_advancedLabel, sizeof(g_advancedLabel), "Show advanced settings: %s", g_showAdvanced ? "On" : "Off");
@@ -9577,7 +9702,7 @@ void learnButton() {
 // Advanced settings: off, each page shows only its main settings (these
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
-    static const char* const kPages[] = {"Profiles", "DualSense", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
+    static const char* const kPages[] = {"Profiles", "Replay", "DualSense", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
                                          "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
@@ -9588,7 +9713,7 @@ bool basicItem(int page, const Item& it) {
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
-        "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Next TV camera mode", "TV cameras", "Longest TV shot", "TV zoom", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
+        "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Next TV camera mode", "Replay on / off", "TV cameras", "Longest TV shot", "TV zoom", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
@@ -9735,6 +9860,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL isWithAlt, BOOL wasDownBefore, BOOL
         if (!wasDownBefore) setModOff(!g_modOff.load());
         return;
     }
+    if (replay::active() && !g_menuOpen && !menuKey && g_guideStep < 0) { replay::key(key, wasDownBefore != FALSE); return; }
     if (g_edit.active) {
         if (!wasDownBefore && (key==VK_ESCAPE || key==VK_BACK || menuKey || key==VK_RETURN))
             finishLayout(key==VK_RETURN && !menuKey);
@@ -10692,7 +10818,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_tvMode || it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_tvMode || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -10749,6 +10875,7 @@ std::string categorySummary(int header) {
         return std::string("Steering assist: ") + modes[std::clamp(int(c.gear.driftMode),0,3)];
     }
     if (name == "Telemetry") return c.tele.enabled ? "On" : (c.gear.driftMode==3 ? "Coach" : "Off");
+    if (name == "Replay") return c.replay.keep ? "The last " + std::to_string(static_cast<int>(c.replay.minutes)) + " min" : "Off";
     if (name == "Camera") return !c.cam.enabled ? "Game only" : (c.cam.headTracking ? "+ cockpit, head tracking" : "+ cockpit");
     if (name == "Gear buttons" || name == "Car buttons" || name == "Camera buttons" || name == "Controller buttons") return countSet(header);
     if (name == "Handbrake") return c.shifterHbAnalog ? "Analog" : "On / off";
@@ -10857,7 +10984,7 @@ const char* pageIcon(const char* label) {
     if (label == g_carHeader || l == "Profiles") return "preset";
     if (l == "Handbrake" || l == "Gear buttons") return "shifter";
     if (l == "Car buttons") return "carfn";
-    if (l == "Camera buttons") return "camera";
+    if (l == "Camera buttons" || l == "Replay") return "camera";
     if (l == "Controller buttons" || l == "DualSense") return "buttons";
     if (l == "Assists") return "assist";
     if (l == "Gearbox & clutch") return "gearbox";
@@ -10879,7 +11006,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_tvMode || it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_tvMode || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
@@ -11246,7 +11373,7 @@ void drawMenu() {
     if (g_profilePresses.exchange(0) && !g_menuOpen) profiles::next();
     profiles::tick();
     g_menuOpenNow.store(g_menuOpen);
-    g_menuUiNow.store(g_menuOpen || g_guideStep >= 0);
+    g_menuUiNow.store(g_menuOpen || g_guideStep >= 0 || replay::active());
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
     roadCaptureStatus();
@@ -12345,7 +12472,7 @@ void cabinStickTick() {
 // A controller drives (the wheel is paused, or there is none): the driver, the cabin
 // and the camera are left to the game. `Long`: for three seconds, so switching to
 // and fro doesn't look everything up again each time.
-bool padDrives() { return g_wheelPaused.load() || !g_wheelConnected.load(); }
+bool padDrives() { return g_wheelPaused.load() || !g_wheelConnected.load() || replaylink::on.load(); }   // (in a replay the car's own inputs move them)
 bool padDrivesLong() {
     static uint64_t since = 0;               // (script thread only)
     if (!padDrives()) { since = 0; return false; }
@@ -12540,7 +12667,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         if (!n.coords(veh, at)) { tvHide(n); return; }
         if (g_phoneUp.load()) c.phoneAt = now;
         const bool ours = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) || flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
-        tvTick(n, veh, tv, !flag(kIsAimCamActive, {}) && !(c.phoneAt && now - c.phoneAt < 1000) && (g_tv.rendering || ours), {at[0], at[1], at[2]});
+        tvTick(n, veh, tv, !replay::moving() && !flag(kIsAimCamActive, {}) && !(c.phoneAt && now - c.phoneAt < 1000) && (g_tv.rendering || ours), {at[0], at[1], at[2]});
         return;
     }
     if (g_tv.cam >= 0 || g_tv.rendering) tvHide(n);
@@ -14068,6 +14195,8 @@ struct ScriptNitroScan {
 #include "SteerStudy.inl"
 #endif
 
+#include "Replay.inl"
+
 Natives loadNatives() {
     Natives n;
     HMODULE hook = GetModuleHandleW(L"ViceHook.dll");
@@ -14173,7 +14302,7 @@ void onPluginUnload() {
     finishRoadCapture();
     trackShutdown();
     if (g_natives && g_cockpit.cam >= 0) cockpitOff(*g_natives);   // the game's camera back
-    if (g_natives) { recordHide(*g_natives); tvHide(*g_natives); }
+    if (g_natives) { replay::drop(*g_natives); recordHide(*g_natives); tvHide(*g_natives); }
     recordSave();
     if (g_stalled.load() && g_natives && g_reloadVeh.valid() && g_reloadVeh==g_stalledVeh) {
         g_natives->engineOn(g_reloadVeh, false, true, false);
@@ -14682,6 +14811,7 @@ void scriptMain() {
             gamefp::release();
             if (g_cockpit.cam >= 0 && natives.ok) cockpitOff(natives);   // the new copy shows its own
             if ((g_tv.cam >= 0 || g_tv.rendering) && natives.ok) tvHide(natives);
+            if (natives.ok) replay::drop(natives);
             waitMs(500);
             continue;
         }
@@ -14773,9 +14903,10 @@ void scriptMain() {
                         const bool havePos = natives.has(kGetEntityCoords) && natives.coords(veh, pos);
                         carLinkTick(havePos ? pos : nullptr, speed);
                     }
-                    tyreTick(driving, speed);
+                    const bool replaying = replay::active();     // it learns nothing from a car that is being led
+                    if (!replaying) tyreTick(driving, speed);
                     gameCarTick(veh, driving, speed);
-                    frontwheels::tick(driving, speed);
+                    if (!replaying) frontwheels::tick(driving, speed);
 #if WB_RESEARCH
                     frontwheels::carFacts(driving);
 #endif
@@ -14807,8 +14938,8 @@ void scriptMain() {
                         ageMs(sampleTime,g_revsAt.load())<200 && !g_menuUiNow.load()))
                         log(fmt(L"Gearbox study %016llX: two stock upshifts observed. Factory type unknown.",
                             static_cast<unsigned long long>(g_profileModel)));
-                    if (driving) { stallLogic(natives, veh, speed); rollTick(natives, veh, speed); clutchShockTick(natives, veh); }
-                    if (driving) carFunctions(natives, veh, speed);
+                    if (driving && !replaying) { stallLogic(natives, veh, speed); rollTick(natives, veh, speed); clutchShockTick(natives, veh); }
+                    if (driving && !replaying) carFunctions(natives, veh, speed);
                     if (driving) camVeh = veh;
                     // Hurt: the game rumbles a heartbeat on the gamepad, which
                     // the wheel should not feel. Checked twice a second.
@@ -14854,7 +14985,8 @@ void scriptMain() {
                             g_scriptNitro.tick(nitroNow, t);
                         }
                     }
-                    if (driving && natives.dynamics) {
+                    if (replaying) physicsSession = 0;           // afterwards it starts anew
+                    if (driving && natives.dynamics && !replaying) {
                         const uint64_t now = GetTickCount64();
                         const float h = natives.heading(veh);
                         const int mode=int(g_cfg.gear.driftMode);
@@ -15303,8 +15435,9 @@ void scriptMain() {
                     }
                 }
             }
-            directTick(natives, driving);
-            gyroTick(natives, driving);
+            const bool replaying = replay::tick(natives, camVeh, ped, driving, speed);
+            directTick(natives, driving && !replaying);
+            gyroTick(natives, driving && !replaying);
             if(driving&&gearSlot.enabled.load())gearboxTick(natives,camVeh,speed);
 #if WB_RESEARCH
             carresearch::tick(natives,camVeh,driving,speed);
@@ -15351,7 +15484,7 @@ void scriptMain() {
             driverpose::headTick(natives, ped, driving);
             driverpose::tick(natives, camVeh, ped, driving);
             radarTick(natives, camVeh);
-            simhubTick(natives, camVeh, speed);
+            simhubTick(natives, replaying ? Entity{} : camVeh, speed);
             nativeSwingTick(natives, camVeh, camStart);
             gameLookTick(natives, camVeh, camStart);
             const double camEnd = hudSeconds();
@@ -15403,6 +15536,7 @@ void scriptMain() {
 #endif
         // (the small gear box at the bottom right is gone: the gear shows in the speedometer)
         drawWheelStatus();
+        replay::draw();
         // Changes save themselves a moment after they are made, so a reload
         // (Insert, or an update) never loses them.
         {

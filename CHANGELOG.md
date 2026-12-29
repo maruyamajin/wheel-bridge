@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
 - **TV cameras** (View > Camera, new): your car filmed from outside while you drive, cut like a race broadcast.
   - **Director** mixes everything and cuts by itself. **Trackside** puts cameras beside the road, some low, some up high, that follow the car, zoom with it and hand over when it has gone by. **Drone** flies behind or beside. **On the car** shows the wheels, nose, roof and tail.
   - They find their own places on any road: on the ground, beside the lanes, with the car in sight. In a tunnel or a tight street the drone or a car mount takes over.

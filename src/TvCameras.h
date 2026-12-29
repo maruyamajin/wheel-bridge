@@ -25,6 +25,7 @@ inline bool flying(Kind k) { return k == kFollow || k == kBeside; }
 struct Car {
     Vec pos, vel, forward{0, 1, 0};
     double turn = 0;
+    Vec (*line)(double t, Vec* heading) = nullptr;     // a replay knows where it goes: the place `t` seconds from now
     double speed() const { return std::hypot(vel.x, vel.y); }
 };
 // The car's body around its own origin; for one the game doesn't describe, a usual car.
@@ -46,6 +47,7 @@ inline Vec rightOf(const Vec& f) { return {f.y, -f.x, 0}; }
 // Where the car is `t` seconds from now, and which way it goes then: the turn it
 // is in, which fades (nobody holds a corner for ever).
 inline Vec ahead(const Car& c, double t, Vec* heading = nullptr) {
+    if (c.line) return c.line(t, heading);
     Vec p = c.pos, d = flatForward(c);
     const double v = c.speed(), turn = std::clamp(c.turn, -1.0, 1.0), climb = std::clamp(c.vel.z, -4.0, 4.0);
     const double step = 0.1;

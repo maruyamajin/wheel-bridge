@@ -158,6 +158,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
     TvCam& c = g_tv;
     const uint64_t now = GetTickCount64();
     const double t = hudSeconds(), dt = std::clamp(c.lastT > 0 ? t - c.lastT : 0.02, 0.0, 0.2);
+    const double pace = replay::pace(), world = dt * pace;      // a replay in slow motion: a shot is as long as the driving in it
     if (!clear) { if (c.cam >= 0 || c.rendering) tvHide(n); return; }
     c.lastT = t;
     if (!(veh == c.veh)) { tvHide(n); c.lastT = t; c.veh = veh; c.drone.reset(); tvBody(n); }
@@ -171,7 +172,8 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         vcells({0, 1, 0}, a, b);
         if (vecOf(n.run(kGetOffsetInWorld, {veh.a, veh.b, a, b}), w)) car.forward = w - pos;
     }
-    c.drone.step(car, dt);
+    if (replay::active()) { car.line = replay::line; car.vel = replay::speed(); }
+    c.drone.step(car, world);
     const wb::cam::Vec roof = pos + wb::cam::Vec{0, 0, c.body.top + 0.35};
     if (mode != c.mode || (!c.rendering && !c.pending)) { c.mode = mode; tvNext(mode); }
 
@@ -189,7 +191,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         if (kind == kMount) c.seen = 1;
         else if (now - c.rayAt >= 150) { c.rayAt = now; c.seen = tvClear(n, eye, roof, veh); }
         const double longest = c.stopgap ? std::min(4.0, double(g_cfg.cam.tvShot)) : double(g_cfg.cam.tvShot);
-        const Shot::End end = c.shot.step(car, c.seen, dt, longest);
+        const Shot::End end = c.shot.step(car, c.seen, world, longest);
         if (end && !c.pending && !g_menuOpen) {
             if (c.shots <= 40) log(fmt(L"TV cameras: next (%hs, after %.1f s).", kEndNames[end], c.shot.age));
             tvNext(mode);
@@ -200,7 +202,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         } else if (flying(kind)) {
             // From where it is to where it will be when this glide ends.
             constexpr uint64_t kGlide = 120;
-            if (n.has(kSetCamActiveWithInterp) && now + 8 >= c.glideAt) {
+            if (n.has(kSetCamActiveWithInterp) && now + 8 >= c.glideAt && pace > 0.9) {      // (slowed down it keeps its place from the car: a glide would stutter)
                 if (c.spare < 0) c.spare = tvMake(n, eye, tvDroneFov());
                 if (c.spare >= 0) {
                     Drone then = c.drone;
