@@ -5807,6 +5807,14 @@ void gearCore(wb::hook::Regs* r, const uint64_t* regs) {
         wb::dropToFirstForReverse(speed, g_padBrake.load(std::memory_order_relaxed), g_padThrottle.load(std::memory_order_relaxed)))
         st.held = first;
     held = rev ? reverse : std::clamp(st.held, std::max(first, loGame), std::max(first, hiGame));
+    // In reverse the game gives its gearbox the gas below zero (-1 .. 0, recorded
+    // 23 December). Pressed as the car's own pedal it comes above zero, and a
+    // gearbox in reverse then stays open: the engine revs, no wheel turns.
+    if (rev && !st.neutral && throttle > 0.0f) {
+        wb::hook::setXmm(r, 1, -throttle);
+        static bool said = false;
+        if (!said) { said = true; log(L"Gearbox: in reverse the gas is handed on as the game does it (below zero)."); }
+    }
     quickenShift(gb, held, g_clutchIn.load(std::memory_order_relaxed) || st.neutral);
     g_held.store(held, std::memory_order_relaxed);
     g_dgHeld.store(held, std::memory_order_relaxed);

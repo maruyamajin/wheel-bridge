@@ -18,6 +18,7 @@ static uint64_t g_stub = 0;
 static thread_local uint64_t t_ret = 0;
 static thread_local uint8_t* t_gb = nullptr;
 static int g_before = 0, g_after = 0;
+static bool g_reverse = false;
 static float g_seenThrottle = 0, g_seenEngine = 0, g_seenTop = 0;
 static uint64_t g_seenCallee[kCalleeCount] = {};
 
@@ -28,6 +29,7 @@ extern "C" MSABI void before(Regs* r) {
     g_seenTop = savedXmm(r, 3);
     std::memcpy(&g_seenEngine, stackArg(r, 4), 4);
     std::memcpy(g_seenCallee, calleeSaved(r), sizeof(g_seenCallee));
+    if (g_reverse) setXmm(r, 1, -g_seenThrottle);
     int32_t three = 3;
     std::memcpy(gb + 0xd8, &three, 4);
     std::memcpy(gb + 0xdc, &three, 4);
@@ -117,6 +119,14 @@ int main() {
     std::memcpy(&fnThrottle, gb + 0x108, 4); std::memcpy(&fnTop, gb + 0x10c, 4); std::memcpy(&fnEngine, gb + 0x110, 4);
     CHECK(fnThrottle == 0.25f && fnTop == 628.3f && fnEngine == 400.0f);
     CHECK(g_seenThrottle == 0.25f && g_seenEngine == 400.0f);
+
+    // The gas below zero for reverse: the function gets the changed value, the rest as it was.
+    g_reverse = true;
+    call_known(fn, gb, after);
+    std::memcpy(&fnThrottle, gb + 0x108, 4); std::memcpy(&fnTop, gb + 0x10c, 4); std::memcpy(&fnEngine, gb + 0x110, 4);
+    CHECK(fnThrottle == -0.25f && fnTop == 628.3f && fnEngine == 400.0f);
+    for (int i = 0; i < kCalleeCount; ++i) CHECK(after[i] == known[i]);
+    g_reverse = false;
 
     // Layout detection: this thunk, an older one (frame 0x88), something else.
     CHECK(thunkLayout(block + kBlockCodeOffset) == 2);
