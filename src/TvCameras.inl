@@ -247,7 +247,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         const Place p = place(car, c.want, c.attempt++, c.side);
         double z = 0;
         if (!tvGround(n, {p.at.x, p.at.y, p.aim.z}, z) || !groundOk(car, p, z)) continue;
-        const wb::cam::Vec eye{p.at.x, p.at.y, z + p.height};
+        const wb::cam::Vec eye{p.at.x, p.at.y, standAt(p, z)};
         if (!p.roadOk && n.has(kPointOnRoad)) {
             uint64_t a, b;
             vcells({eye.x, eye.y, z}, a, b);
@@ -257,7 +257,8 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         const int seen = tvClear(n, eye, roof, veh);
         if (seen < 0 && !c.rayTold) { c.rayTold = true; log(L"TV cameras: the game can't say what is in the way; placed without checking."); }
         if (seen == 0) continue;
-        if (!p.roadOk && tvClear(n, eye, p.aim + wb::cam::Vec{0, 0, c.body.top + 0.6}, veh) == 0) continue;   // and where it goes by
+        // And the doors where it goes by, not only the roof: a guard rail or a low wall would hide the car.
+        if (!p.roadOk && tvClear(n, eye, p.aim + wb::cam::Vec{0, 0, 0.1}, veh) == 0) continue;
         tvCut(n, veh, car, c.want, eye);
         return;
     }

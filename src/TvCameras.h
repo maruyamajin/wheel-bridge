@@ -90,6 +90,10 @@ inline bool groundOk(const Car& c, const Place& p, double z) {
     return std::isfinite(z) && std::fabs(z - c.pos.z) < 3.0 + 0.15 * off;
 }
 
+// How high it stands on ground at `z`: where the ground drops away beside the road, as
+// high over the road as elsewhere, or a guard rail would hide the car.
+inline double standAt(const Place& p, double z) { return std::max(z, p.aim.z - 0.5) + p.height; }
+
 // The drone's place from the car, in world axes. `heading`: a direction that lags the car's.
 struct Drone {
     Vec heading{};

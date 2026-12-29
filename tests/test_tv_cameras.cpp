@@ -24,6 +24,10 @@ int main() {
         const Place p = place(c, kRoadside, 0, 1);
         assert(groundOk(c, p, 29.5) && groundOk(c, p, 35) && !groundOk(c, p, 80) && !groundOk(c, p, -20) && !groundOk(c, p, NAN));
     }
+    {   // beside a drop: still over the road, on a bank: over the bank
+        const Place p = place(c, kRoadside, 0, 1);
+        assert(std::fabs(standAt(p, 26) - (p.aim.z + 1.2)) < 1e-9 && std::fabs(standAt(p, 33) - 34.7) < 1e-9);
+    }
     {   // the drone: behind, lagging in a corner, never closer than the car is long
         Drone d; Body b; for (int i = 0; i < 100; ++i) d.step(c, 0.03);
         Vec o = d.offset(kFollow, b, false, 1); assert(o.y < -9 && o.z > 3 && std::fabs(o.x) < 1.1);
