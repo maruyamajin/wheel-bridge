@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.6-beta (2026-12-30)
 
 - **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad down** on a DualSense (Xbox: View + D-pad down), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.
   - Every replay has a picture: a photo from the first time you watched it, or a map of the way you drove, with its drifts and hits.
