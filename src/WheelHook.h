@@ -41,6 +41,11 @@ inline float savedXmm(const Regs* r, int n) {
     return f;
 }
 
+// Changes it for the function: the entry thunk puts these back before going on.
+inline void setXmm(Regs* r, int n, float f) {
+    std::memcpy(reinterpret_cast<uint8_t*>(r) - 0x68 + 0x10 * n, &f, sizeof(f));
+}
+
 // The caller's own registers at the function's entry: rbx, rbp, rsi, rdi,
 // r12, r13, r14, r15 (index 0-7). Only valid with a thunk of layout 2.
 constexpr int kCalleeCount = 8;

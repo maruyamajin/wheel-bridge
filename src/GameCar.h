@@ -113,6 +113,7 @@ inline bool decodeEngine(const uint8_t* p, size_t n, Engine& e) {
     return true;
 }
 
+constexpr int kNitroAt = 0xA4, kFuelAt = 0xD4;    // floats in the drive part: how much is left
 struct Tanks {
     double nitro = 0;        // left, 0..1
     double fuel = 0, tank = 0;   // litres; tank 0: this vehicle has none
@@ -123,7 +124,7 @@ struct Tanks {
 inline bool decodeTanks(const uint8_t* p, size_t n, uint64_t engine, Tanks& out) {
     using namespace detail;
     if (!p || n < kDriveLen || !engine || ptr(p, 0xF0) != engine) return false;
-    const double nitro = at(p, 0xA4), tank = at(p, 0xD0), fuel = at(p, 0xD4);
+    const double nitro = at(p, kNitroAt), tank = at(p, 0xD0), fuel = at(p, kFuelAt);
     if (!in(nitro, -0.001, 1.001) || !in(tank, 0, 20000) || !in(fuel, -0.01, tank + 0.01)) return false;
     out.nitro = std::clamp(nitro, 0.0, 1.0);
     out.tank = tank;
@@ -177,6 +178,68 @@ inline double pedalControl(double pedal) {
     if (!(pedal > 0.0)) return 0.0;
     return 0.03 + 0.97 * std::min(1.0, pedal);
 }
+// And back: how far a pedal the game was asked for that way moves the car.
+inline double pedalOf(double control) { return control > 0.03 ? std::min(1.0, (control - 0.03) / 0.97) : 0.0; }
+// The car's own pedals (pressed past the controller) for what the driver does.
+// They aren't triggers: the brake only ever brakes and the gas drives in the
+// gear that is in, reverse too. A trigger means the other one going backward.
+// With the game's own gears it is the game that turns the brake trigger into
+// reverse: near standstill and backward its controls are left to do that (off).
+struct CarPedals { bool on = false; double gas = 0, brake = 0; };
+inline CarPedals carPedals(bool manual, bool reverseGear, double throttle, double brake, double rt, double lt, double forwardMs) {
+    auto unit = [](double v) { return v > 0.0 ? std::min(1.0, v) : 0.0; };
+    if (manual) return {true, unit(throttle), unit(reverseGear ? brake : std::max(brake, lt))};
+    if (forwardMs < -0.3 || (lt > 0.01 && forwardMs < 1.0)) return {};
+    return {true, unit(rt), unit(lt)};
+}
+// The car's "driving backward" flag: a byte of its driver inputs (part 0x0C).
+// On, the gas goes to the gearbox below zero and its clutch closes in reverse;
+// off, the clutch stays open there and only the engine revs (23 December).
+constexpr int kBackwardAt = 0x14E;
+// The clutch for reverse, closed by hand where the game leaves it open (Larp More
+// Better: its target stays 0 with the gas down). Once each physics step (about 140
+// a second): from where the game has it to closed in a third of a second.
+class ReverseClutch {
+public:
+    // What to set; `game` back unchanged when it is closed further already.
+    float step(bool on, float game) {
+        if (!on || !std::isfinite(game)) { at_ = 0; return game; }
+        at_ = std::min(1.0f, std::max(at_, std::clamp(game, 0.0f, 1.0f)) + 0.02f);
+        return std::max(game, at_);
+    }
+private:
+    float at_ = 0;
+};
+// Reverse on a game that ignores the controls. The ways to ask for it, tried in
+// turn while the gas is held and the car stands still; what moves it is kept.
+class ReverseWay {
+public:
+    enum { kFlag, kControls, kBoth, kFlagAlone, kWays };
+    // The gas pressed and the car's own pedals used?  Ours in kFlag and kFlagAlone.
+    bool pedals() const { return way_ == kFlag || way_ == kFlagAlone; }
+    bool flag() const { return way_ != kControls; }
+    bool controls() const { return way_ != kFlagAlone; }     // the triggers handed over as well
+    int way() const { return way_; }
+    bool found() const { return found_; }
+    // Each script tick in reverse. 1: this way moves the car (said once), -1: on to the next way, -2: the last one failed too, 0: nothing new.
+    int step(uint64_t now, double gas, double forwardMs, double speedMs) {
+        if (gas < 0.4 || now - last_ > 300) since_ = 0;
+        last_ = now;
+        if (found_ || gas < 0.4) return 0;
+        if (forwardMs < -0.6) { if (!since_ || !stood_) return 0; found_ = true; return 1; }
+        if (std::fabs(speedMs) > 0.6) { since_ = 0; stood_ = false; return 0; }     // still rolling forward
+        if (!since_) { since_ = now; stood_ = true; return 0; }
+        if (now - since_ < 1500) return 0;
+        since_ = now;
+        const bool last = way_ + 1 >= kWays;
+        way_ = last ? 0 : way_ + 1;
+        return last ? -2 : -1;
+    }
+private:
+    int way_ = kFlag;
+    bool found_ = false, stood_ = false;
+    uint64_t since_ = 0, last_ = 0;
+};
 // Does the car follow what it is asked for? Fed steady moments with the wheel
 // turned; decides after 40: 1 follows, -1 does not, 0 not known yet.
 class Follows {

@@ -191,5 +191,44 @@ int main() {
         assert(!f.step(0x2000, q, 5, 5210));                                              // the live one
         for (uint64_t t = 5240; t < 9000; t += 30) { q[1] = uint8_t(t / 30); assert(!f.step(0x2000, q, 5, t)); }
     }
+    {   // The car's own pedals. Reverse is the gas in reverse gear, never the brake (29 December, 22:14:48).
+        auto is = [](CarPedals p, bool on, double g, double b) { return p.on == on && (!on || (near_(p.gas, g, 1e-9) && near_(p.brake, b, 1e-9))); };
+        assert(is(carPedals(true, true, 1.0, 0, 0, 1.0, 0), true, 1, 0));                 // reverse gear, gas: the triggers say LT
+        assert(is(carPedals(true, true, 0, 0.6, 0.6, 0, -3), true, 0, 0.6));              // braking while rolling backward: the triggers say RT
+        assert(is(carPedals(true, false, 0.8, 0, 0.8, 0, 5), true, 0.8, 0) && is(carPedals(true, false, 0, 0.5, 0, 0.5, 5), true, 0, 0.5));
+        assert(is(carPedals(true, false, 0, 0, 0, 0.12, 20), true, 0, 0.12));             // engine braking
+        assert(is(carPedals(true, false, 0, 1, 0, 0, 0), true, 0, 1));                    // held at rest
+        assert(is(carPedals(false, false, 0, 1, 0, 1, 0), false, 0, 0) && is(carPedals(false, false, 0, 1, 1, 0, -4), false, 0, 0));   // the game's own gears: it reverses
+        assert(is(carPedals(false, false, 0, 1, 0, 1, 9), true, 0, 1) && is(carPedals(false, false, 1, 0, 1, 0, 0), true, 1, 0) && is(carPedals(true, false, NAN, -1, 0, 0, 0), true, 0, 0));
+    }
+    {   // Which way gets the car into reverse: tried in turn at rest, kept once it moves backward.
+        ReverseWay w; uint64_t t = 1000;
+        assert(w.pedals() && w.flag() && w.controls());
+        for (int i = 0; i < 100; ++i) assert(w.step(t += 30, 0.1, 0, 0) == 0);            // no gas: nothing is judged
+        for (int i = 0; i < 40; ++i) assert(w.step(t += 30, 1, 0.2, 0.2) == 0);
+        for (int i = 0; i < 20; ++i) assert(w.step(t += 30, 1, 3, 3) == 0);               // rolling forward says nothing
+        assert(w.way() == ReverseWay::kFlag);
+        int r = 0, n = 0;
+        while (!(r = w.step(t += 30, 1, 0, 0))) ++n;
+        assert(r == -1 && n >= 49 && n <= 52 && w.way() == ReverseWay::kControls && !w.pedals() && !w.flag());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -1 && w.way() == ReverseWay::kBoth && !w.pedals() && w.flag());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -1 && w.way() == ReverseWay::kFlagAlone && !w.controls());
+        while (!(r = w.step(t += 30, 1, 0, 0))) {}
+        assert(r == -2 && w.way() == ReverseWay::kFlag && !w.found());
+        assert(w.step(t += 30, 1, -0.3, 0.3) == 0 && w.step(t += 30, 1, -0.8, 0.8) == 1 && w.found());
+        for (int i = 0; i < 200; ++i) assert(w.step(t += 30, 1, 0, 0) == 0);              // kept, also against a wall
+        assert(w.way() == ReverseWay::kFlag);
+        ReverseWay h; t = 9000;                                                           // already rolling backward down a hill proves nothing
+        assert(h.step(t += 30, 1, -2, 2) == 0 && h.step(t += 30, 1, -3, 3) == 0 && !h.found());
+    }
+    {   // The clutch for reverse: closes smoothly, never opens what the game has closed, starts anew after a pause.
+        ReverseClutch c; float was = 0; int n = 0;
+        for (; was < 1.0f; ++n) { const float v = c.step(true, 0.0f); assert(v > was && v - was < 0.021f && v <= 1.0f); was = v; }
+        assert(n >= 49 && n <= 52 && c.step(true, 0.0f) == 1.0f);                         // 50 physics steps
+        assert(c.step(false, 0.3f) == 0.3f && c.step(true, 0.0f) < 0.03f);
+        assert(c.step(true, 0.9f) >= 0.9f && c.step(true, 1.0f) == 1.0f && std::isnan(c.step(true, NAN)));
+    }
     std::puts("game_car ok");
 }

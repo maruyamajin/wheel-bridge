@@ -1,10 +1,10 @@
 <a id="top"></a>
 
-# Wheel Bridge driver guide · 0.9.5 beta
+# Wheel Bridge driver guide · 0.9.6 beta
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
-Windows 10/11 x64 · GTA VI 1.0.2.1 · VODKA 0.7.0+ · SDL3 · ViceHook 0.29.2 or newer
+Windows 10/11 x64 · GTA VI 1.0.2.1 · Larp More Better 0.9.1 or VODKA 0.7.0+ · SDL3 · ViceHook 0.29.2 or newer
 
 ## What's new in 0.9.1 beta
 
@@ -80,16 +80,16 @@ Some Logitech drivers felt the wheel freeze mid-turn. The giveaway was the three
 You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’s drivers. You can skip external remapping tools.
 
 > [!IMPORTANT]
-> **Install SDL3 before testing your pedals.** Open **System → Runtimes** in the VODKA launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
+> **SDL3 comes before testing your pedals.** Larp More Better brings its own `SDL3.dll`. On VODKA, open **System → Runtimes** in the launcher, install **SDL3**, then restart the game. Wheel Bridge uses SDL3 to send steering, throttle and brake input to the game. The calibration screen can still read the pedals without it.
 
 **ViceHook** — Use version 0.29.2 or newer from the [official ViceHook releases](https://github.com/0x000NULL/vicehook/releases). Compare the ZIP’s `Get-FileHash` result in PowerShell with the accompanying `.sha256` file. Close the game and run `install.bat`. Choose **none** if you only need Wheel Bridge. [ViceHook installation and antivirus notes](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md#why-does-my-antivirus-complain)
 
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [the latest ViceHook](https://github.com/0x000NULL/vicehook/releases). Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.9.5-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.5-beta/WheelBridge-0.9.5-beta.zip)** from the release assets. For the matching source, see [Building](#building).
-2. Extract the ZIP and open the **WheelBridge-0.9.5-beta** folder. In the VODKA launcher choose **Mods → Open folder**.
-3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. Enable `WheelBridge.asi` in **Mods**.
+1. Close the game. Download **[WheelBridge-0.9.6-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.6-beta/WheelBridge-0.9.6-beta.zip)** from the release assets. For the matching source, see [Building](#building).
+2. Extract the ZIP and open the **WheelBridge-0.9.6-beta** folder. On Larp More Better, open the `mods` folder beside `larp-launcher.exe`. In the VODKA launcher choose **Mods → Open folder**.
+3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. On VODKA, enable `WheelBridge.asi` in **Mods**.
 
 ```text
 mods/
@@ -103,7 +103,7 @@ mods/
     └── sounds/
 ```
 
-**Another runtime?** larp-more-better, Project ReVIve, Kelvaroq and VIctory forks need ViceHook and SDL3.dll too. See [Other runtimes](README.md#other-runtimes) for their mods folders. Playing in a [multiplayer mod](README.md#multiplayer-mods)? Many bring an older ViceHook, so some features are off there.
+**Another runtime?** Project ReVIve, Kelvaroq and VIctory forks need ViceHook and SDL3.dll too. See [Other runtimes](README.md#other-runtimes) for their mods folders. Playing in a [multiplayer mod](README.md#multiplayer-mods)? Many bring an older ViceHook, so some features are off there.
 
 **Already installed?** Close the game and back up all Wheel Bridge items outside `mods`. Replace the ASI and manifest, merge the `WheelBridge` folder and **keep your INI** to preserve bindings and calibration. Missing settings use the plugin defaults, so the 0.9 road feel and 0.9.1's **Roll back on hills** are on. An INI from 0.8 keeps auto-blip and launch control on until you switch them off.
 
@@ -242,6 +242,41 @@ Normal body roll and pitch are filtered out, so ordinary driving sets nothing of
 **1:1 steering wheel** (Cabin, on) · The steering wheel in the car turns exactly as far as yours. Hold your wheel straight for a moment, then turn past a quarter lock once so it learns the wheel's axis. Set **Wheel rotation** to match your wheel software.
 
 **First person** (Camera) · Map **First person on / off** to a wheel button. You get a still cockpit camera at the driver's eyes with seat, height, side, field of view, look-down and head swing sliders. The picture gets too bright at speed in it: turn on **Use the game's own camera** (new) to use the game's first-person camera instead, where the light stays right. Its field of view is in VODKA (F10 → Display → Camera). **Look around** (Button mapping → Camera buttons): set **Wheel D-pad** to Look around and hold left, right or down to look there; up switches first person. If your wheel sends its D-pad as buttons, map **Look left**, **Look right** and **Look back** instead. **Head tracking** works with opentrack: choose the output "UDP over network" to `127.0.0.1` port `4242`. You can hide the driver's head or the whole driver.
+
+### Replay and TV cameras
+
+**Watch your last drive.** The last 3 minutes are kept while you drive (1 to 10, under **View → Replay**). Open the gallery, choose **Last drive** and **Watch**.
+
+| Open the gallery | |
+|---|---|
+| **DualSense** | R1 + D-pad down |
+| **Xbox** | View + D-pad down |
+| **Keyboard** | Shift + the menu key |
+| **Wheel** | A button of your choice, **Button mapping → Camera buttons** |
+
+Your own car goes back to the start and drives the line again, so your controls are off until it ends. Then you have your car back where it stood. The drive stays in memory until you save it. Saved ones are files in `mods\WheelBridge\replays` and need the same model of car.
+
+| While it plays | Key |
+|---|---|
+| Pause / play | Enter or Space |
+| 5 seconds back / on | Left / Right |
+| Mark before / next mark (drifts, hits, jumps) | A / D |
+| Speed: 1/2, 1/4, 2x | S |
+| Next camera | C |
+| Use this camera from here on | K |
+| Glide to this camera, or cut | M |
+| Clip starts / ends here, loop | I / O, L |
+| Race this as a ghost | G |
+| Save | V |
+| Hide everything for filming | H |
+| Show the tools | Up |
+| Leave | Backspace |
+
+- **With a controller:** D-pad up opens the same tools as a row. Left and right choose, Cross (A) does it, Circle (B) goes back.
+- **Free camera:** pause and press F. Fly with W A S D, Q and E for down and up, the arrow keys to look, Z and X to zoom, Shift to go faster. K keeps that place as a camera.
+- **Best moments** and **Compare with another** are in the gallery, beside each drive.
+- **Other cars**, damage, time and weather each have a switch under **View → Replay**. Dents aren't kept in a saved replay.
+- **TV cameras while you drive:** **View → Camera → TV cameras**. **Director** mixes everything, or choose Trackside, Drone, On the car or Wheels.
 
 ### Tyre feedback
 
@@ -437,7 +472,7 @@ The menu shows the everyday settings first. **Show advanced settings** at the bo
 <details>
 <summary>Reconnecting devices, reloading and measuring latency</summary>
 
-You can reconnect the wheel while the game runs. The plugin releases input after a prolonged pause and resumes when the game starts ticking again. Use **Insert** for a ViceHook reload after editing the INI.
+You can reconnect the wheel while the game runs. The plugin releases input after a prolonged pause and resumes when the game starts ticking again. Use **Insert** for a ViceHook reload after editing the INI. On Larp More Better, restart the game instead.
 
 The latency log measures the interval from sending throttle to the game's gearbox receiving it. It collects quick presses after 300 ms at rest, excludes braking and reverse, and reports ten samples at a time. Display latency and pedal hardware delay are outside that measurement.
 
@@ -518,7 +553,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | What you notice | What to check |
 |---|---|
 | Wheel or pedals missing | Check the selected device and separate USB pedal settings under [Supported hardware](#supported-hardware). Use **Button test** to check inputs. |
-| Pedals move in **Calibrate pedals** but do nothing while driving | Check `WheelBridge.log` for repeated `SDL3.dll is not loaded yet` messages. If you see them, install **SDL3** under **System → Runtimes** in VODKA, restart the game and check the log for `SDL3.dll version 3.x`. If SDL3 already loads, [report the issue](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with `LogRawAxes=1` under `[Debug]`. |
+| Pedals move in **Calibrate pedals** but do nothing while driving | Check `WheelBridge.log` for repeated `SDL3.dll is not loaded yet` messages. If you see them, install **SDL3** (VODKA: **System → Runtimes**; Larp More Better: `SDL3.dll` belongs in its main folder), restart the game and check the log for `SDL3.dll version 3.x`. If SDL3 already loads, [report the issue](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with `LogRawAxes=1` under `[Debug]`. |
 | VODKA crashes at startup with ViceHook 0.25.0 or 0.26.0 | A `0xC0000005` in `ViceHook.dll` before the game appears is [ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87), fixed in ViceHook 0.27.1. Close the game and update ViceHook. If it still crashes there, add `[natives] file_bytes=0` to `ViceHook.ini` and report it with your crash file and `ViceHook.log`, after checking them for personal details. |
 | Steering pulls away from centre | Stop and get out. Check **Force feedback → Invert force direction** before another low-strength test. |
 | Wheel skips during turns | [Compare G920 timing](#force-feedback). If a Logitech wheel still cuts out every few seconds, [report it](https://github.com/maruyamajin/wheel-bridge/issues/new/choose) with your G HUB version and log. |

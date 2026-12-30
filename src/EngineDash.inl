@@ -99,7 +99,7 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
         const double limit = g_cfg.hud.overheatAt;
         d.hot = g.engine.temperature >= limit - (d.hot ? 5.0 : 0.0);
     }
-    g_trip.step(dt, speed, g.tanksOk && g.tanks.tank > 0 ? g.tanks.fuel : -1.0);
+    if (!replaylink::on.load()) g_trip.step(dt, speed, g.tanksOk && g.tanks.tank > 0 ? g.tanks.fuel : -1.0);
 
     // The learned shift point is for the gear it was worked out in: kept through
     // a gear change, gone in reverse, longer in neutral or without readings

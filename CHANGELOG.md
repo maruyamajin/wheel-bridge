@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.9.6-beta (2026-12-30)
+
+- **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad down** on a DualSense (Xbox: View + D-pad down), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.
+  - Every replay has a picture: a photo from the first time you watched it, or a map of the way you drove, with its drifts and hits.
+  - **All, Favourites, Drift, Recent,** and sort by date, length, drift angle or speed. Give a replay a name, make it a favourite, see how much space they take. Works with the D-pad, the left stick, the keyboard and the mouse.
+  - **Best moments:** best and longest drift, biggest save, reverse entry, cleanest switch, fastest launch and clutch kick, found in the drive itself. Choose one to watch just that part.
+  - **Compare with another:** two drives along the same road, metre by metre: the time between them, speed, steering, gas, brake, angle, revs and gear, and where they first differ.
+  - **Drives aren't lost any more** when the car is teleported, changed or respawns: the last four are kept as **Earlier drive** until the game closes. A pause at speed or a long hitch no longer cuts a drive in two.
+- **Replay** (View > Replay, new): your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras. Stop, choose **Watch the replay**, and the car goes back to the start and drives the same line again by itself.
+  - **A new replay screen:** one thin line across the bottom shows the drive, its drifts, hits and jumps, the clip and your cameras. **Up** opens a row of tools. It goes away by itself, so a screen recording stays clean; H hides it for good.
+  - Pause, 5 seconds back or on, slow motion (1/2 and 1/4), twice as fast, the next camera, and jumps to the next or the last mark. From the keyboard, the controller or the wheel.
+  - **Your controls are off while it plays,** as in the pause menu: no revs and no steering from your controller, wheel or keyboard. While it is paused, slower or black there is no sound, and the radio is off all the way.
+  - **Your own cuts:** set which camera films from which moment on. **Free camera:** stop the replay, fly around the car, and keep that place as a camera that follows it. Between two of those the camera can **glide** (M).
+  - **Clip and loop:** choose a start and an end and let it play again and again.
+  - **Save replays** and watch them another day, in the same kind of car. They are files in `mods\WheelBridge\replays`. Dents are not in a saved one.
+  - **Ghost car:** race a see-through copy of your car on your last drive or on a clip, with the time between you on the screen. A faster run is the new ghost, or the one you chose stays (**Keep this ghost**).
+  - The other cars are there too: up to 24 at a time (12 unless you change it) that were around you drive the same way at the same moment, in their own colours, with a driver. **Other cars** sets how many; none gives you an empty road. They are made before the replay starts, fade in and out instead of popping up, follow their recorded way exactly, and the game's own cars that weren't there then are out of sight until the replay is over. None of them is deleted.
+  - **Damage when it came:** the car starts in the shape it had then and gets each dent at the same moment again. Smoke and tyre marks come from the wheels, which get the same steering, gas, brake, handbrake and gears as in the drive.
+  - The light and the weather are the ones of then. At the end you get your car, its nitro and fuel, the time, the weather and everything else back as they were.
+  - If the game ever stops during a replay, the other cars and the damage are off at the next start; switch them on again under View > Replay.
+  - The last 3 minutes are kept (1 to 10, as you set it), in memory only. **Replay on / off** can be a wheel button, a key or two controller buttons.
+- **TV cameras** (View > Camera, new): your car filmed from outside while you drive, cut like a race broadcast.
+  - **Director** mixes everything and cuts by itself. **Trackside** puts cameras beside the road, some low, some up high, that follow the car, zoom with it and hand over when it has gone by. **Drone** flies behind or beside. **On the car** shows the wheels, nose, roof and tail, and **Wheels** stays on the wheels.
+  - They find their own places on any road: on the ground, beside the lanes, with the car in sight. In a tunnel or a tight street the drone or a car mount takes over.
+  - **Next TV camera mode** (Button mapping > Camera buttons) can be a wheel button, a key or two controller buttons. **Longest TV shot** and **TV zoom** set the style, and **Hide the HUD while recording** works here too.
+- **Switch Wheel Bridge off without removing it** (first page of the menu, or **Ctrl + the menu key**): the game plays as if it weren't installed. The wheel, the virtual controller, the gearbox, the camera, the driver and the screen all go back to the game. Your settings stay, and it stays off after a restart until you switch it on again.
+- **Larp More Better: steering and pedals work with a controller plugged in.** That runtime lets the game listen to one controller only, so a DualSense could leave the wheel recognised but without effect in the game. **Direct input** now comes on by itself there, and wherever the game ignores the virtual controller. It carries steering, gas, brake, reverse, handbrake and the horn (gas and brake press the car's own pedals, with ViceHook 0.29.2 or newer), and no longer switches itself off when it is the only way in. Thanks to imitenotbecrazy for the report.
+- **Look where you slide stays with a big drift:** when the car came round to almost fully sideways the view jumped straight ahead in the middle of the drift. Now it keeps looking where you slide, even a little past sideways, and turns back as the drift ends.
+- **Less work each frame, most of all on Larp More Better:** a safety check made several times a frame could take milliseconds there. It is replaced by a quick one.
+- **Playing with a controller:** while a controller drives, the driver, the steering wheel in the cabin and the gear stick are the game's own again. Before, the cabin wheel stayed frozen at the angle of your real wheel, and **Driver sits still** kept holding the driver, on motorbikes too.
+- **Less work each frame with a controller:** Wheel Bridge's camera and driver code rests after three seconds of controller driving in the game's own views. In one player log it took about 12 ms of every frame in one vehicle.
+- **Car radar in busy streets:** it could miss the cars right beside you when the game had more than 64 vehicles about. Now it finds all of them, with less work each frame. The same goes for the distance to the other car in a tandem drift.
+
 ## 0.9.5-beta (2026-12-28)
 
 - **Profiles** (new, first page of the menu): switch how everything drives and feels in one go.

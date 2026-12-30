@@ -300,10 +300,13 @@ inline double smooth01(double lo, double hi, double v) {
 }
 
 // The travel direction against the nose: + when the car moves to the right
-// of where it points. 0 below walking pace or going backward.
+// of where it points. 0 below walking pace or going backward. A car that has
+// come all the way round to sideways, or a little past it, still slides: only
+// from 115 degrees on it fades, and at 150 it goes backward.
 inline double slipDeg(double vRight, double vForward) {
-    if (!(vForward > 0.5)) return 0.0;
-    return std::clamp(std::atan2(vRight, vForward) / kDeg, -85.0, 85.0);
+    if (!(std::hypot(vRight, vForward) > 0.5)) return 0.0;
+    const double a = std::atan2(vRight, vForward) / kDeg;
+    return std::clamp(a, -85.0, 85.0) * (1.0 - smooth01(115.0, 150.0, std::fabs(a)));
 }
 
 struct HeadMotion {
@@ -318,17 +321,18 @@ struct HeadMotion {
 
     HeadPose step(const MotionInput& in, const MotionConfig& c) {
         const double dt = std::clamp(in.dt, 0.0, 0.1);
-        const double moving = smooth01(3.0, 8.0, in.speed);
         // Look where the car is going: in a drift to the left the nose points left
         // of the way it travels, so the head turns to the right (and the other way
         // round). A negative driftLook looks into the corner instead.
         // As the slide fades the look lets go sooner than the slide itself: at
         // half the slide's peak it looks a quarter as far (with a quick return).
-        const double slip = slipDeg(in.vRight, in.vForward) * moving;
+        // Still deep in it (45 degrees and more) nothing lets go yet, however deep it was.
+        const double slip = slipDeg(in.vRight, in.vForward) * smooth01(2.0, 6.0, in.speed);
         if (slip * slipPeak <= 0 || std::fabs(slip) > std::fabs(slipPeak)) slipPeak = slip;
         else slipPeak += (slip - slipPeak) * (1.0 - std::exp(-dt / 1.5));   // a new, smaller slide later starts fresh
         const double rel = std::fabs(slipPeak) > 1.0 ? std::clamp(std::fabs(slip) / std::fabs(slipPeak), 0.0, 1.0) : 1.0;
-        const double release = std::pow(rel, std::clamp(c.returnSpeed, 0.5, 4.0) - 0.0);
+        const double fade = std::pow(rel, std::clamp(c.returnSpeed, 0.5, 4.0)), deep = smooth01(25.0, 45.0, std::fabs(slip));
+        const double release = fade + (1.0 - fade) * deep;
         const double limit = std::clamp(c.maxYaw, 5.0, 90.0);
         const double look = std::clamp(-slip * 0.9, -45.0, 45.0) * release * c.driftLook;
         // Look into the corner: about a third of a second of the car's turning.

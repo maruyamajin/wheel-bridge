@@ -17,10 +17,19 @@
 
 namespace wb::probe {
 
+// Asked several times a frame. Not with VirtualQuery: that looks for the end of
+// the block the address is in, which takes milliseconds in the gigabytes a layer
+// may map in one piece (Larp More Better). One byte of each page is read instead.
 inline bool readable(const void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mi{};
-    if (!p || !VirtualQuery(p, &mi, sizeof(mi)) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
-    return static_cast<const char*>(p) + n <= static_cast<const char*>(mi.BaseAddress) + mi.RegionSize;
+    if (!p || !n) return false;
+    const auto from = reinterpret_cast<uintptr_t>(p), last = from + n - 1;
+    if (last < from) return false;
+    for (uintptr_t at = from;;) {
+        char c; SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at), &c, 1, &got) || got != 1) return false;
+        at = (at | 4095) + 1;
+        if (at > last || at < from) return true;
+    }
 }
 
 // One match of a "48 8B ? ?" pattern in the executable regions of the
@@ -90,6 +99,8 @@ inline std::atomic<uint64_t> g_calls{0}, g_carHits{0}, g_pedHits{0};
 // near the middle for a moment. Written by Wheel Bridge's threads.
 inline std::atomic<uintptr_t> g_wheelRec{0};
 inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f};
+// A controller drives: the game's own steering wheel and gear stick move by themselves.
+inline std::atomic<bool> g_wheelTheirs{false}, g_stickTheirs{false};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
 inline wb::cabin::Learner g_wheelLearn;
@@ -206,7 +217,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
     g_local(out, output, places, record);
     const auto r = reinterpret_cast<uintptr_t>(record);
     limbBone(r, out);
-    if (r && r == g_wheelRec.load(std::memory_order_relaxed) && isOurCar()) {
+    if (r && r == g_wheelRec.load(std::memory_order_relaxed) && !g_wheelTheirs.load(std::memory_order_relaxed) && isOurCar()) {
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
         if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
@@ -234,7 +245,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
             out[4] += float(a.x) * by; out[5] += float(a.y) * by; out[6] += float(a.z) * by;
         }
     }
-    if (r) for (int k = 0; k < kStickRecs; ++k) {
+    if (r && !g_stickTheirs.load(std::memory_order_relaxed)) for (int k = 0; k < kStickRecs; ++k) {
         if (r != g_stickRecs[k].load(std::memory_order_relaxed)) continue;
         if (!isOurCar()) break;
         if (!g_stickRestOk[k].load(std::memory_order_acquire)) {
