@@ -36,7 +36,7 @@ Open the drive report and see what happened in the second before the spin.
 
 You caught the slide, and all you saw was the dashboard. Now you can watch it from the side of the road. Your car drives the same line again on the real road, with the traffic that was around you, and TV cameras film it.
 
-This release also brings steering and pedals to **Larp More Better**, even with a controller plugged in.
+**Larp More Better is now confirmed working:** steering, pedals, gears, reverse and handbrake, even with a controller plugged in. The other runtimes come next, [one by one](#other-runtimes).
 
 | Try this | Where to find it |
 |---|---|
@@ -127,16 +127,17 @@ Keep your own pedal calibration, bindings and force direction. If the car feels 
 
 ### Other runtimes
 
-Wheel Bridge is tested on **VODKA** and on **Larp More Better 0.9.1**. On Larp More Better, steering, pedals, the H-pattern gearbox, reverse, the handbrake and replays work with a MOZA R5, also with a DualSense plugged in.
+**Larp More Better 0.9.1 is now confirmed working**, beside **VODKA**. On Larp More Better, steering, pedals, the H-pattern gearbox, reverse, the handbrake and replays work with a MOZA R5, also with a DualSense plugged in.
 
-Other runtimes for the Xbox Series build 1.0.2.1 should work if they run **ViceHook** and load **SDL3.dll**. They're untested so far, so please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
+I'll test and improve the other runtimes one by one. Those for the Xbox Series build 1.0.2.1 should already work if they run **ViceHook** and load **SDL3.dll**, but they're untested so far. Please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
 
-| Runtime | Mods folder | SDL3 |
-|---|---|---|
-| **Larp More Better (LMB) and larp** | `mods` in the main folder (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH`. LMB brings it: 0.9 has it in the main folder, older ones in `bin` |
-| **Project ReVIve** | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
-| **Kelvaroq** | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
-| **VIctory and its forks** | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
+| Runtime | Status | Mods folder | SDL3 |
+|---|---|---|---|
+| **VODKA** | Confirmed | **Mods → Open folder** in the launcher | **System → Runtimes → SDL3** in the launcher |
+| **Larp More Better (LMB) and larp** | LMB 0.9.1 confirmed, larp untested | `mods` in the main folder (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH`. LMB brings it: 0.9 has it in the main folder, older ones in `bin` |
+| **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
+| **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
+| **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
 
 **On Larp More Better:** its game listens to one controller only, so Wheel Bridge gives your steering and pedals to the car directly there (**Direct input**, on by itself). Restart the game after you update Wheel Bridge or edit its INI: a reload with Insert doesn't pick up the new file.
 
