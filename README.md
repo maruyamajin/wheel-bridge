@@ -147,7 +147,7 @@ Other runtimes for the Xbox Series build 1.0.2.1 should work if they run **ViceH
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.6 beta's `WheelBridge.asi` that's `910ebd4d7d8d625147707c080056549ee3968636c8aa2df8e16b127cae218419`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.6 beta's `WheelBridge.asi` that's `28cecde505119b8e28303c1eb4d8ee68924e991c0d041515eaeca511717f16dc`.
 
 ## Why
 
