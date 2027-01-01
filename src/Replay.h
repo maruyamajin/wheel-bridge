@@ -255,7 +255,11 @@ private:
 struct Sky {
     double t = 0;                                      // on the tape
     int h = -1, m = 0, s = 0;
-    uint32_t weather = 0;
+    uint32_t weather = 0;                              // the one it is coming from
+    uint32_t next = 0;                                 // the one it is turning into (0: not known, an older file)
+    float mix = 0;                                     // how far it has got, 0..1
+    float rain = -1;                                   // the game's rain level, -1 not read
+    uint32_t most() const { return next && mix >= 0.5f ? next : weather; }      // what it mostly looks like
     bool ok() const { return h >= 0 && h < 24; }
     int seconds() const { return h * 3600 + m * 60 + s; }
 };
@@ -271,7 +275,15 @@ public:
     size_t size() const { return all_.size(); }
     Sky at(double t) const {
         Sky last;
-        for (const Sky& s : all_) { if (s.t > t && last.ok()) break; last = s; }
+        for (const Sky& s : all_) {
+            if (s.t > t && last.ok()) {                // between two looks: bit by bit
+                const double k = s.t - last.t > 0.01 && s.t - last.t < 5 ? std::clamp((t - last.t) / (s.t - last.t), 0.0, 1.0) : 0;
+                if (s.weather == last.weather && s.next == last.next) last.mix += static_cast<float>((s.mix - last.mix) * k);
+                if (s.rain >= 0 && last.rain >= 0) last.rain += static_cast<float>((s.rain - last.rain) * k);
+                break;
+            }
+            last = s;
+        }
         return last;
     }
 private:

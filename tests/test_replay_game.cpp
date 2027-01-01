@@ -130,10 +130,10 @@ int main() {
     }
     {   // the light and the weather of then, and yours again after it
         const double before = w.clock; const uint32_t weather = w.weather; const auto& r = rp::g_run; int looked = 0, mapped = 0;
-        w.clock = 3 * 3600; w.weather = 0xBB02; replayKey(); const double end = g_simT + 25;          // it is night by now, and raining
-        loop([&] { if (rp::active() && r.show.phase == Show::kRunning && !r.show.runningIn()) { const auto s = r.skies.at(r.show.t()); assert(s.ok() && wb::replay::apart(int(w.clock), s.seconds()) < 200 && (w.forced ? w.forced : w.weather) == s.weather && s.weather == weather); mapped += w.map; ++looked; } return g_simT < end; });
+        w.clock = 3 * 3600; w.weather = w.nextWeather = 0xBB02; replayKey(); const double end = g_simT + 25;          // it is night by now, and raining
+        loop([&] { if (rp::active() && r.show.phase == Show::kRunning && !r.show.runningIn()) { const auto s = r.skies.at(r.show.t()); assert(s.ok() && wb::replay::apart(int(w.clock), s.seconds()) < 200 && (w.forced ? w.forced : w.mixFrom ? w.mixFrom : w.weather) == s.weather && s.weather == weather); mapped += w.map; ++looked; } return g_simT < end; });
         assert(looked > 300 && mapped < looked / 20 && w.cleared > 10 && w.crowded > 300); press(VK_BACK); runFor(4);
-        assert(!rp::active() && std::fabs(w.clock - 3 * 3600) < 200 && w.forced == 0 && w.weather == 0xBB02 && w.map); (void)before; w.weather = weather;
+        assert(!rp::active() && std::fabs(w.clock - 3 * 3600) < 200 && w.forced == 0 && w.weather == 0xBB02 && w.map); (void)before; w.weather = w.nextWeather = weather;
         option(L"TimeAndWeather", false); option(L"HideMinimap", false); start(5); assert(wb::replay::apart(int(w.clock), 3 * 3600) < 600 && w.forced == 0 && w.map); press(VK_BACK); runFor(4); assert(!rp::active() && w.map);
         option(L"TimeAndWeather", true); option(L"HideMinimap", true);
     }
@@ -250,6 +250,17 @@ int main() {
         w.loadS = 1; w.car.pos = at; w.car.q = q; w.car.vel = w.car.w = {}; w.loadedAt = at; runFor(2);
         start(6); unload(); assert(!rp::active() && wb::cam::length(w.car.pos - at) > 500 && !w.car.frozen && w.scale == 1);        // unloaded far from home: it stays on the road it is on
         runFor(1);
+    }
+    {   // after a storm: it still comes from the rain, but the sky is nearly clear. That is what it must look like
+        const auto& r = rp::g_run; w.weather = 0xCC03; w.nextWeather = 0xAA01;
+        for (const bool can : {true, false}) {
+            w.mixes = can; w.mix = 0.90f; runFor(3); w.car.vel = {}; driveFor(20);
+            w.weather = w.nextWeather = 0xBB02; w.mix = 0; replayKey(); int good = 0; const double end = g_simT + 260;
+            loop([&] { const auto s = r.skies.at(r.show.t()); if (rp::active() && r.show.phase == Show::kRunning && !r.show.runningIn() && s.weather == 0xCC03 && r.skies.at(r.show.t() - 2).weather == 0xCC03) {
+                if (can) assert(w.mixFrom == 0xCC03 && w.mixTo == 0xAA01 && std::fabs(w.mixed - 0.9f) < 1e-4 && !w.forced); else assert(w.forced == 0xAA01 && r.mixOff); ++good; } return g_simT < end && good < 200; });
+            assert(good >= 200); press(VK_BACK); runFor(4); assert(!rp::active() && !w.forced && !w.mixFrom && w.weather == 0xBB02); w.weather = 0xCC03; w.nextWeather = 0xAA01;
+        }
+        rp::g_run.mixOff = false; w.mixes = true; w.weather = w.nextWeather = 0xAA01; w.mix = 0;
     }
     SAY("replay in the game ok\n");
 }

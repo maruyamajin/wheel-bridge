@@ -263,6 +263,9 @@ int main() {
         for (double t : {0.0, 20.4, 49.9, 77.0, 149.0}) { const Sky s = k.at(t); assert(s.ok() && s.t <= t && t - s.t <= 1 && apart(s.seconds(), (86000 + int(t * 30)) % 86400) <= 31); }
         assert(k.at(49).weather == 1 && k.at(51).weather == 2 && k.at(1e6).t == 149);
         k.trim(100.5); assert(k.at(0).t == 100 && k.at(100.7).t == 100 && k.size() == 50); k.trim(1e6); assert(k.size() == 1 && k.at(0).ok()); k.clear(); assert(!k.at(0).ok());
+        Sky a; a.h = 12; a.t = 10; a.weather = 7; a.next = 8; a.mix = 0.2f; a.rain = 0.4f; Sky b = a; b.t = 11; b.mix = 0.4f; b.rain = 0.2f; Sky c = b; c.t = 12; c.weather = 8; c.next = 9; c.mix = 0; k.add(a); k.add(b); k.add(c);
+        assert(std::fabs(k.at(10.5).mix - 0.3f) < 1e-5 && std::fabs(k.at(10.5).rain - 0.3f) < 1e-5 && k.at(11.5).mix == 0.4f && k.at(12.5).weather == 8 && a.most() == 7);      // a new pair: not mixed with the old one
+        a.mix = 0.5f; assert(a.most() == 8); a.next = 0; assert(a.most() == 7);
     }
     char b[16]; clockText(75.9, b, sizeof b); assert(!std::strcmp(b, "1:15")); clockText(-1, b, sizeof b); assert(!std::strcmp(b, "0:00"));
     printf("replay ok\n");

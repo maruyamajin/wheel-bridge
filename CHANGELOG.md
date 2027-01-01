@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.7 and older can't open replays saved from now on.
+- **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.
 - **The shift light is right from the first moment in every car.** Until Wheel Bridge has learned a car's engine, the light uses the speeds at which the game's own automatic shifts, read for each gear.
 - **Force timing in the log:** once a minute of driving `WheelBridge.log` says how often the game gives new values, how old they are when a force goes out (middle, 95% and 99%), and how often the force is at its limit. Only counting happens in the force loop.
 

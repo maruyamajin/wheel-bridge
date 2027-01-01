@@ -238,7 +238,7 @@ struct StandIn {
 };
 // Cars of the game's own that must not be seen in a replay: put out of sight where they
 // are, touching nothing, and brought back when it ends. None of them is deleted.
-struct Hidden { Entity car, who; Vec at; };
+struct Hidden { Entity car, who; Vec at; double since = 0; int alpha = -1; };      // since, alpha: fading out just now (-1: gone)
 struct Crew {
     std::vector<Hidden> hidden;
     std::vector<std::shared_ptr<StandIn>> all;         // everybody with a part, in no order
@@ -280,16 +280,37 @@ void remove(Natives& n, StandIn& s) {
 }
 struct Ready { double sum = 0, most = 0; int n = 0, late = 0; } g_readyMs;     // from "it is needed" to "it is there"; late: when it should have been seen already
 void switchOn(Natives& n, uint64_t id, const Entity& e, bool on);
-void outOfSight(Natives& n, const Entity& e, const Entity& who, const Vec& at) {
-    g_crew.hidden.push_back({e, who, at});
-    switchOn(n, kSetEntityVisible, e, false);
-    if (who.valid()) switchOn(n, kSetEntityVisible, who, false);
+constexpr double kGoS = 0.45;      // s: a car nobody should see fades out in this time
+// bit: bit by bit, where you may be looking at it. (At once it was a flicker in the picture.)
+void outOfSight(Natives& n, const Entity& e, const Entity& who, const Vec& at, bool bit) {
+    bit = bit && n.has(kSetAlpha);
+    g_crew.hidden.push_back({e, who, at, hudSeconds(), bit ? 255 : -1});
+    if (!bit) {
+        switchOn(n, kSetEntityVisible, e, false);
+        if (who.valid()) switchOn(n, kSetEntityVisible, who, false);
+    }
     n.run(kFreeze, {e.a, e.b, 1});
     if (n.has(kCollision)) n.run(kCollision, {e.a, e.b, 0, 0, 1});
+}
+void fadeOut(Natives& n, bool all) {
+    for (Hidden& h : g_crew.hidden) {
+        if (h.alpha < 0) continue;
+        const int a = all ? 0 : static_cast<int>(std::lround(std::clamp(1 - (hudSeconds() - h.since) / kGoS, 0.0, 1.0) * 15)) * 17;
+        if (a == h.alpha) continue;
+        const bool there = flag(n, kExists, {h.car.a, h.car.b}, false), rides = h.who.valid() && flag(n, kExists, {h.who.a, h.who.b}, false);
+        h.alpha = a > 0 && there ? a : -1;
+        auto each = [&](const Entity& e) {
+            if (!a) switchOn(n, kSetEntityVisible, e, false);
+            n.run(kSetAlpha, {e.a, e.b, static_cast<uint64_t>(a ? a : 255), 0});      // (gone: solid again for when it comes back)
+        };
+        if (there) each(h.car);
+        if (rides) each(h.who);
+    }
 }
 // The replay is over: there they are again. clearOf: where your car stands now, or will.
 void bringBack(Natives& n, const std::vector<Vec>& clearOf) {
     int back = 0;
+    fadeOut(n, true);
     for (Hidden& h : g_crew.hidden) {
         if (!flag(n, kExists, {h.car.a, h.car.b}, false)) continue;           // (the game took it away meanwhile, as it does far from you)
         if (h.who.valid() && !flag(n, kExists, {h.who.a, h.who.b}, false)) h.who = {};
@@ -519,7 +540,7 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
                 const Entity who = n.driverOf(then);
                 if (who == g_run.home.ped) continue;
                 float p[3];
-                if (n.coords(then, p)) outOfSight(n, then, who, {p[0], p[1], p[2]});
+                if (n.coords(then, p)) outOfSight(n, then, who, {p[0], p[1], p[2]}, false);
             }
         }
     }
@@ -631,6 +652,7 @@ void play(Natives& n, const Show::Now& go, const Vec& mine, bool put, double dt)
 void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<Vec>& line, bool all, bool home = false) {
     Crew& c = g_crew;
     const uint64_t tick = GetTickCount64();
+    fadeOut(n, all);
     if (!sees() || line.empty()) return;
     if (all || tick - c.sweptAt >= 250) {
         c.sweptAt = tick;
@@ -689,7 +711,7 @@ void sweep(Natives& n, const Entity& mine, const Entity& ped, const std::vector<
         if (inWay) who = n.driverOf(e);
         if (who == ped) continue;
         if (home) { Entity gone = e; erase(n, who); erase(n, gone); }          // (your own car comes back to that very place)
-        else outOfSight(n, e, who, pos);
+        else outOfSight(n, e, who, pos, !all);
         ++c.swept;
     }
 }

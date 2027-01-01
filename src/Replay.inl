@@ -31,6 +31,9 @@ constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;           // (vehicle)
 constexpr uint64_t kClockHours = 0x3D4E6E6637D30DF7ull, kClockMinutes = 0x47DC2440B1E9DDCEull, kClockSeconds = 0x9D4A0F7F49EFE541ull;
 constexpr uint64_t kSetClock = 0x04D21127C5AD3A60ull;             // SET_CLOCK_TIME (h, m, s, 0)
 constexpr uint64_t kWeatherNow = 0x4358CD16B414BD51ull;           // GET_PREV_WEATHER_TYPE_HASH_NAME
+constexpr uint64_t kWeatherMix = 0xCBD0EB0DF539864Dull;           // GET_CURR_WEATHER_STATE (from*, to*, how far*)
+constexpr uint64_t kSetWeatherMix = 0x5E2192A205C1C357ull;        // SET_CURR_WEATHER_STATE (from, to, how far, 0)
+constexpr uint64_t kRainNow = 0x3ECFDDB46CE4A0B3ull;              // GET_RAIN_LEVEL
 constexpr uint64_t kSetWeather = 0x01F6A4A5A6E8B0E5ull;           // SET_WEATHER_TYPE (name, 1, 1, 1, seconds, 1, 0): stays until it is released
 constexpr uint64_t kReleaseWeather = 0xECE1B51627A201A3ull;       // CLEAR_WEATHER_TYPE_PERSIST
 constexpr uint64_t kClearArea = 0x15882A4EC477D569ull;            // (point, radius, 0)
@@ -100,6 +103,11 @@ struct Run {
     TurnAxes axes = TurnAxes::kUnknown;
     uint64_t loadedAt = 0, blockedAt = 0, keyAt = 0, clearedAt = 0, skyAt = 0, tankAt = 0;
     uint32_t weatherSet = 0;       // the weather it has set, 0 none
+    wb::replay::Sky mixSet;        // the same with two of them: what was asked for last
+    int mixBad = 0;                // how often the game had something else a moment later
+    bool mixOff = false;           // it doesn't do that: one weather at a time
+    wb::replay::Cost rainOff;      // for the log: the rain of then against the rain now
+    int longTicks = 0;
     bool clockSet = false, mapHidden = false;
     int hints = 0;                 // whose keys the bar names: 0 keyboard, 1 PlayStation, 2 a wheel or another controller
     // For the log.
@@ -212,6 +220,17 @@ wb::replay::Sky sky(Natives& n) {
     wb::replay::Sky k;
     k.h = whole(n, kClockHours); k.m = std::clamp(whole(n, kClockMinutes), 0, 59); k.s = std::clamp(whole(n, kClockSeconds), 0, 59);
     k.weather = n.has(kWeatherNow) ? static_cast<uint32_t>(whole(n, kWeatherNow)) : 0;
+    // That one alone is only where it comes from: after a storm it says "rain" for minutes
+    // while the sky has long been clear. So both, and how far it has got.
+    if (n.has(kWeatherMix)) {
+        alignas(16) uint64_t a[2] = {}, b[2] = {}, c[2] = {};
+        n.run(kWeatherMix, {reinterpret_cast<uint64_t>(a), reinterpret_cast<uint64_t>(b), reinterpret_cast<uint64_t>(c)});
+        float mix = 0;
+        std::memcpy(&mix, c, sizeof mix);
+        const uint32_t from = static_cast<uint32_t>(a[0]), to = static_cast<uint32_t>(b[0]);
+        if (from && to && std::isfinite(mix) && mix >= -0.01f && mix <= 1.01f) { k.weather = from; k.next = to; k.mix = std::clamp(mix, 0.0f, 1.0f); }
+    }
+    if (n.has(kRainNow)) k.rain = static_cast<float>(std::clamp(number(n, kRainNow, {}, -1), -1.0, 1.0));
     return k;
 }
 // The light and the weather of then. The game's clock runs on by itself, so it is only
@@ -224,9 +243,28 @@ void setSky(Natives& n, const wb::replay::Sky& want, bool cut) {
         n.run(kSetClock, {static_cast<uint64_t>(want.h), static_cast<uint64_t>(want.m), static_cast<uint64_t>(want.s), 0});
         r.clockSet = true;
     }
-    if (want.weather && n.has(kSetWeather) && (r.weatherSet ? r.weatherSet : now.weather) != want.weather) {
-        n.run(kSetWeather, {want.weather, 1, 1, 1, fcell(cut ? 0 : 8), 1, 0});
-        r.weatherSet = want.weather;
+    if (want.next && !r.mixOff && n.has(kSetWeatherMix)) {
+        const auto& s = r.mixSet;
+        if (s.next && !cut) {                          // did it do what it was told?
+            const bool same = now.weather == s.weather && now.next == s.next && std::fabs(now.mix - s.mix) < 0.15f;
+            r.mixBad = same || s.weather == s.next ? 0 : r.mixBad + 1;
+            if (r.mixBad >= 3) {
+                r.mixOff = true;
+                log(fmt(L"Replay: the game doesn't keep a mix of two weathers (asked %08X > %08X %.0f%%, has %08X > %08X %.0f%%); one at a time from now on.", s.weather, s.next, s.mix * 100.0, now.weather, now.next, now.mix * 100.0));
+            }
+        }
+        if (!r.mixOff) {
+            n.run(kSetWeatherMix, {want.weather, want.next, fcell(want.mix), 0});
+            r.mixSet = want;
+            r.weatherSet = want.most();
+            return;
+        }
+        r.weatherSet = 0;
+    }
+    const uint32_t one = want.most();
+    if (one && n.has(kSetWeather) && (r.weatherSet ? r.weatherSet : now.most()) != one) {
+        n.run(kSetWeather, {one, 1, 1, 1, fcell(cut ? 0 : 8), 1, 0});
+        r.weatherSet = one;
     }
 }
 void resetSky(Natives& n) {
@@ -234,10 +272,11 @@ void resetSky(Natives& n) {
     const auto& h = r.home.sky;
     if (r.clockSet && h.ok()) n.run(kSetClock, {static_cast<uint64_t>(h.h), static_cast<uint64_t>(h.m), static_cast<uint64_t>(h.s), 0});
     if (r.weatherSet) {
-        if (h.weather && h.weather != r.weatherSet) n.run(kSetWeather, {h.weather, 1, 1, 1, fcell(0), 1, 0});
+        // (a mix is let go of by setting one: also when it mostly looked the same)
+        if (h.weather && (h.most() != r.weatherSet || r.mixSet.next) && n.has(kSetWeather)) n.run(kSetWeather, {h.most(), 1, 1, 1, fcell(0), 1, 0});
         if (n.has(kReleaseWeather)) n.run(kReleaseWeather, {});
     }
-    r.clockSet = false; r.weatherSet = 0;
+    r.clockSet = false; r.weatherSet = 0; r.mixSet = {}; r.mixBad = 0;
 }
 // Nobody in the way: no new traffic and no people while it runs, and what is there
 // goes, around the car and along the way ahead. Parked cars may stay beside the road
@@ -557,6 +596,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     if ((r.clipped = r.clipOut > r.clipIn)) r.show.part(r.clipIn, r.clipOut);
     r.clipIn = r.clipOut = 0;
     r.fastReal = r.fastGame = 0;
+    r.rainOff = {}; r.longTicks = 0;
     r.cutOn = -1; r.baseMode = g_tvMode; r.pressesSeen = g_tvPresses.load();
     r.spotOn = r.freeOn = false; r.tool = 1; r.hidden = false;
     r.tools = std::exchange(r.openTools, false);
@@ -622,6 +662,8 @@ void restore(Natives& n, const Entity& veh) {
         const auto& f = r.follow;
         log(fmt(L"Replay: over. %.0f s, %.0f ticks a second, %.2f ms each (%.2f at most); off the line by %.3f m on average (%.2f at most), turned by %.2f degrees (%.1f at most), put back %d times.",
                 r.realRun, r.ticks / std::max(0.1, r.realRun), r.running.mean(), r.running.most, f.mean(), f.worst, f.meanTurn() * 57.3, f.worstTurn * 57.3, f.puts));
+        if (r.rainOff.n > 20)
+            log(fmt(L"Replay: the weather was set %ls; the rain was off by %.0f%% on average (%.0f%% at most).", r.mixOff ? L"one at a time" : r.mixSet.next ? L"as a mix" : L"by its name", r.rainOff.mean() * 100, r.rainOff.most * 100));
         if (r.inputTicks > 20)
             log(fmt(L"Replay: inputs, as the car took them against the drive (of 1; on average, at worst and when): steering %.3f, %.2f at %.1f s; gas %.3f, %.2f at %.1f s; brake %.3f, %.2f at %.1f s; revs %.0f, %.0f at %.1f s (rpm).",
                     r.steerErr.mean(), r.steerErr.most, r.steerErr.when, r.gasErr.mean(), r.gasErr.most, r.gasErr.when, r.brakeErr.mean(), r.brakeErr.most, r.brakeErr.when,
@@ -849,7 +891,11 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     const State want = film().at(go.t);
     if (go.phase != Show::kReturning && !go.restore) {
         if (g_cfg.replay.hideMap && n.has(kMinimap)) { n.run(kMinimap, {0}); r.mapHidden = true; }
-        if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 1000)) { r.skyAt = now; setSky(n, filmSkies().at(go.t), go.put); }
+        if (g_cfg.replay.sky && (go.put || now - r.skyAt >= 250)) { r.skyAt = now; 
+            const auto then = filmSkies().at(go.t);
+            setSky(n, then, go.put);
+            if (const double rain = n.has(kRainNow) ? number(n, kRainNow, {}, -1) : -1; then.rain >= 0 && rain >= 0 && go.phase == Show::kRunning && !go.put && !r.show.runningIn()) r.rainOff.add(std::fabs(rain - then.rain));
+        }
         if (!r.file) shapeOf(n, veh, go.t);
         if (go.put || now - r.tankAt >= 250) { r.tankAt = now; setTanks(want.nitro, -1); }
         const double from = hudSeconds();
@@ -917,7 +963,9 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
 bool timed(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed) {
     const double began = hudSeconds();
     const bool on = tick(n, veh, ped, driving, speed);
-    if (on && g_run.now.dark < 1) g_run.running.add((hudSeconds() - began) * 1000);
+    const double took = (hudSeconds() - began) * 1000;
+    if (on && g_run.now.dark < 1) g_run.running.add(took);
+    if (on && took > 40 && ++g_run.longTicks <= 12) log(fmt(L"Replay: a tick took %.0f ms, at %.1f s, phase %d, %.0f%% dark.", took, g_run.show.t(), static_cast<int>(g_run.show.phase), g_run.now.dark * 100));
     return on;
 }
 // At once, wherever things are: a reload or the end of the plugin.

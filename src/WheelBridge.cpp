@@ -13118,7 +13118,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             "light_artificial_int_down_intensity", "light_artificial_ext_down_intensity", "fog_density", "fog_haze_density", "sky_hdr", "sprite_brightness", "lens_artefacts_intensity"};
         static std::vector<std::pair<const char*, uint32_t>> lights;
         static uint64_t lightAt = 0;
-        static int lightSaid = 0;
+        static int lightSaid[2][3] = {};             // by camera and speed: standing about must not use them up
         if (lightOf && !lightAt) {
             float v = 0;
             std::wstring s;
@@ -13126,8 +13126,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             log(fmt(L"Light study: %d of %d picture settings can be read:%ls", static_cast<int>(lights.size()), static_cast<int>(std::size(kLights)), s.c_str()));
             lightAt = t;
         }
-        if (!lights.empty() && t - lightAt > 2000 && lightSaid < 400) {
-            lightAt = t; ++lightSaid;
+        int* const said = &lightSaid[g_cockpit.cam >= 0][kmh > 90 ? 2 : kmh > 40 ? 1 : 0];
+        if (!lights.empty() && t - lightAt > 2000 && g_driving.load() && *said < (kmh > 40 ? 150 : 20)) {
+            lightAt = t; ++*said;
             std::wstring s;
             float v = 0;
             for (const auto& l : lights) if (lightOf(l.second, &v)) s += fmt(L" %hs=%.4g", l.first, v);

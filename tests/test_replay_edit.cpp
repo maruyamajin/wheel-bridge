@@ -119,12 +119,19 @@ int main() {
         std::mt19937 rng(5); auto f = [&] { return float(rng() % 2000) / 1000 - 1; };
         Reel r; r.tape = drive(40, [&](Sample& s) { s.steer = f(); s.gas = 0.5f; s.nitro = 0.3f; s.gear = 3; s.flags = kHand; s.euler[2] = f(); s.q = yawed(f()); });
         r.from = 5; r.to = 35; r.in = 10; r.out = 20; r.model = 0x123456789ABCDEFull; r.car = "Elegy";
-        for (int i = 0; i < 40; ++i) r.skies.add({double(i), 13, i % 60, 5, 77});
+        for (int i = 0; i < 40; ++i) r.skies.add({double(i), 13, i % 60, 5, 77, 78, 0.5f, 0.25f});
         setCut(r.cuts, {12, 2, {}, 45}); setCut(r.cuts, {15, kSpot, {1, 2, 3}, 20});
         for (int c = 0; c < 170; ++c) { r.cars.emplace_back(); auto& t = r.cars.back(); t.model = 5 + c; t.driver = 9; t.nearest = c; t.parts = {1, 2, uint32_t(c)}; for (int i = 0; i < 30; ++i) t.see(wb::traffic::look(i, {double(i), 1, 2}, {1, 0, 0}, {}), c); }
         const std::string file = writeReel(r); Reel o; assert(readReel(file, o)); std::printf("  a file of %d kB\n", int(file.size() / 1024));
         assert(o.model == r.model && o.car == "Elegy" && o.from == 5 && o.in == 10 && o.out == 20 && o.cuts.size() == 2 && o.cuts[1].mode == kSpot && length(o.cuts[1].eye - Vec{1, 2, 3}) == 0 && o.cars.size() == 150);
-        for (double t = 5; t < 35; t += 0.37) { const State a = r.tape.at(t), b = o.tape.at(t); assert(length(a.pos - b.pos) < 1e-6 && length(a.vel - b.vel) < 1e-4 && length(turnBetween(a.q, b.q)) < 1e-5 && std::fabs(a.steer - b.steer) < 1e-6 && a.gear == b.gear && a.flags == b.flags); assert(o.skies.at(t).m == r.skies.at(t).m && o.skies.at(t).weather == 77); }
+        for (double t = 5; t < 35; t += 0.37) { const State a = r.tape.at(t), b = o.tape.at(t); assert(length(a.pos - b.pos) < 1e-6 && length(a.vel - b.vel) < 1e-4 && length(turnBetween(a.q, b.q)) < 1e-5 && std::fabs(a.steer - b.steer) < 1e-6 && a.gear == b.gear && a.flags == b.flags); assert(o.skies.at(t).m == r.skies.at(t).m && o.skies.at(t).weather == 77 && o.skies.at(t).next == 78 && o.skies.at(t).mix == 0.5f && o.skies.at(t).rain == 0.25f); }
+        {   // a file from before the weather had two kinds (version 1)
+            Reel q = r; q.skies.clear(); q.skies.add({10, 13, 1, 5, 0x7A7B7C7D, 78, 0.5f, 0.25f}); std::string f = writeReel(q); const std::string mark = "\x7D\x7C\x7B\x7A"; size_t at = f.find(mark); assert(at != std::string::npos);
+            while ((at = f.find(mark, at)) != std::string::npos) { f.erase(at + 4, 12); at += 4; }
+            const size_t head = sizeof kFileMark + 12; const uint32_t v = 1, size = uint32_t(f.size() - head), sum = checkOf(f.data() + head, f.size() - head);
+            std::memcpy(&f[sizeof kFileMark], &v, 4); std::memcpy(&f[sizeof kFileMark + 4], &size, 4); std::memcpy(&f[sizeof kFileMark + 8], &sum, 4);
+            Reel old; assert(readReel(f, old) && old.skies.at(20).weather == 0x7A7B7C7D && old.skies.at(20).next == 0 && old.skies.at(20).rain == -1 && !old.cars.empty());
+        }
         assert(o.cars.front().model == 5 && o.cars.front().parts.size() == 3 && length(o.cars.front().where(7.5).pos - r.cars.front().where(7.5).pos) < 1e-5);
         assert(!readReel("", o) && !readReel(file.substr(0, file.size() - 1), o) && !readReel(file + "x", o));
         for (int i = 0; i < 300; ++i) { std::string b = file; b[rng() % b.size()] ^= char(1 + rng() % 255); assert(!readReel(b, o)); }

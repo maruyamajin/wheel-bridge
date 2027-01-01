@@ -293,7 +293,7 @@ inline uint32_t checkOf(const char* p, size_t n) {     // CRC-32
     return ~c;
 }
 constexpr char kFileMark[8] = {'W', 'B', 'R', 'E', 'P', 'L', 'A', 'Y'};
-constexpr uint32_t kFileVersion = 1;
+constexpr uint32_t kFileVersion = 2;                    // 2: the weather in between two kinds, and the rain
 constexpr size_t kFileMost = 96u << 20;
 
 inline std::string writeReel(const Reel& r) {
@@ -314,7 +314,7 @@ inline std::string writeReel(const Reel& r) {
     std::vector<Sky> skies;
     for (double t = r.from; t <= r.to; t += 1) { const Sky k = r.skies.at(t); if (k.ok() && (skies.empty() || k.t > skies.back().t)) skies.push_back(k); }
     w.put(static_cast<uint32_t>(skies.size()));
-    for (const Sky& k : skies) { w.put(k.t); w.put(static_cast<int32_t>(k.seconds())); w.put(k.weather); }
+    for (const Sky& k : skies) { w.put(k.t); w.put(static_cast<int32_t>(k.seconds())); w.put(k.weather); w.put(k.next); w.put(k.mix); w.put(k.rain); }
     w.put(static_cast<uint32_t>(std::min(r.cuts.size(), kCutsMost)));
     for (size_t i = 0; i < r.cuts.size() && i < kCutsMost; ++i) { const Cut& c = r.cuts[i]; w.put(c.t); w.put(static_cast<int32_t>(c.mode)); w.vec(c.eye); w.put(c.fov); }
     std::vector<const traffic::Track*> cars;
@@ -339,7 +339,8 @@ inline bool readReel(const std::string& file, Reel& r) {
     constexpr size_t kHead = sizeof kFileMark + 12;
     if (file.size() < kHead || file.size() > kFileMost || std::memcmp(file.data(), kFileMark, sizeof kFileMark) != 0) return false;
     Reader g(file, sizeof kFileMark);
-    if (g.get<uint32_t>() != kFileVersion || g.get<uint32_t>() != file.size() - kHead) return false;
+    const uint32_t version = g.get<uint32_t>();
+    if (version < 1 || version > kFileVersion || g.get<uint32_t>() != file.size() - kHead) return false;
     if (g.get<uint32_t>() != checkOf(file.data() + kHead, file.size() - kHead)) return false;
     r.model = g.get<uint64_t>(); r.car = g.text();
     r.from = g.get<double>(); r.to = g.get<double>(); r.in = g.get<double>(); r.out = g.get<double>();
@@ -359,6 +360,7 @@ inline bool readReel(const std::string& file, Reel& r) {
     r.tape.fill(all);
     for (size_t n = g.count(20000, 16); n-- > 0 && g.ok;) {
         Sky k; k.t = g.get<double>(); const int s = g.get<int32_t>(); k.weather = g.get<uint32_t>();
+        if (version >= 2) { k.next = g.get<uint32_t>(); k.mix = std::clamp(g.get<float>(), 0.0f, 1.0f); k.rain = g.get<float>(); }
         if (s < 0 || s >= 86400) return false;
         k.h = s / 3600; k.m = s / 60 % 60; k.s = s % 60;
         r.skies.add(k);

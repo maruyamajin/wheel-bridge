@@ -75,7 +75,7 @@ static struct World {
     int jumps = 0, seenJumps = 0;
     V lastPos;
     std::set<uint64_t> missing, unknown;
-    double clock = 18 * 3600; uint32_t weather = 0xAA01, forced = 0; bool map = true; int cleared = 0, crowded = 0;
+    double clock = 18 * 3600; uint32_t weather = 0xAA01, forced = 0, nextWeather = 0xAA01, mixFrom = 0, mixTo = 0; float mix = 0, mixed = 0; bool mixes = true; bool map = true; int cleared = 0, crowded = 0;
     std::map<uint64_t, Other> others; std::map<uint64_t, SomePed> peds; uint64_t nextEntity = 1000;
     struct Body { double health = 1000, dirt = 0.1, fuel = 40; int dents = 0; } body;      // the shape of your car
     std::map<uint32_t, Body> records; uint32_t nextRecord = 0; int shapesPut = 0; bool noRecords = false, shapesFail = false;
@@ -241,9 +241,12 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[rp::kClockMinutes] = [] { ret[0] = uint64_t(w.clock) / 60 % 60; };
     m[rp::kClockSeconds] = [] { ret[0] = uint64_t(w.clock) % 60; };
     m[rp::kSetClock] = [] { assert(args.size() == 4 && args[0] < 24 && args[1] < 60 && args[2] < 60); w.clock = double(args[0] * 3600 + args[1] * 60 + args[2]); };
-    m[rp::kWeatherNow] = [] { ret[0] = w.forced ? w.forced : w.weather; };
-    m[rp::kSetWeather] = [] { assert(args.size() == 7 && fArg(4) >= 0); w.forced = uint32_t(args[0]); };
-    m[rp::kReleaseWeather] = [] { w.forced = 0; };
+    m[rp::kWeatherNow] = [] { ret[0] = w.forced ? w.forced : w.mixFrom ? w.mixFrom : w.weather; };
+    m[rp::kSetWeather] = [] { assert(args.size() == 7 && fArg(4) >= 0); w.forced = uint32_t(args[0]); w.mixFrom = w.mixTo = 0; };
+    m[rp::kWeatherMix] = [] { assert(args.size() == 3); const bool own = !w.forced && !w.mixFrom;
+        *reinterpret_cast<uint32_t*>(args[0]) = w.forced ? w.forced : own ? w.weather : w.mixFrom; *reinterpret_cast<uint32_t*>(args[1]) = w.forced ? w.forced : own ? w.nextWeather : w.mixTo; *reinterpret_cast<float*>(args[2]) = w.forced ? 0 : own ? w.mix : w.mixed; };
+    m[rp::kSetWeatherMix] = [] { assert(args.size() == 4 && args[0] && args[1] && fArg(2) >= 0 && fArg(2) <= 1); if (!w.mixes) return; w.forced = 0; w.mixFrom = uint32_t(args[0]); w.mixTo = uint32_t(args[1]); w.mixed = float(fArg(2)); };
+    m[rp::kReleaseWeather] = [] { w.forced = 0; };      // (it doesn't let go of a mix)
     m[rp::kMinimap] = [] { w.map = args.at(0) != 0; };
     m[rp::kClearArea] = [] { assert(args.size() == 4 && args[3] == 0 && fArg(2) > 5 && fArg(2) < 120); ++w.cleared;       // (traffic goes, a script's cars and parked ones stay)
         const V at = vecArg(0); for (auto i = w.others.begin(); i != w.others.end();) { if (!i->second.mission && i->second.drive && wb::cam::length(i->second.car.pos - at) < fArg(2)) { w.peds.erase(i->second.driver.a); i = w.others.erase(i); } else ++i; } };
