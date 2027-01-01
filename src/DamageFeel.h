@@ -47,12 +47,16 @@ struct Feel {
     }
 
     // The steady pull (-1..1, + = right) at this speed (m/s): grows with
-    // speed like a bad alignment, a little even when slow.
+    // speed like a bad alignment, a little even when slow. None while the car stands:
+    // it is the rolling that pulls, and a parked rim has nothing to hold it, so it
+    // used to turn itself to full lock.
     double pull(double speed) const {
+        if (!std::isfinite(speed)) return 0;
         const double s = std::clamp(std::fabs(speed) / 20.0, 0.0, 1.0);
+        const double r = std::clamp((std::fabs(speed) - 0.5) / 3.5, 0.0, 1.0), rolling = r * r * (3.0 - 2.0 * r);
         double p = 0.22 * (bend[FR] - bend[FL]) * (0.35 + 0.65 * s);
         if (burst[FR] != burst[FL]) p += (burst[FR] ? 0.30 : -0.30) * (0.4 + 0.6 * s);
-        return std::clamp(p, -0.45, 0.45);
+        return std::clamp(p, -0.45, 0.45) * rolling;
     }
     // The bent wheel's wobble: amplitude (0..0.12) and its frequency (Hz),
     // once per turn of the wheel.

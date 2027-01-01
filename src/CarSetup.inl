@@ -67,6 +67,14 @@ void bring(const double (&change)[wb::setup::kRows], bool gears) {
     if (!said.empty()) log(L"Car setup:" + said + L".");
 }
 
+// Does the car drive other than it came? (Replays keep this.)
+bool changed(const Entity& veh) {
+    if (!s.touched || !(veh == s.car)) return false;
+    for (int f = 0; f < 5; ++f) if (s.stock.have[f] && std::fabs(s.set[f] - s.stock.v[f]) > 1e-4) return true;
+    for (int g = 1; g <= s.stock.gears; ++g) if (std::fabs(s.ratio[g] - s.stock.ratio[g]) > 1e-4) return true;
+    return false;
+}
+
 void restore() {
     if (!s.touched || !s.car.valid()) return;
     const double none[wb::setup::kRows]{};

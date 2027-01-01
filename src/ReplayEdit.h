@@ -400,17 +400,24 @@ struct Facts {
     int drifts = 0, hits = 0, jumps = 0, cars = 0;
     uint64_t model = 0;
     bool liked = false;                                // a favourite
+    bool tuned = false;                                // driven with a car setup, if only for a part
     std::string title;                                 // the name it was given
     struct Dot { float x = 0, y = 0; int kind = 0; };  // the way it went, seen from above; kind: 0 driven, 1 drifting, 2 a hit
     std::vector<Dot> line;
 };
 constexpr int kDots = 160;
 constexpr size_t kTitleMost = 32;
+inline bool tunedIn(const Tape& tape, double from, double to) {
+    if (tape.empty()) return false;
+    for (size_t i = tape.before(from), b = tape.before(to); i <= b && i < tape.size(); ++i) if (tape[i].flags & kTuned) return true;
+    return false;
+}
 inline Facts factsOf(const Tape& tape, double from, double to) {
     Facts f;
     if (tape.empty() || !(to > from)) return f;
     f.length = to - from;
     const size_t a = tape.before(from), b = tape.before(to);
+    f.tuned = tunedIn(tape, from, to);
     for (size_t i = a + 1; i <= b; ++i) { f.way += cam::length(tape[i].pos - tape[i - 1].pos); f.top = std::max(f.top, std::hypot(tape[i].vel.x, tape[i].vel.y)); }
     const auto marks = findMarks(tape, from, to);
     for (const Mark& m : marks) {
@@ -432,6 +439,7 @@ inline std::string writeFacts(const Facts& f) {
     std::string out = b;
     for (const auto& d : f.line) { std::snprintf(b, sizeof b, "%.1f %.1f %d\n", d.x, d.y, d.kind); out += b; }
     if (f.liked) out += "liked\n";
+    if (f.tuned) out += "setup\n";
     if (!f.title.empty()) out += "title " + f.title.substr(0, kTitleMost) + "\n";
     return out;
 }
@@ -451,7 +459,8 @@ inline bool readFacts(const std::string& text, Facts& f) {
         p += used;
         f.line.push_back(d);
     }
-    f.liked = std::strstr(p, "\nliked") != nullptr;
+    f.liked = std::strstr(p, "\nliked\n") != nullptr;
+    f.tuned = std::strstr(p, "\nsetup\n") != nullptr;
     if (const char* q = std::strstr(p, "\ntitle ")) {
         for (q += 7; *q && *q != '\n' && *q != '\r' && f.title.size() < kTitleMost; ++q) if (*q >= 32 && *q < 127) f.title += *q;
     }

@@ -39,7 +39,7 @@ struct Loaded {                    // a drive read for its moments, or to compar
 };
 std::vector<wb::replay::Moment> moments;
 std::string momentsOf = "?";
-struct Side { Loaded a, b; std::string nameA, nameB; int cardA = -1; wb::replay::Compared c; int tex = -1, cursor = 0; bool drawn = false; } side;
+struct Side { Loaded a, b; std::string nameA, nameB; int cardA = -1; wb::replay::Compared c; int tex = -1, cursor = 0; bool drawn = false, tunedA = false, tunedB = false; } side;
 
 std::string keyOf(const Card& c) { return c.name.empty() ? "#" + std::to_string(c.earlier) : c.name; }
 Card* chosen() { return view.empty() ? nullptr : &cards[static_cast<size_t>(view[static_cast<size_t>(std::clamp(sel, 0, int(view.size()) - 1))])]; }
@@ -289,6 +289,8 @@ void pickSecond() {
     side.c = wb::replay::compare(side.a.tape, side.a.from, side.a.to, side.b.tape, side.b.from, side.b.to);
     if (!side.c.ok()) { toast("They don't share enough of the same road"); side.b = {}; return; }
     side.drawn = false;
+    side.tunedA = wb::replay::tunedIn(side.a.tape, side.a.from, side.a.to);
+    side.tunedB = wb::replay::tunedIn(side.b.tape, side.b.from, side.b.to);
     side.cursor = 0;
     for (size_t i = 0; i < side.c.at.size(); ++i) if (side.c.first >= 0 && side.c.at[i].ta <= side.c.first) side.cursor = static_cast<int>(i);
     where = kCompare;
@@ -517,7 +519,10 @@ void drawSides(float k, int hint) {
     }
     const std::string told = side.c.first < 0 ? "They were driven much alike." : "They first differ clearly " + lengthText(side.c.first - side.a.from) + " in: " + side.c.why + ".";
     std::snprintf(t, sizeof t, "   %.0f%% of the road is the same.", side.c.shared * 100);
-    themeText(told + t, x0, 0.900f, 0.019f, 0, 0, k);
+    // A car that was set up differently explains a lot of the time between them.
+    const bool ta = side.tunedA, tb = side.tunedB;
+    const std::string cars = ta && tb ? "   Both with a car setup." : ta ? "   Only the first had a car setup." : tb ? "   Only the second had a car setup." : "";
+    themeText(told + t + cars, x0, 0.900f, 0.019f, 0, 0, k);
     static const char* const kYes[] = {"Enter", "Cross", "A"};
     static const char* const kNo[] = {"Esc", "Circle", "B"};
     keysRow({{"Left / Right", "along the road"}, {kYes[hint], "watch the first one from here"}, {kNo[hint], "choose another"}}, 0.5f, 0.945f, k);
@@ -627,6 +632,7 @@ void draw() {
         fact("Hits / jumps", std::to_string(f.hits) + " / " + std::to_string(f.jumps));
         fact("Other cars", f.cars ? std::to_string(f.cars) : "None");
         fact("Car", !here ? "Get in a car first" : f.model == here ? "The one you are in" : "Another kind");
+        fact("Car setup", f.tuned ? "Changed" : "Stock");
         fact("Damage", c.name.empty() && !c.earlier ? "Comes when it came" : "Not kept");
         if (c.bytes > 0) fact("File", sizeText(c.bytes));
     }

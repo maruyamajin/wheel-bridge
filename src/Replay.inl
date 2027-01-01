@@ -442,6 +442,7 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (number(n, kControlNow, {0, c[kHandbrake]}, car && got.handbrake ? 1 : 0) > 0.5) s.flags |= wb::replay::kHand;
     if (number(n, kControlNow, {0, c[kNitroHorn]}, 0) > 0.5) s.flags |= wb::replay::kHorn;
     if (g_airborne.load()) s.flags |= wb::replay::kAir;
+    if (carsetup::changed(veh)) s.flags |= wb::replay::kTuned;
     // The gear, and whether the engine was free of the wheels.
     const bool revs = g_playerGbPub.load() && ageMs(now, g_revsAt.load()) < 300;
     const int gear = revs ? g_gearShown.load() : g_gameCar.fresh(now) && g_gameCar.gearNamed ? g_gameCar.gear : -1;

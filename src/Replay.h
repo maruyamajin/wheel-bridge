@@ -74,6 +74,7 @@ enum Flag : uint8_t {
     kFree = 8,        // no drive to the wheels: clutch in, or neutral
     kAir = 16,
     kRim = 32,        // the driver's own wheel is known
+    kTuned = 64,      // the car had a setup of its own (Car setup), not its stock one
 };
 struct Sample {
     double t = 0;
