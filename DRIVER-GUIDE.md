@@ -541,6 +541,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Rack friction, rack weight, braking weight, tyre scrub, engine braking, clutch inertia | Off | Extra steering and drivetrain feel (Simulation) |
 | Tyre load detail | 50% | How much each tyre's load changes the road feel |
 | 1:1 steering wheel | On | The in-car wheel follows yours |
+| Wheel shakes with the forces | 100% | Kerbs, rough road and tyres at the limit are seen on the in-car wheel. 0 = calm |
 | Only controller buttons | On | A pad's sticks and triggers don't pause the wheel |
 | Head swing (experimental) | Off | Camera sways and looks into slides (the roadside flickers) |
 

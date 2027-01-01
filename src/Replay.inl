@@ -492,7 +492,7 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (revs) s.revs = g_engineRadS.load();
     if (revs && gear < 0) s.flags |= wb::replay::kFree;
     if (!padDrives() && g_manualActive.load() && (g_clutchIn.load() || g_neutral.load() || g_stalled.load())) s.flags |= wb::replay::kFree;
-    if (!padDrives()) { s.flags |= wb::replay::kRim; s.rim = wb::probe::g_wheelDeg.load(); }
+    if (!padDrives()) { s.flags |= wb::replay::kRim; s.rim = wb::probe::g_wheelDeg.load() + wb::probe::g_wheelShake.load(); }
     if (g_gameCar.fresh(now) && g_gameCar.tanksOk) s.nitro = static_cast<float>(g_gameCar.tanks.nitro);
     s.spin = spinOf(veh, wb::cam::length(s.vel));
     const double was = r.tape.end();

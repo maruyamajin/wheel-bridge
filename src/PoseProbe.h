@@ -98,7 +98,7 @@ inline std::atomic<uint64_t> g_calls{0}, g_carHits{0}, g_pedHits{0};
 // real wheel (-1..1 of its lock, and degrees), and whether it has been held
 // near the middle for a moment. Written by Wheel Bridge's threads.
 inline std::atomic<uintptr_t> g_wheelRec{0};
-inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f};
+inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f}, g_wheelShake{0.0f};   // (shake: degrees on top, WheelShake.h)
 // A controller drives: the game's own steering wheel and gear stick move by themselves.
 inline std::atomic<bool> g_wheelTheirs{false}, g_stickTheirs{false};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
@@ -235,7 +235,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
         // Set it every time the game poses it, even when another thread is
         // learning at that moment (else that frame shows the game's own pose).
         if (g_wheelReady.load(std::memory_order_acquire) && g_wheelApply.load(std::memory_order_relaxed)) {
-            const auto q = g_wheelPose.pose(g_wheelDeg.load(std::memory_order_relaxed));
+            const auto q = g_wheelPose.pose(g_wheelDeg.load(std::memory_order_relaxed) + g_wheelShake.load(std::memory_order_relaxed));
             out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
             g_wheelSet.fetch_add(1, std::memory_order_relaxed);
         }

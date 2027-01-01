@@ -746,7 +746,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     place(n, veh, ped);
     // First person only: outside, the game animates its driver.
     const bool here = (firstPerson() || c.driverStill) && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
-    const double deg = wb::probe::g_wheelDeg.load();
+    const double deg = wb::probe::g_wheelDeg.load() + wb::probe::g_wheelShake.load();
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};
     bool have[kLimbs]{};

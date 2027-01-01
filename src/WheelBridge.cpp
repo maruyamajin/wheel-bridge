@@ -49,6 +49,7 @@
 #include "ReplayEdit.h"
 #include "GhostBattle.h"
 #include "Radar.h"
+#include "WheelShake.h"
 #ifndef WB_BUILD
 #define WB_BUILD "local"                 // the commit it was made from (tools that build a test version say it)
 #endif
@@ -470,6 +471,7 @@ struct Config {
     bool logRawAxes = false;
     double cabinVolume = 0;
     double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
+    double wheelShake = 100;     // percent: how much the forces shake the wheel in the car
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool cabinStick = true;      // the cabin's gear stick moves to the gear held
     bool driverStill = false;    // the driver holds one pose: no animation at all (DriverStill.h)
@@ -605,7 +607,7 @@ struct Config {
 struct Live {
     wb::cam::CycleConfig cameraCycle;
     wb::SteeringConfig steering;
-    double wheelRotation = 900;
+    double wheelRotation = 900, wheelShake = 100;
     FfbConfig ffb;
     GearConfig gear;
     wb::cam::Bindings cameraKeys;
@@ -1510,6 +1512,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.extensionLight = pct(L"Simulation", L"ExtensionLight", 50);
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
+    c.wheelShake = std::clamp(iniDouble(L"Cabin", L"WheelShake", 100), 0.0, 200.0);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
     c.setup = {};
     c.setup.on = iniBool(L"CarSetup", L"On", false);
@@ -2451,6 +2454,9 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
     return std::fabs(dir) * strength;
 }
 
+double g_shakeHz = 0, g_engineHz = 0;    // and how fast they shake
+wb::shake::Wave g_joltShown;             // the last jolt, for the wheel in the car
+uint64_t g_joltShownAt = 0; DWORD g_joltShownMs = 0;
 long g_vibShake = 0, g_vibEngine = 0;   // wheel thread: last vibration magnitudes sent (0..10000)
 void updateForces(bool renewDamper, bool refreshWaves) {
     if (!createEffects()) return;
@@ -2507,6 +2513,7 @@ void updateForces(bool renewDamper, bool refreshWaves) {
                       : strongest > 0 && fromSpin == strongest ? static_cast<DWORD>(1e6 / 32.0)
                       : fromRoad > fromRumble ? static_cast<DWORD>(1e6 / wb::surfaceHz(rough))
                                               : ((low >= high) ? 50000 : 25000);
+        g_shakeHz = wave.dwPeriod ? 1e6 / wave.dwPeriod : 0;
         DIEFFECT e = makeEffect(&axis, &direction, &wave, sizeof(wave));
         if (wave.dwMagnitude > 0) g_vibration->SetParameters(&e, flags);
         else g_vibration->Stop();
@@ -2530,7 +2537,7 @@ void updateForces(bool renewDamper, bool refreshWaves) {
             b.magnitude=std::max(b.magnitude,.55*strain);
         }
         const long mag = wb::ffbMagnitude(f.engineVib, b.magnitude);
-        g_vibEngine = mag;
+        g_vibEngine = mag; g_engineHz = b.hz;
         if (mag > 0 && b.hz > 0.0) {
             DIPERIODIC hum{};
             hum.dwMagnitude = static_cast<DWORD>(mag);
@@ -2564,6 +2571,7 @@ void fireJolt(double event, int kind) {
     DIPERIODIC w{};
     w.dwMagnitude = static_cast<DWORD>(mag);
     w.dwPeriod = static_cast<DWORD>(1e6 / hz);
+    g_joltShown = {double(mag) / DI_FFNOMINALMAX, hz}; g_joltShownAt = GetTickCount64(); g_joltShownMs = ms;
     w.dwPhase = (std::rand() % 2) ? 18000 : 0;   // either way first
     DIENVELOPE env{};
     env.dwSize = sizeof(env);
@@ -2575,6 +2583,34 @@ void fireJolt(double event, int kind) {
     e.lpEnvelope = &env;
     g_jolt->SetParameters(&e, DIEP_TYPESPECIFICPARAMS | DIEP_DURATION | DIEP_ENVELOPE | DIEP_START);
     if (g_cfg.feelLog) log(fmt(L"Feel: %ls %.2f.", kind == 4 ? L"nitro kick" : kind == 3 ? L"buzz" : (kind == 2 ? L"shift kick" : (kind == 1 ? L"landing" : L"bump")), event));
+}
+
+// The wheel in the car shakes with what the real one gets (WheelShake.h). Wheel thread.
+void shakeCabinWheel(uint64_t now, bool on) {
+    static wb::shake::Rim rim;
+    static LARGE_INTEGER was{}, rate{};
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    if (!rate.QuadPart) QueryPerformanceFrequency(&rate);
+    const double dt = double(t.QuadPart - was.QuadPart) / double(rate.QuadPart);
+    was = t;
+    wb::shake::In in;
+    if (on) {
+        // + = the way the wheel's own angle counts (right).
+        if (ageMs(now, g_pullAt.load()) < 100)
+            in.force = g_studyForce.load() * (g_live.ffb.invert ? -1.0 : 1.0) * (g_live.steering.invert ? -1.0 : 1.0);
+        in.road = {g_vibShake / double(DI_FFNOMINALMAX), g_shakeHz};
+        in.engine = {g_vibEngine / double(DI_FFNOMINALMAX), g_engineHz};
+        if (const uint64_t age = ageMs(now, g_joltShownAt); g_joltShownMs && age < g_joltShownMs)
+            in.jolt = {g_joltShown.size * std::min(1.0, double(g_joltShownMs - age) / (0.7 * g_joltShownMs)), g_joltShown.hz};
+        if (g_tyreLive.load(std::memory_order_relaxed)) in.use = std::max(g_tyreUse[0].load(std::memory_order_relaxed), g_tyreUse[1].load(std::memory_order_relaxed));
+        in.speed = std::fabs(g_speedMs.load(std::memory_order_relaxed));
+    }
+    const float deg = float(rim.step(dt, in, g_live.wheelShake / 100.0));
+    wb::probe::g_wheelShake.store(deg, std::memory_order_relaxed);
+    static float top = 0; static uint64_t said = 0;       // for the log
+    top = std::max(top, std::fabs(deg));
+    if (on && now - said > 30000) { if (said && top > 0.05f) log(fmt(L"Cabin wheel: shaken by %.1f deg at most in the last half minute.", top)); said = now; top = 0; }
 }
 
 // ---------------------------------------------------------------------------
@@ -3915,6 +3951,7 @@ void runWheel() {
             std::lock_guard<std::mutex> lock(g_cfgLock);
             g_live.steering = g_cfg.steering;
             g_live.wheelRotation = g_cfg.wheelRotation;
+            g_live.wheelShake = g_cfg.wheelShake;
             g_live.ffb = g_cfg.ffb;
             applyCar(g_cfg, g_live.ffb, g_live.steering, g_cfg.wheelRotation);
             g_live.gear = g_cfg.gear;
@@ -5155,6 +5192,7 @@ void runWheel() {
                     kickGear = -2;
                 }
             }
+            shakeCabinWheel(now, driving && g_ffbAvailable && !g_wheelPaused.load() && g_live.ffb.enabled);
         }
 
         ensureLedThread();
@@ -7704,6 +7742,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Surface feel", "Each surface gets its own feel: chatter on cobbles and broken tarmac, a soft wobble and lighter steering on grass and sand, crunch on gravel and dirt. It learns each surface in about 2 s of driving on it. Needs Tyre force feedback. 0 = off."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
+    {"Wheel shakes with the forces", "The wheel in the car, and the hands on it, kick and tremble with what your wheel gets: kerbs, rough road, lock-ups, tyres at the limit. Only the picture. 0 = calm."},
     {"Only controller buttons", "On: a controller's buttons, D-pad and a stick pushed more than half way pause the wheel, so a drifting stick can't. Off: any stick movement counts."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
@@ -8158,6 +8197,7 @@ void buildMenu() {
         num("opentrack UDP port", L"Camera", L"TrackPort", &c.cam.port, 1, 1024, 65535, 1, "", 0),
         head("Cabin"),
         tog("1:1 steering wheel", L"Cabin", L"SteeringWheel1to1", &c.cabinWheel),
+        num("Wheel shakes with the forces", L"Cabin", L"WheelShake", &c.wheelShake, 1, 0, 200, 10, "%", 0),
         tog("Gear stick follows the gear", L"Cabin", L"GearStick", &c.cabinStick),
         sub("Driver animation"),
         tog("Driver sits still", L"Cabin", L"DriverStill", &c.driverStill),
