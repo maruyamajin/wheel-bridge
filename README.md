@@ -107,7 +107,7 @@ Then watch it again from the side of the road.
 
 ## Install
 
-**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+**, **Vodka Continued**, **Larp More Better 0.9.1**, **Tequila** or **Darner** ([all runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
+**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+**, **Vodka Continued**, **Larp More Better 0.9.1**, **Tequila**, **Darner** or **cnf** ([all runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Get [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and put it into your runtime's `mods` folder.
 2. Check **SDL3**. The wheel needs it to reach the game.
@@ -151,7 +151,7 @@ mods/
 
 ## Other runtimes
 
-**Confirmed working: VODKA, Vodka Continued, Larp More Better 0.9.1, Tequila and Darner.**
+**Confirmed working: VODKA, Vodka Continued, Larp More Better 0.9.1, Tequila, Darner and cnf.**
 
 I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 should already work if they run **ViceHook** and load **SDL3.dll**, but they're untested so far. Please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
 
@@ -162,7 +162,7 @@ I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 s
 | **Tequila** | Confirmed (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
 | **Vodka Continued** | Confirmed | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
 | **Darner** | Confirmed | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
-| **cnf** | Untested | `bin\mods` beside `cnf.exe`. cnf loads no mods by itself: our small loader for it is in [`extras/cnf`](extras/cnf) | Comes with it |
+| **cnf** | Confirmed (`ee424ca0e9`), from the version after 0.9.7 | `bin\mods` beside `cnf.exe`. cnf loads no mods by itself: our small loader for it is in [`extras/cnf`](extras/cnf) | Comes with it |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |

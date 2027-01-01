@@ -1,6 +1,6 @@
 # ViceHook in cnf
 
-cnf has no mods folder of its own. This small `xinput1_4.dll` starts ViceHook there, which then loads Wheel Bridge and other `.asi` plugins. It changes no file of cnf or of the game. **Untested with a wheel so far.**
+cnf has no mods folder of its own. This small `xinput1_4.dll` starts ViceHook there, which then loads Wheel Bridge and other `.asi` plugins. It changes no file of cnf or of the game. Confirmed with cnf `ee424ca0e9` and ViceHook 0.39.0.
 
 ```
 bin\
