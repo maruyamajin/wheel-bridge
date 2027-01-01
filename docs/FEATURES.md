@@ -153,7 +153,7 @@ Press **Left** on a function to clear all its bindings. The H-pattern gears and 
 - **Speedometer skins** with a shift light, mph or km/h, auto brightness and portrait and nitro bars. **EDIT HUD** (or <kbd>H</kbd> in the menu while parked) lets you drag and resize everything with the mouse.
 - **Telemetry blocks:** pedals and force feedback, G-meter, drift meter, tyres, a 5-second graph, a **car radar**, **engine data**, a **trip computer** and a **dyno sheet**.
   - Each block moves and resizes on its own in the HUD editor. **JOIN** puts them back in one strip.
-  - Telemetry is on by default, showing the drift meter and the radar.
+  - Telemetry is on by default, showing the drift meter and the radar. **Telemetry background** takes the dark boxes away.
 - **Car radar:** a spotter showing cars within 20 m from above, turned and as long as they really are. The side a car is alongside glows orange, and so does that car.
 - **Drift meter.** **Points** is the score, a ×5 multiplier for holding a slide plus links. **Analysis** shows your signed angle, speed, time held and steering during a slide, then afterwards how it went: entry and exit speed, the angle you held, the peak, transitions and the outcome.
 - **Engine data:** power, torque and temperature, fuel left in litres, the boost gauge of a turbo car and the nitro left. These are the game's own values, not estimates, and they work with a controller too. They need ViceHook 0.28.1 or newer.

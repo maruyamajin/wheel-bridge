@@ -20,6 +20,12 @@ inline Size sane(float half, float front, float rear) {
 struct Seen { uint64_t id = 0; float x = 0, y = 0, turn = 0; Size size; };
 struct Drawn { float x, y, turn; Size size; float alpha; bool beside; };
 
+// One number for both halves of the game's handle.
+inline uint64_t idOf(uint64_t a, uint64_t b) {
+    uint64_t h = b * 0x9E3779B97F4A7C15ull;
+    return (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9ull ^ a;
+}
+
 inline float turnStep(float from, float to) {
     float d = std::fmod(to - from, 360.0f);
     return d > 180 ? d - 360 : d < -180 ? d + 360 : d;

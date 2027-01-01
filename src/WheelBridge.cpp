@@ -537,6 +537,7 @@ struct Config {
         double size = 16;        // panel height, % of the screen
         double x = 1.5, y = 58;  // top-left corner, % of the screen
         double opacity = 85;
+        double back = 100;       // the box behind each block, % (0 = none)
         // Each block's own place (pedals, G-meter, drift, tyres, graph) once
         // moved apart in the HUD editor; x < 0: it sits in the strip above.
         wb::layout::Place part[wb::layout::kTeleParts] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
@@ -1618,6 +1619,7 @@ void loadConfig(Config& c = g_cfg) {
     c.tele.x = std::clamp(iniDouble(L"Telemetry", L"X", 1.5), 0.0, 100.0);
     c.tele.y = std::clamp(iniDouble(L"Telemetry", L"Y", 58.0), 0.0, 100.0);
     c.tele.opacity = std::clamp(iniDouble(L"Telemetry", L"Opacity", 85.0), 10.0, 100.0);
+    c.tele.back = std::clamp(iniDouble(L"Telemetry", L"Background", 100.0), 0.0, 100.0);
     c.simhub.enabled = iniBool(L"SimHub", L"Enabled", false);
     c.simhub.port = std::round(std::clamp(iniDouble(L"SimHub", L"Port", double(wb::simhub::kDefaultPort)), 1024.0, 65535.0));
     for (int f = 0; f < wb::bind::kCount; ++f) {
@@ -7699,6 +7701,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Telemetry left / right", "Where its left edge sits, in % of the screen. Blocks moved apart in the HUD editor stay where you put them (JOIN there puts them back in one strip)."},
     {"Telemetry up / down", "Where its top edge sits, in % of the screen."},
     {"Telemetry opacity", "How solid the panel is drawn."},
+    {"Telemetry background", "How dark the box behind each block is. 0 = none: only the lines and numbers, over the game."},
     {"Button mapping", "Which wheel button does what. Select an item, {ok}, then press the button."},
     {"Car functions", "Lights, indicators, doors, windows and engine on wheel buttons. Select one, {ok}, then press the button."},
     {"Button test", "Press wheel or shifter buttons to see their number and what they do. Pull the shifter's handbrake to see its axis."},
@@ -8270,6 +8273,7 @@ void buildMenu() {
         num("Telemetry left / right", L"Telemetry", L"X", &c.tele.x, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry up / down", L"Telemetry", L"Y", &c.tele.y, 1, 0, 100, 0.5, "%", 1),
         num("Telemetry opacity", L"Telemetry", L"Opacity", &c.tele.opacity, 1, 10, 100, 5, "%", 0),
+        num("Telemetry background", L"Telemetry", L"Background", &c.tele.back, 1, 0, 100, 10, "%", 0),
         sub("SimHub"),
         tog("SimHub output", L"SimHub", L"Enabled", &c.simhub.enabled),
         num("SimHub port", L"SimHub", L"Port", &c.simhub.port, 1, 1024, 65535, 1, "", 0),
@@ -11035,14 +11039,22 @@ void drawTelemetry() {
     };
     const float a = static_cast<float>(c.opacity / 100.0);
     auto col = [a](uint32_t rgba) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>((rgba & 0xFF) * a); };
-    auto R = [&](float x, float y, float w, float h, uint32_t rgba) { g_ui.rect(x0 + x * ux, y0 + y * u, w * ux, h * u, col(rgba)); };
+    // Without the box behind it, the dark parts (tracks, rings, lines) would be black marks on the
+    // game: they are light and thin instead.
+    const float back = static_cast<float>(c.back / 100.0);
+    auto R = [&](float x, float y, float w, float h, uint32_t rgba) {
+        if (back < 0.5f && (rgba >> 24) < 0x70 && (rgba >> 16 & 0xFF) < 0x70 && (rgba >> 8 & 0xFF) < 0x78 && (rgba & 0xFF) > 0x40)
+            rgba = 0xFFFFFF00 | ((rgba >> 24) >= 0x50 ? 0xA0 : std::min(w, h) < 1.5f ? 0x60 : 0x34);
+        g_ui.rect(x0 + x * ux, y0 + y * u, w * ux, h * u, col(rgba));
+    };
     auto T = [&](const char* t, float x, float y, float size) {   // centred text, in the menu theme's font
         themeText(t, x0 + x * ux, y0 + y * u, size * u, 1, 0, a);
     };
     const uint32_t track = 0x2A2E36FF;
     // Each block's background: the menu theme's panel, else a dark box.
     auto panel = [&](float w) {
-        if (!themeImage(x0, y0, w * ux, 100 * u, a)) g_ui.rect(x0, y0, w * ux, 100 * u, col(0x0E1116C8));
+        if (back <= 0) return;
+        if (!themeImage(x0, y0, w * ux, 100 * u, a * back)) g_ui.rect(x0, y0, w * ux, 100 * u, col(0x0E111600 | static_cast<uint32_t>(0xC8 * back)));
     };
     if (c.inputs) {
         place(0);
@@ -11305,10 +11317,16 @@ void drawTelemetry() {
         for (int i = 0; i < n; ++i) {
             const TeleSample& sm = g_tele.hist[(g_tele.head - n + i + 300) % 150];
             const float x = 6 + (150 - n + i) * step;
-            R(x, 92 - 84 * sm.thr, step + 0.3f, 1.8f, 0x2EE66BFF);
-            R(x, 92 - 84 * sm.brk, step + 0.3f, 1.8f, 0xFF3A4AFF);
-            R(x, 50 - 42 * std::clamp(sm.steer, -1.0f, 1.0f), step + 0.3f, 1.8f, 0xFFFFFFFF);
-            R(x, 92 - 84 * std::clamp(sm.speed / 300.0f, 0.0f, 1.0f), step + 0.3f, 1.8f, themeAccent());
+            const TeleSample& was = i ? g_tele.hist[(g_tele.head - n + i - 1 + 300) % 150] : sm;
+            // Joined to the one before, so a quick move is a line and not a few dots.
+            auto point = [&](float y, float from, uint32_t ink) { R(x, std::min(y, from), step + 0.3f, std::fabs(y - from) + 1.8f, ink); };
+            auto pedal = [](float v) { return 92 - 84 * v; };
+            auto wheel = [](float v) { return 50 - 42 * std::clamp(v, -1.0f, 1.0f); };
+            auto speed = [](float v) { return 92 - 84 * std::clamp(v / 300.0f, 0.0f, 1.0f); };
+            point(pedal(sm.thr), pedal(was.thr), 0x2EE66BFF);
+            point(pedal(sm.brk), pedal(was.brk), 0xFF3A4AFF);
+            point(wheel(sm.steer), wheel(was.steer), 0xFFFFFFFF);
+            point(speed(sm.speed), speed(was.speed), themeAccent());
         }
     }
 }
@@ -15246,9 +15264,10 @@ void radarTick(Natives& n, const Entity& car) {
         uint64_t a,b; wb::cam::Vec l;
         vcells({q[0],q[1],q[2]},a,b);
         if (!vecOf(n.run(kGetOffsetGivenWorld,{car.a,car.b,a,b}),l)) continue;
-        const auto had = sizes.find(other.a);
-        const auto size = about[other.a] = had != sizes.end() ? had->second : radarSize(n, other);
-        found.push_back({other.a, float(l.x), float(l.y), float(wb::headingDelta(myHeading,n.heading(other))), size});
+        const uint64_t id = wb::radar::idOf(other.a, other.b);      // (the first half alone is the same for many cars)
+        const auto had = sizes.find(id);
+        const auto size = about[id] = had != sizes.end() ? had->second : radarSize(n, other);
+        found.push_back({id, float(l.x), float(l.y), float(wb::headingDelta(myHeading,n.heading(other))), size});
     }
     sizes.swap(about);
     std::lock_guard<std::mutex> lock(g_radarLock);

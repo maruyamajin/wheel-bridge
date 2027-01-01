@@ -39,6 +39,11 @@ int main() {
         assert(c.came == 1 && c.went == 0 && c.missed > 50); }
     {   float xy[8]; corners(50, 50, 0, {}, 2.5f, xy); assert(std::fabs(xy[0] - 47.625f) < .01f && std::fabs(xy[1] - 44.375f) < .01f && std::fabs(xy[4] - 52.375f) < .01f && std::fabs(xy[5] - 55.625f) < .01f);
         corners(50, 50, 90, {0.3f, 6, 1}, 2.5f, xy); assert(xy[0] < 36 && xy[2] < 36 && xy[4] > 52); }      // turned left: the nose is at the left
+    // The game's handles: the first half can be the same for every car. Each is a car of its own.
+    {   std::vector<uint64_t> ids; for (uint64_t b = 0; b < 3000; ++b) for (uint64_t k : {b, b << 32, b * 256 + 1}) ids.push_back(idOf(0x40, k));
+        std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end()); assert(ids.size() > 8900 && idOf(1, 5) != idOf(2, 5));
+        Cars c; for (int k = 0; k < 40; ++k) { std::vector<Seen> v; for (uint64_t b = 0; b < 10; ++b) v.push_back({idOf(0x40, b), float(b) - 5, 6, 0, {}}); c.sample(k * .03, v); const auto& d = c.draw(k * .03, you, l, r); if (k > 10) { assert(d.size() == 10); for (size_t i = 0; i < 10; ++i) assert(d[i].x == float(i) - 5); } }
+        assert(c.came == 10 && c.went == 0); }
     // Long ones: a bus whose middle is 9 m ahead is still beside you; a small car there isn't. In front is not beside.
     {   const auto beside = [&](float x, float y, float turn, Size s) { Cars c; for (int k = 0; k < 60; ++k) { c.sample(k * .02, {{1, x, y, turn, s}}); c.draw(k * .02, you, l, r); } return l > 0.5f || r > 0.5f; };
         assert(beside(3, 8, 0, {1.3f, 6, 6}) && !beside(3, 8, 0, {}) && !beside(0.1f, 5, 0, {}) && !beside(0.3f, -4.8f, 0, {}));
