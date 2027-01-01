@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Then watch it again from the side of the road.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.7-beta/WheelBridge-0.9.7-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="docs/buttons/download.svg"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.7-beta"><img alt="0.9.7 release notes" src="docs/buttons/release-notes.svg"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.8-beta/WheelBridge-0.9.8-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="docs/buttons/download.svg"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.8-beta"><img alt="0.9.8 release notes" src="docs/buttons/release-notes.svg"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="docs/buttons/discord.svg"></a>
 <a href="#building"><img alt="Build from source with CMake" src="docs/buttons/build.svg"></a>
 
@@ -26,14 +26,16 @@ Then watch it again from the side of the road.
 
 </div>
 
-## New in 0.9.7 beta
+## New in 0.9.8 beta
 
+- **Ghost race** (new, test): race your own last drive. You're taken to the start, then **3, 2, 1, go**. Set your own finish line, lean on the ghost, and see how far away it is.
+- **Works on cnf,** with a small loader of our own.
+- **Mirror checks** (new, test): hold Look left or right in first person to see what's behind you.
+- **Replays show the right weather,** and cars that weren't there fade out.
 - **Force feedback stays on** after you hold full lock. Before, it could go missing until a restart.
 - **A damaged car leaves your wheel alone** when it's parked.
-- **The Futo stays in one piece,** with the seat and hands in the right place.
 - **Car setup** (test, off by default): brakes, handbrake, grip and gear length of your own car.
 - **One switch** at the top of the menu turns everything off. Replays still work.
-- **The menu shows your buttons:** keyboard, PlayStation or Xbox.
 
 [Full changelog](CHANGELOG.md)
 
@@ -72,7 +74,8 @@ Then watch it again from the side of the road.
 </div>
 
 - Your car drives the same line again on the real road, filmed by TV cameras
-- Slow motion, clips, your own cameras, best moments, and ghost races with a real start
+- Slow motion, clips, your own cameras and best moments
+- **Race your ghost:** a real start with a countdown, standing or rolling, your own start and finish line, and a score
 - Open it with **R1 + D-pad down** (DualSense), **View + D-pad down** (Xbox) or **Shift + the menu key**
 
 ![The replay gallery: saved drives as maps of the road, with details and actions on the right](docs/replay-gallery.jpg)
@@ -94,9 +97,9 @@ Then watch it again from the side of the road.
 
 ### Set it up in the game
 
-| The menu | Car setup |
-|:---:|:---:|
-| <img alt="The first page of the menu, with the on/off switch on top" src="docs/menu.jpg"> | <img alt="The Car setup page: brakes, handbrake, grip and gear length" src="docs/car-setup-menu.jpg"> |
+| The menu | Car setup | Ghost race |
+|:---:|:---:|:---:|
+| <img alt="The first page of the menu, with the on/off switch on top" src="docs/menu.jpg"> | <img alt="The Car setup page: brakes, handbrake, grip and gear length" src="docs/car-setup-menu.jpg"> | <img alt="The ghost race settings: start, finish line, contact, minimap and distance" src="docs/ghost-race-menu.jpg"> |
 
 - No files to edit. Every setting has a description.
 - Share your setup as a short code
@@ -113,10 +116,12 @@ Then watch it again from the side of the road.
 2. Check **SDL3**. The wheel needs it to reach the game.
    - **Larp More Better:** nothing to do, `SDL3.dll` comes with it.
    - **VODKA:** turn on **System → Runtimes → SDL3** in the launcher.
-3. Download [WheelBridge-0.9.7-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.7-beta/WheelBridge-0.9.7-beta.zip). Open the ZIP’s outer folder and copy what's inside into `mods`, so that `WheelBridge.asi` sits beside `ViceHook.dll`.
+3. Download [WheelBridge-0.9.8-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.8-beta/WheelBridge-0.9.8-beta.zip). Open the ZIP’s outer folder and copy what's inside into `mods`, so that `WheelBridge.asi` sits beside `ViceHook.dll`.
    - **Larp More Better:** `mods` is beside `larp-launcher.exe`.
    - **VODKA:** choose **Mods → Open folder**, then switch `WheelBridge.asi` on in **Mods**.
 4. Release your pedals and handbrake, then start the game.
+
+**On cnf** it goes differently: take [cnf-WheelBridge-0.9.8-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.8-beta/cnf-WheelBridge-0.9.8-beta.zip), copy its `bin` folder into your cnf folder, and put `ViceHook.dll` (0.39.0 or newer) into `bin\mods`.
 
 ```text
 mods/
@@ -162,7 +167,7 @@ I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 s
 | **Tequila** | Confirmed (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
 | **Vodka Continued** | Confirmed | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
 | **Darner** | Confirmed | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
-| **cnf** | Confirmed (`ee424ca0e9`), from the version after 0.9.7 | `bin\mods` beside `cnf.exe`. cnf loads no mods by itself: our small loader for it is in [`extras/cnf`](extras/cnf) | Comes with it |
+| **cnf** | Confirmed (`ee424ca0e9`) | `bin\mods` beside `cnf.exe`. cnf loads no mods by itself: the cnf zip brings our [small loader](extras/cnf) | Comes with it |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
@@ -175,7 +180,7 @@ I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 s
 
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. It's meant to work inside [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop, but none of them is tested yet. Many bring an older ViceHook, so some features are off there. `WheelBridge.log` lists which.
 
-**VI:MP server owners:** add this SHA-256 to `vimp_allowed_files` in `server.cfg` (0.9.7 beta):
+**VI:MP server owners:** add this SHA-256 to `vimp_allowed_files` in `server.cfg` (0.9.8 beta):
 
 ```text
 17d38a5cf419a633b6fccd8558bcbe28e45a4763595e0d3c0ab89e9fdfca9669
@@ -207,12 +212,12 @@ Wheel Bridge has no multiplayer of its own and sends nothing over the network. I
 
 ## Building
 
-Build **0.9.7 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.8 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.7-beta
+git switch --detach 0.9.8-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

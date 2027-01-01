@@ -1,18 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.9.8-beta (2027-01-02)
 
-- **Ghost race** (Replay > Ghost race, or **Race it as a ghost** in the gallery): choose a drive and race it like a real start.
+0.9.7 had no release of its own: everything under it below is new in this download too.
+
+- **Ghost race** (View > Replay > Ghost race, or **Race it as a ghost** in the gallery): choose a drive and race it like a real start.
   - You are taken to the start line, and **3, 2, 1, go**, with a tone for each. **Standing:** you start from a stand. **Rolling:** you start at the speed the ghost had there, and the screen names the gear to take. Or drive there yourself, as before.
   - **Finish line here** and **Start line here** set the race while you drive along the ghost's road.
   - **You can hit the ghost:** it is solid, but nothing moves it off its line. It turns solid once there is air between you, so the two cars never start inside each other.
   - A red dot on the minimap, and a mark above the ghost with the metres between you. Out of the picture, an arrow says left or right. The finish has them too.
   - Times at a third and two thirds of the way, a score (You 2 : 1 Ghost), **Race again**, and if you like the next race by itself after 5 seconds.
   - Each of these can be switched off. **Empty road in a race** keeps new traffic away.
-- **cnf works** (confirmed with `ee424ca0e9`). The game there listens to another controller, as in Larp More Better, so the car's own pedals are pressed. It loads no mods by itself, so there is a small loader of our own for it in `extras/cnf`.
-- **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.7 and older can't open replays saved from now on.
+- **cnf works** (confirmed with `ee424ca0e9`). The game there listens to another controller, as in Larp More Better, so the car's own pedals are pressed. It loads no mods by itself, so there is a small loader of our own for it in `extras/cnf`, and a zip for cnf with everything in its place.
+- **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.6 and older can't open replays saved from now on.
 - **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.
-- **Mirror checks** (Camera settings > Mirror checks): in Wheel Bridge's first person, hold Look left, Look right or both together to look at what is behind you, and let go to be back. **Rear cameras** on: a camera at that side looks back, over the whole screen. Off: your view turns to the car's own mirror glass. Ctrl+Shift+Left, Up and Right do it from the keyboard. **Mirror buttons** is off by default, as your look buttons then no longer turn the head.
+- **Mirror checks** (View > Camera > Mirror checks): in Wheel Bridge's first person, hold Look left, Look right or both together to look at what is behind you, and let go to be back. **Rear cameras** on: a camera at that side looks back, over the whole screen. Off: your view turns to the car's own mirror glass. Ctrl+Shift+Left, Up and Right do it from the keyboard. **Mirror buttons** is off by default, as your look buttons then no longer turn the head.
 - **The shift light is right from the first moment in every car.** Until Wheel Bridge has learned a car's engine, the light uses the speeds at which the game's own automatic shifts, read for each gear.
 - **Force timing in the log:** once a minute of driving `WheelBridge.log` says how often the game gives new values, how old they are when a force goes out (middle, 95% and 99%), and how often the force is at its limit. Only counting happens in the force loop.
 
@@ -21,7 +23,7 @@
 - **Car setup** (Driving > Car setup, new, test): change how your own car really drives. Brake strength and balance, handbrake strength, tyre grip, wheelspin at low speed, and the length of all gears or of each one.
   - Each car model keeps its own setup, and the other cars on the road stay as they are. **This car back to stock** sets it all to zero.
   - Off by default. Switch it off, or get into another car, and the car is stock again. Gears change when the car stands still.
-  - **Replays remember it:** the gallery says whether a drive was with a changed car, and **Compare with another** tells you when only one of the two was. Version 0.9.6 can still open these replays.
+  - **Replays remember it:** the gallery says whether a drive was with a changed car, and **Compare with another** tells you when only one of the two was.
   - Always off in multiplayer (VI:MP). Needs ViceHook 0.30 or newer. What a car doesn't let us change is named in `WheelBridge.log`.
 - **Cars without fixed gears (CVT) drive as automatics by themselves.** Choose Manual under **This car gearbox** if you want to shift one anyway.
 - **Force feedback no longer goes missing until a restart** (#12). Holding the wheel at full lock for 3 seconds, as when you turn out of a tight spot, switched the centering off for good and left only vibration and damping. Now it eases while you hold the lock and comes back as you turn out of it. Only a wheel that keeps falling back into the same lock still switches it off, and then just until you get into a car again.

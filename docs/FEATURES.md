@@ -61,6 +61,7 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - **Driver sits still** (off by default): none of the game's own driver animation, in every view. No arm on the window, no leaning, no crash moves. Only the hands and feet you turn on still move.
 - **Your own head stays out of the view:** no hair, cap or face.
 - **Look around** from the wheel's D-pad or any button, by as many degrees as you like.
+- **Mirror checks** (off by default). Hold Look left, Look right or both in Wheel Bridge's own first person: a camera at that side shows the road behind you, or your view turns to the car's own mirror. Ctrl+Shift+Left, Up and Right do it from the keyboard.
 - **Head swing.** The head turns toward where the car slides and into corners, and sways with G-force. In a big drift it keeps looking where you slide, even past sideways. Set how sensitive, how smooth and how wide it is. It turns back to the road faster than it turned away. It needs Wheel Bridge's own camera.
 - **opentrack head tracking.**
 - **The in-car steering wheel turns 1:1** with yours, and **the gear stick follows your gear**.

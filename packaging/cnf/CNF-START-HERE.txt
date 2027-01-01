@@ -1,5 +1,5 @@
-Wheel Bridge 0.9.8-beta (test build) for cnf
-============================================
+Wheel Bridge 0.9.8-beta for cnf
+===============================
 
 Racing wheels, pedals, H-shifters and real force feedback in story mode.
 Tested on cnf ee424ca0e9 with ViceHook 0.39.0. Save your game first.

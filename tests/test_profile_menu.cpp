@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
     }
     {   // The ghost race: its settings, the countdown, the race and its end
         openMenuPage("Replay"); for (int row : visibleItems()) if (std::string(g_items[row].label) == "How you start") g_menuSel = row;
-        assert(std::string(g_items[g_menuSel].label) == "How you start"); g_menuOpenedAt = hudSeconds() - 1; for (int i = 0; i < 40; ++i) draw(); draw("ghost-menu"); g_menuOpen = false; g_category = g_group = -1;
+        assert(std::string(g_items[g_menuSel].label) == "How you start"); g_menuOpenedAt = hudSeconds() - 1; for (int i = 0; i < 40; ++i) draw(); g_ghostOn = true; for (int row : visibleItems()) if (std::string(g_items[row].label) == "Distance to the ghost") g_menuSel = row; for (int i = 0; i < 40; ++i) draw(); draw("ghost-menu"); g_ghostOn = false; g_menuOpen = false; g_category = g_group = -1;
         using namespace replay; wb::replay::Tape t; t.keep = 100; double y = 0;
         for (int i = 0; i <= 2400; ++i) { wb::replay::Sample s; s.t = i / 40.0; s.vel = {0, 38, 0}; y += 38 / 40.0; s.pos = {0, y, 0}; s.gear = 4; t.add(s, 0.001); }
         static Natives n; assert(ghost::set(n, t, 2, 58, 1, {})); auto& b = ghost::b; auto& g = ghost::g; b.rolling = true; b.stage.phase = wb::battle::Stage::kCounting; b.now = {}; b.now.number = 3;
