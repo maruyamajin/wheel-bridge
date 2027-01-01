@@ -62,7 +62,7 @@ Your car drives the same line again on the real road, with the traffic that was 
 
 ## Install
 
-**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **Larp More Better 0.9.1** or **VODKA 0.7.0+** ([other runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
+**Windows 10/11 x64** · **GTA VI 1.0.2.1** · **VODKA 0.7.0+**, **Vodka Continued**, **Larp More Better 0.9.1**, **Tequila** or **Darner** ([all runtimes](#other-runtimes)) · **Story mode** ([multiplayer mods](#multiplayer-mods) untested) · Unofficial
 
 1. Close the game. Get [ViceHook 0.29.2 or newer](https://github.com/0x000NULL/vicehook/releases) and put it into your runtime's `mods` folder.
 2. Check **SDL3**. The wheel needs it to reach the game.
@@ -134,17 +134,17 @@ Keep your own pedal calibration, bindings and force direction. If the car feels 
 
 ### Other runtimes
 
-**Larp More Better 0.9.1 is now confirmed working**, beside **VODKA**. On Larp More Better, steering, pedals, the H-pattern gearbox, reverse, the handbrake and replays work with a MOZA R5, also with a DualSense plugged in.
+**Confirmed working: VODKA, Vodka Continued, Larp More Better 0.9.1, Tequila and Darner.**
 
-I'll test and improve the other runtimes one by one. Those for the Xbox Series build 1.0.2.1 should already work if they run **ViceHook** and load **SDL3.dll**, but they're untested so far. Please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
+I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 should already work if they run **ViceHook** and load **SDL3.dll**, but they're untested so far. Please [send a wheel test](https://github.com/maruyamajin/wheel-bridge/issues/new?template=wheel_test.yml) if you try one.
 
 | Runtime | Status | Mods folder | SDL3 |
 |---|---|---|---|
 | **VODKA** | Confirmed | **Mods → Open folder** in the launcher | **System → Runtimes → SDL3** in the launcher |
 | **Larp More Better (LMB) and larp** | LMB 0.9.1 confirmed, larp untested | `mods` in the main folder (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH`. LMB brings it: 0.9 has it in the main folder, older ones in `bin` |
-| **Tequila** | Works with a MOZA R5 (1.1.0), and for a player with a Logitech G923 | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
-| **Vodka Continued** | Works with a MOZA R5 and a DualSense, native renderer | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
-| **Darner** | Works for a player on LibertyCity | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
+| **Tequila** | Confirmed (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
+| **Vodka Continued** | Confirmed | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
+| **Darner** | Confirmed | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |
