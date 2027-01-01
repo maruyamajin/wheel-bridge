@@ -112,6 +112,7 @@
 #include "Camera.h"
 #include "CarSetup.h"
 #include "CameraKeys.h"
+#include "MirrorCheck.h"
 #include "LookAround.h"
 #include "SlipControl.h"
 #include "DriverPose.h"
@@ -540,6 +541,7 @@ struct Config {
     struct Camera {
         bool enabled = true;           // the camera button also goes through Wheel Bridge's cameras
         double gameViews = 3;          // car cameras the game cycles through before ours
+        wb::mirror::Options mirrors;
         double lookAngle = 70;      // look left / right, degrees
         bool stickLook = true;      // first person: a controller's right stick turns the view
         double fov = 55;               // first-person field of view (deg)
@@ -821,6 +823,7 @@ std::atomic<int> g_nativeLookX{0};
 std::atomic<int> g_nativeLookY{0};
 std::atomic<uint64_t> g_nativeLookUntil{0};
 std::atomic<int> g_camMode{0};             // wheel thread -> script: 0 the game's cameras, 1 cockpit, 2 head-tracked
+std::atomic<bool> g_mirrorBoth{false};
 std::atomic<int> g_lookSide{0};          // looking around: +1 left, -1 right (LookAround.h)
 std::atomic<bool> g_lookBack{false}, g_lookFront{false};
 std::atomic<float> g_lookStickX{0}, g_lookStickY{0};   // a controller's right stick while it drives, right and up +
@@ -1628,6 +1631,18 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.enabled = iniBool(L"Camera", L"Enabled", true);
     c.cam.gameViews = std::clamp(iniDouble(L"Camera", L"GameViews", 3.0), 1.0, 6.0);
     c.cam.stickLook = iniBool(L"Camera", L"StickLook", true);
+    c.cam.mirrors.wheel = iniBool(L"Camera", L"MirrorButtons", false);
+    c.cam.mirrors.rear = iniBool(L"Camera", L"MirrorRear", true);
+    c.cam.mirrors.rearFov = std::clamp(iniDouble(L"Camera", L"MirrorRearFov", 64.0), 35.0, 100.0);
+    c.cam.mirrors.width = std::clamp(iniDouble(L"Camera", L"MirrorWidth", 120.0), 65.0, 200.0);
+    c.cam.mirrors.setback = std::clamp(iniDouble(L"Camera", L"MirrorSetback", 300.0), 150.0, 600.0);
+    c.cam.mirrors.outward = std::clamp(iniDouble(L"Camera", L"MirrorOutward", 12.0), 0.0, 40.0);
+    c.cam.mirrors.glassFov = std::clamp(iniDouble(L"Camera", L"MirrorGlassFov", 36.0), 20.0, 85.0);
+    c.cam.mirrors.left = std::clamp(iniDouble(L"Camera", L"MirrorLeft", 43.0), 5.0, 95.0);
+    c.cam.mirrors.right = std::clamp(iniDouble(L"Camera", L"MirrorRight", 58.0), 5.0, 95.0);
+    c.cam.mirrors.tilt = std::clamp(iniDouble(L"Camera", L"MirrorTilt", -7.0), -35.0, 30.0);
+    c.cam.mirrors.centre = std::clamp(iniDouble(L"Camera", L"MirrorCentre", 19.0), 0.0, 55.0);
+    c.cam.mirrors.up = std::clamp(iniDouble(L"Camera", L"MirrorUp", 10.0), -25.0, 35.0);
     c.cam.lookAngle = std::clamp(iniDouble(L"Camera", L"LookAngle", 70.0), 20.0, 120.0);
     c.cam.fov = std::clamp(iniDouble(L"Camera", L"Fov", 55.0), 30.0, 110.0);
     c.cam.seatForward = std::clamp(iniDouble(L"Camera", L"SeatForward", 0.0), -60.0, 60.0);
@@ -4400,13 +4415,16 @@ void runWheel() {
                     g_camLookBehind.store(sony && (g_mirrorPad.rgbButtons[11]&0x80) && !(g_padGears.load() && g_cfg.dualsense.shiftWith==4));
                 }
             }
+            bool bothLooks=false;
             if (allowCamera) {
                 const bool l=rawDown(g_live.lookButton[0]) || ((vHeld>>wb::bind::kLookLeft)&1);
                 const bool r=rawDown(g_live.lookButton[1]) || ((vHeld>>wb::bind::kLookRight)&1);
+                bothLooks=l && r;
                 h.side=int(l)-int(r);
                 h.back=rawDown(g_live.lookButton[2]) || ((vHeld>>wb::bind::kLookBack)&1);
                 if (lookPad && !h.any()) h=wb::look::fromHat(ws.rgdwPOV[0]);
             }
+            g_mirrorBoth.store(bothLooks);
             g_lookSide.store(h.side);
             g_lookBack.store(h.back);
             g_lookFront.store(h.front);
@@ -7588,6 +7606,18 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Return to game view", "Release the Wheel Bridge camera and return to the current game camera."},
     {"Wheel Bridge cameras", "The change camera button goes through the game's car cameras, then the cockpit camera, then the head-tracked one (with head tracking on)."},
     {"Game camera views", "How many car cameras the game itself has. Ours come after the last of them."},
+    {"Mirror buttons", "Hold Look left or right to check that side in the Wheel Bridge cockpit. Both together check the centre. Ctrl+Shift+Left, Up or Right also work."},
+    {"Rear cameras", "On: a full-screen rear-facing camera, unflipped. Off: look at the actual mirror glass. Release to return."},
+    {"Rear camera FOV", "A wider view shows more traffic but makes distant cars smaller."},
+    {"Camera side offset", "From the vehicle centre. Increase if bodywork blocks the side view."},
+    {"Camera rear offset", "Distance behind the car origin. Increase if the boot blocks the view."},
+    {"Camera outward angle", "How far each rear-facing side camera looks out toward adjacent traffic."},
+    {"Glass view FOV", "Narrow the field of view for a larger image of the glass. Reflection resolution depends on the game."},
+    {"Left glass angle", "Turn toward the left mirror by this angle."},
+    {"Right glass angle", "Turn toward the right mirror by this angle."},
+    {"Side glass tilt", "Aim up or down when looking at either side mirror."},
+    {"Centre glass angle", "Aim toward the centre mirror from the driver seat."},
+    {"Centre glass tilt", "Aim up or down for the inside rear-view mirror."},
     {"Field of view", "How wide the cockpit camera sees. Taking over the game's first person uses its own field of view (VODKA's slider)."},
     {"Take over the game's first person", "When the game's own first person comes on in a car (VODKA's F7, Kerosene), the cockpit camera takes its place at the same eyes and view, with the head movement and head tracking added. F7 or the change camera button gives it back. Each car's eye point is learned from it."},
     {"Use the game's own camera", "New: first person uses the game's first-person camera: the light stays right at any speed. Its field of view is VODKA's (F10 > Display > Camera). Off: Wheel Bridge's own camera, with your seat, field of view and head swing, but the picture gets too bright at speed."},
@@ -8079,6 +8109,19 @@ void buildMenu() {
         num("Seat height", L"Camera", L"SeatHeight", &c.cam.seatHeight, 1, -40, 40, 1, " cm", 0),
         num("Seat left / right", L"Camera", L"SeatSide", &c.cam.seatSide, 1, -40, 40, 1, " cm", 0),
         num("Look down", L"Camera", L"LookDown", &c.cam.lookDown, 1, -20, 20, 0.5, " deg", 1),
+        sub("Mirror checks"),
+        tog("Mirror buttons", L"Camera", L"MirrorButtons", &c.cam.mirrors.wheel),
+        tog("Rear cameras", L"Camera", L"MirrorRear", &c.cam.mirrors.rear),
+        num("Rear camera FOV", L"Camera", L"MirrorRearFov", &c.cam.mirrors.rearFov, 1, 35, 100, 1, " deg", 0),
+        num("Camera side offset", L"Camera", L"MirrorWidth", &c.cam.mirrors.width, 1, 65, 200, 5, " cm", 0),
+        num("Camera rear offset", L"Camera", L"MirrorSetback", &c.cam.mirrors.setback, 1, 150, 600, 10, " cm", 0),
+        num("Camera outward angle", L"Camera", L"MirrorOutward", &c.cam.mirrors.outward, 1, 0, 40, 1, " deg", 0),
+        num("Glass view FOV", L"Camera", L"MirrorGlassFov", &c.cam.mirrors.glassFov, 1, 20, 85, 1, " deg", 0),
+        num("Left glass angle", L"Camera", L"MirrorLeft", &c.cam.mirrors.left, 1, 5, 95, 1, " deg", 0),
+        num("Right glass angle", L"Camera", L"MirrorRight", &c.cam.mirrors.right, 1, 5, 95, 1, " deg", 0),
+        num("Side glass tilt", L"Camera", L"MirrorTilt", &c.cam.mirrors.tilt, 1, -35, 30, 1, " deg", 0),
+        num("Centre glass angle", L"Camera", L"MirrorCentre", &c.cam.mirrors.centre, 1, 0, 55, 1, " deg", 0),
+        num("Centre glass tilt", L"Camera", L"MirrorUp", &c.cam.mirrors.up, 1, -25, 35, 1, " deg", 0),
         sub("TV cameras"),
         num("TV cameras", L"", L"", &g_tvMode, 1, 0, wb::tv::kModes - 1, 1, "", 0),
         num("Longest TV shot", L"Camera", L"TvShot", &c.cam.tvShot, 1, 3, 60, 1, " s", 0),
@@ -10152,6 +10195,7 @@ bool basicItem(int page, const Item& it) {
         "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
         "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Next TV camera mode", "Replay on / off", "Replay gallery on / off", "TV cameras", "Longest TV shot", "TV zoom", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
+        "Mirror buttons", "Rear cameras",
         "Seat height", "Seat left / right", "Head swing (experimental)", "Head tracking",
         "Speedometer on", "Live preview", "Auto brightness", "Dark level", "Skin", "Show mph", "Size",
         "Position left / right", "Position up / down", "Opacity", "Shift light at",
@@ -12465,7 +12509,21 @@ bool trackPoll(int port, wb::cam::TrackPose& out) {
 // Motion the physics reading publishes for the camera (script fiber only).
 struct CamMotion { double yawLeft = 0, vRight = 0, vForward = 0, at = 0; } g_camMotion;
 
+// Poll just the three mirror shortcuts and only in the foreground game.
+wb::mirror::Check mirrorRequest(const wb::mirror::Options& o, wb::look::Held h, bool stick) {
+    if (g_lightTest || g_menuUiNow.load() || g_menuOpenNow.load() || g_hudBlocked.load() || g_wheelPaused.load())
+        return wb::mirror::Off;
+    const auto down=[](int vk){ return (GetAsyncKeyState(vk)&0x8000)!=0; };
+    const bool keys=down(VK_CONTROL) && down(VK_SHIFT);
+    const bool both=g_mirrorBoth.load();
+    if (!keys && !(o.wheel && (both||h.side))) return wb::mirror::Off;
+    DWORD pid=0; GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+    return wb::mirror::select(pid==GetCurrentProcessId(),keys,keys&&down(VK_LEFT),keys&&down(VK_UP),
+                              keys&&down(VK_RIGHT),o.wheel,h,both,stick);
+}
+
 struct Cockpit {
+    wb::mirror::Check mirror = wb::mirror::Off;
     int cam = -1;
     // Head swing by gliding: the second camera is set up off screen, then the
     // game glides to it; ours on screen is never moved by the script.
@@ -12549,6 +12607,7 @@ void cockpitHide(Natives& n) {
     c.track = {};
     c.accel = {};
     c.underBlind = false;
+    c.mirror = wb::mirror::Off;
     c.glides.reset(); c.lookPitch = 0;
     c.behind = c.sameAsOurs = c.fpFor = 0;
 }
@@ -13509,7 +13568,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     c.rotMode = cfg.rotTest;
     // Your Field of view, always; only taking over the game's own first person
     // keeps the view it learned from it (so the switch doesn't jump).
-    const double fovNow = (c.takeover.on && c.learned) ? c.learnedFov : g_lightStep == 5 ? 50.0 : cfg.fov;
+    double fovNow = (c.takeover.on && c.learned) ? c.learnedFov : g_lightStep == 5 ? 50.0 : cfg.fov;
     if (c.cam < 0) {
         uint64_t a, b;
         vcells(pos, a, b);
@@ -13544,11 +13603,14 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     wb::cam::HeadPose hp = !cfg.headSwing ? wb::cam::HeadPose{} : c.head.step(in, mc);
     if (cfg.turnOnlyTest) hp.x = hp.y = hp.z = 0;
     bool looking = false, stick = false, gliding = false;
+    wb::mirror::Check check=wb::mirror::Off;
     wb::look::Glides::Next look;
     {
         const wb::look::Held h{g_lookSide.load(), g_lookBack.load() || g_camLookBehind.load(), g_lookFront.load()};
         const double sx = g_lookStickX.load(), sy = g_lookStickY.load();
         stick = cfg.stickLook && ageMs(now, g_lookStickAt.load()) < 200 && wb::look::stickHeld(sx, sy) && !h.any();
+        if (!cfg.headBoneTest && !cfg.rotTest && !cfg.swayOnlyTest)
+            check=mirrorRequest(cfg.mirrors,h,stick);
         looking = stick || h.any();
         const wb::look::Gaze want = stick ? wb::look::fromStick(sx, sy) : wb::look::Gaze{wb::look::target(h, cfg.lookAngle, c.glides.sent.yaw), 0};
         gliding = c.rendering && n.has(kSetCamActiveWithInterp) && !cfg.headBoneTest && !cfg.rotTest;
@@ -13570,10 +13632,33 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     } else {
         c.track = {};
     }
-    const double yaw = hp.yaw + tp.yaw + c.behind;
-    const wb::cam::Euler headAngles{hp.pitch + tp.pitch + c.lookPitch - cfg.lookDown, hp.roll + tp.roll, yaw};
-    const wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
+    double yaw = hp.yaw + tp.yaw + c.behind;
+    wb::cam::Euler headAngles{hp.pitch + tp.pitch + c.lookPitch - cfg.lookDown, hp.roll + tp.roll, yaw};
+    wb::cam::Vec eye = eyeBase + wb::cam::Vec{cfg.seatSide / 100.0, cfg.seatForward / 100.0, cfg.seatHeight / 100.0} +
                              wb::cam::Vec{hp.x + tp.x, hp.y + tp.y, hp.z + tp.z + (g_lightStep == 4 ? 1.1 : 0.0)};
+    // Hard cut for a mirror check. Interpolating through bodywork would obscure
+    // the view. Forget any predicted motion before returning to normal glides.
+    const bool mirrorEdge=check!=c.mirror;
+    if (mirrorEdge || check!=wb::mirror::Off) {
+        if (mirrorEdge) {
+            c.glides.reset(); c.haveLast=false; c.eyeVel=c.targetVel={};
+            c.behind=c.lookPitch=0;
+            if (c.rendering && !c.yielded && n.has(kSetCamActive) && c.spare>=0 &&
+                n.has(kIsCamRendering) && flag(kIsCamRendering,{icell(c.spare)}))
+                n.run(kSetCamActive,{icell(c.cam),1});
+            log(fmt(L"Mirror check %d (rear camera %d)",int(check),int(cfg.mirrors.rear)));
+        }
+        c.mirror=check;
+        gliding=false;
+        if (check!=wb::mirror::Off) {
+            const auto seat=eyeBase+wb::cam::Vec{cfg.seatSide/100.,cfg.seatForward/100.,cfg.seatHeight/100.};
+            const auto shot=wb::mirror::make(check,cfg.mirrors,seat);
+            eye=shot.eye; headAngles=shot.angles; fovNow=shot.fov;
+        } else {
+            headAngles={hp.pitch+tp.pitch-cfg.lookDown,hp.roll+tp.roll,hp.yaw+tp.yaw};
+        }
+        yaw=headAngles.yaw;
+    }
     if (needWorld) c.camWorld = pos + wb::cam::apply(car, eye);
     uint64_t a, b;
     // Both points follow the vehicle automatically. Only update local changes.
@@ -13822,9 +13907,9 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         n.run(kPointCamAtEntity, {icell(c.cam), veh.a, veh.b, a, b, 1});
         c.aimedTarget = target;
     }
-    if (!c.rendering || c.appliedFov != fovNow) {
+    if (!c.rendering || mirrorEdge || c.appliedFov != fovNow) {
         n.run(kSetCamFov, {icell(c.cam), fcell(fovNow)});
-        if (n.has(kSetCamMotionBlur) && g_lightStep != 2) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(g_cfg.cam.motionBlur / 100.0)});
+        if (n.has(kSetCamMotionBlur) && g_lightStep != 2) n.run(kSetCamMotionBlur, {icell(c.cam), fcell(check!=wb::mirror::Off ? 0.0 : cfg.motionBlur / 100.0)});
         c.appliedFov = fovNow;
     }
     const double clip = cfg.hideDriver ? 0.10 : wb::cam::nearClip(cfg.hideHead, yaw);   // 5 cm cost depth precision (z-fighting)
