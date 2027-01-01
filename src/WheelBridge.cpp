@@ -15284,7 +15284,7 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
     static double was = 0;
     static int refused[3] = {};
     static uint64_t car = 0, lastAt = 0;
-    const bool needed = g_runtime == Runtime::Larp || g_padIgnored.load();
+    const bool needed = g_runtime == Runtime::Larp || g_runtime == Runtime::Cnf || g_padIgnored.load();
     static bool neededSaid = false;
     if (!g_cfg.directInput && !needed) { off = said = confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0); return; }
     const uint64_t now = GetTickCount64();
