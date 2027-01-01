@@ -151,7 +151,8 @@ public:
     struct Gate { Vec at, ahead; double t = 0; };
     double result = 0, before = 0;                     // the time just driven, and the ghost's
 
-    bool set(const Tape& tape, double from, double to) {
+    // a, b: where the race begins and ends, seconds on the tape, when that is known (b 0: not).
+    bool set(const Tape& tape, double from, double to, double a0 = 0, double b0 = 0) {
         *this = {};
         double way = 0;
         Vec last;
@@ -166,7 +167,11 @@ public:
         size_t a = 0, b = line_.size() - 1;
         while (a < b && (line_[a].way < 4 || flat(line_[a].vel) < 1.5)) ++a;
         while (b > a && (way - line_[b].way < 4 || flat(line_[b].vel) < 1.5)) --b;
-        if (line_[b].t - line_[a].t < 4) { line_.clear(); return false; }
+        if (b0 > a0) {
+            auto at = [&](double t) { const auto i = static_cast<size_t>(std::clamp(std::lround((t - from) / 0.1), 0L, static_cast<long>(line_.size()) - 1)); const replay::State s = tape.at(t); line_[i].t = t; line_[i].pos = s.pos; line_[i].vel = s.vel; return i; };
+            a = at(a0); b = at(b0);
+        }
+        if (b <= a || line_[b].t - line_[a].t < 4) { line_.clear(); return false; }
         first_ = a; last_ = b;
         state = kWaiting;
         return true;
@@ -176,6 +181,27 @@ public:
     double startT() const { return line_.empty() ? 0 : line_[first_].t; }
     double endT() const { return line_.empty() ? 0 : line_[last_].t; }
     Vec startAt() const { return line_.empty() ? Vec{} : line_[first_].pos; }
+    Vec endAt() const { return line_.empty() ? Vec{} : line_[last_].pos; }
+    // Your car is at the start already: off you go.
+    void go(double clock) {
+        if (state == kOff) return;
+        state = kRacing; began_ = clock; time_ = 0; near_ = first_; delta_ = 0; lost_ = 0; seen_ = false; sector = 0;
+    }
+    void halt() { if (state == kRacing) state = kWaiting; }
+    // The start or the finish somewhere else: at its line's nearest point to `at`. False: too far from it, or too little left.
+    bool gate(const Vec& at, bool finish) {
+        if (line_.empty()) return false;
+        size_t best = 0;
+        double least = 1e18;
+        for (size_t i = 0; i < line_.size(); ++i) if (const double d = cam::length(line_[i].pos - at); d < least && (finish ? line_[i].t - line_[first_].t >= 4 : line_[last_].t - line_[i].t >= 4)) { least = d; best = i; }
+        if (least > 25) return false;
+        (finish ? last_ : first_) = best;
+        state = kWaiting; sector = 0;
+        return true;
+    }
+    static constexpr int kSectors = 3;
+    int sector = 0;                                    // how many of them are behind you
+    double sectorDelta = 0;                            // as you were at the end of the last one
     double elapsed() const { return time_; }
     double delta() const { return delta_; }            // + behind it, seconds
     double startedAt() const { return began_; }        // your clock at its start line
@@ -185,13 +211,14 @@ public:
         const double dt = clock - clock_;
         const Vec was = pos_;
         const bool on = seen_ && dt > 0 && dt < 0.5 && cam::length(pos - was) < 3 + cam::length(vel) * dt * 2;
+        const bool first = !seen_;
         clock_ = clock; pos_ = pos; seen_ = true;
         if (state == kOff) return kNothing;
-        if (!on) { if (state == kRacing && dt != 0) { state = kWaiting; return kGone; } return kNothing; }
+        if (!on) { if (state == kRacing && dt != 0 && !first) { state = kWaiting; return kGone; } return kNothing; }
         double k = 0;
         // Over the start again: from the start, unless the drive itself comes by here (more laps than one).
         if (crossed(first_, was, pos, vel, k) && (state == kWaiting || (time_ > 3 && (near_ < first_ + 40 || length_(near_, pos) > 25)))) {
-            state = kRacing; began_ = clock - dt * (1 - k); time_ = clock - began_; near_ = first_; delta_ = 0; lost_ = 0;
+            state = kRacing; began_ = clock - dt * (1 - k); time_ = clock - began_; near_ = first_; delta_ = 0; lost_ = 0; sector = 0;
             return kStarted;
         }
         if (state != kRacing) return kNothing;
@@ -210,6 +237,7 @@ public:
         const double v2 = line_[best].vel.x * line_[best].vel.x + line_[best].vel.y * line_[best].vel.y;
         if (v2 > 1) at += std::clamp(((pos.x - line_[best].pos.x) * line_[best].vel.x + (pos.y - line_[best].pos.y) * line_[best].vel.y) / v2, -0.1, 0.1);
         delta_ = time_ - (at - line_[first_].t);
+        if (sector < kSectors - 1 && line_[near_].way >= line_[first_].way + (line_[last_].way - line_[first_].way) * (sector + 1) / kSectors) { ++sector; sectorDelta = delta_; }
         if (near_ + 40 >= last_ && crossed(last_, was, pos, vel, k)) {
             result = clock - dt * (1 - k) - began_; before = length();
             delta_ = result - before;
@@ -229,14 +257,21 @@ private:
     static double flat(const Vec& v) { return std::hypot(v.x, v.y); }
     bool crossed(size_t i, const Vec& a, const Vec& b, const Vec& vel, double& k) const {
         const Point& g = line_[i];
-        const double l = flat(g.vel);
-        const Vec f{g.vel.x / l, g.vel.y / l, 0};
+        const Vec f = along(i);
         const double d0 = (a.x - g.pos.x) * f.x + (a.y - g.pos.y) * f.y, d1 = (b.x - g.pos.x) * f.x + (b.y - g.pos.y) * f.y;
         if (!(d0 < 0 && d1 >= 0)) return false;
         k = d0 / (d0 - d1);
         const Vec at = a + (b - a) * k;
         const double side = std::fabs((at.x - g.pos.x) * f.y - (at.y - g.pos.y) * f.x), v = flat(vel);
         return side < 9 && std::fabs(at.z - g.pos.z) < 4 && v > 0.8 && (vel.x * f.x + vel.y * f.y) / v > 0.5;
+    }
+    // Which way it goes there, also where it stood.
+    Vec along(size_t i) const {
+        Vec d = line_[i].vel;
+        if (flat(d) < 1) for (size_t k = i + 1; k < line_.size(); ++k) if (d = line_[k].pos - line_[i].pos; flat(d) > 2) break;
+        if (flat(d) < 1) for (size_t k = i; k-- > 0;) if (d = line_[i].pos - line_[k].pos; flat(d) > 2) break;
+        const double l = std::max(0.01, flat(d));
+        return {d.x / l, d.y / l, 0};
     }
     std::vector<Point> line_;
     size_t first_ = 0, last_ = 0, near_ = 0;

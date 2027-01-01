@@ -239,6 +239,7 @@ struct StandIn {
 // Cars of the game's own that must not be seen in a replay: put out of sight where they
 // are, touching nothing, and brought back when it ends. None of them is deleted.
 struct Hidden { Entity car, who; Vec at; double since = 0; int alpha = -1; };      // since, alpha: fading out just now (-1: gone)
+extern std::shared_ptr<StandIn> g_ghostCar;            // ReplayGhost.inl
 struct Crew {
     std::vector<Hidden> hidden;
     std::vector<std::shared_ptr<StandIn>> all;         // everybody with a part, in no order
@@ -414,7 +415,7 @@ void make(Natives& n, StandIn& s) {
     if (n.has(kMission)) n.run(kMission, {s.veh.a, s.veh.b, 1, 1});
     switchOn(n, kInvincible, s.veh, true);
     switchOn(n, kHandbrake, s.veh, false);
-    if (g_run.car.valid() && n.has(kPassThrough)) n.run(kPassThrough, {s.veh.a, s.veh.b, g_run.car.a, g_run.car.b, 0});
+    if (g_run.car.valid() && &s != g_ghostCar.get() && n.has(kPassThrough)) n.run(kPassThrough, {s.veh.a, s.veh.b, g_run.car.a, g_run.car.b, 0});
     if (g_crew.glide) glide(n, s);
     dress(n, s, parts);
     if (!still(n, s)) return;
@@ -455,7 +456,6 @@ std::shared_ptr<StandIn> nextJob() {
         }
     return best;
 }
-extern std::shared_ptr<StandIn> g_ghostCar;            // ReplayGhost.inl
 void maker() {
     for (;;) {
         std::shared_ptr<StandIn> job = nextJob();

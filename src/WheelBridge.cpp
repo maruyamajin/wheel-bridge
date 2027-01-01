@@ -47,6 +47,7 @@
 #include "TvCameras.h"
 #include "Replay.h"
 #include "ReplayEdit.h"
+#include "GhostBattle.h"
 #ifndef WB_BUILD
 #define WB_BUILD "local"                 // the commit it was made from (tools that build a test version say it)
 #endif
@@ -580,6 +581,12 @@ struct Config {
         bool hideMap = true;           // no minimap while it runs
         bool damage = true;            // the car's damage comes when it came
         bool ghostStays = false;             // a faster run doesn't take the ghost's place
+        double ghostStart = 0;               // GhostBattle.h: Start
+        bool ghostSolid = true;              // you can hit it (and it doesn't care)
+        bool ghostMap = true, ghostMark = true;      // on the minimap; how far, in the picture
+        bool ghostSound = true;              // tones at the start and the finish
+        bool ghostAgain = false;             // the next race by itself
+        bool ghostEmpty = false;             // no traffic meanwhile
         double cars = 12;              // other cars in it, at most so many at a time
         bool drivers = true;           // with somebody at the wheel
     } replay;
@@ -1652,6 +1659,13 @@ void loadConfig(Config& c = g_cfg) {
     c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
     c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
     c.replay.ghostStays = iniBool(L"Replay", L"GhostStays", false);
+    c.replay.ghostStart = std::round(std::clamp(iniDouble(L"Replay", L"GhostStart", 0.0), 0.0, wb::battle::kStarts - 1.0));
+    c.replay.ghostSolid = iniBool(L"Replay", L"GhostContact", true);
+    c.replay.ghostMap = iniBool(L"Replay", L"GhostOnMap", true);
+    c.replay.ghostMark = iniBool(L"Replay", L"GhostDistance", true);
+    c.replay.ghostSound = iniBool(L"Replay", L"GhostSound", true);
+    c.replay.ghostAgain = iniBool(L"Replay", L"GhostAgain", false);
+    c.replay.ghostEmpty = iniBool(L"Replay", L"GhostEmptyRoad", false);
     c.replay.damage = iniBool(L"Replay", L"Damage", true);
     c.replay.cars = std::round(std::clamp(iniDouble(L"Replay", L"OtherCars", 12.0), 0.0, 24.0));
     c.replay.drivers = iniBool(L"Replay", L"Drivers", true);
@@ -7282,7 +7296,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff, kActGhostLoad, kActGallery, kActReplayPage, kActSetupStock };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostAgain, kActGhostFinish, kActGhostBegin, kActGhostWhole, kActGhostOff, kActGhostLoad, kActGallery, kActReplayPage, kActSetupStock };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7433,7 +7447,18 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Watch this one", "Sit in the same kind of car and stop it first. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
     {"Save the last drive", "Keeps the drive you could watch now, with the other cars, the light and the weather, and the cameras and the clip you set."},
     {"Delete this one", "Press {ok} twice to delete the replay chosen above."},
-    {"Race your last drive", "A ghost of your car drives your last drive (or the clip you set in the replay) while you race it. Go back to where it began: it starts when you cross its start. Faster than the ghost? Then that run is the new ghost."},
+    {"Race your last drive", "A ghost of your car drives your last drive (or the clip you set in the replay) while you race it. You are taken to its start, and 3, 2, 1, go. Faster than the ghost? Then that run is the new ghost."},
+    {"Race again", "Back to the start line, and the countdown once more, against the same ghost."},
+    {"How you start", "Standing: both at the start line, you from a stand. Rolling: you start at the speed the ghost had there, after the countdown; take the gear it names. Drive there myself: no countdown, the race begins when you cross the start line."},
+    {"Finish line here", "Drive to where the race should end, then press {ok}. It must be on the road the ghost drives."},
+    {"Start line here", "Drive to where the race should begin, then press {ok}. It must be on the road the ghost drives."},
+    {"The whole drive again", "The start and the finish back to where the ghost's drive began and ended."},
+    {"You can hit the ghost", "The ghost is solid: you can bump into it and lean on it. It never gives way and never leaves its line, whatever you do. Your own car can be damaged. Off: you drive through it."},
+    {"Ghost on the minimap", "A red dot for the ghost and one for the finish on the game's own minimap."},
+    {"Distance to the ghost", "A mark above the ghost says how many metres it is away. Out of the picture, an arrow at the side says whether it is to your left or right. The finish gets one too."},
+    {"Countdown sound", "A tone for 3, 2, 1, go, and at the finish."},
+    {"Empty road in a race", "No new traffic while you race. Cars that are there already drive on."},
+    {"Race again by itself", "5 seconds after the finish, or when you have left the ghost's road, you are back at the start for the next race. For practising one corner over and over."},
     {"Stop the ghost", "The ghost car goes."},
     {"Replay gallery on / off", "Opens and closes the replay gallery. A wheel button, a key or two controller buttons together. On a controller R1 + D-pad down does it too (Xbox: View + D-pad down), until you choose two buttons here."},
     {"Replay on / off", "Starts the replay of your last drive (stop the car first), and ends it."},
@@ -8010,9 +8035,20 @@ void buildMenu() {
         Item{ItemKind::Run, "Watch this one", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplayLoad},
         Item{ItemKind::Run, "Save the last drive", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplaySave},
         Item{ItemKind::Run, "Delete this one", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplayDelete},
-        sub("Ghost car"),
+        sub("Ghost race"),
         Item{ItemKind::Run, "Race your last drive", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostSet},
+        Item{ItemKind::Run, "Race again", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostAgain},
         Item{ItemKind::Run, "Stop the ghost", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostOff},
+        num("How you start", L"Replay", L"GhostStart", &c.replay.ghostStart, 1, 0, wb::battle::kStarts - 1, 1, "", 0),
+        Item{ItemKind::Run, "Finish line here", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostFinish},
+        Item{ItemKind::Run, "Start line here", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostBegin},
+        Item{ItemKind::Run, "The whole drive again", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActGhostWhole},
+        tog("You can hit the ghost", L"Replay", L"GhostContact", &c.replay.ghostSolid),
+        tog("Ghost on the minimap", L"Replay", L"GhostOnMap", &c.replay.ghostMap),
+        tog("Distance to the ghost", L"Replay", L"GhostDistance", &c.replay.ghostMark),
+        tog("Countdown sound", L"Replay", L"GhostSound", &c.replay.ghostSound),
+        tog("Empty road in a race", L"Replay", L"GhostEmptyRoad", &c.replay.ghostEmpty),
+        tog("Race again by itself", L"Replay", L"GhostAgain", &c.replay.ghostAgain),
         tog("Keep this ghost", L"Replay", L"GhostStays", &c.replay.ghostStays),
         sub("What you see again"),
         num("Other cars", L"Replay", L"OtherCars", &c.replay.cars, 1, 0, 24, 2, "", 0),
@@ -8470,6 +8506,8 @@ std::string itemValue(const Item& it, bool learning) {
         if (it.action == kActReplayDelete) return g_savedNames.empty() ? std::string() : GetTickCount64() - g_savedAsked < 5000 ? named("{ok} again") : named("{ok} to delete");
         if (it.action == kActReplayLoad) return g_savedNames.empty() ? std::string("None saved yet") : named("{ok} to start");
         if (it.action == kActGhostSet) return named("{ok} to race it");
+        if (it.action == kActGhostAgain) return g_ghostOn.load() ? named("{ok} to race") : std::string("No ghost now");
+        if (it.action == kActGhostFinish || it.action == kActGhostBegin || it.action == kActGhostWhole) return g_ghostOn.load() ? named("{ok} to set") : std::string("No ghost now");
         if (it.action == kActGhostOff) return g_ghostOn.load() ? named("{ok} to end it") : std::string("No ghost now");
         return named("{ok} to start");
     }
@@ -8525,6 +8563,7 @@ std::string itemValue(const Item& it, bool learning) {
         static const char* modes[]={"Custom","Off","Street","Training"};
         return modes[std::clamp(int(g_cfg.gear.driftMode),0,3)];
     }
+    if (it.value == &g_cfg.replay.ghostStart) return wb::battle::kStartNames[std::clamp(static_cast<int>(std::lround(g_cfg.replay.ghostStart)), 0, wb::battle::kStarts - 1)];
     if (it.value == &g_cfg.replay.camera) { const int m = std::clamp(static_cast<int>(std::lround(g_cfg.replay.camera)), 0, wb::tv::kModes - 1); return m ? wb::tv::kModeNames[m] : "Your own view"; }
     if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
     if (it.value == &g_savedPick) return g_savedNames.empty() ? "None" : g_savedNames[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(g_savedPick)), 0, static_cast<int>(g_savedNames.size()) - 1))];
@@ -9736,8 +9775,8 @@ void runAction(int action) {
             g_menuOpen = false;
             g_galleryAsked.store(true);
             break;
-        case kActReplaySave: case kActReplayDelete: case kActGhostOff: g_replayWish.store(action); break;       // (stays in the menu)
-        case kActReplayLoad: case kActGhostSet:
+        case kActReplaySave: case kActReplayDelete: case kActGhostOff: case kActGhostFinish: case kActGhostBegin: case kActGhostWhole: g_replayWish.store(action); break;       // (stays in the menu)
+        case kActReplayLoad: case kActGhostSet: case kActGhostAgain:
             g_replayWish.store(action);
             if (g_menuDirty) { saveMenu(); g_menuDirty = false; }
             g_menuOpen = false;
@@ -11260,7 +11299,7 @@ std::string menuHelpText() {
     if (g_category >= 0) {
         const Item& it = g_items[g_menuSel];
         double def;
-        const bool named = it.value == &g_tvMode || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+        const bool named = it.value == &g_tvMode || it.value == &g_cfg.replay.ghostStart || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
                            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
                            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;
         if (!named && (it.kind == ItemKind::Number || it.kind == ItemKind::Toggle) && itemDefault(it, def)) {
@@ -11450,7 +11489,7 @@ const char* pageIcon(const char* label) {
 
 // Numbers with a name for each value (no slider for those).
 bool namedNumber(const Item& it) {
-    return it.value == &g_tvMode || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
+    return it.value == &g_tvMode || it.value == &g_cfg.replay.ghostStart || it.value == &g_cfg.replay.camera || it.value == &g_recordView || it.value == &g_cfg.dualsense.shiftWith || it.value == &g_cfg.povDpad || it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc || it.value == &g_cfg.tele.driftStyle || it.value == &g_transmission || it.value == &g_cfg.ffb.sendAs || it.value == &g_cfg.ffb.style || it.value == &g_cfg.leds.protocol || it.value == &g_cfg.shifterHbAxis ||
            it.value == &g_cfg.shifterHbDevice || it.value == &g_cfg.hud.phoneMode ||
            it.value == &g_cfg.hud.skinIndex || it.value == &g_cfg.feelPreset || it.value == &g_buttonSlot ||
            it.value == &g_cfg.gear.driftMode || it.value == &g_cfg.menuTheme || it.value == &g_cfg.tele.driftStyle;

@@ -72,7 +72,7 @@ Then watch it again from the side of the road.
 </div>
 
 - Your car drives the same line again on the real road, filmed by TV cameras
-- Slow motion, clips, your own cameras, best moments and a ghost car to race
+- Slow motion, clips, your own cameras, best moments, and ghost races with a real start
 - Open it with **R1 + D-pad down** (DualSense), **View + D-pad down** (Xbox) or **Shift + the menu key**
 
 ![The replay gallery: saved drives as maps of the road, with details and actions on the right](docs/replay-gallery.jpg)

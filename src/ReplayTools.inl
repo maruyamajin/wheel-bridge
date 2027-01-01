@@ -171,7 +171,10 @@ void act(Natives& n, int tool) {
             if (s.loop && s.ended) s.pause();
             break;
         case kToolGhost:
-            note(ghost::set(n, film(), s.from(), s.to(), others::modelOf(n, r.car), ghost::partsOf(r.car)) ? "It is your ghost now: cross its start to race" : "Too short for a ghost");
+            if (!ghost::set(n, film(), s.from(), s.to(), others::modelOf(n, r.car), ghost::partsOf(r.car))) { note("Too short for a ghost"); break; }
+            ghost::challenge();
+            if (ghost::mine()) note("It is your ghost now: cross its start to race");
+            else { note("Race it!"); r.fromGallery = false; s.leave(); }
             break;
         case kToolSave: note(saveReel(n, r.car)); break;
         case kToolLeave: s.leave(); break;
@@ -246,8 +249,9 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
             const auto part = r.tape.part(g_cfg.replay.minutes * 60);
             const bool chosen = r.partOut > r.partIn && r.partIn >= r.tape.start();
             if (on) { act(n, kToolGhost); break; }
-            toast(driving && veh == r.car && part.ok && ghost::set(n, r.tape, chosen ? r.partIn : part.from, chosen ? r.partOut : part.to, others::modelOf(n, veh), ghost::partsOf(veh))
-                      ? "Ghost ready: go back and cross its start" : "Ghost: drive a little longer first");
+            if (!(driving && veh == r.car && part.ok && ghost::set(n, r.tape, chosen ? r.partIn : part.from, chosen ? r.partOut : part.to, others::modelOf(n, veh), ghost::partsOf(veh)))) { toast("Ghost: drive a little longer first"); break; }
+            ghost::challenge();
+            if (ghost::mine()) toast("Ghost ready: go back and cross its start");
             break;
         }
         case kActGhostLoad: {
@@ -256,10 +260,28 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
             if (const int id = std::exchange(r.pickEarlier, 0)) { for (const auto& e : r.earlier) if (e.id == id) k = e; }
             else if (!readReelFile(picked(), k)) { toast("That replay can't be read"); break; }
             if (others::modelOf(n, veh) != k.model) { toast("Ghost: sit in the same kind of car first"); break; }
-            toast(ghost::set(n, k.tape, k.in, k.out, k.model, ghost::partsOf(veh)) ? "Ghost ready: drive to its start and cross it" : "Too short for a ghost");
+            if (!ghost::set(n, k.tape, k.in, k.out, k.model, ghost::partsOf(veh))) { toast("Too short for a ghost"); break; }
+            ghost::challenge();
+            if (ghost::mine()) toast("Ghost ready: drive to its start and cross it");
             break;
         }
         case kActReplayPage: openMenuPage("Replay"); break;
+        case kActGhostAgain:
+            if (!g_ghostOn.load()) toast("There is no ghost. Choose a drive to race first");
+            else if (on || !driving) toast("Ghost: get in the car first");
+            else if (others::modelOf(n, veh) != ghost::g.model) toast("Ghost: sit in the same kind of car first");
+            else ghost::again();
+            break;
+        case kActGhostBegin: case kActGhostFinish: case kActGhostWhole: {
+            if (!g_ghostOn.load()) { toast("There is no ghost. Choose a drive to race first"); break; }
+            if (what == kActGhostWhole) { ghost::g.race = ghost::g.whole; toast("Ghost: the whole drive again"); break; }
+            float p[3];
+            if (on || !driving || !n.coords(veh, p)) { toast("Ghost: get in the car first"); break; }
+            const bool finish = what == kActGhostFinish;
+            if (!ghost::g.race.gate({p[0], p[1], p[2]}, finish)) { toast("Too far from the ghost's road, or too short a race"); break; }
+            toast(finish ? "The finish line is here now" : "The start line is here now");
+            break;
+        }
         case kActGhostOff: if (g_ghostOn.load()) { ghost::off(n); toast("The ghost is gone"); } break;
         default: break;
     }

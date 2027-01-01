@@ -173,6 +173,18 @@ int main(int argc, char** argv) {
         tap(VK_OEM_5); assert(!g_modOff && !g_menuOpen && !iniBool(L"Menu", L"Off", true));
         keys[VK_CONTROL] = 0; SetKeyboardState(keys); tap(VK_OEM_5); assert(g_menuOpen && !g_modOff); tap(VK_OEM_5);
     }
+    {   // The ghost race: its settings, the countdown, the race and its end
+        openMenuPage("Replay"); for (int row : visibleItems()) if (std::string(g_items[row].label) == "How you start") g_menuSel = row;
+        assert(std::string(g_items[g_menuSel].label) == "How you start"); g_menuOpenedAt = hudSeconds() - 1; for (int i = 0; i < 40; ++i) draw(); draw("ghost-menu"); g_menuOpen = false; g_category = g_group = -1;
+        using namespace replay; wb::replay::Tape t; t.keep = 100; double y = 0;
+        for (int i = 0; i <= 2400; ++i) { wb::replay::Sample s; s.t = i / 40.0; s.vel = {0, 38, 0}; y += 38 / 40.0; s.pos = {0, y, 0}; s.gear = 4; t.add(s, 0.001); }
+        static Natives n; assert(ghost::set(n, t, 2, 58, 1, {})); auto& b = ghost::b; auto& g = ghost::g; b.rolling = true; b.stage.phase = wb::battle::Stage::kCounting; b.now = {}; b.now.number = 3;
+        const auto shoot = [](const char* name) { g_drawn.clear(); ghost::draw(); assert(!g_drawn.empty()); if (!g_out.empty()) { std::ofstream f(g_out + name + ".txt", std::ios::binary); for (auto& l : g_drawn) f << l << "\n"; } };
+        shoot("ghost-count"); b.stage.stop(); b.now = {};
+        g.race.go(100); for (double s = 0; s < 21; s += 0.025) { const auto a = t.at(std::min(60.0, g.race.startT() + s * 1.02)); g.race.step(100 + s, a.pos, a.vel); } assert(g.race.sector == 1); g.sectors = 1; g.sectorAt = hudSeconds();
+        b.signs = {{{true, 0.44, 0.47, -1, 42}, "42 m", 0xFF5A4AFF}, {{false, 0, 0, 1, 210}, "Finish 210 m", 0xFFFFFFFF}}; shoot("ghost-race");
+        g.race.result = 53.1; g.race.before = 54; g.race.halt(); g.resultAt = hudSeconds(); b.yours = 2; b.ghosts = 1; b.signs.clear(); shoot("ghost-won"); ghost::off(n); assert(!g_ghostOn);
+    }
     {   // Car setup: kept for each car, nothing kept without one, in the game only while it is on
         using namespace wb::setup;
         static std::map<uint32_t, float> car1{{0x16AA4AD2u, .45f}, {0xDE308644u, .58f}, {0x69876089u, .5f}, {0x6FAD1258u, 1.f}, {0x320358FFu, .7f}, {0xF74439D3u, 7.f}};

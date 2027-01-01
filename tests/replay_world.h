@@ -271,7 +271,7 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kDelete] = [] { assert(args.at(0) % 16 == 0); const auto* c = reinterpret_cast<uint64_t*>(args[0]); if (Other* o = otherOf(c[0], c[1])) { assert(o->mission); w.others.erase(c[0]); } else { SomePed* p = pedOf(c[0], c[1]); assert(p && p->mission); if (Other* v = p->in ? otherOf(p->in, p->in * 31 + 5) : nullptr) v->driver = {}; w.peds.erase(c[0]); } };
     m[ot::kInvincible] = [] { if (Other* o = otherOf(args.at(0), args.at(1))) o->safe = args.at(2) != 0; else { SomePed* p = pedOf(args[0], args[1]); assert(p); p->safe = args.at(2) != 0; } };
     m[ot::kCollision] = [=] { assert(args.size() == 5); Other* o = otherOf(args[0], args[1]); assert(o); o->solid = args[2] != 0; };
-    m[ot::kCollisionAtAll] = [=] { assert(args.size() == 4 && !args[2]); ours()->solid = false; };
+    m[ot::kCollisionAtAll] = [=] { assert(args.size() == 4); ours()->solid = args[2] != 0; };
     m[ot::kGravity] = [=] { ours()->pulled = args.at(2) != 0; };
     m[ot::kPassThrough] = [] { Other* o = otherOf(args.at(0), args.at(1)); assert(o && args.size() == 5 && args[2] == kCar.a && args[3] == kCar.b); o->passes = true; };
     m[ot::kHandbrake] = [=] { ours()->handbrake = args.at(2) != 0; };
@@ -298,13 +298,14 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kDynamic] = [] { assert(args.size() == 3); };
     m[ot::kWake] = [] { assert(args.size() == 2); if (Other* o = otherOf(args[0], args[1])) o->awake = true; };
     m[ot::kPressBrake] = [] { assert(args.size() == 3); };
-    m[rp::ghost::kSetAlpha] = [] { assert(args.size() == 4); if (const auto p = w.peds.find(args[0]); p != w.peds.end() && p->second.ours) return; Other* o = otherOf(args[0], args[1]); assert(o && o->ours); o->alpha = int(args[2]); };
+    m[rp::ghost::kSetAlpha] = [] { assert(args.size() == 4); if (const auto p = w.peds.find(args[0]); p != w.peds.end() && p->second.ours) return; Other* o = otherOf(args[0], args[1]); if (pedOf(args[0], args[1])) return; assert(o); o->alpha = int(args[2]); };
     m[kPointCamAtEntity] = [=] { car(1); cam().target = vecArg(3); };
     m[kSetCamFov] = [=] { cam().fov = fArg(1); };
     m[kRenderScriptCams] = [] { w.scripted = args[0] != 0; };
     m[kIsCamRendering] = [] { ret[0] = w.scripted && w.onScreen == int(args[0]); };
     m[kIsGameplayCamRendering] = [] { ret[0] = !w.scripted; };
     m[kGetFinalCamCoord] = [] { retVec(w.cams.count(w.onScreen) ? camPos(w.cams[w.onScreen]) : w.car.pos); };
+    m[rp::ghost::kGetFinalCamRot] = [] { assert(args.size() == 1 && args[0] == 2); const V f = replaycar::rotate(w.car.q, {0, 1, 0}); retVec({0, 0, std::atan2(-f.x, f.y) * 57.29578}); };
     m[kGetFinalCamFov] = [] { retF(50); };
     m[kPointOnRoad] = [] {};
     m[kGroundZ] = [] { ++w.groundAsked; if (!loaded()) ++w.groundTooSoon; const V p = vecArg(0); const double g = w.car.ground(p.x, p.y); if (p.z < g) return; out(args.at(2), {g, 0, 0}); out(args.at(3), {0, 0, 1}); ret[0] = 1; };

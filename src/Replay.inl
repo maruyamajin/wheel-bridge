@@ -213,6 +213,8 @@ void setRate(Natives& n, double rate) {           // held every tick while it is
 }
 
 #include "ReplayCars.inl"
+void clear(Natives& n, const Vec& at, double radius);
+bool roadThere(Natives& n, const Entity& veh, bool far_);
 #include "ReplayGhost.inl"
 
 int whole(Natives& n, uint64_t id) { uint64_t* r = n.has(id) ? n.run(id, {}) : nullptr; return r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1; }
@@ -570,6 +572,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     h.tvMode = g_tvMode;
     h.sky = sky(n);
     if (g_gameCar.fresh(GetTickCount64()) && g_gameCar.tanksOk) { h.nitro = g_gameCar.tanks.nitro; h.fuel = g_gameCar.tanks.fuel; }
+    ghost::letGo(n);
     r.home = h;
     ghost::hide(n);
     if (!saved) beginShapes(n, veh, part.from);
@@ -817,6 +820,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
             const int wish = g_replayWish.exchange(0);
             const bool leaves = wish == kActReplay || wish == kActReplayLoad || pressed;
             if (!wish && !pressed) return false;
+            if ((wish == kActGhostSet || wish == kActGhostLoad || wish == kActGhostAgain) && !ghost::mine()) { r.fromGallery = false; gallery::close(n); }      // off to the start
             if (leaves || wish == kActReplayPage) { gallery::close(n); r.fromGallery = leaves; }
             wanted(n, leaves && !wish ? static_cast<int>(kActReplay) : wish, veh, ped, driving, leaves ? 0 : speed);      // (it stands: that is as good as stopped)
             if (!r.show.on()) {
@@ -972,6 +976,7 @@ bool timed(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
 void drop(Natives& n) {
     Run& r = g_run;
     if (g_galleryOpen.exchange(false) || gallery::held) gallery::close(n);
+    ghost::letGo(n);
     ghost::hide(n);
     if (!r.show.on()) return;
     const bool near_ = r.taken && wb::cam::length(r.put.pos - r.home.at.pos) < 150 && wb::cam::length(r.was - r.home.at.pos) < 150;

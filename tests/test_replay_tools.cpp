@@ -69,6 +69,37 @@ int main() {
         { std::fstream f(std::filesystem::path(rp::savedPath(name)), std::ios::in | std::ios::out | std::ios::binary); f.seekp(5000); f.put('?'); f.put('!'); } menu(kActReplayLoad); assert(!rp::active());
         menu(kActReplayDelete); assert(g_savedNames.size() == 1); menu(kActReplayDelete); assert(g_savedNames.empty()); menu(kActReplayLoad); menu(kActReplayDelete); assert(!rp::active());
     }
+    {   // a race from its start: taken there, 3, 2, 1, go; standing, and at the ghost's speed
+        using Race = wb::replay::GhostRace; using wb::battle::Stage; auto& G = rp::ghost::g; auto& B = rp::ghost::b;
+        const auto ghost = [&]() -> Other* { for (auto& [id, o] : w.others) if (o.ours) return &o; return nullptr; };
+        w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(0.5); driveFor(45);
+        // Standing.
+        iniWrite(L"Replay", L"GhostStart", L"0", iniFile().c_str()); runFor(0.3); const V from = w.car.pos; w.seenJumps = 0; written.clear(); menu(kActGhostSet); assert(B.stage.on() && !rp::active());
+        double black = 0, moved = 0; bool three = false, one = false, gone = false; { const double end = g_simT + 9; loop([&] { black = std::max(black, w.black); three = three || wrote("3"); one = one || wrote("1"); if (B.stage.phase == Stage::kCounting && B.now.dark < 0.9) { assert(w.car.frozen); moved = std::max(moved, length(w.car.pos - G.race.startAt())); assert(!ghost() || !ghost()->visible); } gone = G.race.state == Race::kRacing; return !gone && g_simT < end; }); }
+        SAY("standing start: %.2f m off it while counting, %d cars; black %.2f, 3 %d, 1 %d, gone %d, frozen %d, %.0f m, %.2f m/s\n", moved, ours(), black, three, one, gone, w.car.frozen, length(from - w.car.pos), length(w.car.vel)); assert(black > 0.99 && three && one && gone && moved < 0.3 && !w.car.frozen && length(from - w.car.pos) > 10 && length(w.car.vel) < 1 && w.seenJumps == 0 && g_ghostOn);
+        // You stay, it goes, and can be seen and told how far.
+        w.driver = nullptr; w.human = {}; written.clear(); runFor(6); assert(ours() == 1 && ghost()->visible && length(ghost()->car.pos - w.car.pos) > 15 && wrote(" m")); assert(length(ghost()->car.pos - G.track.where(G.race.startT() + G.race.elapsed()).pos) < 2);
+        // In its way: it is solid, pushes through, and stays on its line; not while you are inside it.
+        menu(kActGhostAgain); { const double end = g_simT + 12; loop([&] { return G.race.state != Race::kRacing && g_simT < end; }); } runFor(0.1); bool solid = false, solidInside = false, through = false;
+        { const double end = g_simT + 14; loop([&] { const double e = G.race.elapsed(), ahead = e < 5 ? e * 0.25 : 1.25 - (e - 5) * 0.25; const auto s = G.track.where(G.race.startT() + std::max(0.0, e + ahead)); w.car.pos = s.pos; w.car.vel = s.vel; w.car.q = s.q; if (Other* o = ghost(); o && e > 1) { const double d = length(o->car.pos - w.car.pos); solid = solid || o->solid; if (d < 1.5) { through = true; solidInside = solidInside || o->solid; } } return g_simT < end; }); }
+        SAY("in its way: solid %d, inside %d\n", solid, solidInside); assert(solid && through && !solidInside); option(L"GhostContact", false); runFor(1); assert(!ghost() || !ghost()->solid); option(L"GhostContact", true);
+        // Again, at its speed this time, from a start line further on.
+        iniWrite(L"Replay", L"GhostStart", L"1", iniFile().c_str()); runFor(0.3); const auto mid = G.track.where(G.race.startT() + 12); w.car.pos = mid.pos; w.car.vel = {}; runFor(0.1); const double len = G.race.length(); menu(kActGhostBegin); assert(G.race.length() < len - 8); const auto fin = G.track.where(G.race.startT() + 14); w.car.pos = fin.pos; w.car.vel = {}; runFor(0.1); menu(kActGhostFinish); assert(std::fabs(G.race.length() - 14) < 1);
+        w.car.pos = {500, -500, 1}; menu(kActGhostFinish); assert(std::fabs(G.race.length() - 14) < 1);      // nowhere near its road
+        written.clear(); menu(kActGhostAgain); { const double end = g_simT + 9; loop([&] { return G.race.state != Race::kRacing && g_simT < end; }); } assert(wrote("You start at ")); const double v = length(G.track.where(G.race.startT()).vel); runFor(0.3); SAY("rolling start: %.1f m/s, the ghost's %.1f\n", length(w.car.vel), v); assert(v > 8 && length(w.car.vel) > v * 0.8);
+        // Put along its line a little faster than it: you win, and it counts.
+        const auto race = [&](double k) { const double end = g_simT + 30; const int all = B.yours + B.ghosts; loop([&] { if (G.race.state == Race::kRacing) { const auto s = G.track.where(G.race.startT() + G.race.elapsed() * k); w.car.pos = s.pos; w.car.vel = s.vel * k; w.car.q = s.q; } return B.yours + B.ghosts == all && g_simT < end; }); return B.yours + B.ghosts == all + 1; };
+        option(L"GhostStays", true); runFor(0.1); written.clear(); assert(race(1.08) && B.yours == 1 && G.race.result < G.race.before); w.car.vel = {}; w.driver = nullptr; w.human = {}; written.clear(); runFor(1); assert(wrote("You 1 : 0 Ghost") && wrote("New best run"));
+        option(L"GhostAgain", true); runFor(8); assert(B.stage.on() || G.race.state == Race::kRacing); { const double end = g_simT + 9; loop([&] { return G.race.state != Race::kRacing && g_simT < end; }); } assert(race(0.9) && B.ghosts == 1 && G.race.result > G.race.before); option(L"GhostAgain", false); option(L"GhostStays", false);
+        // A replay, leaving the car or a reload in the middle of the countdown: the car is free again and nobody is left.
+        for (const int how : {0, 1, 2}) {
+            w.car.vel = {}; runFor(1); if (how == 2) menu(kActGhostSet); else menu(kActGhostAgain); assert(B.stage.on()); { const double end = g_simT + 9; loop([&] { return B.stage.phase != Stage::kCounting && g_simT < end; }); } runFor(0.5); assert(w.car.frozen);
+            if (how == 0) { w.inCar = false; runFor(0.5); assert(!w.car.frozen && !B.stage.on() && ours() == 0); w.inCar = true; runFor(1); }
+            else if (how == 1) { g_hudBlocked.store(true); runFor(0.2); g_hudBlocked.store(false); runFor(0.2); menu(kActGhostOff); runFor(0.3); assert(!w.car.frozen && ours() == 0 && !g_ghostOn); w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(0.5); driveFor(40); }
+            else { unload(); assert(!w.car.frozen && ours() == 0); }
+        }
+        menu(kActGhostOff); iniWrite(L"Replay", L"GhostStart", L"2", iniFile().c_str()); runFor(0.5); assert(w.black == 0); w.jumps = w.seenJumps = 0;
+    }
     {   // the ghost: made from a clip, waits at its start, drives while you race it, and a faster run takes its place
         w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(0.5); driveFor(70); const auto before = ours(); assert(before == 0);
         menu(kActGhostSet); assert(g_ghostOn && rp::ghost::g.race.state == wb::replay::GhostRace::kWaiting); const double t0 = rp::ghost::g.race.length(); SAY("ghost of %.1f s\n", t0);

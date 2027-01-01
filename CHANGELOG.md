@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Ghost race** (Replay > Ghost race, or **Race it as a ghost** in the gallery): choose a drive and race it like a real start.
+  - You are taken to the start line, and **3, 2, 1, go**, with a tone for each. **Standing:** you start from a stand. **Rolling:** you start at the speed the ghost had there, and the screen names the gear to take. Or drive there yourself, as before.
+  - **Finish line here** and **Start line here** set the race while you drive along the ghost's road.
+  - **You can hit the ghost:** it is solid, but nothing moves it off its line. It turns solid once there is air between you, so the two cars never start inside each other.
+  - A red dot on the minimap, and a mark above the ghost with the metres between you. Out of the picture, an arrow says left or right. The finish has them too.
+  - Times at a third and two thirds of the way, a score (You 2 : 1 Ghost), **Race again**, and if you like the next race by itself after 5 seconds.
+  - Each of these can be switched off. **Empty road in a race** keeps new traffic away.
 - **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.7 and older can't open replays saved from now on.
 - **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.
 - **The shift light is right from the first moment in every car.** Until Wheel Bridge has learned a car's engine, the light uses the speeds at which the game's own automatic shifts, read for each gear.
