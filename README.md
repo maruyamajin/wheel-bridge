@@ -8,8 +8,8 @@
 Feel the clutch bite on a hill. Catch the rear as it steps out.<br>
 Open the drive report and see what happened in the second before the spin.
 
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.6-beta/WheelBridge-0.9.6-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="docs/buttons/download.svg"></a>
-<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.6-beta"><img alt="0.9.6 release notes" src="docs/buttons/release-notes.svg"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.7-beta/WheelBridge-0.9.7-beta.zip"><img alt="Download Wheel Bridge for Windows x64" src="docs/buttons/download.svg"></a>
+<a href="https://github.com/maruyamajin/wheel-bridge/releases/tag/0.9.7-beta"><img alt="0.9.7 release notes" src="docs/buttons/release-notes.svg"></a>
 <a href="https://discord.gg/p3cAEgYJYh"><img alt="Join the Wheel Bridge Discord" src="docs/buttons/discord.svg"></a>
 <a href="#building"><img alt="Build from source with CMake" src="docs/buttons/build.svg"></a>
 
@@ -26,7 +26,25 @@ Open the drive report and see what happened in the second before the spin.
 
 </div>
 
-## 0.9.6 beta · Watch it again
+## 0.9.7 beta · Wheel fixes and car setup
+
+Force feedback stays on after full lock. A smashed car no longer turns your wheel by itself. The Futo stays in one piece. And if you like to tinker, you can now change how your own car drives.
+
+| What's better | |
+|---|---|
+| **Force feedback stays on.** Holding the wheel at full lock could switch the centering off until you restarted the game. | Fixed |
+| **A parked car leaves your wheel alone.** With a burst tyre or a bent corner it turned itself to full lock. | Fixed |
+| **The Futo, and other cars like it.** The car came apart, and the seat and hands were in the wrong place. | Fixed |
+| **Car setup.** Brakes, handbrake, grip and the length of every gear, kept for each car. It's a test, and off by default. | **Driving → Car setup** |
+| **Cars without fixed gears** drive as automatics by themselves. | On by itself |
+| **One switch turns the whole mod off,** and replays still work. | Top of the menu |
+| **The right button names.** The menu shows keyboard, PlayStation or Xbox buttons, whichever you pressed last. | On by itself |
+
+<div align="center">
+<img width="440" src="docs/car-setup-menu.jpg" alt="The Car setup page: brakes, handbrake, grip and gear length for the car you're in">
+</div>
+
+### Watch your last drive again
 
 <div align="center">
 <img width="400" src="docs/replay.gif" alt="A replay in GTA VI: a car drifts down a mountain road, filmed from beside the road, from close up and from a drone, with the replay tools along the bottom.">
@@ -34,18 +52,7 @@ Open the drive report and see what happened in the second before the spin.
 *My last drive, played back in the game. Wheel Bridge picks the cameras. Filmed off my monitor.*
 </div>
 
-You caught the slide, and all you saw was the dashboard. Now you can watch it from the side of the road. Your car drives the same line again on the real road, with the traffic that was around you, and TV cameras film it.
-
-**Larp More Better is now confirmed working:** steering, pedals, gears, reverse and handbrake, even with a controller plugged in. The other runtimes come next, [one by one](#other-runtimes).
-
-| Try this | Where to find it |
-|---|---|
-| **Watch your last drive.** Pause, slow it down, jump to the drifts, set your own cameras, cut a clip and save it. | **R1 + D-pad down** on a DualSense, **Shift + the menu key** on the keyboard |
-| **Find the best bit.** Best drift, biggest save, fastest launch: the gallery finds them for you. | Replay gallery → **Best moments** |
-| **Race yourself.** Your last run drives ahead of you as a see-through car, with the time between you. | Replay gallery → **Race it as a ghost** |
-| **Drive like you're on TV.** Trackside cameras, a drone and car mounts, live while you drive. | **View → Camera → TV cameras** |
-| **Hold a big drift.** The view stays with the slide, even when the car comes round to sideways. | **View → Camera → Head swing** |
-| **Take a break from the wheel.** Switch the whole mod off and play with your controller, without removing anything. | The switch at the top of the menu |
+Your car drives the same line again on the real road, with the traffic that was around you, and TV cameras film it. Pause it, slow it down, find the best drift, race your last run as a ghost, and save what you like. Open the gallery with **R1 + D-pad down** on a DualSense or **Shift + the menu key** on the keyboard.
 
 ![The replay gallery: saved drives as maps of the road, with details and actions on the right](docs/replay-gallery.jpg)
 
@@ -61,7 +68,7 @@ You caught the slide, and all you saw was the dashboard. Now you can watch it fr
 2. Check **SDL3**. The wheel needs it to reach the game.
    - **Larp More Better:** nothing to do, `SDL3.dll` comes with it.
    - **VODKA:** turn on **System → Runtimes → SDL3** in the launcher.
-3. Download [WheelBridge-0.9.6-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.6-beta/WheelBridge-0.9.6-beta.zip). Open the ZIP’s outer folder and copy what's inside into `mods`, so that `WheelBridge.asi` sits beside `ViceHook.dll`.
+3. Download [WheelBridge-0.9.7-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.7-beta/WheelBridge-0.9.7-beta.zip). Open the ZIP’s outer folder and copy what's inside into `mods`, so that `WheelBridge.asi` sits beside `ViceHook.dll`.
    - **Larp More Better:** `mods` is beside `larp-launcher.exe`.
    - **VODKA:** choose **Mods → Open folder**, then switch `WheelBridge.asi` on in **Mods**.
 4. Release your pedals and handbrake, then start the game.
@@ -135,7 +142,7 @@ I'll test and improve the other runtimes one by one. Those for the Xbox Series b
 |---|---|---|---|
 | **VODKA** | Confirmed | **Mods → Open folder** in the launcher | **System → Runtimes → SDL3** in the launcher |
 | **Larp More Better (LMB) and larp** | LMB 0.9.1 confirmed, larp untested | `mods` in the main folder (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH`. LMB brings it: 0.9 has it in the main folder, older ones in `bin` |
-| **Tequila** | Works for a player with a Logitech G923 (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
+| **Tequila** | Works with a MOZA R5 (1.1.0), and for a player with a Logitech G923 | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
 | **Vodka Continued** | Works with a MOZA R5 and a DualSense, native renderer | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
 | **Darner** | Works for a player on LibertyCity | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
@@ -151,7 +158,7 @@ I'll test and improve the other runtimes one by one. Those for the Xbox Series b
 Wheel Bridge has no multiplayer of its own and sends nothing over the network. (SimHub output, if you turn it on, stays inside your PC.) It's meant to work inside multiplayer and co-op mods such as [VI:MP](https://github.com/VI-MP/VI-MP), FasterMP, AmericasM, ReVIvedMP and 4PlayersCoop. None of them is tested yet.
 
 - **Some features will be missing there.** Many multiplayer mods bring their own, often older, ViceHook, so some features are off. VI:MP does this: there, the menu mouse, the 1:1 in-car wheel, the gear stick, cabin sounds and the car-weight reading don't work. `WheelBridge.log` lists exactly what's off. Driving, force feedback and the manual gearbox still work.
-- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.6 beta's `WheelBridge.asi` that's `28cecde505119b8e28303c1eb4d8ee68924e991c0d041515eaeca511717f16dc`.
+- **VI:MP server owners:** add Wheel Bridge's SHA-256 to `vimp_allowed_files` in `server.cfg`. For 0.9.7 beta's `WheelBridge.asi` that's `SHA_HERE`.
 
 ## Why
 
@@ -368,7 +375,7 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 |---|---|
 | Lights or indicators don't show on the speedometer | The icons follow Wheel Bridge's own switches. Set them in **Button mapping → Car buttons**. |
 | No fuel, torque or boost readings | Update ViceHook to 0.29.2 or newer. |
-| Pedal bars move but the car stays still | **VODKA:** install SDL3 in the launcher and restart the game. **Larp More Better:** use Wheel Bridge 0.9.6 and ViceHook 0.29.2 or newer. |
+| Pedal bars move but the car stays still | **VODKA:** install SDL3 in the launcher and restart the game. **Larp More Better:** use Wheel Bridge 0.9.6 or newer and ViceHook 0.29.2 or newer. |
 | A new version or an INI change does nothing after Insert | On Larp More Better, restart the game. |
 | A replay says it is in another kind of car | Get into the same model and play it again. |
 | Steering pulls away from centre | **Force feedback → Invert force direction**. |
@@ -395,12 +402,12 @@ Anything that can't be read is sent as 0: tyre temperatures, laps and car class.
 
 ## Building
 
-Build **0.9.6 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
+Build **0.9.7 beta** from its release tag with Git, CMake and Visual Studio's x64 C++ tools.
 
 ```powershell
 git clone https://github.com/maruyamajin/wheel-bridge.git
 cd wheel-bridge
-git switch --detach 0.9.6-beta
+git switch --detach 0.9.7-beta
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure

@@ -1,6 +1,6 @@
 <a id="top"></a>
 
-# Wheel Bridge driver guide · 0.9.6 beta
+# Wheel Bridge driver guide · 0.9.7 beta
 
 [Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
@@ -87,8 +87,8 @@ You’ll need **Windows 10/11 x64**, the versions listed above and your wheel’
 > [!WARNING]
 > **VODKA stopped launching after you installed ViceHook 0.25.0?** Update to [the latest ViceHook](https://github.com/0x000NULL/vicehook/releases). Close the game first. Its release notes fix this startup crash ([ViceHook #87](https://github.com/0x000NULL/vicehook/issues/87)). Check `bin/ViceHook.dll` against the SHA-256 on the release page.
 
-1. Close the game. Download **[WheelBridge-0.9.6-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.6-beta/WheelBridge-0.9.6-beta.zip)** from the release assets. For the matching source, see [Building](#building).
-2. Extract the ZIP and open the **WheelBridge-0.9.6-beta** folder. On Larp More Better, open the `mods` folder beside `larp-launcher.exe`. In the VODKA launcher choose **Mods → Open folder**.
+1. Close the game. Download **[WheelBridge-0.9.7-beta.zip](https://github.com/maruyamajin/wheel-bridge/releases/download/0.9.7-beta/WheelBridge-0.9.7-beta.zip)** from the release assets. For the matching source, see [Building](#building).
+2. Extract the ZIP and open the **WheelBridge-0.9.7-beta** folder. On Larp More Better, open the `mods` folder beside `larp-launcher.exe`. In the VODKA launcher choose **Mods → Open folder**.
 3. Copy `WheelBridge.asi`, `WheelBridge.manifest.ini`, `WheelBridge.ini` and the `WheelBridge` folder directly beside `ViceHook.dll`. On VODKA, enable `WheelBridge.asi` in **Mods**.
 
 ```text

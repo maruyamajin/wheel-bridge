@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.7-beta (2027-01-01)
 
 - **Car setup** (Driving > Car setup, new, test): change how your own car really drives. Brake strength and balance, handbrake strength, tyre grip, wheelspin at low speed, and the length of all gears or of each one.
   - Each car model keeps its own setup, and the other cars on the road stay as they are. **This car back to stock** sets it all to zero.

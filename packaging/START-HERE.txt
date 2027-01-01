@@ -1,4 +1,4 @@
-Wheel Bridge 0.9.6-beta for Windows x64
+Wheel Bridge 0.9.7-beta for Windows x64
 =======================================
 
 Unofficial, story mode (VI:MP multiplayer untested), use at your own risk.
@@ -22,6 +22,22 @@ folder outside mods. Replace the ASI, copy WheelBridge.manifest.ini beside it
 and merge the supplied WheelBridge folder. Keep your own INI (new settings use their defaults until you change
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
+
+NEW IN 0.9.7
+- Force feedback no longer goes missing until a restart after you hold the
+  wheel at full lock.
+- A damaged car no longer turns your wheel while it stands.
+- Futo: the car no longer comes apart when you drive with a wheel, and the
+  seat and the hands are in the right place.
+- Direct input stays on after a hard crash.
+- Car setup (Driving > Car setup, test, off by default): brakes, handbrake,
+  grip and gear length of your own car, kept for each model. Needs ViceHook
+  0.30 or newer. Not in multiplayer.
+- Cars without fixed gears (CVT) drive as automatics by themselves.
+- The on/off switch is at the top of the menu. Replays work while it is off.
+- The menu names the buttons of whatever you pressed last: keyboard,
+  PlayStation or Xbox controller.
+- A message when a second force feedback mod is loaded.
 
 NEW IN 0.9.6
 - Replay: watch your last drive again, on the real road with the traffic that
