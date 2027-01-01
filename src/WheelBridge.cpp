@@ -733,7 +733,7 @@ std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: the runtime
 // things from each: ViceHook, and SDL3.dll loaded by the runtime (it reads its
 // pads with SDL_GetGamepads, where our virtual controller appears). Only the
 // advice on where SDL3 comes from differs.
-enum class Runtime { Unknown, Vodka, Larp, Revive, Kelvaroq, Victory };
+enum class Runtime { Unknown, Vodka, Larp, Revive, Kelvaroq, Victory, Tequila, Suspect };
 Runtime g_runtime = Runtime::Unknown;
 const wchar_t* runtimeName(Runtime r) {
     switch (r) {
@@ -742,6 +742,8 @@ const wchar_t* runtimeName(Runtime r) {
         case Runtime::Revive: return L"Project ReVIve";
         case Runtime::Kelvaroq: return L"Kelvaroq";
         case Runtime::Victory: return L"a VIctory-family runtime";
+        case Runtime::Tequila: return L"Tequila";
+        case Runtime::Suspect: return L"Suspect";
         default: return L"an unknown runtime";
     }
 }
@@ -755,6 +757,8 @@ Runtime detectRuntime(const std::string& layer) {
     auto has = [&](const wchar_t* w, const char* a) { return path.find(w) != std::wstring::npos || l.find(a) != std::string::npos; };
     if (has(L"kelvaroq", "kelvaroq")) return Runtime::Kelvaroq;
     if (has(L"revive", "revive") || has(L"victoryx", "victoryx")) return Runtime::Revive;
+    if (has(L"tequila", "tequila")) return Runtime::Tequila;
+    if (has(L"suspect", "suspect")) return Runtime::Suspect;
     if (has(L"vodka", "vodka")) return Runtime::Vodka;
     if (has(L"larp", "larp")) return Runtime::Larp;
     if (has(L"victory", "victory")) return Runtime::Victory;
@@ -770,6 +774,10 @@ const wchar_t* sdlAdvice(Runtime r) {
             return L"Put SDL3.dll beside larp.exe (or name its folder in LARP_SDL_PATH) and restart the game.";
         case Runtime::Revive:
             return L"Put SDL3.dll beside revive-runtime.exe (or name its folder in VICTORYX_SDL_PATH) and restart the game.";
+        case Runtime::Tequila:
+            return L"In Tequila's launcher install SDL3 under Runtimes, choose SDL for the controller input and restart the game.";
+        case Runtime::Suspect:
+            return L"Suspect brings SDL3.dll in its bin folder (or name its folder in SUSPECT_SDL_PATH); reinstall the engine in its launcher and restart the game.";
         case Runtime::Kelvaroq:
             return L"Put SDL3.dll beside the Kelvaroq engine (or name its folder in KELVAROQ_SDL_PATH) and restart the game.";
         default:
@@ -780,7 +788,8 @@ const wchar_t* sdlAdvice(Runtime r) {
 const char* sdlToast(Runtime r) {
     switch (r) {
         case Runtime::Vodka: return "No SDL3 in VODKA - install it under System > Runtimes";
-        case Runtime::Kelvaroq: case Runtime::Revive: case Runtime::Larp: return "No SDL3 - put SDL3.dll beside the game runtime";
+        case Runtime::Tequila: return "No SDL3 in Tequila - install it under Runtimes";
+        case Runtime::Kelvaroq: case Runtime::Revive: case Runtime::Suspect: case Runtime::Larp: return "No SDL3 - put SDL3.dll beside the game runtime";
         default: return "No SDL3 loaded - see WheelBridge.log";
     }
 }
@@ -1145,6 +1154,7 @@ IDirectInputEffect* g_constant{};    // self-centering, updated from the wheel a
 long g_constantSent = 0;
 uint64_t g_constantSentAt = 0;
 bool g_centeringDisabled = false;    // the runaway guard tripped
+wb::LockGuard g_lockGuard;           // wheel thread only
 IDirectInputEffect* g_damper{};
 IDirectInputEffect* g_vibration{};
 IDirectInputEffect* g_engine{};      // engine hum
@@ -3256,7 +3266,7 @@ bool logiOpen(uint64_t now) {
             if (g_logi.getCaps(pre, &caps) != 0x00110000) caps.outLen = 0;   // HIDP_STATUS_SUCCESS
             g_logi.freePreparsed(pre);
         }
-        if (caps.outLen >= 8 && caps.outLen <= 64) {   // the interface that takes commands
+        if (wb::logiLedInterface(caps.usagePage, caps.usage, caps.outLen)) {   // the interface that takes commands
             g_logi.dev = h; g_logi.outLen = caps.outLen; g_logi.pid = pid;
         } else {
             CloseHandle(h);
@@ -3273,7 +3283,8 @@ bool logiOpen(uint64_t now) {
         }
         return false;
     }
-    log(fmt(L"Logitech rev lights: using the wheel 046D:%04X (report %u bytes).", g_logi.pid, static_cast<unsigned>(g_logi.outLen)));
+    static int opened = 0;   // a wheel that refuses is tried again every 5 s: not a line each time
+    if (opened < 3) { ++opened; log(fmt(L"Logitech rev lights: using the wheel 046D:%04X (report %u bytes).", g_logi.pid, static_cast<unsigned>(g_logi.outLen))); }
     return true;
 }
 
@@ -3758,7 +3769,7 @@ void runWheel() {
     ensureLedThread();
     ensureSimThread();
     bool sdlUnusable = false, firstOpen = true, wasDriving = false;
-    uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0, pinnedSince = 0;
+    uint64_t lastSdlTry = 0, lastOpenAttempt = 0, failingSince = 0, lastRawLog = 0, lastFfb = 0;
     uint64_t drivingSince = 0, lastButtons = 0, lastShifter[kExtraMax]{};
     wb::EngineKey engineKey;
     wb::cam::CameraKeys camera;
@@ -3805,7 +3816,7 @@ void runWheel() {
             const bool want = g_live.ffb.sendAs >= 2 || (g_live.ffb.sendAs < 1 && wb::direct::ignoresSpringCentre(g_wheelVid.load(), g_wheelPid.load()));
             
             if (want != g_direct || (want && g_directProfile != g_setup.profile)) {
-                releaseEffects(); g_direct = want; g_directProfile = g_setup.profile; g_centeringDisabled = false;
+                releaseEffects(); g_direct = want; g_directProfile = g_setup.profile; g_centeringDisabled = false; g_lockGuard.reset();
                 g_directSign = want ? static_cast<int>(std::clamp(iniDouble((L"Profile." + g_setup.profile).c_str(), L"ForceDirection", 0), -1.0, 1.0)) : 0;
                 g_directSince = GetTickCount64();
                 if (want) log(g_directSign ? L"Force feedback: centering goes out as a direct force." : L"Force feedback: this base needs a direct force. Its direction is checked when the car stands and the wheel is left alone for a second.");
@@ -4729,7 +4740,9 @@ void runWheel() {
                     const bool got = ageMs(now, g_gotAt.load()) < 250;
                     const wb::InputProblem problem = watch.step(now, rt, lt, revsKnown, engNow, topNow, speedNow, skip,
                                                                 got ? g_gotGas.load() : -1.0, got ? g_gotBrake.load() : -1.0, timedGear);
-                    if (problem != wb::InputProblem::None) {
+                    // Where the game's own pedals can be read, only they settle it: a
+                    // moment without them is no proof (issue #12: a false alarm at 50 km/h).
+                    if (problem != wb::InputProblem::None && (got || !g_gotAt.load())) {
                         const bool thr = problem == wb::InputProblem::Throttle;
                         log(fmt(L"Input state: gas %.2f brake %.2f clutch %.2f coupling %.2f RT %.2f LT %.2f gear %d linked %d ignition gate %d",
                             double(g_padThrottle.load()),double(g_padBrake.load()),double(clutch),coupling,rt,lt,gearNo,int(g_playerGbPub.load()!=nullptr),int(block)));
@@ -4976,7 +4989,7 @@ void runWheel() {
                     // Forces fade in over 1 s after getting in, so a wheel
                     // left off center is never yanked.
                     const double fade = std::min(1.0, (now - drivingSince) / 1000.0);
-                    const double pull = updateCentering(steer, now, refresh, fade);
+                    const double pull = updateCentering(steer, now, refresh, fade * g_lockGuard.scale(now));
                     // Bumps and landings from the script side; a kick on every gear change.
                     const unsigned seq = g_joltSeq.load();
                     if (seq != joltSeen) { joltSeen = seq; if (fade >= 1.0) fireJolt(g_joltEvent.load(), g_joltKind.load()); }
@@ -4998,28 +5011,32 @@ void runWheel() {
                             fireJolt(grinding ? 0.75 : 0.4, 3);
                         }
                     }
-                    // Runaway guard: a wheel pinned at full lock for 3 s
-                    // while centering pulls noticeably means the force is
-                    // not doing what it should: switch centering off.
+                    // Runaway guard (LockGuard): held at full lock the pull eases
+                    // and comes back; only a rim that keeps falling back into the
+                    // same lock means the force is not doing what it should.
                     static bool directTurned = false;
-                    const bool pinned = (steer < 1000 || steer > 64535) && pull > 0.15 && !g_centeringDisabled &&
-                                        g_csAmount.load() < 0.2;   // full opposite lock in a slide is fine
-                    if (!pinned) pinnedSince = 0;
-                    else if (!pinnedSince) pinnedSince = now;
-                    else if (now - pinnedSince > (g_direct ? 1200 : 3000) && g_direct && g_directSign && !directTurned) {
-                        directTurned = true; g_directSign = -g_directSign; g_directSince = now; pinnedSince = 0;
+                    const bool pulling = pull > 0.15 && g_csAmount.load() < 0.2;   // full opposite lock in a slide is fine
+                    const bool eased = g_lockGuard.resting;
+                    const bool wrong = g_lockGuard.step(now, (static_cast<double>(steer) - wb::kAxisCenter) / 32767.0, pulling, g_direct ? 1200 : 3000);
+                    static int easedSaid = 0;
+                    if (!eased && g_lockGuard.resting && easedSaid < 3) {
+                        ++easedSaid;
+                        log(L"Force feedback: held at full lock; the centering eases until the wheel comes back from it.");
+                    }
+                    if (wrong && g_direct && g_directSign && !directTurned) {
+                        directTurned = true; g_directSign = -g_directSign; g_directSince = now; g_lockGuard.reset();
                         iniWrite((L"Profile." + g_setup.profile).c_str(), L"ForceDirection", std::to_wstring(g_directSign).c_str(), iniFile().c_str());
-                        log(L"Force feedback: the direct force held the wheel at full lock, so its direction is turned round.");
-                    } else if (now - pinnedSince > 3000) {
-                        g_centeringDisabled = true;
+                        log(L"Force feedback: the direct force kept pushing the wheel into full lock, so its direction is turned round.");
+                    } else if (wrong) {
+                        g_lockGuard.off = g_centeringDisabled = true;
                         if (g_spring) g_spring->Stop();
                         if (g_constant) g_constant->Stop();
-                        log(L"Force feedback: the wheel stayed at full lock against the centering force; centering "
-                            L"switched off. If the wheel pulled away from center, set Invert=1 in [ForceFeedback].");
+                        log(L"Force feedback: the wheel kept falling back into full lock; centering is off until you get into a car again. "
+                            L"If the wheel pulled away from center, set Invert=1 in [ForceFeedback].");
                     }
                 } else {
                     stopForces();
-                    pinnedSince = 0;
+                    if (!driving) { g_lockGuard.reset(); g_centeringDisabled = false; }
                     joltSeen = g_joltSeq.load();
                     kickGear = -2;
                 }
@@ -14896,7 +14913,7 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
         ~Release() { if (!keep) if (uint8_t* const f = g_backward.exchange(nullptr)) *f = 0; }
     } release;
     constexpr uint64_t kSetNext = 0x045C4FA1175DA798ull;   // SET_CONTROL_VALUE_NEXT_FRAME
-    static bool off = false, said = false, confirmed = false;
+    static bool off = false, said = false, confirmed = false, everFollowed = false;
     static wb::gamecar::Follows follows;
     static double was = 0;
     static int refused[3] = {};
@@ -14905,6 +14922,7 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
     static bool neededSaid = false;
     if (!g_cfg.directInput && !needed) { off = said = confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0); return; }
     const uint64_t now = GetTickCount64();
+    if (car != g_driverSession.load()) off = false;      // another car: another try
     if (off || !driving || g_wheelPaused.load() || !g_wheelConnected.load() || g_hudBlocked.load() || !g_directAt.load() || ageMs(now, g_directAt.load()) > 100) return;
     if (car != g_driverSession.load() || now - lastAt > 500) {   // another car, or a pause: judged afresh
         car = g_driverSession.load(); confirmed = false; follows.reset(); std::fill(std::begin(refused), std::end(refused), 0);
@@ -14927,10 +14945,16 @@ void directTick(Natives& n, bool driving, const Entity& veh) {
     // What the car took of the last one (read this tick, before asking again).
     if (g_gameCar.fresh(now) && g_gameCar.carOk && std::fabs(steer - was) < 0.01) {
         const int f = follows.step(steer, g_gameCar.car.steer);
+        if (f > 0) everFollowed = true;
         if (f > 0 && !confirmed) { confirmed = true; log(fmt(L"Direct input: accepted by the game, and the car's steering matches (off by %.3f on average). The virtual controller sends the same, so this alone doesn't show which one it follows.", follows.error)); }
         static int badSaid = 0;
         if (f < 0 && needed) {
             if (badSaid < 5) { ++badSaid; log(fmt(L"Direct input: the car follows only partly (off by %.2f on average); it stays on, nothing else reaches this game.", follows.error)); }
+        } else if (f < 0 && everFollowed) {
+            // It worked in this session: a crash, a bent wheel or another
+            // object of the car, not the input (issue #12). It stays on.
+            if (badSaid < 5) { ++badSaid; log(fmt(L"Direct input: the front wheels don't follow just now (off by %.2f on average), as after a hard hit; it stays on.", follows.error)); }
+            follows.reset();
         } else if (f < 0) {
             off = true;
             log(fmt(L"Direct input: the car doesn't follow (off by %.2f on average); off, the virtual controller drives.", follows.error));

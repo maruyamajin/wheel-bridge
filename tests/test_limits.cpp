@@ -11,6 +11,25 @@ using namespace wb;
 static bool near(double a, double b, double eps = 1e-9) { return std::fabs(a - b) <= eps; }
 
 int main() {
+    {   // Held at full lock by the driver (issue #12): eased, then back.
+        LockGuard g; uint64_t t = 1000; bool wrong = false;
+        auto run = [&](double pos, int ms) { for (int i = 0; i < ms; i += 10, t += 10) wrong |= g.step(t, pos, true, 3000); };
+        run(0.2, 500); assert(near(g.scale(t), 1.0));
+        run(1.0, 2900); assert(!g.resting && near(g.scale(t), 1.0));
+        run(1.0, 1000); assert(g.resting && near(g.scale(t), LockGuard::kRest, 1e-6));
+        run(1.0, 20000); assert(!wrong && g.resting);
+        run(0.8, 20); assert(!g.resting && g.scale(t) < 0.5);
+        run(0.3, 1100); assert(near(g.scale(t), 1.0));
+        for (int i = 0; i < 20; ++i) { run(1.0, 5000); run(0.0, 400); run(-1.0, 5000); run(0.1, 300); }   // turning round all day
+        assert(!wrong && !g.off);
+        // A force the wrong way: out of the lock by hand, back in it at once.
+        LockGuard b; t = 1000; wrong = false; int rounds = 0;
+        auto bad = [&](double pos, int ms) { for (int i = 0; i < ms && !wrong; i += 10, t += 10) wrong |= b.step(t, pos, true, 3000); };
+        for (; rounds < 10 && !wrong; ++rounds) { bad(1.0, 3200); bad(0.8, 400); }
+        assert(wrong && rounds <= 5);
+        b.off = true; assert(b.scale(t) == 0.0 && !b.step(t + 10, 1.0, true, 3000));
+        b.reset(); assert(!b.off && near(b.scale(t), 1.0));
+    }
     // Below the knee: unchanged, both signs.
     for (double f : {0.0, 0.3, -0.5, 0.79, -0.79}) assert(near(softClip(f, 0.8), f));
     // Above: bends toward the ceiling, never reaches it, keeps growing.

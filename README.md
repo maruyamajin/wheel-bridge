@@ -135,6 +135,7 @@ I'll test and improve the other runtimes one by one. Those for the Xbox Series b
 |---|---|---|---|
 | **VODKA** | Confirmed | **Mods → Open folder** in the launcher | **System → Runtimes → SDL3** in the launcher |
 | **Larp More Better (LMB) and larp** | LMB 0.9.1 confirmed, larp untested | `mods` in the main folder (LMB: beside `larp-launcher.exe`), or `%LOCALAPPDATA%\larp\mods` | `SDL3.dll` beside `larp.exe`, or its folder in `LARP_SDL_PATH`. LMB brings it: 0.9 has it in the main folder, older ones in `bin` |
+| **Tequila** | Works for a player with a Logitech G923 (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |

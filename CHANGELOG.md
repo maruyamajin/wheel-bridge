@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Force feedback no longer goes missing until a restart** (#12). Holding the wheel at full lock for 3 seconds, as when you turn out of a tight spot, switched the centering off for good and left only vibration and damping. Now it eases while you hold the lock and comes back as you turn out of it. Only a wheel that keeps falling back into the same lock still switches it off, and then just until you get into a car again.
+- **Direct input stays on** (#12). After a hard crash the front wheels don't follow your wheel exactly, and that was taken for a fault. Once it has worked in a session, it stays on. If it has to stop in one car, the next car gets a new try.
+- **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.
+- **No false "throttle doesn't respond" warning** in the moments when the game's own pedals can't be read.
+- **Tequila** and **Suspect** are known by name, with their own help text for SDL3.
+
 ## 0.9.6-beta (2026-12-30)
 
 - **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad down** on a DualSense (Xbox: View + D-pad down), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.

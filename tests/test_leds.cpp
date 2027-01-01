@@ -33,6 +33,9 @@ int main() {
     const uint8_t want[8] = {0x00, 0xF8, 0x12, 0x1F, 0x00, 0x00, 0x00, 0x01};
     for (int i = 0; i < 8; ++i) assert(r[i] == want[i]);
     assert(logiLedReport(0xFF, r, 16) == 16 && r[3] == 0x1F && r[15] == 0);   // mask kept to 5 bits
+    assert(logiLedInterface(0x01, 0x04, 17) && logiLedInterface(0x01, 0x04, 8));          // the joystick: 16 + ID on a G923
+    assert(!logiLedInterface(0xFFFD, 0xFD01, 64) && !logiLedInterface(0xFF43, 0x0602, 20));   // the vendor ones
+    assert(!logiLedInterface(0x01, 0x04, 7));
     assert(logiLedReport(0x01, r, 7) == 0);                                  // too short for the command
 
     std::puts("leds: all tests passed");
