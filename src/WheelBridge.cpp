@@ -12584,6 +12584,8 @@ uint64_t vehAt = 0, report = 0;
 bool wheelSaved = false;       // this car model's learned wheel is in the ini
 int wheelBone = -1;            // for the driver animation: the steering wheel's bone,
 int stickBone = -1;            // and the gear stick's
+wb::cam::Vec wheelAt;          // the steering wheel in the car (right, ahead, up)
+bool wheelNamed = false;       // found by its name: sure to be the wheel
 wb::cabin::Spot stickFromWheel; // the stick from the wheel, in the car (right, ahead, up)
 bool stickFromWheelOk = false;
 }
@@ -12709,6 +12711,7 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
         const int i = r ? static_cast<int>(static_cast<int32_t>(r[0] & 0xFFFFFFFF)) : -1;
         if (i >= 0) { index = i; how = L"by name"; break; }
     }
+    const bool named = index >= 0;
     auto local = [&](int i, wb::cam::Vec& l) {
         wb::cam::Vec w;
         if (!n.has(kBonePos) || !vecOf(n.run(kBonePos, {veh.a, veh.b, static_cast<uint64_t>(i)}), w)) return false;
@@ -12732,6 +12735,8 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
     if (index < 0) { log(L"Cabin wheel: no steering-wheel bone found in this car."); return 0; }
     const bool placed = local(index, at);
     cabin_state::wheelBone = index;
+    cabin_state::wheelAt = at;
+    cabin_state::wheelNamed = placed && named && !wb::cabin::atOrigin({at.x, at.y, at.z});
 #if WB_RESEARCH
     if (placed) {   // shift paddles that could move by themselves: what else is at the wheel
         std::wstring by, named;
@@ -12930,7 +12935,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         return;
     }
     vehAt = 0;   // one look per car
-    cabin_state::wheelBone = -1; cabin_state::stickBone = -1; cabin_state::stickFromWheelOk = false;
+    cabin_state::wheelBone = -1; cabin_state::stickBone = -1; cabin_state::stickFromWheelOk = false; cabin_state::wheelNamed = false;
     if (!cabinWheelHook()) return;
     const auto& c = g_cockpit;
     const wb::cam::Vec eye = c.learned ? c.learnedEye : wb::cam::Vec{-0.35, -0.15, 0.75};
@@ -13051,6 +13056,17 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         uint64_t* r = n.run(id, args);
         return r && (r[0] & 0xFF) != 0;
     };
+    // Where the steering wheel is says where the driver is. Eyes saved for this car that
+    // aren't behind it were another camera's: forgotten.
+    const bool wheelKnown = cabin_state::wheelNamed && cabin_state::veh == veh;
+    const wb::cam::Vec wheelAt = cabin_state::wheelAt;
+    if (wheelKnown && c.learned && !wb::cam::eyesBehindWheel(c.learnedEye, wheelAt)) {
+        log(fmt(L"Cockpit camera: the eyes saved for this car (%.2f, %.2f, %.2f) aren't behind its steering wheel (%.2f, %.2f, %.2f); forgotten.",
+                c.learnedEye.x, c.learnedEye.y, c.learnedEye.z, wheelAt.x, wheelAt.y, wheelAt.z));
+        if (g_carModel) WritePrivateProfileStringW(L"Learned", cockpitEyeKey(g_carModel).c_str(), nullptr, iniFile().c_str());
+        c.learned = false; c.learnedFov = 0; c.learner.reset();
+        c.headLogged = false; c.headSettle = {};
+    }
     const int filming = recordWanted();
     if (!filming && replay::view(n, veh)) {                // the free camera of a replay, or a place set in it
         gamefp::release();
@@ -13132,13 +13148,13 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     // first person, and saved.
     {
         constexpr uint64_t kHeadBone = 21030;   // SKEL_HEAD in this game
-        static wb::cam::Vec headToEye{0.0, 0.10, 0.07};
+        static wb::cam::Vec headToEye{0.0, 0.04, 0.01};   // (measured three times in the Elegy)
         static bool offsetRead = false;
         if (!offsetRead) {
             offsetRead = true;
             double x = 0, y = 0, z = 0;
             const std::wstring v = iniString(L"Learned", L"CockpitHeadToEye", L"");
-            if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && std::fabs(x) < 0.10 && std::fabs(y) < 0.20 && std::fabs(z) < 0.15)   // (more was measured on a hidden head)
+            if (!v.empty() && swscanf(v.c_str(), L"%lf %lf %lf", &x, &y, &z) == 3 && wb::cam::headToEyeFits({x, y, z}))
                 headToEye = {x, y, z};
         }
         const uint64_t since = now - c.seatSince;
@@ -13172,7 +13188,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
                     if (c.learned) {
                         // Measure the head-to-eyes offset here, for cars not learned.
                         const wb::cam::Vec d = c.learnedEye - head;
-                        if (std::fabs(d.x) < 0.10 && std::fabs(d.y) < 0.20 && std::fabs(d.z) < 0.15) {
+                        if (wb::cam::headToEyeFits(d)) {
                             headToEye = d;
                             iniWrite(L"Learned", L"CockpitHeadToEye", fmt(L"%.3f %.3f %.3f", d.x, d.y, d.z).c_str(), iniFile().c_str());
                         }
@@ -13187,6 +13203,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         }
     }
     wb::cam::Vec eyeBase = c.learned ? c.learnedEye : c.headEyeSet ? c.headEye : c.seatEye;
+    if (!c.learned && wheelKnown && (!c.headEyeSet || !wb::cam::eyesBehindWheel(eyeBase, wheelAt))) eyeBase = wb::cam::eyeFromWheel(wheelAt);
     // The game's own first person, seen by where its camera is (only while
     // ours is off the screen, and only the game's own driving camera: not
     // the aiming camera or a cutscene's): learn this car's eyes and view from it.
@@ -13210,6 +13227,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
         wb::cam::Vec camW, camL;
         if (n.has(kGetFinalCamCoord) && vecOf(n.run(kGetFinalCamCoord, {}), camW) && toCar(camW, camL)) {
             gameFp = wb::cam::driverView(camL, eyeBase, flag(kIsFirstPersonVehicleCam, {}));
+            if (gameFp && wheelKnown && !wb::cam::eyesBehindWheel(camL, wheelAt)) gameFp = false;
             if (gameFp) {
                 float fov = 0;
                 if (n.has(kGetFinalCamFov)) { uint64_t* r = n.run(kGetFinalCamFov, {}); if (r) std::memcpy(&fov, r, sizeof(fov)); }

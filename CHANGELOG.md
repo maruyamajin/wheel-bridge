@@ -6,6 +6,7 @@
 - **Direct input stays on** (#12). After a hard crash the front wheels don't follow your wheel exactly, and that was taken for a fault. Once it has worked in a session, it stays on. If it has to stop in one car, the next car gets a new try.
 - **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.
 - **Futo: the car no longer comes apart** when you drive with a wheel. Where the gear stick has no name in the game, Wheel Bridge took the car's own root for it, so each gear change tilted the whole car's parts. The root is never taken now, and the stick is looked for beside the steering wheel.
+- **First person from the driver's seat in every car:** in some cars (the Futo) the eyes were learned from another camera and the view sat between the seats. Eyes that aren't behind the steering wheel are forgotten now and worked out again.
 - **No false "throttle doesn't respond" warning** in the moments when the game's own pedals can't be read.
 - **A second wheel mod** (new): Wheel Bridge notices when another mod with force feedback is loaded and says so in two short messages when you start driving. Two of them on one wheel work against each other. It goes by what a mod can do, not by a list of names. Switch it off with **Warn about a second wheel mod**.
 - **The on/off switch** sits at the top of the menu now and looks like one on a phone. Switched off, everything else in the menu is greyed.
