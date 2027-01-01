@@ -14,6 +14,7 @@ Wheel Bridge is licensed under the GNU General Public License, version 3 or late
 - **Montserrat** font (The Montserrat Project Authors, SIL Open Font License 1.1, `tools/fonts/Montserrat-OFL.txt`): used for the Racing menu theme. The menu contains images rendered from it; the font file is in `tools/fonts`.
 - **Manual Transmission** by ikt ([github.com/ikt32/GTAVManualTransmission](https://github.com/ikt32/GTAVManualTransmission)), for GTA V: the idea of shifting without the clutch when the revs match. None of its code is used.
 - **Vice Editor** ([github.com/ttolerantss/ViceEditor](https://github.com/ttolerantss/ViceEditor), MIT): facts about how GTA VI build 1.0.2.1 answers some of the calls the replay uses (weather, clearing the road, the minimap, the list of nearby cars). None of its code is used.
+- **cnf-loader** by scarlettdoppler ([github.com/scarlettdoppler/cnf-loader](https://github.com/scarlettdoppler/cnf-loader), GPL-3.0): how cnf can be given mods, and that slow memory checks cost it most of its frames. `extras/cnf` does the same with code of our own.
 
 ## Trademarks
 

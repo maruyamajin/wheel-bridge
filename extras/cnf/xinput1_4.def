@@ -1,0 +1,15 @@
+LIBRARY xinput1_4.dll
+EXPORTS
+XInputGetState = wb2 @2
+XInputSetState = wb3 @3
+XInputGetCapabilities = wb4 @4
+XInputEnable = wb5 @5
+XInputGetBatteryInformation = wb7 @7
+XInputGetKeystroke = wb8 @8
+XInputGetAudioDeviceIds = wb10 @10
+wb100 @100 NONAME
+wb101 @101 NONAME
+wb102 @102 NONAME
+wb103 @103 NONAME
+wb104 @104 NONAME
+wb108 @108 NONAME
