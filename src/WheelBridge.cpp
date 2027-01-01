@@ -48,6 +48,7 @@
 #include "Replay.h"
 #include "ReplayEdit.h"
 #include "GhostBattle.h"
+#include "Radar.h"
 #ifndef WB_BUILD
 #define WB_BUILD "local"                 // the commit it was made from (tools that build a test version say it)
 #endif
@@ -10651,6 +10652,7 @@ double hudSeconds();
 #include "SkinFile.inl"
 
 // The game window's width / height (the overlay is 0..1 in both directions).
+float g_windowHeight = 1080;    // pixels
 float windowAspect() {
     static float aspect = 16.0f / 9.0f;
     static uint64_t checkedAt = 0;
@@ -10669,7 +10671,7 @@ float windowAspect() {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&f));
     RECT r{};
-    if (f.best && GetClientRect(f.best, &r) && r.bottom > r.top) aspect = float(r.right - r.left) / float(r.bottom - r.top);
+    if (f.best && GetClientRect(f.best, &r) && r.bottom > r.top) { aspect = float(r.right - r.left) / float(r.bottom - r.top); g_windowHeight = float(r.bottom - r.top); }
     return aspect;
 }
 
@@ -10944,10 +10946,9 @@ void drawHud() {
 // Telemetry panel (rectangles only): pedal and force feedback bars with a
 // steering bar, a g-meter, and a 5-second graph of throttle, brake, steering
 // and speed. Sections can be turned off; the rest close up.
-struct RadarCar { float x, y, turn; uint64_t id; float px, py; bool hadPrev; };
 std::mutex g_radarLock;
-std::vector<RadarCar> g_radarCars;
-double g_radarAt = 0, g_radarPeriod = 50;   // when the last sample came, and how often (ms, fine clock)
+wb::radar::Cars g_radar;
+wb::radar::Size g_radarYou;    // your own car's size
 double hudSeconds();
 struct TeleSample { float thr, brk, steer, speed; };
 struct TeleState {
@@ -11203,27 +11204,25 @@ void drawTelemetry() {
     if (c.trip) { place(7); panel(100); drawTrip(T); }
     if (c.dyno) { place(8); panel(180); drawDyno(R, T, themeAccent()); }
     if (c.radar) {
-        // Car radar: rings at 5 and 10 m, your car in the middle, the others
-        // as boxes (turned ones wider), orange on a side with a car alongside.
+        // Car radar: rings at 5 and 10 m, your car in the middle, the others as they are
+        // turned and as long as they are, orange on a side with a car alongside.
         place(5);
         panel(100);
         const float scale = 50.0f / 20.0f;   // 20 m to the edge
-        std::vector<RadarCar> cars;
-        float mix = 1.0f;
+        const float line = std::max(0.3f, 1.0f / std::max(0.5f, u * g_windowHeight));   // a pixel, in units
+        float left = 0, right = 0;
+        wb::radar::Size you;
+        static std::vector<wb::radar::Drawn> cars;
         {
             std::lock_guard<std::mutex> lock(g_radarLock);
-            cars = g_radarCars;
-            // Drawn every frame, between the last two samples, so cars glide.
-            mix = static_cast<float>(std::clamp((hudSeconds() * 1000.0 - g_radarAt) / std::max(1.0, g_radarPeriod), 0.0, 1.0));
+            you = g_radarYou;
+            cars = g_radar.draw(hudSeconds(), you, left, right);
         }
-        for (auto& rc : cars) if (rc.hadPrev) { rc.x = rc.px + (rc.x - rc.px) * mix; rc.y = rc.py + (rc.y - rc.py) * mix; }
-        bool left = false, right = false;
-        for (const auto& rc : cars)
-            if (std::fabs(rc.y) < 5.0f && std::fabs(rc.x) < 4.5f && std::fabs(rc.x) > 0.8f) (rc.x < 0 ? left : right) = true;
+        const float wide = you.half * scale;
         for (int k = 0; k < 8; ++k) {   // the warning glow, fading outward
-            const uint32_t glow = 0xFF6A1A00 | static_cast<uint32_t>(150 - k * 18);
-            if (left) R(50 - 6 - k * 5.5f, 50 - 22 + k * 1.5f, 5.5f, 44 - k * 3.0f, glow);
-            if (right) R(50 + 6 + k * 5.5f, 50 - 22 + k * 1.5f, 5.5f, 44 - k * 3.0f, glow);
+            const auto glow = [k](float g) { return 0xFF6A1A00 | static_cast<uint32_t>((150 - k * 18) * g); };
+            if (left > 0) R(50 - wide - 7 - k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(left));
+            if (right > 0) R(50 + wide + 2.5f + k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(right));
         }
         for (int ring = 1; ring <= 2; ++ring)
             for (int k = 0; k < 48; ++k) {
@@ -11232,14 +11231,12 @@ void drawTelemetry() {
             }
         R(4, 49.7f, 92, 0.6f, 0x3A4050FF);
         R(49.7f, 4, 0.6f, 92, 0x3A4050FF);
-        for (const auto& rc : cars) {
-            const float cx = 50 + rc.x * scale, cy = 50 - rc.y * scale;
-            if (cx < 3 || cx > 97 || cy < 3 || cy > 97) continue;
-            const bool side = std::fabs(std::fabs(rc.turn) - 90.0f) < 45.0f;
-            const float w = (side ? 4.5f : 1.9f) * scale, h = (side ? 1.9f : 4.5f) * scale;
-            R(cx - w / 2, cy - h / 2, w, h, 0xE8ECF2E0);
+        for (const auto& o : cars) {
+            const uint32_t ink = (o.beside ? 0xFFB067 : 0xE8ECF2) << 8 | static_cast<uint32_t>(224 * o.alpha);
+            wb::radar::box(50 + o.x * scale, 50 - o.y * scale, o.turn, o.size, scale, line, 2, 98,
+                           [&](float x, float y, float w, float h) { R(x, y, w, h, ink); });
         }
-        R(50 - 1.9f * scale / 2, 50 - 4.5f * scale / 2, 1.9f * scale, 4.5f * scale, themeAccent());   // you
+        R(50 - wide, 50 - you.front * scale, 2 * wide, (you.front + you.rear) * scale, themeAccent());   // you
     }
     if (c.graph && g_tele.count > 1) {
         const float W = 180;
@@ -15144,34 +15141,53 @@ const std::vector<NearVehicle>& nearVehicles(Natives& n, const float (&at)[3], i
     return near_;
 }
 
+// How big a car is, asked once for each model.
+wb::radar::Size radarSize(Natives& n, const Entity& e) {
+    static std::map<uint64_t, wb::radar::Size> known;
+    if (!n.has(kGetEntityModel) || !n.has(kModelDimensions)) return {};
+    const uint64_t* r = n.run(kGetEntityModel, {e.a, e.b});
+    const uint64_t model = r ? r[0] : 0;
+    if (!model) return {};
+    if (const auto k = known.find(model); k != known.end()) return k->second;
+    if (known.size() > 2000) known.clear();
+    alignas(16) float lo[8] = {}, hi[8] = {};
+    n.run(kModelDimensions, {model, reinterpret_cast<uint64_t>(lo), reinterpret_cast<uint64_t>(hi)});
+    return known[model] = wb::radar::sane(std::max(-lo[0], hi[0]), hi[1], -lo[1]);
+}
+
 void radarTick(Natives& n, const Entity& car) {
-    static uint64_t due=0;
-    const uint64_t now=GetTickCount64();
+    static Entity mine{};
+    static std::map<uint64_t, wb::radar::Size> sizes;      // of the cars about now
     if (!(g_cfg.tele.enabled && g_cfg.tele.radar) || !vehicleList() || !car.valid() || !n.has(kGetOffsetGivenWorld) || !n.has(kGetEntityCoords)) {
-        std::lock_guard<std::mutex> lock(g_radarLock); g_radarCars.clear(); return;
+        mine = {}; sizes.clear();
+        std::lock_guard<std::mutex> lock(g_radarLock); g_radar.clear(); return;
     }
-    if (now<due) return;
-    due=now+50;
+    static double due = 0;
+    const double now = hudSeconds();
+    if (now < due && due - now < 1) return;
+    due = now + 0.015;                                     // every tick, and no more than 60 a second
     float p[3];
     if (!n.coords(car,p)) return;
+    if (!(car == mine)) {
+        mine = car;
+        const auto size = radarSize(n, car);
+        std::lock_guard<std::mutex> lock(g_radarLock); g_radar.clear(); g_radarYou = size;
+    }
     const double myHeading=n.heading(car);
-    std::vector<RadarCar> before;
-    { std::lock_guard<std::mutex> lock(g_radarLock); before=g_radarCars; }
-    std::vector<RadarCar> found;
+    std::vector<wb::radar::Seen> found;
+    std::map<uint64_t, wb::radar::Size> about;
     for (const auto& [other,q,away] : nearVehicles(n,p,40)) {
         if (other==car || std::hypot(q[0]-p[0],q[1]-p[1])>22 || std::fabs(q[2]-p[2])>4) continue;
         uint64_t a,b; wb::cam::Vec l;
         vcells({q[0],q[1],q[2]},a,b);
         if (!vecOf(n.run(kGetOffsetGivenWorld,{car.a,car.b,a,b}),l)) continue;
-        RadarCar rc{float(l.x),float(l.y),float(wb::headingDelta(myHeading,n.heading(other))),other.a,float(l.x),float(l.y),false};
-        for (const auto& b : before) if (b.id==rc.id) { rc.px=b.x; rc.py=b.y; rc.hadPrev=true; break; }
-        found.push_back(rc);
+        const auto had = sizes.find(other.a);
+        const auto size = about[other.a] = had != sizes.end() ? had->second : radarSize(n, other);
+        found.push_back({other.a, float(l.x), float(l.y), float(wb::headingDelta(myHeading,n.heading(other))), size});
     }
+    sizes.swap(about);
     std::lock_guard<std::mutex> lock(g_radarLock);
-    g_radarCars.swap(found);
-    const double fine=hudSeconds()*1000.0;
-    g_radarPeriod=g_radarAt>0 ? std::clamp(fine-g_radarAt,20.0,200.0) : 50.0;
-    g_radarAt=fine;
+    g_radar.sample(now, std::move(found));
 }
 
 void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {

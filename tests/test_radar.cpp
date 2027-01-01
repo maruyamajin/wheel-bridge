@@ -3,9 +3,9 @@
 #include "replay_world.h"
 using wb::cam::length;
 
-static bool onRadar(uint64_t id, RadarCar* out = nullptr) {
+static bool onRadar(uint64_t id, wb::radar::Seen* out = nullptr) {
     std::lock_guard<std::mutex> lock(g_radarLock);
-    for (const RadarCar& c : g_radarCars) if (c.id == id) { if (out) *out = c; return true; }
+    for (const wb::radar::Seen& c : g_radar.last) if (c.id == id) { if (out) *out = c; return true; }
     return false;
 }
 // Where it is from your seat: to the right and ahead.
@@ -20,8 +20,8 @@ static void check() {
         const V d = o.car.pos - w.car.pos;
         if (std::hypot(d.x, d.y) > 21 || std::fabs(d.z) > 3.5) { g_nearSince.erase(id); continue; }
         const double since = g_nearSince.emplace(id, g_simT).first->second;
-        if (g_simT - since < 0.15) continue;                     // (it is drawn 20 times a second)
-        RadarCar c; ++g_checks;
+        if (g_simT - since < 0.15) continue;                     // (a moment to find it)
+        wb::radar::Seen c; ++g_checks;
         if (!onRadar(id, &c)) { if (++g_missed < 5) SAY("  not on the radar: %llu, %.1f m away for %.2f s\n", static_cast<unsigned long long>(id), length(d), g_simT - since); continue; }
         const V at = fromYou(o); g_off = std::max(g_off, std::hypot(c.x - at.x, c.y - at.y));
     }
@@ -60,7 +60,7 @@ int main() {
             if (g_simT - t0 > 0.6) { ++looks; pair += g_tandemDistance > 0; most = std::max(most, std::fabs(g_tandemDistance - 8)); } });
         SAY("a tandem: seen in %d of %d ticks, off by %.2f m\n", pair, looks, most); assert(looks > 50 && pair == looks && most < 1.5); }
     // None left, and a list that is empty.
-    w.others.clear(); w.peds.clear(); runFor(1); { std::lock_guard<std::mutex> lock(g_radarLock); assert(g_radarCars.empty()); }
-    iniWrite(L"Telemetry", L"Radar", L"0", iniFile().c_str()); addCar({w.car.pos.x + 4, w.car.pos.y, 0}, 0, 1, false); runFor(0.5); { std::lock_guard<std::mutex> lock(g_radarLock); assert(g_radarCars.empty()); }
+    w.others.clear(); w.peds.clear(); runFor(1); { std::lock_guard<std::mutex> lock(g_radarLock); assert(g_radar.last.empty()); }
+    iniWrite(L"Telemetry", L"Radar", L"0", iniFile().c_str()); addCar({w.car.pos.x + 4, w.car.pos.y, 0}, 0, 1, false); runFor(0.5); { std::lock_guard<std::mutex> lock(g_radarLock); assert(g_radar.last.empty()); }
     SAY("radar ok\n");
 }
