@@ -237,6 +237,9 @@ struct Grip {
 // The steering wheel: its hub, the way the real wheel's degrees turn, the way
 // to the driver, the way up on its face, and the size of the rim.
 struct Rim { V hub, axis, back, up; double radius = 0.18; };
+// A steering column points at the driver, not to the side: under half a degree in the
+// cars measured, 4.9 in a Futo whose body was being tilted meanwhile.
+inline bool columnStraight(V axis, V right) { return std::fabs(dot(axis, right)) < 0.06; }
 inline V rimUp(V back, V up) { return unit(up - back * dot(up, back)); }
 
 // A hand's shape, from where its finger bones start: which way they point, which

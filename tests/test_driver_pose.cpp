@@ -172,6 +172,8 @@ int main() {
         for (int i = 0; i < 30; ++i) f.step(0, 0, 0, 0.016);
         CHECK(std::fabs(f.right.move.x) < 1e-9 && std::fabs(f.right.pitch) < 1e-9 && len(f.left.move) < 1e-9);
     }
+    if (!columnStraight({0.0008, 0.9031, -0.4295}, {1, 0, 0}) || !columnStraight({0.0400, 0.9992, -0.0043}, {1, 0, 0}) ||
+        columnStraight({0.0858, 0.9632, -0.2548}, {1, -0.0036, -0.0018})) { std::puts("FAIL column straight"); ++fails; }   // (the last: the Futo, saved while it was tilted)
     if (!fails) std::puts("ok driver pose");
     return fails != 0;
 }
