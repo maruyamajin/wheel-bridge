@@ -9,6 +9,7 @@
   - A red dot on the minimap, and a mark above the ghost with the metres between you. Out of the picture, an arrow says left or right. The finish has them too.
   - Times at a third and two thirds of the way, a score (You 2 : 1 Ghost), **Race again**, and if you like the next race by itself after 5 seconds.
   - Each of these can be switched off. **Empty road in a race** keeps new traffic away.
+- **cnf** is known by name, with its own help text for SDL3. Not driven in yet. It loads no mods by itself, so ViceHook needs a mod loader there.
 - **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.7 and older can't open replays saved from now on.
 - **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.
 - **The shift light is right from the first moment in every car.** Until Wheel Bridge has learned a car's engine, the light uses the speeds at which the game's own automatic shifts, read for each gear.

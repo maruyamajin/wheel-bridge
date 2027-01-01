@@ -162,6 +162,7 @@ I'll go through the others one by one. Those for the Xbox Series build 1.0.2.1 s
 | **Tequila** | Confirmed (1.0.0 and 1.1.0) | `mods` beside `tequila.exe`, not inside the game folder | **Runtimes** in the launcher, with **SDL** as the controller input |
 | **Vodka Continued** | Confirmed | `mods` beside `vodka-continued.exe` | `SDL3.dll` beside `vodka-continued.exe` |
 | **Darner** | Confirmed | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | As the runtime provides it |
+| **cnf** | Untested | `bin\mods` beside `cnf.exe`, with a mod loader for cnf: it loads no mods by itself | Comes with it |
 | **Project ReVIve** | Untested | `mods` beside `revive-runtime.exe`, or `%LOCALAPPDATA%\VictoryX\mods` | `SDL3.dll` beside `revive-runtime.exe`, or its folder in `VICTORYX_SDL_PATH` |
 | **Kelvaroq** | Untested | `%LOCALAPPDATA%\Kelvaroq\mods`, with ViceHook's Kelvaroq adapter (`ViceHookKelvaroq.dll`) | `SDL3.dll` beside the engine, or its folder in `KELVAROQ_SDL_PATH` |
 | **VIctory and its forks** | Untested | The runtime's mods folder, where ViceHook goes | As the runtime provides it |

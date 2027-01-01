@@ -753,7 +753,7 @@ std::atomic<bool> g_noSdlNotice{false};   // wheel thread -> script: the runtime
 // things from each: ViceHook, and SDL3.dll loaded by the runtime (it reads its
 // pads with SDL_GetGamepads, where our virtual controller appears). Only the
 // advice on where SDL3 comes from differs.
-enum class Runtime { Unknown, Vodka, Larp, Revive, Kelvaroq, Victory, Tequila, Suspect };
+enum class Runtime { Unknown, Vodka, Larp, Revive, Kelvaroq, Victory, Tequila, Suspect, Cnf };
 Runtime g_runtime = Runtime::Unknown;
 const wchar_t* runtimeName(Runtime r) {
     switch (r) {
@@ -764,6 +764,7 @@ const wchar_t* runtimeName(Runtime r) {
         case Runtime::Victory: return L"a VIctory-family runtime";
         case Runtime::Tequila: return L"Tequila";
         case Runtime::Suspect: return L"Suspect";
+        case Runtime::Cnf: return L"cnf";
         default: return L"an unknown runtime";
     }
 }
@@ -775,6 +776,7 @@ Runtime detectRuntime(const std::string& layer) {
     std::string l = layer;
     for (auto& ch : l) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
     auto has = [&](const wchar_t* w, const char* a) { return path.find(w) != std::wstring::npos || l.find(a) != std::string::npos; };
+    if (path.size() > 8 && path.compare(path.size() - 8, 8, L"\\cnf.exe") == 0) return Runtime::Cnf;      // (by its program: larp builds have cnf in their names too)
     if (has(L"kelvaroq", "kelvaroq")) return Runtime::Kelvaroq;
     if (has(L"revive", "revive") || has(L"victoryx", "victoryx")) return Runtime::Revive;
     if (has(L"tequila", "tequila")) return Runtime::Tequila;
@@ -798,6 +800,8 @@ const wchar_t* sdlAdvice(Runtime r) {
             return L"In Tequila's launcher install SDL3 under Runtimes, choose SDL for the controller input and restart the game.";
         case Runtime::Suspect:
             return L"Suspect brings SDL3.dll in its bin folder (or name its folder in SUSPECT_SDL_PATH); reinstall the engine in its launcher and restart the game.";
+        case Runtime::Cnf:
+            return L"cnf brings SDL3.dll in its bin folder; put the one of its download back beside cnf.exe and restart the game.";
         case Runtime::Kelvaroq:
             return L"Put SDL3.dll beside the Kelvaroq engine (or name its folder in KELVAROQ_SDL_PATH) and restart the game.";
         default:
@@ -809,7 +813,7 @@ const char* sdlToast(Runtime r) {
     switch (r) {
         case Runtime::Vodka: return "No SDL3 in VODKA - install it under System > Runtimes";
         case Runtime::Tequila: return "No SDL3 in Tequila - install it under Runtimes";
-        case Runtime::Kelvaroq: case Runtime::Revive: case Runtime::Suspect: case Runtime::Larp: return "No SDL3 - put SDL3.dll beside the game runtime";
+        case Runtime::Kelvaroq: case Runtime::Revive: case Runtime::Suspect: case Runtime::Cnf: case Runtime::Larp: return "No SDL3 - put SDL3.dll beside the game runtime";
         default: return "No SDL3 loaded - see WheelBridge.log";
     }
 }
