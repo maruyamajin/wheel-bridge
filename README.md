@@ -183,7 +183,7 @@ Wheel Bridge has no multiplayer of its own and sends nothing over the network. I
 **VI:MP server owners:** add this SHA-256 to `vimp_allowed_files` in `server.cfg` (0.9.8 beta):
 
 ```text
-17d38a5cf419a633b6fccd8558bcbe28e45a4763595e0d3c0ab89e9fdfca9669
+021e6a822cbbc912dd4194e08c8c670d3939694260d5faebfc78bd6a991bdf44
 ```
 
 ## Troubleshooting
