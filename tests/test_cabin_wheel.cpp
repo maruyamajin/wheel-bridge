@@ -74,5 +74,14 @@ int main() {
         }
         assert(at >= 90 && at < 110 && near(s.z, 0.7, 0.004));
     }
+    {   // the gear stick: the real one in both cars, never the car's root
+        const Spot root{}, elegyWheel{-0.37, 0.29, 0.47}, futoWheel{-0.36, 0.39, 0.31};
+        const auto e = StickSearch::fromWheel(elegyWheel), f = StickSearch::fromWheel(futoWheel);
+        assert(e.takes({-0.02, 0.30, 0.20}) && f.takes({0.00, 0.27, 0.06}));
+        assert(!e.takes(root) && !f.takes(root));
+        for (const Spot& s : {Spot{0, 0.05, 0.03}, Spot{0, -0.15, 0.01}, Spot{0.38, 0.03, -0.05}, Spot{0, 0.01, -0.35}}) assert(!f.takes(s));
+        const auto eye = StickSearch::fromEye({-0.35, -0.33, 0.55});     // the Futo's: this is what picked the root
+        assert(eye.off(root) < eye.reach && !eye.takes(root) && !eye.takes({0.01, -0.01, 0.01}));
+    }
     std::puts("cabin wheel: all tests passed");
 }

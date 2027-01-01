@@ -12584,6 +12584,8 @@ uint64_t vehAt = 0, report = 0;
 bool wheelSaved = false;       // this car model's learned wheel is in the ini
 int wheelBone = -1;            // for the driver animation: the steering wheel's bone,
 int stickBone = -1;            // and the gear stick's
+wb::cabin::Spot stickFromWheel; // the stick from the wheel, in the car (right, ahead, up)
+bool stickFromWheelOk = false;
 }
 void cabinWheelStop() {
     using namespace cabin_state;
@@ -12721,7 +12723,7 @@ uintptr_t cabinWheelRecord(Natives& n, const Entity& veh, const wb::cam::Vec& ey
         double best = 0.18;
         for (int i = 0; i < bones && i < 1000; ++i) {
             wb::cam::Vec l;
-            if (!local(i, l)) continue;
+            if (!local(i, l) || wb::cabin::atOrigin({l.x, l.y, l.z})) continue;
             const double d = wb::cam::length(l - guess);
             if (d < best) { best = d; index = i; }
         }
@@ -12797,23 +12799,35 @@ int cabinStickRecords(Natives& n, const Entity& veh, const wb::cam::Vec& eye, ui
         return 0;
     };
     if (index < 0) {
-        // Where a stick sits: the car's middle (x 0), about 0.3 m ahead of the eyes, 0.45 m down.
-        const wb::cam::Vec guess{0.0, eye.y + 0.30, eye.z - 0.45};
-        double best = 0.27;       // (the car can be moving: a few cm off then)
+        // Where a stick sits: beside the steering wheel, else ahead of and below the eyes.
+        wb::cam::Vec w;
+        const auto look = cabin_state::wheelBone >= 0 && local(cabin_state::wheelBone, w) && !wb::cabin::atOrigin({w.x, w.y, w.z})
+            ? wb::cabin::StickSearch::fromWheel({w.x, w.y, w.z}) : wb::cabin::StickSearch::fromEye({eye.x, eye.y, eye.z});
+        const wb::cam::Vec guess{look.guess.x, look.guess.y, look.guess.z};
+        double best = look.reach;       // (the car can be moving: a few cm off then)
         std::wstring closeBy;   // for the log: every bone around the console, to find the stick in new cars
         for (int i = 0; i < bones && i < 1000; ++i) {
             wb::cam::Vec l;
             if (!local(i, l) || recordOf(i) == wheelRec) continue;
             const double d = wb::cam::length(l - guess);
             if (d < 0.45 && closeBy.size() < 900) closeBy += fmt(L" %d@(%.2f %.2f %.2f)", i, l.x, l.y, l.z);
-            if (d < best) { best = d; index = i; }
+            if (d < best && look.takes({l.x, l.y, l.z})) { best = d; index = i; }
         }
         log(fmt(L"Cabin gear stick: looking closeBy %.2f %.2f %.2f; bones close by:%ls", guess.x, guess.y, guess.z, closeBy.empty() ? L" none" : closeBy.c_str()));
         how = L"by its place (no name found)";
     }
     if (index < 0) { log(L"Cabin gear stick: no gear stick bone found in this car."); return 0; }
     const bool placed = local(index, at);
+    if (!placed || wb::cabin::atOrigin({at.x, at.y, at.z})) {
+        log(fmt(L"Cabin gear stick: bone %d is the car's own root, not a stick; left alone.", index));
+        return 0;
+    }
     cabin_state::stickBone = index;
+    wb::cam::Vec rim;
+    if (cabin_state::wheelBone >= 0 && local(cabin_state::wheelBone, rim)) {
+        cabin_state::stickFromWheel = {at.x - rim.x, at.y - rim.y, at.z - rim.z};
+        cabin_state::stickFromWheelOk = true;
+    }
     // Every bone at the same spot (copies of the part) moves with it.
     std::wstring list;
     for (int i = 0; i < bones && i < 1000 && found < wb::probe::kStickRecs; ++i) {
@@ -12916,7 +12930,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         return;
     }
     vehAt = 0;   // one look per car
-    cabin_state::wheelBone = -1; cabin_state::stickBone = -1;
+    cabin_state::wheelBone = -1; cabin_state::stickBone = -1; cabin_state::stickFromWheelOk = false;
     if (!cabinWheelHook()) return;
     const auto& c = g_cockpit;
     const wb::cam::Vec eye = c.learned ? c.learnedEye : wb::cam::Vec{-0.35, -0.15, 0.75};

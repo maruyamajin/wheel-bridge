@@ -507,6 +507,8 @@ bool placeKnown() {
                 &v[9], &v[10], &v[11], &v[12], &v[13], &v[14]) != 15) return false;
     s.hub = {v[0], v[1], v[2]}; s.right = {v[3], v[4], v[5]}; s.fwd = {v[6], v[7], v[8]}; s.stick = {v[9], v[10], v[11]}; s.axis = {v[12], v[13], v[14]};
     s.up = cross(s.right, s.fwd);
+    // The stick from where it is now: one saved earlier may have been another bone (the car's root in the Futo).
+    if (const auto& k = cabin_state::stickFromWheel; cabin_state::stickFromWheelOk) s.stick = s.hub + s.right * k.x + s.fwd * k.y + s.up * k.z;
     auto isUnit = [](V a) { return std::fabs(len(a) - 1) < 0.05; };
     return isUnit(s.right) && isUnit(s.fwd) && isUnit(s.axis) && std::fabs(dot(s.right, s.fwd)) < 0.05 && (cabin_state::stickBone < 0 || len(s.stick) > 0.05);
 }

@@ -133,4 +133,23 @@ inline StickSpot stickSpot(int gear, int gears) {
     return {col, (g % 2) ? 1.0 : -1.0};
 }
 
+// Which bone is the gear stick, by where it is (metres in the car: right, ahead, up).
+// A bone at the car's origin is its root or a part hung on it: posing one moves
+// the whole car apart (Futo), so those are never taken.
+struct Spot { double x = 0, y = 0, z = 0; };
+inline bool atOrigin(const Spot& s) { return s.x * s.x + s.y * s.y + s.z * s.z < 0.04 * 0.04; }
+// Where to look and how far round it. With the steering wheel found: on the middle line,
+// 5 cm behind the wheel and 26 cm below it (Elegy and Futo are both within 8 cm of that).
+struct StickSearch {
+    Spot guess;
+    double reach = 0.27;
+    static StickSearch fromEye(const Spot& eye) { return {{0.0, eye.y + 0.30, eye.z - 0.45}, 0.27}; }
+    static StickSearch fromWheel(const Spot& wheel) { return {{0.0, wheel.y - 0.05, wheel.z - 0.26}, 0.15}; }
+    double off(const Spot& s) const {
+        const double dx = s.x - guess.x, dy = s.y - guess.y, dz = s.z - guess.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    bool takes(const Spot& s) const { return !atOrigin(s) && off(s) < reach; }
+};
+
 }  // namespace wb::cabin
