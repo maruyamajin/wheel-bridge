@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The shift light is right from the first moment in every car.** Until Wheel Bridge has learned a car's engine, the light uses the speeds at which the game's own automatic shifts, read for each gear.
+- **Force timing in the log:** once a minute of driving `WheelBridge.log` says how often the game gives new values, how old they are when a force goes out (middle, 95% and 99%), and how often the force is at its limit. Only counting happens in the force loop.
+
 ## 0.9.7-beta (2027-01-01)
 
 - **Car setup** (Driving > Car setup, new, test): change how your own car really drives. Brake strength and balance, handbrake strength, tyre grip, wheelspin at low speed, and the length of all gears or of each one.

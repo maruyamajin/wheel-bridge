@@ -35,6 +35,8 @@
 #include "Bindings.h"
 #include "ShiftOverlap.h"
 #include "DamageFeel.h"
+#include "ForceAge.h"
+#include "ShiftPoints.h"
 #include "SimHubOut.h"
 #include "GameCar.h"
 #include "TorqueCurve.h"
@@ -726,6 +728,7 @@ std::mutex g_tuneLock;
 std::atomic<bool> g_tuning{false};
 std::atomic<bool> g_airborne{false};      // the player's car is in the air
 std::atomic<uint64_t> g_alignAt{0};
+std::atomic<int64_t> g_alignTick{0};    // the same moment by the fine clock (ForceAge.h)
 std::atomic<int> g_studyPadX{-1},g_studyPadRx{-1},g_studyPadRy{-1};
 std::atomic<unsigned> g_studyFace{0};
 std::atomic<bool> g_studyHandbrake{false};
@@ -2089,6 +2092,38 @@ bool directCheck(long steeringRaw, uint64_t now, bool refresh, double fade) {
     } else g_directSay.store(2);
     return true;
 }
+// How old the car's values are when a force goes out (ForceAge.h). The force loop
+// only counts; the script side asks for the numbers once a minute of driving and
+// writes them to the log, so the loop never waits for text or the disk.
+wb::ForceAge g_forceAge;                 // force loop only
+wb::ForceAge g_forceAgeOut;              // handed over: written while 1, read while 2
+std::atomic<int> g_forceAgeHand{0};      // 0 nobody, 1 asked for, 2 ready
+void forceAgeCount(double fade, bool clip) {
+    const int64_t at = g_alignTick.load();
+    const bool driving = at && fade > 0.9 && g_speedMs.load(std::memory_order_relaxed) > 3.0 && ageMs(GetTickCount64(), g_alignAt.load()) < 250 &&
+                         !g_menuUiNow.load() && !g_wheelPaused.load() && !g_hudBlocked.load();
+    if (driving) { static const int64_t zero = at; g_forceAge.step(qpcMs(qpcNow() - zero), qpcMs(at - zero), clip); }
+    else g_forceAge.pause();
+    if (g_forceAgeHand.load() == 1) { g_forceAgeOut = g_forceAge; g_forceAge.reset(); g_forceAgeHand.store(2); }
+}
+void forceAgeTell() {                    // script side, with every fresh reading
+    static wb::Spread gap;
+    static int64_t was = 0;
+    static uint64_t asked = 0;
+    const int64_t at = g_alignTick.load();
+    if (at != was) { const double ms = was ? qpcMs(at - was) : -1; if (ms > 0 && ms < 250 && g_speedMs.load() > 3) gap.add(ms); was = at; }
+    const uint64_t now = GetTickCount64();
+    if (!asked) asked = now;
+    if (g_forceAgeHand.load() == 2) {
+        const wb::ForceAge& f = g_forceAgeOut;
+        if (f.sends > 2000)
+            log(fmt(L"Force timing, last minute: new values from the game every %.0f ms (95%% within %.0f, 99%% within %.0f, longest %.0f); %.0f ms old when a force goes out (95%% within %.0f, 99%% within %.0f); forces every %.1f ms, each reading used %.1f times; at the limit %.1f%% of the time. What the wheel itself adds isn't in this.",
+                    gap.at(0.5), gap.at(0.95), gap.at(0.99), gap.worst(), f.age.at(0.5), f.age.at(0.95), f.age.at(0.99), f.loop.at(0.5),
+                    static_cast<double>(f.sends) / std::max(1u, f.fresh), 100.0 * f.clipped / f.sends));
+        gap.reset();
+        g_forceAgeHand.store(0);
+    } else if (g_forceAgeHand.load() == 0 && now - asked > 60000 && gap.count() > 600) { asked = now; g_forceAgeHand.store(1); }
+}
 double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade) {
     if ((!g_spring && !g_constant) || g_centeringDisabled) return 0.0;
     const long rimNow = steeringRaw;
@@ -2312,6 +2347,7 @@ double updateCentering(long steeringRaw, uint64_t now, bool refresh, double fade
         force = std::clamp(force, -1.0, 1.0);
     }
     const bool clipping = requested > 0.05 && requested >= 0.98 * ceiling;
+    forceAgeCount(fade, clipping);
     if (g_tuning.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lock(g_tuneLock);
         g_tuner.add(requested, clipping, limitDt, std::fabs(speedNow) > 3.0 && fade > 0.5);
@@ -13068,6 +13104,36 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
             log(fmt(L"Brightness check: %.0f km/h, %ls camera, screen effect (timecycle modifier) %d.", kmh,
                     g_cockpit.cam >= 0 ? L"Wheel Bridge's" : L"the game's", tc));
         }
+#if WB_RESEARCH
+        // The light itself: the values of the game's picture settings with each
+        // camera, slow and fast, to see which of them makes ours too bright. Reads only.
+        using VarGet = BOOL (*)(uint32_t, float*);
+        static const auto lightOf = proc<VarGet>(GetModuleHandleW(L"ViceHook.dll"), "timecycleVarGet");
+        static const char* const kLights[] = {
+            "postfx_exposure", "postfx_exposure_min", "postfx_exposure_max", "postfx_bright_pass_thresh", "postfx_bright_pass_thresh_width",
+            "postfx_intensity_bloom", "postfx_bloom_intensity", "postfx_auto_exposure", "postfx_motionblurlength", "postfx_correct_cutoff",
+            "postfx_tonemap_filmic_override_dark", "postfx_tonemap_filmic_exposure_dark", "postfx_tonemap_filmic_a_bright", "postfx_tonemap_filmic_exposure_bright",
+            "postfx_vignetting_intensity", "postfx_noise", "adaptation_min_step_size", "adaptation_max_step_size", "adaptation_step_size_mult", "adaptation_threshold",
+            "adaptation_sun_exposure_tweak", "light_dir_mult", "light_directional_amb_intensity", "light_natural_amb_down_intensity", "light_natural_amb_up_intensity",
+            "light_artificial_int_down_intensity", "light_artificial_ext_down_intensity", "fog_density", "fog_haze_density", "sky_hdr", "sprite_brightness", "lens_artefacts_intensity"};
+        static std::vector<std::pair<const char*, uint32_t>> lights;
+        static uint64_t lightAt = 0;
+        static int lightSaid = 0;
+        if (lightOf && !lightAt) {
+            float v = 0;
+            std::wstring s;
+            for (const char* k : kLights) if (lightOf(joaat(k), &v)) { lights.emplace_back(k, joaat(k)); s += L" " + widen(k); }
+            log(fmt(L"Light study: %d of %d picture settings can be read:%ls", static_cast<int>(lights.size()), static_cast<int>(std::size(kLights)), s.c_str()));
+            lightAt = t;
+        }
+        if (!lights.empty() && t - lightAt > 2000 && lightSaid < 400) {
+            lightAt = t; ++lightSaid;
+            std::wstring s;
+            float v = 0;
+            for (const auto& l : lights) if (lightOf(l.second, &v)) s += fmt(L" %hs=%.4g", l.first, v);
+            log(fmt(L"Light study: %.0f km/h, %ls camera:%ls", kmh, g_cockpit.cam >= 0 ? L"Wheel Bridge's" : L"the game's", s.c_str()));
+        }
+#endif
     }
     Cockpit& c = g_cockpit;
     const Config::Camera& cfg = g_cfg.cam;
@@ -16051,7 +16117,8 @@ void scriptMain() {
                                 }
                             }
                         }
-                        if(haveVel && tq-lastVelocityT<=.15 && !paused)g_alignAt.store(now);
+                        if(haveVel && tq-lastVelocityT<=.15 && !paused){g_alignAt.store(now);g_alignTick.store(qpcNow());}
+                        forceAgeTell();
                         if (g_cfg.feelLog && cs > 0.3) {
                             static uint64_t csLogAt = 0;
                             if (now - csLogAt > 1000) {

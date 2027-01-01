@@ -19,7 +19,9 @@ struct EngineDash {
     int gears = 0;                               // forward
     double ratio[13] = {}, best[13] = {};        // by gear, 1..gears
     uint64_t gearsAt = 0, bestAt = 0, savedAt = 0;
-    bool loggedShift = false;
+    bool loggedShift = false, loggedPoints = false;
+    wb::shifts::Points points;                   // the speeds the game's own automatic shifts at
+    int gearWas = -1, autoSaid = 0;
     double revsWas = 0, rate = 0, readAt = 0;
 } g_dash;                                        // script thread
 wb::TripComputer g_trip;                         // script thread
@@ -60,6 +62,32 @@ void readGears(const Entity& veh) {
         d.ratio[g] = v;
     }
     d.gears = n;
+}
+
+// Where the game's own automatic shifts, from the gearbox part your car holds.
+void readShiftPoints() {
+    EngineDash& d = g_dash;
+    d.points = {};
+    const auto& m = g_link.mem;
+    const uint64_t gb = reinterpret_cast<uint64_t>(g_playerGbPub.load());
+    if (!gb || !g_link.readsOk) return;
+    const uint64_t part = gb - wb::parts::kGearboxAt;
+    uint64_t ratios = 0, ups = 0, downs = 0;
+    uint32_t count = 0, upCount = 0;
+    using namespace wb::shifts;
+    if (!m.get(part + kRatiosAt, &ratios, 8) || !m.get(part + kCountAt, &count, 4) || !m.get(part + kUpAt, &ups, 8) ||
+        !m.get(part + kUpCountAt, &upCount, 4) || !m.get(part + kDownAt, &downs, 8)) return;
+    if (count < 3 || count > static_cast<uint32_t>(kMost) || !wb::link::plausiblePtr(ratios) || !wb::link::plausiblePtr(ups) || !wb::link::plausiblePtr(downs)) return;
+    float r[kMost] = {}, u[kMost] = {}, w[kMost] = {};
+    if (!m.get(ratios, r, 4 * count) || !m.get(ups, u, 4 * count) || !m.get(downs, w, 4 * count)) return;
+    d.points = read(count, upCount, r, u, w, g_gameCar.redline);
+    if (d.points.gears && !d.loggedPoints) {
+        d.loggedPoints = true;
+        const double rpm = g_gameCar.redline * 9.5493;
+        std::wstring s = L"Shift points: the game's automatic shifts at, in rpm:";
+        for (int g = 1; g < d.points.gears; ++g) s += fmt(L" %d>%d %.0f (back at %.0f)", g, g + 1, d.points.up[g] * rpm, d.points.down[g] * rpm);
+        log(s + fmt(L"; redline %.0f.", rpm));
+    }
 }
 
 void engineDashTick(const Entity& veh, bool driving, double speed) {
@@ -130,12 +158,24 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
         d.curve.add(revs, e.torque / e.ratedTorque);
 
     // The shift light's point in this gear.
-    if (!d.gearsAt || now - d.gearsAt > 5000) { d.gearsAt = now; readGears(veh); }
+    if (!d.gearsAt || now - d.gearsAt > 5000) { d.gearsAt = now; readGears(veh); readShiftPoints(); }
+    // Do those numbers hold? The game's own automatic at full throttle says so.
+    if (g.gearNamed && g.gear != d.gearWas) {
+        if (d.points.gears && !g_manualActive.load() && e.throttle > 0.95 && d.gearWas >= 1 && g.gear == d.gearWas + 1 && d.autoSaid < 12) {
+            ++d.autoSaid;
+            log(fmt(L"Shift points: the automatic went %d>%d at %.0f rpm; its number is %.0f.", d.gearWas, g.gear,
+                    std::max(d.revsWas, revs) * g.redline * 9.5493, d.points.up[d.gearWas] * g.redline * 9.5493));
+        }
+        d.gearWas = g.gear;
+    }
     if (now - d.bestAt > 1000) {
         d.bestAt = now;
         for (int k = 1; k <= d.gears; ++k)       // in top gear: a warning at the end of the revs
+        {
             d.best[k] = k < d.gears ? wb::bestUpshift(d.curve, d.ratio[k + 1] / d.ratio[k]) : wb::kLastShift;
-        if (!d.loggedShift && d.gears > 1 && d.best[1] > 0 && d.best[d.gears - 1] > 0) {
+            if (d.best[k] <= 0 && d.points.gears == d.gears) d.best[k] = d.points.light(k);   // not learned yet: where the game itself would shift
+        }
+        if (!d.loggedShift && d.gears > 1 && d.curve.learned() >= 8 && d.best[1] > 0 && d.best[d.gears - 1] > 0) {
             d.loggedShift = true;
             std::wstring s = L"Shift light: this car's best upshifts, in rpm:";
             for (int k = 1; k < d.gears; ++k) s += fmt(L" %d>%d %.0f", k, k + 1, d.best[k] * g.redline * 9.5493);

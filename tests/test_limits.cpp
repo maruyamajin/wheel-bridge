@@ -20,6 +20,12 @@ int main() {
         run(1.0, 20000); assert(!wrong && g.resting);
         run(0.8, 20); assert(!g.resting && g.scale(t) < 0.5);
         run(0.3, 1100); assert(near(g.scale(t), 1.0));
+        for (double side : {1.0, -1.0}) for (int ms : {2900, 3100, 10000}) {      // both ways: just short of it, just past it, long
+            LockGuard h; t += 5000; bool bad = false;
+            auto hold = [&](double pos, int n) { for (int i = 0; i < n; i += 10, t += 10) bad |= h.step(t, pos, true, 3000); };
+            hold(0.1 * side, 300); hold(side, ms); assert(h.resting == (ms > 3000));
+            hold(0.6 * side, 1200); assert(!bad && !h.off && !h.resting && near(h.scale(t), 1.0));
+        }
         for (int i = 0; i < 20; ++i) { run(1.0, 5000); run(0.0, 400); run(-1.0, 5000); run(0.1, 300); }   // turning round all day
         assert(!wrong && !g.off);
         // A force the wrong way: out of the lock by hand, back in it at once.
