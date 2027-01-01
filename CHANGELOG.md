@@ -6,6 +6,7 @@
 - **Direct input stays on** (#12). After a hard crash the front wheels don't follow your wheel exactly, and that was taken for a fault. Once it has worked in a session, it stays on. If it has to stop in one car, the next car gets a new try.
 - **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.
 - **No false "throttle doesn't respond" warning** in the moments when the game's own pedals can't be read.
+- **A second wheel mod** (new): Wheel Bridge notices when another mod with force feedback is loaded and says so in two short messages when you start driving. Two of them on one wheel work against each other. It goes by what a mod can do, not by a list of names. Switch it off with **Warn about a second wheel mod**.
 - **Tequila** and **Suspect** are known by name, with their own help text for SDL3.
 
 ## 0.9.6-beta (2026-12-30)

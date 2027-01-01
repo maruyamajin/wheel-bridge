@@ -104,6 +104,7 @@
 #include "PadMenu.h"
 #include "FfbLimits.h"
 #include "LogiLeds.h"
+#include "OtherMods.h"
 #include "Camera.h"
 #include "CameraKeys.h"
 #include "LookAround.h"
@@ -423,6 +424,7 @@ struct Config {
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
     bool wheelWaits = false;         // once a controller paused it, only a wheel button takes over again
     bool padButtonsOnly = true;      // only its buttons and D-pad do: a drifting stick never takes over (0.9)
+    bool otherModMessage = true;     // says so when another mod with force feedback is loaded
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
     bool drivingTips = false;        // on-screen driving tips (clutch in to start, stall, lugging)
     DeviceMatch pedals;
@@ -1405,6 +1407,7 @@ void loadConfig(Config& c = g_cfg) {
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
     c.padButtonsOnly = iniBool(L"Wheel", L"ControllerButtonsOnly", true);
     c.wheelWaits = iniBool(L"Wheel", L"WheelWaitsForButton", false);
+    c.otherModMessage = iniBool(L"Wheel", L"OtherModMessage", true);
     c.switchMessages = iniBool(L"Wheel", L"SwitchMessages", false);
     c.drivingTips = iniBool(L"Cabin", L"DrivingTips", false);
     c.pedals = readMatch(L"Pedals", L"pedal", L"hgp,sgp,hbp,shifter,handbrake");
@@ -7540,6 +7543,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine on / off", "Tap to start. To stop just after entering or when taking over from a gamepad, hold for half a second."},
     {"Controller pauses the wheel", "Pick up a gamepad (DualSense, Xbox...) and the wheel lets go: no steering, pedals or forces, and the game's own gearbox. Turn the wheel or press a pedal to take over again."},
     {"Wheel waits for a button", "After you picked up a controller, the wheel stays off until you press a button on it. A bumped rim or pedal does nothing."},
+    {"Warn about a second wheel mod", "A short message when another mod with force feedback is loaded too. Two of them on one wheel work against each other, so keep only one in the mods folder."},
     {"Show wheel / controller switch", "A short on-screen message when the controller pauses the wheel and when the wheel takes over again."},
     {"Kerb kicks", "A kerb or pothole under one front wheel turns the rim toward that side for a moment, from each wheel's suspension. Needs Tyre force feedback. 0 = off."},
     {"Front thump", "Both front wheels hitting at once (a dip, a speed bump): a short thump with no pull either way. Needs Tyre force feedback. 0 = off."},
@@ -7719,6 +7723,7 @@ void buildMenu() {
         tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
         tog("Wheel waits for a button", L"Wheel", L"WheelWaitsForButton", &c.wheelWaits),
         tog("Only controller buttons", L"Wheel", L"ControllerButtonsOnly", &c.padButtonsOnly),
+        tog("Warn about a second wheel mod", L"Wheel", L"OtherModMessage", &c.otherModMessage),
         tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
         head("Force feedback"),
         sub("Basics"),
@@ -9150,6 +9155,75 @@ void cabinNotice(const char* message) {
     static auto notice = proc<Notice>(GetModuleHandleW(L"ViceHook.dll"), "hudNotice");
     if (!g_cfg.gameNotices || !notice || !notice(11,message,3.5f)) toast(message);
 }
+
+// Script thread: is another mod with force feedback loaded (OtherMods.h)? Mods
+// can come in late, so the list is looked at every 10 s, and each file once. At
+// most one part of 256 KB is read per tick. Neither the message nor the log
+// names it.
+namespace secondmod {
+std::vector<HMODULE> seen;
+HMODULE at = nullptr;
+size_t size = 0, pos = 0;
+wb::othermods::Found found;
+uint64_t nextList = 0, nextSay = 0;
+int say = 0;
+bool is = false;
+
+bool read(const uint8_t* from, uint8_t* to, size_t n) {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), from, to, n, &got) && got == n;
+}
+
+void nextFile(uint64_t now) {
+    if (now < nextList) return;
+    nextList = now + 10000;
+    std::vector<HMODULE> mods(1024);
+    DWORD bytes = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), mods.data(), static_cast<DWORD>(mods.size() * sizeof(HMODULE)), &bytes)) return;
+    mods.resize(std::min<size_t>(mods.size(), bytes / sizeof(HMODULE)));
+    seen.erase(std::remove_if(seen.begin(), seen.end(), [&](HMODULE m) { return std::find(mods.begin(), mods.end(), m) == mods.end(); }), seen.end());
+    for (HMODULE m : mods) {
+        if (m == g_module || std::find(seen.begin(), seen.end(), m) != seen.end()) continue;
+        seen.push_back(m);
+        wchar_t buf[MAX_PATH * 4] = {};
+        const DWORD len = GetModuleFileNameW(m, buf, static_cast<DWORD>(std::size(buf)));
+        std::wstring path(buf, std::min<size_t>(len, std::size(buf)));
+        for (auto& ch : path) ch = static_cast<wchar_t>(towlower(ch));
+        if (!wb::othermods::isMod(path) || GetProcAddress(m, "WheelBridgeBuild")) continue;
+        MODULEINFO info{};
+        if (!K32GetModuleInformation(GetCurrentProcess(), m, &info, sizeof(info)) || info.SizeOfImage > 64u << 20) continue;
+        at = m; size = info.SizeOfImage; pos = 0; found = {};
+        nextList = now;            // the rest of the list right after this one
+        return;
+    }
+}
+
+void tick(uint64_t now) {
+    if (!is && g_cfg.otherModMessage) {
+        if (!at) nextFile(now);
+        else {
+            static std::vector<uint8_t> part;
+            constexpr size_t kPage = 4096, kPart = 256 * 1024, kKeep = wb::othermods::Found::kOverlap;
+            part.assign(kKeep + kPart, 0);
+            const auto* base = reinterpret_cast<const uint8_t*>(at);
+            if (pos >= kKeep) read(base + pos - kKeep, part.data(), kKeep);
+            const size_t n = std::min(kPart, size - pos);
+            for (size_t o = 0; o < n; o += kPage) read(base + pos + o, part.data() + kKeep + o, std::min(kPage, n - o));   // a page that can't be read stays empty
+            found.look(part.data(), kKeep + n);
+            pos += n;
+            if (found.pushesWheel()) {
+                is = true; say = 2; nextSay = 0; at = nullptr;
+                log(L"Another mod with force feedback is loaded. Two of them on one wheel work against each other (forces, pedals, gears, "
+                    L"two speedometers): keep only one in the mods folder. [Wheel] OtherModMessage=0 hides the message on the screen.");
+            } else if (pos >= size) at = nullptr;
+        }
+    }
+    if (say && g_cfg.otherModMessage && g_wheelConnected.load() && g_driving.load() && !g_modOff.load() && !g_menuOpenNow.load() && now >= nextSay) {
+        toast("Another force feedback mod is running - please use only one");
+        --say; nextSay = now + 8000;
+    }
+}
+}  // namespace secondmod
 
 std::atomic<int> reportState{0}; // -1 running, -2 failed, positive file count
 DWORD WINAPI reportThread(void* module) {
@@ -11597,6 +11671,7 @@ void drawMenu() {
     g_menuUiNow.store(g_menuOpen || g_guideStep >= 0 || g_galleryOpen.load() || replay::active());
     if (const int pn = g_pauseNotice.exchange(0); pn && g_cfg.switchMessages)
         toast(pn == 1 ? "Controller in use - wheel paused" : "Wheel back in use");
+    secondmod::tick(GetTickCount64());
     roadCaptureStatus();
     const int files=reportState.load();
     if (files && files!=-1) {
