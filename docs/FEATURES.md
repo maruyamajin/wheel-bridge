@@ -220,7 +220,7 @@ I use a **MOZA R5** with a **VelocityOne Multi-Shift**. Park, open the menu, sel
 | Gearbox & clutch | Manual **on**, clutch to shift **on** |
 | Stalls & hill starts | Engine can stall **on**, hill load **100%**, roll back on hills **on**, rough clutch shock **70%**, creep **off** |
 | Camera | Head swing **on**, head turn limit **20°**, Wheel D-pad **Look around** |
-| Cabin | Hands turn the wheel **on**, hands shift gears **on**, feet on the pedals **on** |
+| Cabin | Hands turn the wheel **on**, hands shift gears **on**, feet on the pedals **on**, racing hands **off** (the Racing ready profile: on) |
 | Speedometer | **km/h**, size **24%**, position **79% / 84%**, shift light **92%** |
 
 Keep your own pedal calibration, bindings and force direction. If the car feels twitchy, reduce the high-speed boost first. If you have your own setup, share it with **Copy setup code**.

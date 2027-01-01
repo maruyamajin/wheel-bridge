@@ -472,6 +472,7 @@ struct Config {
     double cabinVolume = 0;
     double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
     double wheelShake = 100;     // percent: how much the forces shake the wheel in the car
+    bool raceHands = false;      // the driver never lets go of the wheel, and shifts with paddles only
     bool cabinWheel = true;      // the cabin's steering wheel turns 1:1 with the real wheel
     bool cabinStick = true;      // the cabin's gear stick moves to the gear held
     bool driverStill = false;    // the driver holds one pose: no animation at all (DriverStill.h)
@@ -1518,6 +1519,7 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.rearVibration = pct(L"Simulation", L"RearVibration", 40);
     c.ffb.extensionLight = pct(L"Simulation", L"ExtensionLight", 50);
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
+    c.raceHands = iniBool(L"Cabin", L"RacingHands", false);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.wheelShake = std::clamp(iniDouble(L"Cabin", L"WheelShake", 100), 0.0, 200.0);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
@@ -7758,6 +7760,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Suspension texture", "Many small movements of the front suspension as a fine road texture. Needs Tyre force feedback. 0 = off."},
     {"Surface feel", "Each surface gets its own feel: chatter on cobbles and broken tarmac, a soft wobble and lighter steering on grass and sand, crunch on gravel and dirt. It learns each surface in about 2 s of driving on it. Needs Tyre force feedback. 0 = off."},
     {"Wet roads", "In the rain the road gets wet (and dries slowly after): the steering goes lighter, and at speed in heavy rain the front can float (aquaplaning). 0 = off."},
+    {"Racing hands", "As in a race car with short steering: both hands stay on the wheel, and every shift is a pull at a paddle. As far as 100 degrees the wheel in the car turns as yours, beyond that less and less, as no arm reaches round a wheel of 900 degrees. Racing ready switches it on. Only the picture."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Wheel shakes with the forces", "The wheel in the car, and the hands on it, kick and tremble with what your wheel gets: kerbs, rough road, lock-ups, tyres at the limit. Only the picture. 0 = calm."},
     {"Only controller buttons", "On: a controller's buttons, D-pad and a stick pushed more than half way pause the wheel, so a drifting stick can't. Off: any stick movement counts."},
@@ -8222,6 +8225,7 @@ void buildMenu() {
         sub("Driver animation"),
         tog("Driver sits still", L"Cabin", L"DriverStill", &c.driverStill),
         tog("Hands turn the wheel", L"Cabin", L"DriverHands", &c.driverHands),
+        tog("Racing hands", L"Cabin", L"RacingHands", &c.raceHands),
         num("Hands let go at", L"Cabin", L"HandsHoldFor", &c.handLetGo, 1, 40, 90, 5, " deg", 0),
         num("Hands: rim size", L"Cabin", L"HandsRimAdjust", &c.rimSize, 1, -5, 5, 0.5, " cm", 1),
         num("Hands: toward you", L"Cabin", L"HandsDepthAdjust", &c.rimDepth, 1, -8, 8, 0.5, " cm", 1),
@@ -13150,6 +13154,7 @@ void cabinStickTick() {
     int gear = g_heldGearNo.load();
     if (gear == -2) gear = g_gearShown.load() == -2 ? -1 : g_gearShown.load();
     if (replaylink::rim.load() && replaylink::gear.load() >= 0) gear = replaylink::gear.load();
+    if (g_cfg.raceHands) gear = -1;                    // (paddles: the stick rests in neutral)
     const auto spot = wb::cabin::stickSpot(gear, g_forwardGears.load());
     const double tgtF = spot.row * 13.0, tgtR = spot.col * 9.0;
     // Through neutral: across only while near the middle row, as in a gate.
@@ -13194,6 +13199,7 @@ void cabinWheelTick(Natives& n, const Entity& veh) {
         }
     }
     wb::probe::g_wheelApply.store(g_cfg.cabinWheel, std::memory_order_relaxed);
+    wb::probe::g_raceHands.store(g_cfg.raceHands && g_cfg.driverHands, std::memory_order_relaxed);
     if (wb::probe::g_passOn.load()) wb::probe::g_carSkeleton.store(skeletonFor(veh));
     if (!g_cfg.cabinStick) wb::probe::stickClear();
     else cabinStickTick();

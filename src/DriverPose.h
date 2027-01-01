@@ -173,6 +173,19 @@ struct Grip {
     static constexpr double kApart = 95;        // of the 180 degrees between them, 85 stay
 
     void reset() { *this = Grip{}; }
+    // A race car's short steering: both hands stay where they hold it, whatever the wheel does.
+    void fixed(double wheel, double dt) {
+        dt = std::clamp(dt, 0.0, 0.1);
+        if (!started) { started = true; last = wheel; for (Hand& h : hand) h.angle = wheel; }
+        if (dt > 0) rate += ((wheel - last) / dt - rate) * (1 - std::exp(-dt / 0.05));
+        for (Hand& h : hand) {
+            const double off = (h.angle - last) * std::exp(-dt / 0.10);      // (from where it was when this was switched on)
+            h.state = Hand::kHold; h.held = 1; h.grip = 0;
+            h.angle = wheel + (std::fabs(off) < 0.01 ? 0 : off);
+            h.lift = toward(h.lift, 0, dt / 0.12); h.open = toward(h.open, 0, dt / 0.16);
+        }
+        last = wheel; fast = still = 0;
+    }
     // wheel: the real wheel, degrees. limit: how far a hand goes with it.
     // busy[i]: that hand is elsewhere (the gear stick) and takes hold again after.
     void step(double wheel, double limit, double dt, const bool (&busy)[2]) {

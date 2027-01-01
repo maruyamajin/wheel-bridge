@@ -160,6 +160,23 @@ int main() {
         }
         for (int f = 0; f < 4; ++f) { double a[3], b[3]; fingerBends(f, 0, 0, a); fingerBends(f, 1, 0, b); CHECK(a[0] < a[1] && a[1] < a[2] && b[2] < a[2] - 80); }
     }
+    {   // racing hands: on the wheel whatever it does, and no arm in the way of the other
+        Grip g; const bool none[2] = {false, false}; for (int i = 0; i < 300; ++i) g.step(i * 1.5, 65, 0.016, none);
+        double w = 400, jump = 0; for (int i = 0; i < 900; ++i) { const double was = g.hand[0].angle, before1 = w; w = wb::cabin::raceTurn(450 * std::sin(i / 60.0 * 5)); g.fixed(w, 0.016); if (i > 60) jump = std::max(jump, std::fabs(g.hand[0].angle - was) - std::fabs(w - before1));
+            for (const Hand& h : g.hand) CHECK(h.state == Hand::kHold && (i < 60 || (std::fabs(h.angle - w) < 0.1 && h.lift == 0 && h.open == 0))); }
+        CHECK(jump < 0.2);
+        for (double d = -900; d < 900; d += 0.5) { const double a = wb::cabin::raceTurn(d), b = wb::cabin::raceTurn(d + 0.5); CHECK(b > a && b - a <= 0.5 + 1e-9 && std::fabs(a) < 140); if (std::fabs(d) <= 100) CHECK(a == d); }
+        const V back = unit({0, -0.9, 0.4}); const Rim r{{0.0, 0.27, 0.39}, back, back, rimUp(back, {0, 0, 1}), 0.18};
+        for (double deg = -138; deg <= 138; deg += 6) {
+            V e[2], t[2]; for (bool left : {true, false}) {
+                const double m = left ? 1 : -1; const Quat odd = about({0.3, 0.8, -0.2}, 123); const Shape h = shapeOf(turn(odd, {0.025 * m, 0.095, 0}), turn(odd, {0.003 * m, 0.098, 0}), turn(odd, {-0.04 * m, 0.08, 0}), left);
+                Limb p; p.root = {-0.19 * m, -0.17, 0.45}; p.lower = {0.29, 0, 0}; p.end = {0.265, 0, 0}; p.q[0] = about({0.2, 1, 0.1}, 70); p.q[1] = about({0, 0.2, 1}, 45); p.q[2] = about({1, 0.1, 0}, 25);
+                V a1, touch; Quat f1, q[3]; double roll = 0; holdRim(r, h, deg, 0, a1, f1, &touch); const V tube = cross(r.axis, touch - r.hub); armTo(p, h, touch, rimGrip(h), f1, {-0.45 * m, -0.05, -0.55}, q, &roll, &tube);
+                Limb x = p; for (int i = 0; i < 3; ++i) x.q[i] = q[i]; const auto k = x.world(); CHECK(len(k.tip + turn(k.r[2], rimGrip(h)) - touch) < 0.002); CHECK(wristBend(p, q, h.dir) < 46); e[left] = k.mid; t[left] = k.tip;
+            }
+            double apart = 9; for (int i = 0; i <= 20; ++i) for (int j = 0; j <= 20; ++j) apart = std::min(apart, len(e[0] + (t[0] - e[0]) * (i / 20.0) - e[1] - (t[1] - e[1]) * (j / 20.0))); CHECK(apart > 0.11);
+        }
+    }
     {   // a move: the fingers are open before the hand is far, and closed only when it is there
         Grip g; const bool none[2] = {false, false}; double w = 0; for (int i = 0; i < 20; ++i) g.step(w, 65, 0.01, none);
         bool saw = false; for (int i = 0; i < 400; ++i) { w += 1.8; g.step(w, 65, 0.01, none); const Hand& h = g.hand[0]; if (h.state == Hand::kMove) { const double way = std::fabs(h.angle - h.from) / std::fabs(h.to - h.from); if (way > 0.1 && way < 0.9) { saw = true; CHECK(h.open > 0.5 && h.lift > 0.25); } } }

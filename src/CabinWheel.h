@@ -24,6 +24,13 @@ inline Quat axisAngle(double ax, double ay, double az, double rad) {
     const double s = std::sin(rad / 2);
     return {ax * s, ay * s, az * s, std::cos(rad / 2)};
 }
+// Hands that never let go can't follow a wheel of 900 degrees: as far as 100 the one in the car
+// turns exactly as yours, from there less and less, to 135 or so (past that the arms would meet). Smooth, and never standing still.
+inline double raceTurn(double deg) {
+    constexpr double kTrue = 100, kMore = 40;
+    const double x = std::fabs(deg) - kTrue;
+    return x <= 0 ? deg : std::copysign(kTrue + kMore * x / (x + kMore), deg);
+}
 inline Quat normalized(Quat q) {
     const double n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
     if (!(n > 1e-9)) return {};

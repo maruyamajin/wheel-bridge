@@ -14,6 +14,7 @@
 - **Your last drive is saved by itself.** It is written to a file while you drive, in the background, so it is still there after the game closed or crashed. The gallery shows it as **Last drive (autosave)**, with the drive before it. **Save the last drive by itself** in View > Replay switches it off.
 - **A replay brings its own car.** You no longer have to sit in the car of the drive: it is made as it was (model, paint, wheels and tuning are saved with the drive), you watch in it, and your own car waits for you. It works from on foot too. Replays saved before this have the model only.
 - **Race any ghost in any car.** The ghost comes in its own car.
+- **Racing hands** (on with the **Racing ready** profile, or View > Cabin > Racing hands): the driver's hands never let go of the wheel, as in a race car with short steering, and every gear is a pull at a paddle. As far as 100 degrees the wheel in the car turns exactly as yours, beyond that less and less, up to about 135. Only the picture.
 - **Phone cameras** for replays and for driving (TV cameras, or **C** in a replay): your drive as somebody would film it with a phone.
   - **Phone by the road:** hands that shake, follow the car a little late and zoom in steps. **Phone in the car:** the passenger films the road, your hands, the dashboard and you.
   - **Phone: shaky hands** sets how much. **Phone held upright** films a replay in 9:16 with black sides, for Shorts, Reels and TikTok.

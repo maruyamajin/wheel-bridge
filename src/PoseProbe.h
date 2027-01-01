@@ -107,11 +107,13 @@ inline std::atomic<float> g_rimDeg{0.0f}, g_rimRate{0.0f};
 inline std::atomic<int64_t> g_rimAt{0};
 inline int64_t microNow() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // What the wheel in the car shows at this moment.
-inline float shownDeg() {
+inline std::atomic<bool> g_raceHands{false};      // the driver's hands stay on it (CabinWheel.h, raceTurn)
+inline float turnDeg() {
     if (!g_rimOn.load(std::memory_order_acquire)) return g_wheelDeg.load(std::memory_order_relaxed) + g_wheelShake.load(std::memory_order_relaxed);
     const double age = double(microNow() - g_rimAt.load(std::memory_order_relaxed)) / 1e6;
     return float(g_rimDeg.load(std::memory_order_relaxed) + g_rimRate.load(std::memory_order_relaxed) * (age < 0 ? 0 : age > 0.08 ? 0.08 : age));
 }
+inline float shownDeg() { const float d = turnDeg(); return g_raceHands.load(std::memory_order_relaxed) ? float(wb::cabin::raceTurn(d)) : d; }
 inline std::atomic<bool> g_wheelTheirs{false}, g_stickTheirs{false};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};

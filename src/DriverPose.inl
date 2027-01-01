@@ -749,6 +749,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     const bool here = (firstPerson() || c.driverStill) && (film || (!g_wheelPaused.load() && g_wheelConnected.load() && !replaylink::on.load())) && !g_hudBlocked.load() && !g_phoneUp.load();
     const bool manual = film ? replaylink::byHand.load() : g_manualActive.load();
     const float gasIn = film ? replaylink::gas.load() : g_padThrottle.load(), brakeIn = film ? replaylink::brake.load() : g_padBrake.load(), clutchIn = film ? 0.0f : g_clutchPct.load();
+    const bool race = c.raceHands;                     // both hands always on it, and paddles only
     const double deg = wb::probe::shownDeg();
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};
@@ -810,16 +811,17 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     if (film && replaylink::gear.load() >= 0) gear = replaylink::gear.load();
     if (gear != s.gear) { if (s.gear != -99) s.gearAt = now; s.gear = gear; }
     const bool placed = s.placed;
-    const bool shifting = c.driverStick && s.haveStick && placed && manual && here &&
+    const bool shifting = c.driverStick && s.haveStick && placed && manual && here && !race &&
                           (now - s.gearAt < 450 || clutchIn > 50.0f);
     if (placed && have[kArmL] && have[kArmR])
         s.stickArm = std::fabs(dot(limb[kArmL].root - s.stick, s.right)) < std::fabs(dot(limb[kArmR].root - s.stick, s.right)) ? kArmL : kArmR;
     s.onStick = toward(s.onStick, shifting ? 1 : 0, dt / 0.16);
-    s.paddles.step(gear, c.driverStick && placed && !s.haveStick && manual && here, dt);
+    s.paddles.step(gear, c.driverStick && placed && (race || !s.haveStick) && manual && here, dt);
 
     const bool busy[2] = {s.stickArm == kArmL && s.onStick > 0, s.stickArm == kArmR && s.onStick > 0};
     const Hand::State was[2] = {s.grip.hand[0].state, s.grip.hand[1].state};
-    if (here && s.rimOk) s.grip.step(deg, c.handLetGo, dt, busy); else s.grip.reset();
+    if (here && s.rimOk && race) s.grip.fixed(deg, dt);
+    else if (here && s.rimOk) s.grip.step(deg, c.handLetGo, dt, busy); else s.grip.reset();
     s.rim.radius = (s.rimCm + c.rimSize) / 100.0;
     s.rim.hub = s.hub + s.rim.back * ((s.depthCm + c.rimDepth) / 100.0);
     const double ahead = std::clamp(s.grip.rate * dt * 0.7, -25.0, 25.0);     // the wheel turns on until this is seen
@@ -832,7 +834,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         const Hand& h = s.grip.hand[i];
         const V hang = s.right * (i == kArmL ? -0.45 : 0.45) - s.fwd * 0.05 - s.up * 0.55;
         V at, touch; Quat facing, q[3];
-        holdRim(s.rim, s.shape[i], h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing, &touch);
+        holdRim(s.rim, s.shape[i], race ? std::clamp(h.angle + ahead, -140.0, 140.0) : h.angle + (h.state == Hand::kHold ? ahead : 0), h.lift, at, facing, &touch);
         const V tube = cross(s.rim.axis, touch - s.rim.hub);
         armTo(limb[i], s.shape[i], touch, rimGrip(s.shape[i]), facing, hang, q, &s.roll[i][0], &tube);
         const double k = stickHand ? ease(s.onStick) : 0;
