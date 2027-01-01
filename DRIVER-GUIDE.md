@@ -2,7 +2,7 @@
 
 # Wheel Bridge driver guide · 0.9.7 beta
 
-[Home](README.md) · [My R5 settings](README.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
+[Home](README.md) · [My R5 settings](docs/FEATURES.md#my-r5-settings) · [Share a drive](README.md#share-a-drive) · [Install](#install) · [Hardware](#supported-hardware) · [Features](#features-in-detail) · [Settings](#settings-reference) · [Help](#troubleshooting) · [Build](#building)
 
 Windows 10/11 x64 · GTA VI 1.0.2.1 · Larp More Better 0.9.1 or VODKA 0.7.0+ · SDL3 · ViceHook 0.29.2 or newer
 
