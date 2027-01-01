@@ -36,6 +36,7 @@ inline Reach reach(const Size& s, float turn) {
 class Cars {
 public:
     std::vector<Seen> last;                       // as the game has them now
+    int came = 0, went = 0, missed = 0;           // for the log
     void clear() { last.clear(); tracks_.clear(); at_ = frame_ = -1; glowL_ = glowR_ = 0; }
 
     void sample(double t, std::vector<Seen> seen) {
@@ -43,15 +44,23 @@ public:
         if (at_ >= 0 && t - at_ > 0.5) tracks_.clear();          // a pause: no gliding across it
         else if (at_ >= 0) every_ += (std::clamp(t - at_, 0.005, 0.12) - every_) * 0.1;
         at_ = t;
-        for (Track& k : tracks_) k.here = false;
+        // One the game doesn't name for a moment stays where it was: it is only gone after 0.4 s.
+        for (Track& k : tracks_)
+            if (k.here && std::none_of(seen.begin(), seen.end(), [&](const Seen& s) { return s.id == k.id; })) {
+                ++missed;
+                if (t - k.p[k.n - 1].t > 0.4) { k.here = false; ++went; }
+            }
         for (const Seen& s : seen) {
             auto k = std::find_if(tracks_.begin(), tracks_.end(), [&](const Track& o) { return o.id == s.id; });
             if (k == tracks_.end()) { tracks_.push_back({}); k = tracks_.end() - 1; k->id = s.id; }
             // Put somewhere else (not driven there): it starts over.
             if (k->n && std::hypot(s.x - k->p[k->n - 1].x, s.y - k->p[k->n - 1].y) > 12) { k->n = 0; k->alpha = 0; }
             if (k->n == kKeep) { std::copy(k->p + 1, k->p + kKeep, k->p); --k->n; }
-            k->p[k->n++] = {t, s.x, s.y, s.turn};
-            k->size = s.size; k->here = true;
+            // Standing still is standing still: the last digits of its place don't make it shiver.
+            Place at{t, s.x, s.y, s.turn};
+            if (k->n) { const Place& o = k->p[k->n - 1]; if (std::hypot(at.x - o.x, at.y - o.y) < 0.02f && std::fabs(turnStep(o.turn, at.turn)) < 0.3f) at = {t, o.x, o.y, o.turn}; }
+            k->p[k->n++] = at;
+            k->size = s.size; came += !k->here; k->here = true;
         }
         last = std::move(seen);
     }
@@ -112,7 +121,13 @@ private:
     float glowL_ = 0, glowR_ = 0;
 };
 
-// A turned box out of level strips (the overlay draws only upright rectangles). In screen
+// The four corners of a turned box, in screen units with y down: x, y, x, y...
+inline void corners(float cx, float cy, float turn, const Size& s, float scale, float (&xy)[8]) {
+    const float t = float(turn * kPi / 180), c = std::cos(t), n = std::sin(t);
+    const float a[4] = {-s.half, s.half, s.half, -s.half}, b[4] = {s.front, s.front, -s.rear, -s.rear};
+    for (int k = 0; k < 4; ++k) { xy[k * 2] = cx + (a[k] * c - b[k] * n) * scale; xy[k * 2 + 1] = cy - (a[k] * n + b[k] * c) * scale; }
+}
+// A turned box out of level strips (for a ViceHook without drawPoly). In screen
 // units with y down; `line` is the height of a strip. put(x, y, w, h).
 template <class Put>
 void box(float cx, float cy, float turn, const Size& s, float scale, float line, float lo, float hi, Put put) {

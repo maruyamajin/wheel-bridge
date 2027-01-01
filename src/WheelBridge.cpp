@@ -11259,10 +11259,15 @@ void drawTelemetry() {
             cars = g_radar.draw(hudSeconds(), you, left, right);
         }
         const float wide = you.half * scale;
+        // ViceHook paints again only what changed, but when the NUMBER of shapes changes it is
+        // everything between them, on the processor: that made the picture stutter. So the number
+        // stays the same: what isn't there is drawn too faint to see.
+        const float still = a > 0.01f ? std::ceil(1.0f / a) : 255.0f;
+        constexpr size_t kSlots = 14;
         for (int k = 0; k < 8; ++k) {   // the warning glow, fading outward
-            const auto glow = [k](float g) { return 0xFF6A1A00 | static_cast<uint32_t>((150 - k * 18) * g); };
-            if (left > 0) R(50 - wide - 7 - k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(left));
-            if (right > 0) R(50 + wide + 2.5f + k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(right));
+            const auto glow = [k, still](float g) { return 0xFF6A1A00 | static_cast<uint32_t>(std::max(still, (150 - k * 18) * g)); };
+            R(50 - wide - 7 - k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(left));
+            R(50 + wide + 2.5f + k * 4.5f, 50 - 22 + k * 1.5f, 4.5f, 44 - k * 3.0f, glow(right));
         }
         for (int ring = 1; ring <= 2; ++ring)
             for (int k = 0; k < 48; ++k) {
@@ -11271,10 +11276,22 @@ void drawTelemetry() {
             }
         R(4, 49.7f, 92, 0.6f, 0x3A4050FF);
         R(49.7f, 4, 0.6f, 92, 0x3A4050FF);
-        for (const auto& o : cars) {
-            const uint32_t ink = (o.beside ? 0xFFB067 : 0xE8ECF2) << 8 | static_cast<uint32_t>(224 * o.alpha);
-            wb::radar::box(50 + o.x * scale, 50 - o.y * scale, o.turn, o.size, scale, line, 2, 98,
-                           [&](float x, float y, float w, float h) { R(x, y, w, h, ink); });
+        if (cars.size() > kSlots)          // the nearest ones
+            std::nth_element(cars.begin(), cars.begin() + kSlots, cars.end(), [](const auto& p, const auto& q) { return std::hypot(p.x, p.y) < std::hypot(q.x, q.y); });
+        for (size_t k = 0; k < kSlots; ++k) {
+            if (k >= cars.size()) {
+                if (g_skinApi.poly) { const float xy[6] = {x0 + 50 * ux, y0 + 50 * u, x0 + 51 * ux, y0 + 50 * u, x0 + 51 * ux, y0 + 51 * u}; g_skinApi.poly(xy, 3, 1); }
+                continue;
+            }
+            const auto& o = cars[k];
+            const uint32_t ink = (o.beside ? 0xFFB067 : 0xE8ECF2) << 8 | static_cast<uint32_t>(std::max(still, 224 * o.alpha));
+            const float cx = 50 + o.x * scale, cy = 50 - o.y * scale;
+            if (g_skinApi.poly) {
+                float xy[8];
+                wb::radar::corners(cx, cy, o.turn, o.size, scale, xy);
+                for (int i = 0; i < 4; ++i) { xy[i * 2] = x0 + std::clamp(xy[i * 2], 1.0f, 99.0f) * ux; xy[i * 2 + 1] = y0 + std::clamp(xy[i * 2 + 1], 1.0f, 99.0f) * u; }
+                g_skinApi.poly(xy, 4, col(ink));
+            } else wb::radar::box(cx, cy, o.turn, o.size, scale, line, 2, 98, [&](float x, float y, float w, float h) { R(x, y, w, h, ink); });
         }
         R(50 - wide, 50 - you.front * scale, 2 * wide, (you.front + you.rear) * scale, themeAccent());   // you
     }
@@ -15138,7 +15155,7 @@ VehicleList vehicleList() {
 // ones again only when they could have come near, and no more than `most` of those in one go.
 struct NearVehicle { Entity e; float at[3]; double away; };
 const std::vector<NearVehicle>& nearVehicles(Natives& n, const float (&at)[3], int most) {
-    struct Seen { Entity e; bool close=false; double again=0; };
+    struct Seen { Entity e; bool close=false; double again=0, read=0; };
     static std::vector<Seen> all, was;                  // in the order of their numbers
     static std::vector<NearVehicle> near_;
     static std::vector<Entity> got;
@@ -15172,7 +15189,11 @@ const std::vector<NearVehicle>& nearVehicles(Natives& n, const float (&at)[3], i
             turn=k+1;
         }
         float q[3];
-        if (!n.coords(s.e,q) || (!q[0] && !q[1] && !q[2])) { s.close=false; s.again=now+1; continue; }      // (zeros: it is gone)
+        if (!n.coords(s.e,q) || (!q[0] && !q[1] && !q[2])) {      // (zeros: it is gone, or it isn't to be read at this moment)
+            if (s.close && now-s.read<0.5 && now>=s.read) continue;
+            s.close=false; s.again=now+1; continue;
+        }
+        s.read=now;
         const double d=std::hypot(q[0]-at[0],q[1]-at[1],q[2]-at[2]);
         s.close=d<35;
         if (!s.close) s.again=now+std::clamp((d-30)/90,0.05,3.0);
@@ -15198,18 +15219,22 @@ wb::radar::Size radarSize(Natives& n, const Entity& e) {
 void radarTick(Natives& n, const Entity& car) {
     static Entity mine{};
     static std::map<uint64_t, wb::radar::Size> sizes;      // of the cars about now
+    static double mineAt = 0;
+    static int newCars = 0;
+    const double now = hudSeconds();
     if (!(g_cfg.tele.enabled && g_cfg.tele.radar) || !vehicleList() || !car.valid() || !n.has(kGetOffsetGivenWorld) || !n.has(kGetEntityCoords)) {
+        if (!car.valid() && mine.valid() && now >= mineAt && now - mineAt < 0.5) return;      // for a moment only
         mine = {}; sizes.clear();
         std::lock_guard<std::mutex> lock(g_radarLock); g_radar.clear(); return;
     }
     static double due = 0;
-    const double now = hudSeconds();
+    mineAt = now;
     if (now < due && due - now < 1) return;
     due = now + 0.015;                                     // every tick, and no more than 60 a second
     float p[3];
     if (!n.coords(car,p)) return;
     if (!(car == mine)) {
-        mine = car;
+        mine = car; ++newCars;
         const auto size = radarSize(n, car);
         std::lock_guard<std::mutex> lock(g_radarLock); g_radar.clear(); g_radarYou = size;
     }
@@ -15228,6 +15253,13 @@ void radarTick(Natives& n, const Entity& car) {
     sizes.swap(about);
     std::lock_guard<std::mutex> lock(g_radarLock);
     g_radar.sample(now, std::move(found));
+    static double said = 0;
+    if (g_cfg.feelLog && (now - said > 10 || now < said)) {
+        said = now;
+        log(fmt(L"Car radar: %d cars now; in the last 10 s %d came, %d went, %d looks without one that was there, %d times another car of yours.",
+                int(g_radar.last.size()), g_radar.came, g_radar.went, g_radar.missed, newCars));
+        g_radar.came = g_radar.went = g_radar.missed = newCars = 0;
+    }
 }
 
 void updateTandem(Natives& n,Entity car,double heading,uint64_t now) {

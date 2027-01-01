@@ -32,6 +32,13 @@ int main() {
         assert(most < 0.12 && seen > 150 && was == 0 && c.last.empty());
         c.sample(6, {{1, 5, 10, 0, {}}}); c.sample(6.03, {{1, 5, 10, 0, {}}}); c.draw(6.03, you, l, r); c.sample(6.06, {{1, 5, -10, 0, {}}});
         const auto& d = c.draw(6.07, you, l, r); for (const auto& x : d) assert(x.y == -10); }
+    // Not read for a few looks: it stays as it is. Standing with a shiver of millimetres: it doesn't move at all.
+    {   Cars c; float x = 0;
+        for (int k = 0; k < 400; ++k) { const double t = k / 100.0; if (k % 3 == 0) { std::vector<Seen> v; if ((k / 3) % 12 < 4 || k < 60) v = {{1, 4 + 0.004f * float(k % 5), 3, 0.1f * float(k % 2), {}}}; c.sample(t, v); }
+            const auto& d = c.draw(t, you, l, r); if (k > 60) { assert(d.size() == 1 && d[0].alpha > 0.99f); if (x != 0) assert(d[0].x == x); x = d[0].x; } }
+        assert(c.came == 1 && c.went == 0 && c.missed > 50); }
+    {   float xy[8]; corners(50, 50, 0, {}, 2.5f, xy); assert(std::fabs(xy[0] - 47.625f) < .01f && std::fabs(xy[1] - 44.375f) < .01f && std::fabs(xy[4] - 52.375f) < .01f && std::fabs(xy[5] - 55.625f) < .01f);
+        corners(50, 50, 90, {0.3f, 6, 1}, 2.5f, xy); assert(xy[0] < 36 && xy[2] < 36 && xy[4] > 52); }      // turned left: the nose is at the left
     // Long ones: a bus whose middle is 9 m ahead is still beside you; a small car there isn't. In front is not beside.
     {   const auto beside = [&](float x, float y, float turn, Size s) { Cars c; for (int k = 0; k < 60; ++k) { c.sample(k * .02, {{1, x, y, turn, s}}); c.draw(k * .02, you, l, r); } return l > 0.5f || r > 0.5f; };
         assert(beside(3, 8, 0, {1.3f, 6, 6}) && !beside(3, 8, 0, {}) && !beside(0.1f, 5, 0, {}) && !beside(0.3f, -4.8f, 0, {}));
