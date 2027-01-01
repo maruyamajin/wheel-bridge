@@ -12,7 +12,7 @@ BarArt& barArt() {
         return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES ? g_hudApi.create(utf8(p).c_str()) : -1;
     };
     a.ok = true;
-    for (int i = 0; i < kTools; ++i) { a.icon[i] = tex(L"replay\\" + widen(kTool[i].icon)); a.ok = a.ok && a.icon[i] >= 0; }
+    for (int i = 0; i < kTools; ++i) { a.icon[i] = tex(L"replay\\" + widen(kTool[i].icon)); a.ok = a.ok && (a.icon[i] >= 0 || i == kToolInside); }
     a.play = tex(L"replay\\play"); a.shade = tex(L"replay\\shade");
     a.pick = tex(theme == 1 ? L"neon\\pick" : L"racing\\pick");
     return a;
@@ -86,7 +86,7 @@ void bar(float shown) {
     themeText(std::string(now) + " / " + all, x0 + 0.075f, ty + 0.0035f, 0.020f, 0, 3, shown);
     const int cam = std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1);
     static const char* const kSlow[] = {"", "Slow motion 1/2, no sound", "Slow motion 1/4, no sound", "Twice as fast, no sound"};
-    std::string state = r.freeOn ? "Free camera" : r.spotOn ? "Your camera" : cam ? wb::tv::kModeNames[cam] : "Your own view";
+    std::string state = r.freeOn ? "Free camera" : r.spotOn ? "Your camera" : r.inside ? wb::cam::kRecordViews[r.inside - 1].name : cam ? wb::tv::kModeNames[cam] : "Your own view";
     if (s.speed) state = std::string(kSlow[std::clamp(s.speed, 0, 3)]) + "     " + state;
     if (s.loop) state = "Loop     " + state;
     if (s.leaving()) state = "Going back...";

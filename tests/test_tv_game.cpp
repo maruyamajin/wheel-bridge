@@ -19,6 +19,7 @@ using V = wb::cam::Vec;
 struct SimCam { V pos, offset, target; bool hung = false, relative = false, active = false; double fov = 0; };
 static std::map<int, SimCam> cams; static int nextCam = 10, onScreen = -1; static bool scripted = false;
 static std::set<uint64_t> missing;
+static int shakes = 0; static bool shakesWork = true;
 static bool turnsAnyway = false, camsFail = false, aiming = false, tunnelNow = false;
 static V carPos{0, 0, 0}, carVel{0, 20, 0}; static double heading = 0;      // radians, left positive
 static int rays = 0, grounds = 0, calls = 0; static unsigned alignedOk = 1;
@@ -71,6 +72,9 @@ static uint64_t* fCall() {
         case kGetOffsetInWorld: retVec(toWorld(vecArg(2))); break;
         case kGetOffsetGivenWorld: retVec(toLocal(vecArg(2))); break;
         case kGetFinalCamCoord: if (cams.count(onScreen)) retVec(camPos(cams[onScreen])); break;
+        case kShakeCam: assert(args.size() == 3 && fArg(2) > 0 && fArg(2) < 2 && uint32_t(args[1]) == joaat("HAND_SHAKE")); cam(); ++shakes; break;
+        case kCamShakes: ret[0] = shakesWork && cams.count(int(args[0])); break;
+        case kSetCamNearClip: cam(); break;
         case kPointOnRoad: ret[0] = std::fabs(toLocal(vecArg(0)).x) < 4; break;
         case kModelDimensions: put(args[1], {-0.93, -2.1, -0.52}); put(args[2], {0.93, 2.15, 0.82}); break;
         case kGroundZ: { ++grounds; const V p = vecArg(0); const double g = hill(p.x, p.y); const bool over = tunnelNow && p.z > g + 5;
@@ -82,6 +86,7 @@ static uint64_t* fCall() {
     }
     return ret;
 }
+static int seatLooks = 0;
 struct Result { int shots = 0; double hidden = 0, longestHidden = 0, dark = 0; int mostCalls = 0, mostRays = 0; };
 static Result drive(Natives& n, int mode, double seconds, double v, double tick, double tunnelFrom = 1e9, double tunnelTo = 1e9) {
     Result r; double hid = 0; const int from = g_tv.shots; const Entity veh{7, 8}; double t = 0;
@@ -102,7 +107,7 @@ static Result drive(Natives& n, int mode, double seconds, double v, double tick,
             assert(scripted && cams.count(onScreen) && onScreen == g_tv.cam);
             const V at = camPos(cams[onScreen]);
             assert(wb::cam::length(at - carPos) < 165 && at.z > hill(at.x, at.y) - 0.3);
-            const bool gone = g_tv.shot.kind != wb::tv::kMount && blocked(at, carPos + V{0, 0, 1.17});
+            const bool gone = g_tv.shot.kind != wb::tv::kMount && g_tv.shot.kind != wb::tv::kSeat && blocked(at, carPos + V{0, 0, 1.17});
             hid = gone ? hid + tick : 0; if (gone) r.hidden += tick; r.longestHidden = std::max(r.longestHidden, hid);
         } else r.dark += tick;
     }
@@ -117,7 +122,12 @@ int main() {
     g_carModel = 0x1234; g_cfg.cam.enabled = true;
     for (int mode = 1; mode < wb::tv::kModes; ++mode) for (double v : {0.0, 9.0, 25.0, 60.0}) for (double tick : {0.017, 0.05}) {
         const Result r = drive(n, mode, 150, v, tick);
-        assert(r.shots >= 8 && r.shots < 90 && r.dark < 0.7 && r.longestHidden < 1.5 && r.hidden < 25 && r.mostCalls < 60 && r.mostRays <= 7);
+        if (mode == wb::tv::kPhoneIn) { assert(r.shots == 1 && r.dark < 0.1 && g_tv.look - seatLooks > 30 && r.mostCalls < 30); seatLooks = g_tv.look; tvHide(n); continue; }      // one camera, turned from one thing to the next
+        assert(r.shots >= (mode == wb::tv::kPhone ? 6 : 8) && r.shots < 90 && r.dark < 0.7 && r.longestHidden < 1.5 && r.hidden < 25 && r.mostCalls < 60 && r.mostRays <= 7);
+    }
+    {   // the phone: shaken by the game where it can, by us where it can't; the game never told to aim far off the car
+        assert(shakes > 20 && g_tv.shaken == 1); tvHide(n); shakesWork = false; g_tv.shaken = -1; g_tv.shookAt = 0; const int was = shakes; drive(n, wb::tv::kPhone, 20, 20, 0.03); assert(g_tv.shaken == 0 && shakes - was <= 2);
+        g_cfg.cam.phoneShake = 0; shakesWork = true; g_tv.shaken = -1; tvHide(n); const int none = shakes; drive(n, wb::tv::kPhone, 10, 20, 0.03); assert(shakes == none); g_cfg.cam.phoneShake = 100; tvHide(n);
     }
     {   // a tunnel: something is always on, and it goes on after it
         const Result r = drive(n, wb::tv::kTrackside, 90, 20, 0.03, 20, 50); assert(r.dark == 0 && r.longestHidden < 1.6);

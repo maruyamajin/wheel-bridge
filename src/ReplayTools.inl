@@ -1,9 +1,9 @@
 // What the keys and the row of tools do in a replay, and its own cameras. Part of Replay.inl.
-enum Tool { kToolPrev, kToolPlay, kToolNext, kToolSlow, kToolCamera, kToolKeep, kToolGlide, kToolDrop, kToolFree, kToolIn, kToolOut, kToolLoop, kToolGhost, kToolSave, kToolHide, kToolLeave, kTools };
+enum Tool { kToolPrev, kToolPlay, kToolNext, kToolSlow, kToolCamera, kToolInside, kToolKeep, kToolGlide, kToolDrop, kToolFree, kToolIn, kToolOut, kToolLoop, kToolGhost, kToolSave, kToolHide, kToolLeave, kTools };
 struct ToolInfo { const char* icon; const char* name; char key; bool gap; };
 constexpr ToolInfo kTool[kTools] = {
     {"prev", "Mark before", 'A', false}, {"pause", "Pause / play", ' ', false}, {"next", "Next mark", 'D', false}, {"slow", "Speed: 1/2, 1/4, 2x", 'S', false},
-    {"camera", "Next camera", 'C', true}, {"keep", "Use this camera from here on", 'K', false}, {"glide", "Glide to this camera, or cut", 'M', false}, {"drop", "Take that camera out", 'X', false}, {"free", "Free camera", 'F', false},
+    {"camera", "Next camera", 'C', true}, {"inside", "Next view inside the car", 'N', false}, {"keep", "Use this camera from here on", 'K', false}, {"glide", "Glide to this camera, or cut", 'M', false}, {"drop", "Take that camera out", 'X', false}, {"free", "Free camera", 'F', false},
     {"in", "Clip starts here", 'I', true}, {"out", "Clip ends here", 'O', false}, {"loop", "Play it in a loop", 'L', false},
     {"ghost", "Race this as a ghost", 'G', true}, {"save", "Save this replay", 'V', false}, {"hide", "Hide everything for filming", 'H', false}, {"leave", "Leave the replay", 'B', false}};
 std::string g_note;
@@ -11,7 +11,25 @@ double g_noteAt = -100;
 void note(const std::string& s) { g_note = s; g_noteAt = hudSeconds(); }
 double shownT() { const Show& s = g_run.show; return s.phase == Show::kPlacing || s.runningIn() || s.phase == Show::kClosing ? s.cue() : s.t(); }
 
-void toMode(int mode) { g_tvMode = std::clamp(mode, 0, wb::tv::kModes - 1); g_run.spotOn = false; }
+void toMode(int mode) {
+    Run& r = g_run;
+    const int view = mode - wb::replay::kInside;
+    r.inside = view >= 1 && view <= wb::cam::kRecordCount ? view : 0;
+    if (r.inside) r.insideWas = r.inside;
+    g_tvMode = r.inside ? 0 : std::clamp(mode, 0, wb::tv::kModes - 1);
+    if (!r.inside) r.outsideWas = static_cast<int>(g_tvMode);
+    r.spotOn = false;
+}
+// Inside the car: the one looked at last, then the next ones.
+void nextInside() {
+    Run& r = g_run;
+    if (!r.show.on()) return;
+    r.keyAt = GetTickCount64();
+    const bool own = r.freeOn || r.spotOn;
+    r.freeOn = false;
+    toMode(wb::replay::kInside + (r.inside ? (own ? r.inside : r.inside % wb::cam::kRecordCount + 1) : r.insideWas ? r.insideWas : 1));
+    if (r.cutOn < 0) r.baseMode = modeNow();
+}
 void useCut(int at) {
     Run& r = g_run;
     r.cutOn = at;
@@ -25,7 +43,7 @@ void cameras(Natives& n) {
     (void)n;
     if (const int p = g_tvPresses.load(); p != r.pressesSeen) {              // the button for the next camera (tvWanted changes the mode)
         r.pressesSeen = p;
-        r.spotOn = r.freeOn = false;
+        r.spotOn = r.freeOn = false; r.inside = 0;
         if (r.cutOn < 0) r.baseMode = (static_cast<int>(g_tvMode) + 1) % wb::tv::kModes;
     }
     if (const int at = wb::replay::cutAt(cuts(), shownT() + 0.02); at != r.cutOn) useCut(at);
@@ -122,16 +140,17 @@ void act(Natives& n, int tool) {
         case kToolCamera: {
             const bool own = r.freeOn || r.spotOn;
             r.freeOn = false;
-            toMode(own ? static_cast<int>(g_tvMode) : (static_cast<int>(g_tvMode) + 1) % wb::tv::kModes);
-            if (r.cutOn < 0) r.baseMode = g_tvMode;
+            toMode(own ? modeNow() : r.inside ? r.outsideWas : (static_cast<int>(g_tvMode) + 1) % wb::tv::kModes);
+            if (r.cutOn < 0) r.baseMode = modeNow();
             break;
         }
+        case kToolInside: nextInside(); break;
         case kToolKeep: {
             wb::replay::Cut c;
             c.t = t;
             if (r.freeOn) { c.mode = wb::replay::kSpot; c.eye = r.free.at; c.fov = r.free.fov; }
             else if (r.spotOn) { c = r.spot; c.t = t; }
-            else c.mode = static_cast<int>(std::lround(g_tvMode));
+            else c.mode = modeNow();
             if (!wb::replay::setCut(cuts(), c)) { note("That is as many as there can be"); break; }
             r.freeOn = false;
             useCut(wb::replay::cutAt(cuts(), t + 0.02));

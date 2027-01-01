@@ -70,6 +70,7 @@ struct Run {
     int cutOn = -1, pressesSeen = 0, stills = 0;
     double baseMode = 1;           // the camera before the first cut
     bool spotOn = false, freeOn = false, tools = false;
+    int inside = 0, insideWas = 0, outsideWas = 1;     // a recording view in the car (1..), the last one, and the last camera outside
     wb::replay::Cut spot;
     wb::replay::FreeCam free;
     double freeAt = 0;
@@ -123,6 +124,13 @@ wb::replay::Tape& film() { return g_run.file ? g_run.reel.tape : g_run.tape; }
 wb::replay::Skies& filmSkies() { return g_run.file ? g_run.reel.skies : g_run.skies; }
 std::vector<wb::replay::Cut>& cuts() { return g_run.file ? g_run.reel.cuts : g_run.cuts; }
 bool active() { return g_run.show.on(); }
+int inside() {
+    Run& r = g_run;
+    if (r.inside && std::lround(g_tvMode)) r.inside = 0;        // another camera was chosen in the menu
+    return r.show.on() && r.taken && !r.spotOn && !r.freeOn ? r.inside : 0;
+}
+void noInside() { g_run.inside = 0; }
+int modeNow() { return g_run.inside ? wb::replay::kInside + g_run.inside : static_cast<int>(std::lround(g_tvMode)); }
 bool filming() { return g_run.hidden; }          // nothing of ours in the picture
 bool moving() { return g_run.show.on() && g_run.taken && (g_run.now.hold || g_run.now.put); }     // on the black screen: nothing to film yet
 double pace() { return g_run.show.on() && g_run.taken ? g_run.now.rate : 1.0; }
@@ -600,6 +608,7 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     r.clipIn = r.clipOut = 0;
     r.fastReal = r.fastGame = 0;
     r.rainOff = {}; r.longTicks = 0;
+    r.inside = 0; replaylink::byHand.store(g_manualActive.load());
     r.cutOn = -1; r.baseMode = g_tvMode; r.pressesSeen = g_tvPresses.load();
     r.spotOn = r.freeOn = false; r.tool = 1; r.hidden = false;
     r.tools = std::exchange(r.openTools, false);
@@ -634,6 +643,16 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
 }
 
 // Everything as it was. The car is home already, or stays where it is.
+// The wheel in the car, and the hands and feet, as they were in the drive: for a camera that
+// sees them. From outside the game's own driver does.
+void rim(bool on, double now = 0, double rate = 0) {
+    if (on) {
+        wb::probe::g_rimDeg.store(static_cast<float>(now)); wb::probe::g_rimRate.store(static_cast<float>(rate));
+        wb::probe::g_rimAt.store(wb::probe::microNow());
+    }
+    replaylink::rim.store(on);
+    wb::probe::g_rimOn.store(on, std::memory_order_release);
+}
 void restore(Natives& n, const Entity& veh) {
     Run& r = g_run;
     replaylink::on.store(false);
@@ -655,6 +674,9 @@ void restore(Natives& n, const Entity& veh) {
     hurt(n, r.home.ped, r.home.pedHurt);
     if (!r.home.wantedOff && n.has(kSetWantedOff)) n.run(kSetWantedOff, {r.home.ped.a, r.home.ped.b, 0});
     g_tvMode = r.home.tvMode;
+    r.inside = 0;
+    rim(false);
+    replaylink::rimKnown.store(false);
     r.spotOn = r.freeOn = r.tools = false;
     if (!r.file && !r.clipped) { r.partIn = r.show.cut() ? r.show.from() : 0; r.partOut = r.show.cut() ? r.show.to() : 0; }
     g_driftAngle.store(0); g_gLat.store(0); g_gLong.store(0);
@@ -886,7 +908,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
         r.testStep = 0;
         r.tested = false;
     }
-    if (!r.taken) { setRate(n, 1); return true; }     // getting dark for the first time: still yours
+    if (!r.taken) { rim(false); setRate(n, 1); return true; }     // getting dark for the first time: still yours
     setRate(n, go.rate);
     if (go.rate > 1.5 && go.phase == Show::kRunning && r.fastReal < 1.5) {      // some games run no faster than they do
         r.fastReal += realDt; r.fastGame += game;
@@ -920,6 +942,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     photo::tick(go.phase == Show::kRunning && !go.hold && !go.put && go.dark <= 0 && go.rate > 0.9 && !r.show.runningIn() && !g_menuOpen, go.t);
     if (go.hold) {
+        rim(false);
         r.rolling = false;
         if (!testing && !r.frozen && !go.put) { put(n, veh, r.put.pos, r.put.euler); setSpeed(n, veh, {}); freeze(n, veh, true); }
         if (go.phase == Show::kPlacing && !testing) { State ready = want; ready.gas = 0; give(n, ready); }
@@ -928,6 +951,8 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
     }
     if (r.show.late && !r.told) { r.told = true; log(L"Replay: the road didn't load in time."); toast("Replay: the road there didn't load"); r.show.leave(); }
     const bool still = go.rate <= 0;
+    replaylink::rimKnown.store(want.is(wb::replay::kRim));
+    rim(want.is(wb::replay::kRim) && driverpose::firstPerson(), want.rim, still ? 0 : (film().at(go.t + 0.04).rim - want.rim) / 0.04 * go.rate);
     if (still) { State rest = want; rest.gas = 0; rest.flags &= static_cast<uint8_t>(~wb::replay::kHorn); give(n, rest); }      // (no revs while it stands)
     else give(n, want);
     if (still) {
@@ -1002,6 +1027,10 @@ void draw() {
     const double real = hudSeconds();
     r.barShown = std::clamp(r.barShown + (wanted ? 1 : -1) * std::clamp(real - r.barAt, 0.0, 0.1) / 0.25, 0.0, 1.0);
     r.barAt = real;
+    if (const int m = modeNow(); tvUpright() && !r.spotOn && !r.freeOn && (m == wb::tv::kPhone || m == wb::tv::kPhoneIn) && r.now.dark < 1) {
+        const float side = (1 - 9.0f / 16 / std::max(0.6f, windowAspect())) / 2;      // an upright phone
+        if (side > 0) { g_ui.rect(0, 0, side, 1, 0xFF); g_ui.rect(1 - side, 0, side, 1, 0xFF); }
+    }
     if (r.hidden) { r.barShown = 0; return; }
     if (r.barShown > 0.01) bar(static_cast<float>(r.barShown));
     r.screen.add((hudSeconds() - real) * 1000);

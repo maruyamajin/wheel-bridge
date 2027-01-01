@@ -5,6 +5,7 @@
 // car's bones pass through it too, the cabin steering wheel can be turned 1:1
 // with the real wheel the same way.
 #pragma once
+#include <chrono>
 #include <windows.h>
 #include <atomic>
 #include <cmath>
@@ -100,6 +101,17 @@ inline std::atomic<uint64_t> g_calls{0}, g_carHits{0}, g_pedHits{0};
 inline std::atomic<uintptr_t> g_wheelRec{0};
 inline std::atomic<float> g_wheelFrac{0.0f}, g_wheelDeg{0.0f}, g_wheelShake{0.0f};   // (shake: degrees on top, WheelShake.h)
 // A controller drives: the game's own steering wheel and gear stick move by themselves.
+// A replay: the wheel of the drive, and how fast it turns (degrees a second), from the moment rimAt.
+inline std::atomic<bool> g_rimOn{false};
+inline std::atomic<float> g_rimDeg{0.0f}, g_rimRate{0.0f};
+inline std::atomic<int64_t> g_rimAt{0};
+inline int64_t microNow() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// What the wheel in the car shows at this moment.
+inline float shownDeg() {
+    if (!g_rimOn.load(std::memory_order_acquire)) return g_wheelDeg.load(std::memory_order_relaxed) + g_wheelShake.load(std::memory_order_relaxed);
+    const double age = double(microNow() - g_rimAt.load(std::memory_order_relaxed)) / 1e6;
+    return float(g_rimDeg.load(std::memory_order_relaxed) + g_rimRate.load(std::memory_order_relaxed) * (age < 0 ? 0 : age > 0.08 ? 0.08 : age));
+}
 inline std::atomic<bool> g_wheelTheirs{false}, g_stickTheirs{false};
 inline std::atomic<bool> g_wheelCentred{false}, g_wheelApply{true};
 inline std::atomic<uint64_t> g_wheelSeen{0}, g_wheelSet{0};
@@ -219,7 +231,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
     limbBone(r, out);
     if (r && r == g_wheelRec.load(std::memory_order_relaxed) && !g_wheelTheirs.load(std::memory_order_relaxed) && isOurCar()) {
         g_wheelSeen.fetch_add(1, std::memory_order_relaxed);
-        if (!g_wheelLock.test_and_set(std::memory_order_acquire)) {
+        if (!g_rimOn.load(std::memory_order_relaxed) && !g_wheelLock.test_and_set(std::memory_order_acquire)) {
             auto& l = g_wheelLearn;
             l.observe({out[0], out[1], out[2], out[3]}, g_wheelFrac.load(std::memory_order_relaxed));
             if (l.ready() && !g_wheelReady.load(std::memory_order_relaxed)) { g_wheelPose = l; g_wheelPose.rest = wb::cabin::straight(l.rest, l.ax, l.ay, l.az); g_wheelReady.store(true, std::memory_order_release); }
@@ -235,7 +247,7 @@ inline void __fastcall hkLocal(float* out, const void* output, const uint16_t* p
         // Set it every time the game poses it, even when another thread is
         // learning at that moment (else that frame shows the game's own pose).
         if (g_wheelReady.load(std::memory_order_acquire) && g_wheelApply.load(std::memory_order_relaxed)) {
-            const auto q = g_wheelPose.pose(g_wheelDeg.load(std::memory_order_relaxed) + g_wheelShake.load(std::memory_order_relaxed));
+            const auto q = g_wheelPose.pose(shownDeg());
             out[0] = float(q.x); out[1] = float(q.y); out[2] = float(q.z); out[3] = float(q.w);
             g_wheelSet.fetch_add(1, std::memory_order_relaxed);
         }

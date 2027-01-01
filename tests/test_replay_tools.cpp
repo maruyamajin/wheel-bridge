@@ -22,7 +22,7 @@ int main() {
     {   // the row of tools, with the arrows and Enter as on a controller or a wheel
         written.clear(); start(); assert(!R.tools); press(VK_UP); runFor(0.2); assert(R.tools && R.tool == rp::kToolPlay && wrote("Pause"));
         press(VK_RETURN); runFor(0.3); assert(R.show.paused); const double t = R.show.t(); press(VK_RIGHT); press(VK_RIGHT); runFor(0.3); assert(R.tool == rp::kToolSlow && R.show.t() == t);      // (they choose, they don't wind)
-        press(VK_RETURN); runFor(0.2); assert(R.show.speed == 1); for (int i = 0; i < rp::kTools; ++i) press(VK_LEFT); runFor(0.2); assert(R.tool == rp::kToolSlow);
+        press(VK_RETURN); runFor(0.2); assert(R.show.speed == 1); for (int i = 0; i < rp::kTools; ++i) { press(VK_LEFT); runFor(0.05); } runFor(0.2); assert(R.tool == rp::kToolSlow);
         runFor(2.4); written.clear(); press(VK_BACK); runFor(0.3); assert(!R.tools && rp::active() && !R.show.leaving() && wrote("tools")); press(VK_RETURN); press(83); press(83); press(83); runFor(0.3); assert(!R.show.paused && R.show.speed == 0);
         press('H'); runFor(1); written.clear(); runFor(0.5); assert(!wrote("REPLAY")); press('P'); press(VK_RETURN); runFor(0.6); written.clear(); runFor(0.3); assert(!wrote("REPLAY") && R.show.paused); press('H'); press(VK_RETURN); runFor(0.5);
         leave();
@@ -34,9 +34,25 @@ int main() {
     }
     {   // cameras along the way: they come by themselves, also after going back, and in the next replay
         start(); toPlace(20); while (g_tvMode != 4) { press('C'); runFor(0.1); } press('K'); runFor(0.2); assert(R.cuts.size() == 1 && R.cuts[0].mode == 4);
-        toPlace(26); press('C'); runFor(0.1); assert(g_tvMode == 5); press('C'); runFor(0.1); assert(g_tvMode == 0); press('C'); press('C'); runFor(0.2); assert(g_tvMode == 2); press('K'); runFor(0.2); assert(R.cuts.size() == 2);
+        toPlace(26); for (int m : {5, int(wb::tv::kPhone), int(wb::tv::kPhoneIn), 0}) { press('C'); runFor(0.1); assert(g_tvMode == m); } press('C'); press('C'); runFor(0.2); assert(g_tvMode == 2); press('K'); runFor(0.2); assert(R.cuts.size() == 2);
         const double base = R.baseMode; toPlace(10); assert(g_tvMode == base); toPlace(21); assert(g_tvMode == 4); runFor(6.5); assert(g_tvMode == 2);
         press('X'); runFor(0.3); assert(R.cuts.size() == 1 && g_tvMode == 4); leave(); start(); toPlace(24); assert(g_tvMode == 4 && R.cuts.size() == 1); toPlace(5); press('X'); runFor(0.2); assert(R.cuts.size() == 1); leave();
+    }
+    {   // inside the car: the recording views, one after the other, and back outside; the wheel and hands of the drive
+        for (size_t i = 0; i < R.tape.size(); ++i) { auto& x = const_cast<wb::replay::Sample&>(R.tape[i]); x.flags |= wb::replay::kRim; x.rim = float(300 * std::sin(x.t)); }      // driven with a wheel
+        start(); toPlace(20); press('C'); runFor(1); const int outside = int(g_tvMode); assert(outside && w.scripted); int dark = 0; double off = 0; int looks = 0;
+        const auto watch = [&](double s) { const double end = g_simT + s; loop([&] { dark += !w.scripted || !w.cams.count(w.onScreen); if (wb::probe::g_rimOn.load()) { ++looks; off = std::max(off, std::fabs(wb::probe::g_rimDeg.load() - double(rp::film().at(R.now.t).rim))); } return g_simT < end; }); };
+        written.clear(); for (int i = 1; i <= wb::cam::kRecordCount + 1; ++i) { press('N'); watch(0.4); const int v = (i - 1) % wb::cam::kRecordCount + 1; assert(R.inside == v && g_tvMode == 0 && g_record.view == v && g_record.rendering && w.cams.size() == 1 && screen().hung && g_tv.cam < 0); }
+        assert(wrote("Passenger seat") && wrote("Pedals")); SAY("inside: %d looks without a picture; the wheel set %d times, off by %.2f\n", dark, looks, off); assert(dark == 0 && looks > 50 && off < 0.01);
+        press('K'); watch(0.3); assert(R.cuts.back().mode == wb::replay::kInside + 1 || R.cuts[size_t(R.cutOn)].mode == wb::replay::kInside + 1); const size_t cuts = R.cuts.size(); const double t = R.cuts[size_t(R.cutOn)].t;
+        press('C'); watch(1); assert(!R.inside && g_tvMode == outside && g_tv.rendering && g_record.cam < 0 && dark == 0); runFor(0.3); assert(!wb::probe::g_rimOn.load());
+        press('N'); watch(0.4); press('F'); watch(0.5); assert(R.freeOn && g_record.cam < 0 && w.scripted && dark == 0); press(VK_BACK); watch(0.5); assert(R.inside == 1 && g_record.rendering && dark == 0);
+        press('S'); watch(1); const float rate = wb::probe::g_rimRate.load(); (void)rate; press('S'); press('S'); press(VK_SPACE); watch(0.6); assert(R.show.paused && wb::probe::g_rimRate.load() == 0); press(VK_SPACE); runFor(0.5);
+        toPlace(t - 4); assert(!R.inside); runFor(6); assert(R.inside == 1); press('X'); runFor(0.3); assert(R.cuts.size() == cuts - 1);
+        ++g_recordPresses; runFor(0.3); assert(R.inside && g_recordView == 0);
+        // The passenger with a phone sees the same wheel; held upright the sides are black.
+        while (g_tvMode != wb::tv::kPhoneIn) { press('C'); runFor(0.2); } runFor(1); assert(wb::probe::g_rimOn.load() && g_tv.rendering); iniWrite(L"Replay", L"PhoneUpright", L"1", iniFile().c_str()); runFor(1); assert(tvUpright()); iniWrite(L"Replay", L"PhoneUpright", L"0", iniFile().c_str());
+        leave(); assert(!wb::probe::g_rimOn.load() && !R.inside && !replaylink::rim.load()); w.seenJumps = 0;
     }
     {   // the free camera: flown while it stands, and a place of your own kept from there on
         start(); toPlace(30); press(VK_RETURN); runFor(0.5); press('F'); runFor(0.3); assert(R.freeOn && w.scripted && screen().angled); const V from = screen().pos; const V car = w.car.pos;

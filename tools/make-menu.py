@@ -739,6 +739,11 @@ def replay_icons(root):
         c.stroke()
         line(c, (39, 11), (49, 18.5), (41, 28))
     icon("glide", glide)
+    def inside(c):                                  # a steering wheel
+        circle(c, 32, 32, 21)
+        circle(c, 32, 32, 5, True)
+        line(c, (12, 30), (27, 31)); line(c, (52, 30), (37, 31)); line(c, (32, 37), (32, 52))
+    icon("inside", inside)
     icon("leave", lambda c: (line(c, (17, 17), (47, 47)), line(c, (47, 17), (17, 47))))
 
     s, c = canvas(16, 256)

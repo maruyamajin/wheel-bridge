@@ -81,6 +81,7 @@ struct Cut {
     Vec eye;                                           // that place (kSpot and kGlide)
     double fov = 45;
 };
+constexpr int kInside = 20;                            // 21..: a recording view in the car
 constexpr int kSpot = 100;
 constexpr int kGlide = 101;                            // the same, and the camera glides there from the place before
 constexpr size_t kCutsMost = 64;
@@ -402,7 +403,7 @@ inline bool readReel(const std::string& file, Reel& r) {
     }
     for (size_t n = g.count(kCutsMost, 40); n-- > 0 && g.ok;) {
         Cut c; c.t = g.get<double>(); c.mode = g.get<int32_t>(); c.eye = g.vec(); c.fov = std::clamp(g.get<double>(), 8.0, 90.0);
-        if (c.mode < 0 || (c.mode > 20 && c.mode != kSpot && c.mode != kGlide)) return false;
+        if (c.mode < 0 || (c.mode > 40 && c.mode != kSpot && c.mode != kGlide)) return false;
         setCut(r.cuts, c);
     }
     int ids = 0;

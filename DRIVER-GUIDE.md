@@ -263,6 +263,7 @@ Your own car goes back to the start and drives the line again, so your controls 
 | Mark before / next mark (drifts, hits, jumps) | A / D |
 | Speed: 1/2, 1/4, 2x | S |
 | Next camera | C |
+| Next view inside the car | N |
 | Use this camera from here on | K |
 | Glide to this camera, or cut | M |
 | Clip starts / ends here, loop | I / O, L |
@@ -276,7 +277,7 @@ Your own car goes back to the start and drives the line again, so your controls 
 - **Free camera:** pause and press F. Fly with W A S D, Q and E for down and up, the arrow keys to look, Z and X to zoom, Shift to go faster. K keeps that place as a camera.
 - **Best moments** and **Compare with another** are in the gallery, beside each drive.
 - **Other cars**, damage, time and weather each have a switch under **View → Replay**. Dents aren't kept in a saved replay.
-- **TV cameras while you drive:** **View → Camera → TV cameras**. **Director** mixes everything, or choose Trackside, Drone, On the car or Wheels.
+- **TV cameras while you drive:** **View → Camera → TV cameras**. **Director** mixes everything, or choose Trackside, Drone, On the car, Wheels, **Phone by the road** or **Phone in the car** (**Phone: shaky hands** sets how much it shakes).
 
 ### Tyre feedback
 

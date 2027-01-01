@@ -48,12 +48,26 @@ void recordHide(Natives& n) {
     r.cam = -1; r.view = 0;
     r.rendering = r.yielded = false;
 }
+// The screen belongs to another camera of ours already: this one goes without a word.
+void recordDrop(Natives& n) {
+    RecordCam& r = g_record;
+    if (r.cam >= 0 && n.has(kDestroyCam)) n.run(kDestroyCam, {icell(r.cam), 0});
+    r.cam = -1; r.view = 0;
+    r.rendering = r.yielded = false;
+}
 // Every tick in the driver's seat, before anything else decides on a view: the
 // view wanted now, 0 for none.
 int recordWanted() {
     RecordCam& r = g_record;
     const uint64_t now = GetTickCount64();
     const int presses = g_recordPresses.load();
+    if (replay::active()) {                            // a replay chooses them itself
+        if (presses != r.presses) { r.presses = presses; replay::nextInside(); }
+        const int view = replay::inside();
+        if (view && view != r.loaded) recordLoad(view);
+        r.cutAt = now;
+        return view;
+    }
     if (presses != r.presses) {
         r.presses = presses;
         g_recordView = (static_cast<int>(g_recordView) + 1) % (wb::cam::kRecordCount + 1);
@@ -111,6 +125,7 @@ void recordShow(Natives& n, const Entity& veh, const wb::cam::Vec& pos, const wb
     } else if (n.has(kIsCamRendering) && now - r.since > 1500 && !flag(kIsCamRendering, {icell(r.cam)})) {
         log(L"Recording view: another camera took the screen (a cutscene?); off.");
         g_recordView = 0;
+        replay::noInside();
         recordHide(n);
     }
 }

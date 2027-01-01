@@ -7,6 +7,8 @@ constexpr uint64_t kGroundZ = 0x9CE61954D5D63565ull;        // (point, z*, norma
 constexpr uint64_t kRayProbe = 0x5CE1AA79C886F927ull;       // (from, to, flags, ignored entity, options) -> handle
 constexpr uint64_t kRayResult = 0xAEF704E212175383ull;      // (handle, hit*, end*, normal*, entity*, ?) -> 2 done
 constexpr uint64_t kPointOnRoad = 0x03AC94F6EDA40B54ull;    // (point, entity)
+constexpr uint64_t kShakeCam = 0x2FAF2B180658430Aull;       // SHAKE_CAM (cam, kind, strength): by the game, every picture
+constexpr uint64_t kCamShakes = 0x28CDFEA6D114BFD4ull;      // IS_CAM_SHAKING (cam)
 constexpr uint64_t kModelDimensions = 0x2FAB58182347222Aull; // (model, min*, max*)
 
 struct TvCam {
@@ -23,6 +25,10 @@ struct TvCam {
     double lastT = 0, fovSet = 0;
     uint64_t rayAt = 0, glideAt = 0, checkAt = 0, since = 0;
     wb::cam::Vec offset;
+    wb::tv::Hand hand;             // a phone in somebody's hands
+    int look = 0, shaken = -1;     // the passenger's: what it points at; the game shakes it: -1 not known yet
+    double lookFor = 0;
+    uint64_t shookAt = 0;
     int still = 0;                 // a camera somebody else places (tvStill): which one
 } g_tv;
 double g_tvMode = 0;                     // the menu's number (not kept between games)
@@ -115,6 +121,39 @@ void tvAim(Natives& n, int cam, const Entity& veh, const wb::cam::Vec& local) {
     vcells(local, a, b);
     n.run(kPointCamAtEntity, {icell(cam), veh.a, veh.b, a, b, 1});
 }
+// By hand. The shake itself is the game's own, which goes with every picture and not with the script.
+void tvShake(Natives& n, int cam, double strength) {
+    TvCam& c = g_tv;
+    if (!n.has(kShakeCam)) { c.shaken = 0; return; }
+    strength *= g_cfg.cam.phoneShake / 100.0;
+    if (strength <= 0.01 || c.shaken == 0) return;
+    static const uint32_t kHand = joaat("HAND_SHAKE");
+    n.run(kShakeCam, {icell(cam), kHand, fcell(strength)});
+    if (c.shaken < 0) c.shookAt = GetTickCount64();
+}
+void tvShakeCheck(Natives& n) {
+    TvCam& c = g_tv;
+    if (c.shaken >= 0 || !c.shookAt || GetTickCount64() - c.shookAt < 300 || !n.has(kCamShakes)) return;
+    const uint64_t* r = n.run(kCamShakes, {icell(c.cam)});
+    c.shaken = r && (r[0] & 0xFF) ? 1 : 0;
+    log(c.shaken ? L"Phone camera: the game shakes it." : L"Phone camera: the game has no such shake; done here instead.");
+}
+wb::cam::Vec tvEyes() {
+    const auto& k = g_cockpit;
+    return k.learned ? k.learnedEye : k.headEyeSet ? k.headEye : k.eyeSet ? k.seatEye : wb::cam::Vec{-0.35, -0.15, 0.75};
+}
+bool tvUpright() { return g_cfg.replay.phoneUpright && replay::active(); }
+double tvPhoneZoom(double away) { return wb::tv::zoomFor(away, g_cfg.cam.tvZoom) * (tvUpright() ? 1.5 : 1.0); }
+double tvLookFov(const wb::tv::Look& l) { return tvUpright() ? std::min(78.0, l.fov * 1.3) : l.fov; }
+void tvSeat(Natives& n, int cam, const Entity& veh, const wb::tv::Look& l) {
+    uint64_t a, b;
+    vcells(l.eye, a, b);
+    n.run(kAttachCamToEntity, {icell(cam), veh.a, veh.b, a, b, 1});
+    tvAim(n, cam, veh, l.target);
+    n.run(kSetCamFov, {icell(cam), fcell(tvLookFov(l))});
+    if (n.has(kSetCamNearClip)) n.run(kSetCamNearClip, {icell(cam), fcell(0.05)});
+    tvShake(n, cam, 0.7);
+}
 double tvDroneFov() { return 56 - g_cfg.cam.tvZoom * 0.18; }
 
 // The next shot, on the screen at once: a new camera takes over and the old one goes.
@@ -125,7 +164,11 @@ bool tvCut(Natives& n, const Entity& veh, const wb::tv::Car& car, wb::tv::Kind k
     c.zoom = {};
     double fov = 45;
     wb::cam::Vec at = eye;
-    if (standing(kind)) fov = c.zoom.step(zoomFor(wb::cam::length(car.pos - eye), g_cfg.cam.tvZoom), 0);
+    const Look l = look(c.look, tvEyes());
+    c.hand = {};
+    if (kind == kHand) fov = c.hand.zoom(tvPhoneZoom(wb::cam::length(car.pos - eye)), 0);
+    else if (kind == kSeat) { fov = tvLookFov(l); at = car.pos; c.lookFor = 0; }
+    else if (standing(kind)) fov = c.zoom.step(zoomFor(wb::cam::length(car.pos - eye), g_cfg.cam.tvZoom), 0);
     else if (flying(kind)) { fov = tvDroneFov(); c.offset = eye - car.pos; }
     else { fov = m.fov; at = car.pos; ++c.order.mounts; }
     const int cam = tvMake(n, at, fov);
@@ -135,7 +178,9 @@ bool tvCut(Natives& n, const Entity& veh, const wb::tv::Car& car, wb::tv::Kind k
         vcells(m.eye, a, b);
         n.run(kAttachCamToEntity, {icell(cam), veh.a, veh.b, a, b, 1});
         tvAim(n, cam, veh, m.target);
-    } else {
+    } else if (kind == kSeat) tvSeat(n, cam, veh, l);
+    else {
+        if (kind == kHand) tvShake(n, cam, 0.7 * std::clamp(fov / 45, 0.35, 1.0));
         if (flying(kind)) tvHang(n, cam, veh, car.pos, c.offset);
         tvAim(n, cam, veh, {0, 0, c.body.top * 0.35});
     }
@@ -150,7 +195,7 @@ bool tvCut(Natives& n, const Entity& veh, const wb::tv::Car& car, wb::tv::Kind k
     c.since = c.rayAt = c.glideAt = c.checkAt = GetTickCount64();
     if (++c.shots <= 40)
         log(fmt(L"TV cameras: shot %d, %hs%ls%hs, %.0f m from the car, field of view %.0f.", c.shots, kKindNames[kind], kind == kMount ? L": " : L"", kind == kMount ? m.name : "",
-                kind == kMount ? wb::cam::length(m.eye) : wb::cam::length(eye - car.pos), fov));
+                kind == kMount ? wb::cam::length(m.eye) : kind == kSeat ? 0.0 : wb::cam::length(eye - car.pos), fov));
     return true;
 }
 void tvNext(int mode) { TvCam& c = g_tv; c.pending = true; c.stopgap = false; c.attempt = 0; c.want = c.order.next(mode); c.side = c.order.side; }
@@ -191,15 +236,41 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
         }
         const Kind kind = c.shot.kind;
         const wb::cam::Vec eye = standing(kind) ? c.shot.eye : pos + c.offset;
-        if (kind == kMount) c.seen = 1;
+        tvShakeCheck(n);
+        if (kind == kMount || kind == kSeat) c.seen = 1;
         else if (now - c.rayAt >= 150) { c.rayAt = now; c.seen = tvClear(n, eye, roof, veh); }
         const double longest = c.stopgap ? std::min(4.0, double(g_cfg.cam.tvShot)) : double(g_cfg.cam.tvShot);
         const Shot::End end = c.shot.step(car, c.seen, world, longest);
-        if (end && !c.pending && !g_menuOpen) {
+        if (end && !c.pending && !g_menuOpen && kind != kSeat) {
             if (c.shots <= 40) log(fmt(L"TV cameras: next (%hs, after %.1f s).", kEndNames[end], c.shot.age));
             tvNext(mode);
         }
-        if (standing(kind)) {
+        if (kind == kSeat) {
+            // To the next thing worth filming: the game turns the phone there, smoothly.
+            const Look l = look(c.look, tvEyes());
+            if ((c.lookFor += world) > l.seconds && !g_menuOpen && pace > 0) {
+                ++c.look;
+                const Look to = look(c.look, tvEyes());
+                c.lookFor = 0;
+                if (n.has(kSetCamActiveWithInterp)) {
+                    if (c.spare < 0) c.spare = tvMake(n, pos, tvLookFov(to));
+                    if (c.spare >= 0) {
+                        tvSeat(n, c.spare, veh, to);
+                        n.run(kSetCamActiveWithInterp, {icell(c.spare), icell(c.cam), 650, 1, 1});
+                        std::swap(c.cam, c.spare);
+                        c.fovSet = tvLookFov(to);
+                    }
+                } else tvCut(n, veh, car, kSeat, pos);
+            }
+        } else if (kind == kHand) {
+            const double fov = c.hand.zoom(tvPhoneZoom(wb::cam::length(pos - c.shot.eye)), dt);
+            if (std::fabs(fov - c.fovSet) > 0.02) { n.run(kSetCamFov, {icell(c.cam), fcell(fov)}); c.fovSet = fov; }
+            const wb::cam::Vec off = c.hand.step(c.shot.eye, pos, dt, c.shaken == 0 ? 0.5 * g_cfg.cam.phoneShake / 100.0 : 0.0);
+            wb::cam::Vec l;
+            uint64_t a, b;
+            vcells(pos + off, a, b);
+            if (vecOf(n.run(kGetOffsetGivenWorld, {veh.a, veh.b, a, b}), l)) tvAim(n, c.cam, veh, l + wb::cam::Vec{0, 0, c.body.top * 0.35});
+        } else if (standing(kind)) {
             const double fov = c.zoom.step(zoomFor(wb::cam::length(pos - c.shot.eye), g_cfg.cam.tvZoom), dt);
             if (std::fabs(fov - c.fovSet) > 0.02) { n.run(kSetCamFov, {icell(c.cam), fcell(fov)}); c.fovSet = fov; }
         } else if (flying(kind)) {
@@ -234,7 +305,7 @@ void tvTick(Natives& n, const Entity& veh, int mode, bool clear, const wb::cam::
     if (!c.pending) return;
 
     // The next one. The shot before it stays on until a place is found.
-    if (c.want == kMount) { if (!tvCut(n, veh, car, kMount, pos)) { g_tvMode = 0; tvHide(n); toast("TV cameras: the game gave no camera"); } return; }
+    if (c.want == kMount || c.want == kSeat) { if (!tvCut(n, veh, car, c.want, pos)) { g_tvMode = 0; tvHide(n); toast("TV cameras: the game gave no camera"); } return; }
     if (flying(c.want)) {
         for (bool near_ : {false, true}) {          // closer where the wide one has something in the way (a tunnel, trees)
             const wb::cam::Vec at = pos + c.drone.offset(c.want, c.body, near_, c.side);

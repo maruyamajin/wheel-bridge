@@ -123,7 +123,7 @@ uintptr_t boneRecord(Natives& n, const Entity& ped, const char* name, const wb::
 // taken from the driver's eyes and ours isn't on. Looked at ten times a second;
 // half a second to believe it, a quarter to give it up.
 bool g_othersFp = false;
-bool firstPerson() { return g_cockpit.rendering || g_record.cam >= 0 || g_othersFp; }
+bool firstPerson() { return g_cockpit.rendering || g_record.cam >= 0 || g_othersFp || (g_tv.rendering && g_tv.shot.kind == wb::tv::kSeat && !g_tv.still); }
 void othersTick(Natives& n, const Entity& veh, bool driving) {
     static uint64_t next = 0, since = 0, gone = 0;
     const uint64_t now = GetTickCount64();
@@ -745,8 +745,11 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     s.last = now;
     place(n, veh, ped);
     // First person only: outside, the game animates its driver.
-    const bool here = (firstPerson() || c.driverStill) && !g_wheelPaused.load() && !g_hudBlocked.load() && !g_phoneUp.load() && g_wheelConnected.load();
-    const double deg = wb::probe::g_wheelDeg.load() + wb::probe::g_wheelShake.load();
+    const bool film = replaylink::rim.load();          // a replay: the wheel, pedals and gears of the drive
+    const bool here = (firstPerson() || c.driverStill) && (film || (!g_wheelPaused.load() && g_wheelConnected.load() && !replaylink::on.load())) && !g_hudBlocked.load() && !g_phoneUp.load();
+    const bool manual = film ? replaylink::byHand.load() : g_manualActive.load();
+    const float gasIn = film ? replaylink::gas.load() : g_padThrottle.load(), brakeIn = film ? replaylink::brake.load() : g_padBrake.load(), clutchIn = film ? 0.0f : g_clutchPct.load();
+    const double deg = wb::probe::shownDeg();
     const bool arms = c.driverHands || c.driverStick;
     const bool use[kLimbs] = {arms && s.fingers, arms && s.fingers, c.driverFeet, c.driverFeet};
     bool have[kLimbs]{};
@@ -804,14 +807,15 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     // The gear stick: from the clutch going down, or a gear change, to just after.
     int gear = g_heldGearNo.load();
     if (gear == -2) gear = g_gearShown.load();
+    if (film && replaylink::gear.load() >= 0) gear = replaylink::gear.load();
     if (gear != s.gear) { if (s.gear != -99) s.gearAt = now; s.gear = gear; }
     const bool placed = s.placed;
-    const bool shifting = c.driverStick && s.haveStick && placed && g_manualActive.load() && here &&
-                          (now - s.gearAt < 450 || g_clutchPct.load() > 50.0f);
+    const bool shifting = c.driverStick && s.haveStick && placed && manual && here &&
+                          (now - s.gearAt < 450 || clutchIn > 50.0f);
     if (placed && have[kArmL] && have[kArmR])
         s.stickArm = std::fabs(dot(limb[kArmL].root - s.stick, s.right)) < std::fabs(dot(limb[kArmR].root - s.stick, s.right)) ? kArmL : kArmR;
     s.onStick = toward(s.onStick, shifting ? 1 : 0, dt / 0.16);
-    s.paddles.step(gear, c.driverStick && placed && !s.haveStick && g_manualActive.load() && here, dt);
+    s.paddles.step(gear, c.driverStick && placed && !s.haveStick && manual && here, dt);
 
     const bool busy[2] = {s.stickArm == kArmL && s.onStick > 0, s.stickArm == kArmR && s.onStick > 0};
     const Hand::State was[2] = {s.grip.hand[0].state, s.grip.hand[1].state};
@@ -923,7 +927,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
     }
 
     // The feet.
-    s.feet.step(here ? g_padThrottle.load() : 0, here ? g_padBrake.load() : 0, here ? g_clutchPct.load() / 100.0 : 0, dt);
+    s.feet.step(here ? gasIn : 0, here ? brakeIn : 0, here ? clutchIn / 100.0 : 0, dt);
     for (int l : {kLegL, kLegR}) {
         s.w[l] = toward(s.w[l], here && have[l] && placed ? 1 : 0, dt / 0.25);
         if (!have[l] || !placed) s.w[l] = 0;
@@ -942,7 +946,7 @@ void tick(Natives& n, const Entity& veh, const Entity& ped, bool driving) {
         s.logAt = now;
         log(fmt(L"Driver animation: first person %d, wheel %.0f deg; hands %.0f / %.0f deg round, let go %d times; stick %.0f%%; pedals %.0f / %.0f / %.0f%%; ours: %.0f %.0f %.0f %.0f%%.",
                 int(here), deg, s.grip.hand[0].angle, s.grip.hand[1].angle, s.lets, s.onStick * 100,
-                double(g_padThrottle.load()) * 100, double(g_padBrake.load()) * 100, double(g_clutchPct.load()), s.w[0] * 100, s.w[1] * 100, s.w[2] * 100, s.w[3] * 100));
+                double(gasIn) * 100, double(brakeIn) * 100, double(clutchIn), s.w[0] * 100, s.w[1] * 100, s.w[2] * 100, s.w[3] * 100));
     }
 }
 }  // namespace driverpose

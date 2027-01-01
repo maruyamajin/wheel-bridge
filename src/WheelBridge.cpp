@@ -561,6 +561,7 @@ struct Config {
         bool insideHint = false;       // tell the game our camera is inside the car (cabin lighting, test)
         double recordCut = 0;          // recording views: cut to the next one every so many seconds, 0 = stay
         bool recordHideHud = false;    // no Wheel Bridge HUD while a recording view shows
+        double phoneShake = 100;          // the phone cameras: how much the hands shake (%)
         double tvShot = 9, tvZoom = 50;   // TV cameras: the longest a shot lasts (s), how close it zooms (%)
         double motionBlur = 0;         // the cockpit camera's motion blur, % (the game's blur haze at speed)
         bool hideDriver = true;       // hide the whole driver while the cockpit camera shows
@@ -586,6 +587,7 @@ struct Config {
         bool sky = true;               // the time of day and the weather of then
         bool hideMap = true;           // no minimap while it runs
         bool damage = true;            // the car's damage comes when it came
+        bool phoneUpright = false;           // a phone held upright: the sides of the picture are black
         bool ghostStays = false;             // a faster run doesn't take the ghost's place
         double ghostStart = 0;               // GhostBattle.h: Start
         bool ghostSolid = true;              // you can hit it (and it doesn't care)
@@ -695,6 +697,9 @@ namespace replay {                       // Replay.inl
 bool active();                           // a replay is on
 bool filming();                          // nothing of ours in the picture
 bool moving();                           // its car is being put somewhere, behind a black screen
+int inside();                            // a recording view it shows, 1.. (0: none)
+void nextInside();
+void noInside();
 double pace();                           // how fast it runs: 1, slower, 0 paused
 wb::cam::Vec line(double t, wb::cam::Vec* heading);   // where it will be, so many seconds from now
 wb::cam::Vec speed();
@@ -1676,6 +1681,7 @@ void loadConfig(Config& c = g_cfg) {
     c.cam.insideHint = iniBool(L"Camera", L"CabinLighting", false);
     c.cam.recordCut = std::clamp(iniDouble(L"Camera", L"RecordCut", 0.0), 0.0, 60.0);
     c.cam.recordHideHud = iniBool(L"Camera", L"RecordHideHud", false);
+    c.cam.phoneShake = std::clamp(iniDouble(L"Camera", L"PhoneShake", 100.0), 0.0, 200.0);
     c.cam.tvShot = std::clamp(iniDouble(L"Camera", L"TvShot", 9.0), 3.0, 60.0);
     c.cam.tvZoom = std::clamp(iniDouble(L"Camera", L"TvZoom", 50.0), 0.0, 100.0);
     c.cam.motionBlur = std::clamp(iniDouble(L"Camera", L"MotionBlur", 0.0), 0.0, 100.0);
@@ -1683,6 +1689,7 @@ void loadConfig(Config& c = g_cfg) {
     c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
     c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
     c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
+    c.replay.phoneUpright = iniBool(L"Replay", L"PhoneUpright", false);
     c.replay.ghostStays = iniBool(L"Replay", L"GhostStays", false);
     c.replay.ghostStart = std::round(std::clamp(iniDouble(L"Replay", L"GhostStart", 0.0), 0.0, wb::battle::kStarts - 1.0));
     c.replay.ghostSolid = iniBool(L"Replay", L"GhostContact", true);
@@ -1836,6 +1843,8 @@ std::atomic<int> gear{-1};                          // 0 reverse, 1.. forward, -
 std::atomic<uint64_t> at{0};
 std::atomic<int> presses{0};                        // the "Replay" button
 std::atomic<uint64_t> car{0};                       // the car's own object, checked this tick (0: not known)
+std::atomic<bool> rim{false};                       // the wheel, hands and feet inside are those of the drive
+std::atomic<bool> rimKnown{false}, byHand{false};   // it has them; its gears were shifted by hand
 std::atomic<bool> byWheel{false};                   // the last of its keys came from the wheel
 }
 bool replayToPad(uint64_t now) {
@@ -7499,6 +7508,8 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Car radar", "A spotter like in sim racing: cars around you within 20 m, seen from above, and an orange glow on the side where one is alongside."},
     {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
     {"Recording view", "A fixed camera inside the car for filming, on top of any view you drive in: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat or dashboard. Map Next recording view to a button to switch while you drive. Always off when the game starts."},
+    {"Phone: shaky hands", "For the cameras Phone by the road and Phone in the car: how much the hands of whoever is filming shake. 0 = a steady phone."},
+    {"Phone held upright", "In a replay the phone cameras film upright (9:16), with black sides, as for Shorts, Reels and TikTok: cut the middle out of your recording."},
     {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
     {"Replay", "Your last minutes of driving once more, with your own car on the real road, filmed by the TV cameras."},
@@ -8133,6 +8144,7 @@ void buildMenu() {
         tog("Time and weather of then", L"Replay", L"TimeAndWeather", &c.replay.sky),
         sub("Filming"),
         num("Filmed by", L"Replay", L"Camera", &c.replay.camera, 1, 0, wb::tv::kModes - 1, 1, "", 0),
+        tog("Phone held upright", L"Replay", L"PhoneUpright", &c.replay.phoneUpright),
         tog("Hide the minimap", L"Replay", L"HideMinimap", &c.replay.hideMap),
         head("Camera"),
         sub("Camera settings"),
@@ -8169,6 +8181,7 @@ void buildMenu() {
         num("TV cameras", L"", L"", &g_tvMode, 1, 0, wb::tv::kModes - 1, 1, "", 0),
         num("Longest TV shot", L"Camera", L"TvShot", &c.cam.tvShot, 1, 3, 60, 1, " s", 0),
         num("TV zoom", L"Camera", L"TvZoom", &c.cam.tvZoom, 1, 0, 100, 5, "%", 0),
+        num("Phone: shaky hands", L"Camera", L"PhoneShake", &c.cam.phoneShake, 1, 0, 200, 10, "%", 0),
         sub("Recording views"),
         num("Recording view", L"", L"", &g_recordView, 1, 0, wb::cam::kRecordCount, 1, "", 0),
         num("Cut to the next view every", L"Camera", L"RecordCut", &c.cam.recordCut, 1, 0, 60, 1, " s", 0),
@@ -13132,6 +13145,7 @@ void cabinStickTick() {
     last = now;
     int gear = g_heldGearNo.load();
     if (gear == -2) gear = g_gearShown.load() == -2 ? -1 : g_gearShown.load();
+    if (replaylink::rim.load() && replaylink::gear.load() >= 0) gear = replaylink::gear.load();
     const auto spot = wb::cabin::stickSpot(gear, g_forwardGears.load());
     const double tgtF = spot.row * 13.0, tgtR = spot.col * 9.0;
     // Through neutral: across only while near the middle row, as in a gate.
@@ -13146,10 +13160,10 @@ void cabinStickTick() {
 // A controller drives (the wheel is paused, or there is none): the driver, the cabin
 // and the camera are left to the game. `Long`: for three seconds, so switching to
 // and fro doesn't look everything up again each time.
-bool padDrives() { return g_wheelPaused.load() || !g_wheelConnected.load() || replaylink::on.load(); }   // (in a replay the car's own inputs move them)
+bool padDrives() { return replaylink::on.load() ? !replaylink::rim.load() : g_wheelPaused.load() || !g_wheelConnected.load(); }   // (in a replay the car's own inputs move them)
 bool padDrivesLong() {
     static uint64_t since = 0;               // (script thread only)
-    if (!padDrives()) { since = 0; return false; }
+    if (!padDrives() || (replaylink::on.load() && replaylink::rimKnown.load())) { since = 0; return false; }
     const uint64_t now = GetTickCount64();
     if (!since) since = now;
     return now - since > 3000;
@@ -13377,7 +13391,7 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (!filming && replay::view(n, veh)) {                // the free camera of a replay, or a place set in it
         gamefp::release();
         if (c.cam >= 0) cockpitHide(n);
-        if (g_record.cam >= 0) recordHide(n);
+        if (g_record.cam >= 0) { if (g_tv.rendering) recordDrop(n); else recordHide(n); }
         if (g_track.open()) trackClose();
         c.takeover.reset();
         return;
@@ -13385,17 +13399,20 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (const int tv = tvWanted(); tv && !filming) {       // from outside: over any view, which comes back after it
         gamefp::release();
         if (c.cam >= 0) cockpitHide(n);
-        if (g_record.cam >= 0) recordHide(n);
         if (g_track.open()) trackClose();
         c.takeover.reset();
         float at[3]{};
-        if (!n.coords(veh, at)) { tvHide(n); return; }
+        if (!n.coords(veh, at)) { if (g_record.cam >= 0) recordHide(n); tvHide(n); return; }
         if (g_phoneUp.load()) c.phoneAt = now;
         const bool ours = (!n.has(kIsGameplayCamRendering) && !n.has(kIsCinematicCamRendering)) || flag(kIsGameplayCamRendering, {}) || flag(kIsCinematicCamRendering, {});
-        tvTick(n, veh, tv, !replay::moving() && !flag(kIsAimCamActive, {}) && !(c.phoneAt && now - c.phoneAt < 1000) && (g_tv.rendering || ours), {at[0], at[1], at[2]});
+        const bool free_ = !replay::moving() && !flag(kIsAimCamActive, {}) && !(c.phoneAt && now - c.phoneAt < 1000);
+        // (a recording view stays until the first picture from outside is there)
+        tvTick(n, veh, tv, free_ && (g_tv.rendering || g_record.rendering || ours), {at[0], at[1], at[2]});
+        if (g_record.cam >= 0) { if (g_tv.rendering) recordDrop(n); else if (!free_) recordHide(n); }
         return;
     }
-    if (g_tv.cam >= 0 || g_tv.rendering) tvHide(n);
+    const bool handOver = filming && replay::active() && g_tv.rendering && !replay::moving();      // from outside to inside without the game's picture between them
+    if (!handOver && (g_tv.cam >= 0 || g_tv.rendering)) tvHide(n);
     if (mode != wb::cam::kCockpit) gamefp::release();
     if (!filming && g_record.cam >= 0) recordHide(n);
     // With a saved calibration, native mode requires no camera calls.
@@ -13525,7 +13542,11 @@ void cockpitTick(Natives& n, const Entity& veh, const Entity& ped) {
     if (filming) {   // a recording view: over ours or the game's, which waits underneath
         if (c.cam >= 0) cockpitHide(n);
         if (g_track.open()) trackClose();
-        recordShow(n, veh, pos, eyeBase, filming, !aiming && !phone && (g_record.rendering || gameView));
+        recordShow(n, veh, pos, eyeBase, filming, !aiming && !phone && !replay::moving() && (g_record.rendering || handOver || gameView));
+        if (g_tv.cam >= 0 || g_tv.rendering) {
+            if (g_record.rendering) { tvDestroy(n, g_tv.cam); tvDestroy(n, g_tv.spare); g_tv.rendering = false; }
+            tvHide(n);
+        }
         return;
     }
     bool gameFp = false;

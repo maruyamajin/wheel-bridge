@@ -11,6 +11,10 @@
   - A red dot on the minimap, and a mark above the ghost with the metres between you. Out of the picture, an arrow says left or right. The finish has them too.
   - Times at a third and two thirds of the way, a score (You 2 : 1 Ghost), **Race again**, and if you like the next race by itself after 5 seconds.
   - Each of these can be switched off. **Empty road in a race** keeps new traffic away.
+- **Phone cameras** for replays and for driving (TV cameras, or **C** in a replay): your drive as somebody would film it with a phone.
+  - **Phone by the road:** hands that shake, follow the car a little late and zoom in steps. **Phone in the car:** the passenger films the road, your hands, the dashboard and you.
+  - **Phone: shaky hands** sets how much. **Phone held upright** films a replay in 9:16 with black sides, for Shorts, Reels and TikTok.
+- **Inside the car in a replay:** press **N** (or the steering wheel in the row of tools) for the eight recording views: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. **K** keeps one from that moment on, as with the other cameras. The steering wheel, hands and pedals move as they did in the drive, if it was driven with a wheel.
 - **cnf works** (confirmed with `ee424ca0e9`). The game there listens to another controller, as in Larp More Better, so the car's own pedals are pressed. It loads no mods by itself, so there is a small loader of our own for it in `extras/cnf`, and a zip for cnf with everything in its place.
 - **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.6 and older can't open replays saved from now on.
 - **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.

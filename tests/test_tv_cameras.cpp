@@ -48,6 +48,20 @@ int main() {
     {   // the zoom glides
         Zoom z; z.step(40, 0.03); assert(z.fov == 40); z.step(20, 0.03); assert(z.fov > 38 && z.fov < 40);
     }
+    {   // a phone in somebody's hands: late, catching up, never losing the car; the zoom in steps
+        for (double v : {5.0, 20.0, 45.0, 70.0}) for (double tick : {0.016, 0.032}) for (double shake : {0.0, 0.5}) {
+            Hand h; double most = 0, fovWas = 0, fovTo = 0, zoomJump = 0; int pulls = 0; bool first = true; const Vec eye{5.5, 0, 1.55};
+            for (double t = -6; t < 8; t += tick) {
+                const Vec car{0, v * t, 0.5}; const double far_ = length(car - eye), fov = h.zoom(zoomFor(far_, 50), tick); const double to = h.to;
+                const Vec off = h.step(eye, car, tick, shake); const double flat = std::hypot(car.x - eye.x, car.y - eye.y), ang = length(off) / flat;
+                assert(std::isfinite(off.x + off.y + off.z) && fov >= 10 && fov <= 58 && ang < 0.33 * fov * wb::cam::kDeg + 0.02);      // still in the picture
+                if (!first) { zoomJump = std::max(zoomJump, std::fabs(fov - fovWas) / tick); pulls += to != fovTo; } fovTo = to; fovWas = fov; first = false; most = std::max(most, ang);
+            }
+            assert(pulls >= 1 && pulls < 9 && zoomJump < 140 && (v < 10 || most > 0.02));
+            Hand s; double rest = 0; for (double t = 0; t < 5; t += tick) { s.zoom(30, tick); rest = std::max(rest, length(s.step(eye, {0, 30, 0.5}, tick, 0))); } assert(rest < 1e-9);
+        }
+        for (double x : {-0.37, 0.37, 0.0}) for (int i = 0; i < kLooks; ++i) { const Look l = look(i, {x, -0.15, 0.75}); assert(l.eye.x * (x < 0 || x == 0 ? 1 : -1) > 0 || x == 0); assert(length(l.target - l.eye) > 0.4 && l.fov > 30 && l.seconds > 2); }
+    }
     {   // whole drives, winding road: every shot has its time, nothing is lost for long, all kinds show
         for (double v : {6.0, 16.0, 35.0, 60.0}) for (int mode = kDirector; mode < kModes; ++mode) for (double tick : {0.016, 0.05}) {
             Car q; q.pos = {0, 0, 10}; double head = 0, t = 0; Order order; Shot s; int shots = 0; unsigned kinds = 0; double shortest = 99, longest = 0;
@@ -64,7 +78,7 @@ int main() {
                 assert(end != Shot::kLost && end != Shot::kFar);
                 if (end) { shortest = std::min(shortest, s.age); longest = std::max(longest, s.age); cut(); }
             }
-            assert(shots > 14 && shots < 110 && shortest > 2.1 && longest < 13.6);
+            assert(shots > (mode == kPhone ? 10 : 14) && shots < 110 && shortest > 2.1 && longest < 13.6);
             assert(mode != kDirector || kinds == 0x3F);
         }
     }
