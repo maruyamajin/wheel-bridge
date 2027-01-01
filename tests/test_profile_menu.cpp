@@ -13,6 +13,7 @@ static std::string g_out;
 template <class... A> static std::string fmt2(const char* f, A... a) { char b[200]; std::snprintf(b, sizeof(b), f, a...); return b; }
 static void tap(DWORD vk) { onKey(vk, 0, 0, FALSE, FALSE, FALSE, FALSE); onKey(vk, 0, 0, FALSE, FALSE, TRUE, TRUE); }
 static void draw(const char* shot = nullptr) {
+    if (shot && g_menuOpen) g_menuOpenedAt = hudSeconds() - 1;      // (past its fading in)
     g_drawn.clear();
     drawMenu();
     if (!shot || g_out.empty()) return;
@@ -78,8 +79,8 @@ int main(int argc, char** argv) {
     assert(!g_menuOpen && iniBool(L"Menu", L"GuideDone", false)); saveMenu(); g_menuDirty = false;
 
     // The page: first on the front page; one of the ready-made ones and back.
-    tap(VK_OEM_5); draw("menu-front"); assert(std::string(g_items[visibleItems().front()].label) == "Profiles");
-    g_menuSel = visibleItems().front(); tap(VK_RETURN); draw("profiles-1"); assert(g_hudApi.ok || sees("Racing ready"));
+    tap(VK_OEM_5); draw("menu-front"); assert(isModSwitch(visibleItems().front()) && std::string(g_items[visibleItems()[1]].label) == "Profiles" && !isModSwitch(g_menuSel));
+    g_menuSel = visibleItems()[1]; tap(VK_RETURN); draw("profiles-1"); assert(g_hudApi.ok || sees("Racing ready"));
     g_cfg.ffb.damper = 33; g_cfg.ffb.kerbKicks = 77; g_menuDirty = true; draw(); assert(std::string(itemValue(g_items[itemIndex("Racing ready")], false)) == "In use, changed");
     go("Drift ready"); tap(VK_RETURN); draw("profiles-2");
     assert(g_profileActive == "Drift ready" && std::string(g_items[g_menuSel].label) == "Drift ready" && g_cfg.feelPreset == 2 && std::wstring(g_carSection) == L"Preset.Futo");
@@ -138,14 +139,36 @@ int main(int argc, char** argv) {
         dsout::update(false, t); assert(!dsout::wanted); dsout::apply(t);
         assert(itemIndex("DualSense effects") >= 0 && groupIndexOf(itemIndex("DualSense")) == 0);
     }
-    {   // The switch: a row on the first page right after the folders, Ctrl + the menu key, kept in the ini.
-        g_menuOpen = false; g_guideStep = -1; g_category = g_group = -1; tap(VK_OEM_5); assert(g_menuOpen);
-        const auto rows = visibleItems(); int at = -1, folders = 0;
-        for (size_t i = 0; i < rows.size(); ++i) { if (g_items[rows[i]].label == g_modLabel) at = int(i); if (isGroup(rows[i])) folders = int(i); }
-        assert(at == folders + 1 && !g_modOff && std::string(g_modLabel) == "Wheel Bridge: On" && std::strlen(g_items[rows[at]].help) > 20);
-        g_menuSel = rows[at]; draw("menu-switch"); tap(VK_RETURN);
-        assert(g_modOff && std::string(g_modLabel) == "Wheel Bridge: Off" && iniBool(L"Menu", L"Off", false));
-        draw("menu-switch-off"); tap(VK_OEM_5); assert(!g_menuOpen);
+    {   // No text is left with a place that nobody knows, for any device; the last one pressed decides.
+        for (int h = 0; h < 3; ++h) {
+            g_inputHint = h;
+            for (const Item& it : g_items) if (it.help) { const std::string t = named(it.help); if (t.find('{') != t.npos) std::fprintf(stderr, "%s: %s\n", it.label, t.c_str()); assert(t.find('{') == t.npos); }
+            for (const auto& st : kGuide) { const GuidePreview pv(st); for (const char* l : pv.lines) if (l) assert(named(l).find('{') == std::string::npos); assert(named(pv.keys).find('{') == std::string::npos); }
+        }
+        g_menuOpen = false; g_guideStep = -1; g_category = g_group = -1; g_inputHint = 1; tap(VK_OEM_5); assert(g_inputHint == 0);
+        DIJOYSTATE2 gs{}; for (auto& v : gs.rgdwPOV) v = 0xFFFFFFFF; g_padVid = 0x054C; const uint64_t t = GetTickCount64();
+        padMenuTick(&gs, t); assert(g_inputHint == 0); gs.rgbButtons[4] = 0x80; padMenuTick(&gs, t + 10); assert(g_inputHint == 1); draw("menu-pad-sony");
+        tap(VK_SHIFT); assert(g_inputHint == 0); padMenuTick(&gs, t + 20); assert(g_inputHint == 0);          // (held on: not pressed again)
+        gs.rgbButtons[4] = 0; padMenuTick(&gs, t + 30); g_padVid = 0x045E; gs.rgdwPOV[0] = 18000; padMenuTick(&gs, t + 40); assert(g_inputHint == 2);
+        go("Replay gallery"); g_inputHint = 2; draw("menu-pad-xbox"); openMenuPage("Steering"); g_inputHint = 1; draw("menu-pad-page");
+        padMenuTick(nullptr, t); { std::lock_guard<std::mutex> lock(g_padKeyLock); g_padKeys.clear(); }
+        g_category = g_group = -1; g_menuOpen = true; tap(VK_OEM_5); assert(!g_menuOpen); g_padVid = 0;
+    }
+    {   // The switch: on top of the first page, like a phone's. Off: the rest is greyed and passed over, but for the replays.
+        g_menuOpen = false; g_guideStep = -1; g_category = g_group = -1; g_menuSel = 0; tap(VK_OEM_5); assert(g_menuOpen && !isModSwitch(g_menuSel) && !greyed(g_menuSel));
+        const auto rows = visibleItems(); assert(isModSwitch(rows[0]) && !g_modOff && std::strlen(g_items[rows[0]].help) > 20);
+        int gaps = 0; for (size_t k = 0; k < rows.size(); ++k) gaps += gapBefore(rows, int(k)); assert(gaps == 2);
+        draw("menu-on"); tap(VK_UP); assert(isModSwitch(g_menuSel)); draw("menu-switch");
+        tap(VK_RIGHT); assert(!g_modOff); tap(VK_LEFT); assert(g_modOff && iniBool(L"Menu", L"Off", false)); tap(VK_LEFT); assert(g_modOff); draw("menu-switch-off");
+        int lit = 0; for (int r : rows) lit += !greyed(r); assert(lit == 2);
+        tap(VK_DOWN); assert(std::string(g_items[g_menuSel].label) == "Replay gallery"); draw("menu-off-replays"); tap(VK_DOWN); assert(isModSwitch(g_menuSel)); tap(VK_UP); assert(!isModSwitch(g_menuSel));
+        g_menuSel = rows[1]; tap(VK_RETURN); assert(g_category < 0 && g_group < 0 && g_modOff);          // (a greyed row does nothing)
+        g_menuSel = g_groupFirst; tap(VK_RETURN); assert(g_group < 0);
+        for (int r : rows) if (!isModSwitch(r) && !greyed(r)) g_menuSel = r;
+        g_galleryAsked = false; tap(VK_RETURN); assert(g_galleryAsked && !g_menuOpen); g_galleryAsked = false;     // the gallery opens
+        g_menuSel = rows[1]; tap(VK_OEM_5); assert(g_menuOpen && isModSwitch(g_menuSel));                // opened again: on the switch
+        openMenuPage("Replay"); assert(g_category >= 0 && !greyed(g_menuSel)); draw(); tap(VK_BACK); assert(g_category < 0 && g_group < 0 && isModSwitch(g_menuSel));
+        tap(VK_RETURN); assert(!g_modOff && !iniBool(L"Menu", L"Off", true)); tap(VK_RETURN); assert(g_modOff); tap(VK_OEM_5); assert(!g_menuOpen);
         BYTE keys[256]{}; keys[VK_CONTROL] = 0x80; SetKeyboardState(keys);
         tap(VK_OEM_5); assert(!g_modOff && !g_menuOpen && !iniBool(L"Menu", L"Off", true));
         keys[VK_CONTROL] = 0; SetKeyboardState(keys); tap(VK_OEM_5); assert(g_menuOpen && !g_modOff); tap(VK_OEM_5);

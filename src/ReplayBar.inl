@@ -99,7 +99,7 @@ void bar(float shown) {
     auto keys = [&](std::initializer_list<std::pair<const char*, const char*>> list, float ky) { keysRow(list, 0.5f, ky, shown); };
     static const char* const kYes[] = {"Enter", "Cross", "A"};
     static const char* const kNo[] = {"Backspace", "Circle", "B"};
-    const int h = std::clamp(r.hints, 0, 2);
+    const int h = std::clamp(g_inputHint.load(), 0, 2);
     if (r.freeOn) {
         if (noted) themeText(g_note, 0.5f, 0.862f, 0.021f, 1, 0, shown);
         if (h == 0) keys({{"WASD", "move"}, {"Q / E", "down / up"}, {"Arrows", "look"}, {"Z / X", "zoom"}, {"Shift", "faster"}, {"K", "set it here"}, {"F", "back"}}, ty + 0.006f);

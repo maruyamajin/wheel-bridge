@@ -7,6 +7,9 @@
 - **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.
 - **No false "throttle doesn't respond" warning** in the moments when the game's own pedals can't be read.
 - **A second wheel mod** (new): Wheel Bridge notices when another mod with force feedback is loaded and says so in two short messages when you start driving. Two of them on one wheel work against each other. It goes by what a mod can do, not by a list of names. Switch it off with **Warn about a second wheel mod**.
+- **The on/off switch** sits at the top of the menu now and looks like one on a phone. Switched off, everything else in the menu is greyed.
+- **Replays work while Wheel Bridge is off:** your last minutes are still kept, and the replay gallery opens from the menu, the keyboard and the controller. The wheel stays let go meanwhile.
+- **Button names follow you:** the menu, its descriptions, the setup guide and the replay screens name the buttons of whatever you pressed last: keyboard, PlayStation or Xbox controller.
 - **Tequila** and **Suspect** are known by name, with their own help text for SDL3.
 
 ## 0.9.6-beta (2026-12-30)

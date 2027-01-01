@@ -45,7 +45,7 @@ You caught the slide, and all you saw was the dashboard. Now you can watch it fr
 | **Race yourself.** Your last run drives ahead of you as a see-through car, with the time between you. | Replay gallery → **Race it as a ghost** |
 | **Drive like you're on TV.** Trackside cameras, a drone and car mounts, live while you drive. | **View → Camera → TV cameras** |
 | **Hold a big drift.** The view stays with the slide, even when the car comes round to sideways. | **View → Camera → Head swing** |
-| **Take a break from the wheel.** Switch the whole mod off and play with your controller, without removing anything. | **Wheel Bridge: On / Off**, first page of the menu |
+| **Take a break from the wheel.** Switch the whole mod off and play with your controller, without removing anything. | The switch at the top of the menu |
 
 ![The replay gallery: saved drives as maps of the road, with details and actions on the right](docs/replay-gallery.jpg)
 
@@ -266,7 +266,7 @@ The first page has **Profiles**, the replay gallery and six folders, plus Save, 
 
 With **Show advanced settings** off, each page shows only its main settings.
 
-**Wheel Bridge: On / Off** on the first page switches the whole mod off without removing it, for example to play with a controller. **Ctrl + the menu key** does the same while you play.
+The **switch at the top of the menu** turns the whole mod off without removing it, for example to play with a controller. Everything else in the menu is greyed then, but replays still work. **Ctrl + the menu key** does the same while you play.
 
 - **Mouse:** click to change settings, and use **EDIT HUD** to drag the HUD around.
 - **Sharing a setup:** **Copy setup code** puts your tuning on the clipboard as a WB1 code. It doesn't include your bindings, strength or calibration.

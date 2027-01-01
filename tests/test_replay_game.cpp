@@ -199,6 +199,12 @@ int main() {
             e.second(false); w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);
         }
         rp::g_run.tape = tape;
+        // Switched off: replays and the gallery work all the same.
+        {
+            iniWrite(L"Menu", L"Off", L"1", iniFile().c_str()); g_modOff = true; start(4); assert(rp::active()); runFor(2); assert(rp::active()); press(VK_BACK); runFor(5); SAY("switched off: active %d off %d leaving %d phase %d\n", rp::active(), g_modOff.load(), rp::g_run.show.leaving(), int(rp::g_run.show.phase)); assert(!rp::active() && g_modOff.load());
+            g_galleryAsked = true; runFor(0.5); assert(g_galleryOpen.load()); g_galleryAsked = true; runFor(0.5); assert(!g_galleryOpen.load() && w.scale == 1); iniWrite(L"Menu", L"Off", L"0", iniFile().c_str()); g_modOff = false; rp::g_run.tape = tape;
+            w.car.pos = home; w.car.q = homeQ; w.car.vel = w.car.w = {}; runFor(1);
+        }
         // Wheel Bridge switched off while it runs: first out of it, then a second press switches it off.
         const V at = w.car.pos; const auto q = w.car.q; start(4); setModOff(true); assert(!g_modOff.load()); runFor(3); assert(!rp::active() && asBefore(at, q));
         // Unloaded (Insert): home at once.

@@ -129,7 +129,7 @@ void menu(const Mouse& m) {
         themeText(label,b.x+b.w/2,b.y+.010f,.018f,1,b.hit(m.x,m.y)?3:0);
         return (input.pressed&1) && b.hit(m.x,m.y);
     };
-    const bool layout=btn(button,"EDIT HUD   [H]");
+    const bool layout=!g_modOff.load()&&btn(button,"EDIT HUD   [H]");
     const bool top=g_category<0&&g_group<0;
     const bool goBack=btn(back,top?"CLOSE":"BACK");
     if(layout){startLayout();return;}
@@ -143,7 +143,7 @@ void menu(const Mouse& m) {
         const Rect b=row.box;
         if(!b.hit(m.x,m.y))continue;
         const auto& it=g_items[row.index];
-        if(it.kind==ItemKind::Sub||it.kind==ItemKind::Info)break;
+        if(it.kind==ItemKind::Sub||it.kind==ItemKind::Info||greyed(row.index))break;
         border(b,0x4CCDCB90);
         bool num=it.kind==ItemKind::Number;
         bool hud=it.section && (!wcscmp(it.section,L"HUD")||!wcscmp(it.section,L"Telemetry"));

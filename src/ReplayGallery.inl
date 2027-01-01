@@ -174,7 +174,6 @@ bool load(const Card& c, Loaded& l) {
 void open(Natives& n, float speed, bool again) {
     Run& r = g_run;
     if (g_galleryOpen.load() || r.show.on()) return;
-    if (g_modOff.load()) { toast("Wheel Bridge is off"); return; }
     if (g_hudBlocked.load() || flag(n, kCutscene, {}, false)) { if (!again) toast("Replays: not now"); return; }
     if (!n.has(kSetTimeScale) && std::fabs(speed) > 3) { toast("Replays: stop the car first"); return; }
     if (g_menuOpen) { if (g_menuDirty) { saveMenu(); rememberSaved(); g_menuDirty = false; } g_menuOpen = false; }
@@ -211,7 +210,7 @@ bool hold(Natives& n) {
     const uint64_t now = GetTickCount64();
     if (!g_hudBlocked.load() && !flag(n, kCutscene, {}, false)) r.blockedAt = 0;
     else if (!r.blockedAt) r.blockedAt = now;
-    if (g_modOff.load() || (r.blockedAt && now - r.blockedAt > 600)) g_galleryOpen.store(false);
+    if (r.blockedAt && now - r.blockedAt > 600) g_galleryOpen.store(false);
     if (!g_galleryOpen.load()) { close(n); return false; }
     setRate(n, 0);
     g_muteWanted.store(true);
@@ -554,7 +553,7 @@ void draw() {
     for (const Card& c : cards) bytes += c.bytes;
     if (count && where != kCompare) themeText(std::to_string(sel + 1) + " / " + std::to_string(count) + "    " + sizeText(bytes) + " saved", x1, 0.068f, 0.019f, 2, 1, k);
     g_ui.rect(x0, 0.108f, x1 - x0, 0.0018f, faded(0xFFFFFF22));
-    const int hint = std::clamp(g_run.hints, 0, 2);
+    const int hint = std::clamp(g_inputHint.load(), 0, 2);
     static const char* const kYes[] = {"Enter", "Cross", "A"};
     static const char* const kNo[] = {"Esc", "Circle", "B"};
     if (where == kCompare) { drawSides(k, hint); mouseTick(rows, shown, columns); return; }

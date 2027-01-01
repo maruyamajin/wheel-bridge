@@ -131,7 +131,8 @@ Vec speed() { return film().at(g_run.show.t()).vel; }
 void leave() { g_run.show.leave(); }
 void key(DWORD k, bool repeat) {
     if (repeat && k != VK_LEFT && k != VK_RIGHT) return;
-    g_run.hints = !g_keyFromPad ? 0 : g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2;
+    if (g_keyFromPad) g_inputHint.store(g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2);
+    g_run.hints = g_inputHint.load();
     std::lock_guard<std::mutex> lock(g_keyLock);
     if (g_keys.size() < 16) g_keys.push_back(g_keyFromPad ? k | kFromPad : k);
 }
