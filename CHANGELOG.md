@@ -14,6 +14,8 @@
 - **Your last drive is saved by itself.** It is written to a file while you drive, in the background, so it is still there after the game closed or crashed. The gallery shows it as **Last drive (autosave)**, with the drive before it. **Save the last drive by itself** in View > Replay switches it off.
 - **A replay brings its own car.** You no longer have to sit in the car of the drive: it is made as it was (model, paint, wheels and tuning are saved with the drive), you watch in it, and your own car waits for you. It works from on foot too. Replays saved before this have the model only.
 - **Race any ghost in any car.** The ghost comes in its own car.
+- **Engine sound** (View > Cabin > Sounds, off by default): an engine of our own over the game's, made from your car's real revs, throttle and load. 4 cylinders, boxer, 6, V8, V10 or V12, or chosen by the car. The exhaust crackles when you lift, and it is duller from inside the car. Made live, no sound files. The game's own engine stays: it has no volume of its own.
+- **Radio off** (same place): your car's radio is switched off and stays off.
 - **Racing hands** (on with the **Racing ready** profile, or View > Cabin > Racing hands): the driver's hands never let go of the wheel, as in a race car with short steering, and every gear is a pull at a paddle. As far as 100 degrees the wheel in the car turns exactly as yours, beyond that less and less, up to about 135. Only the picture.
 - **Phone cameras** for replays and for driving (TV cameras, or **C** in a replay): your drive as somebody would film it with a phone.
   - **Phone by the road:** hands that shake, follow the car a little late and zoom in steps. **Phone in the car:** the passenger films the road, your hands, the dashboard and you.

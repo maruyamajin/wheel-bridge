@@ -42,6 +42,7 @@
 #include "TorqueCurve.h"
 #include "TripComputer.h"
 #include "TurboSound.h"
+#include "EngineSound.h"
 #include "TrueSteer.h"
 #include "RecordViews.h"
 #include "TvCameras.h"
@@ -470,6 +471,8 @@ struct Config {
     FfbConfig ffb;
     bool logRawAxes = false;
     double cabinVolume = 0;
+    double engineVolume = 0, engineKind = 0, engineCrackle = 50;   // our own engine sound: %, which engine (EngineSound.h), crackles on a lifted foot %
+    bool radioOff = false;       // the car's radio is switched off and stays so
     double turboVolume = 0;      // turbo sounds, 0..100, 0 = off
     double wheelShake = 100;     // percent: how much the forces shake the wheel in the car
     bool raceHands = false;      // the driver never lets go of the wheel, and shifts with paddles only
@@ -682,6 +685,8 @@ std::atomic<uint64_t> g_directAt{0};
 std::atomic<float> g_autoShift{0};       // this car's shift point in this gear, % of the redline; 0 = not learned
 std::atomic<float> g_engineLoad{0};      // torque as a part of the rated torque
 std::atomic<uint64_t> g_engineLoadAt{0};
+bool g_heardInside = false;               // script thread: the camera is in the cabin (for the engine sound)
+struct EngineHeard { std::atomic<float> volume{0}, crackle{0}, revs{0}, redline{0}, throttle{0}, load{0}; std::atomic<int> kind{0}; std::atomic<bool> inside{false}; std::atomic<uint64_t> at{0}; } g_engineHeard;
 std::atomic<float> g_turboBoost{-1}, g_turboRevs{0}, g_turboBlow{0}, g_turboVolume{0};
 std::atomic<uint64_t> g_turboAt{0};      // last heard: a turbo car, driving, nothing in the way
 void resetTrip();                        // EngineDash.inl
@@ -1570,6 +1575,10 @@ void loadConfig(Config& c = g_cfg) {
     c.wheelRotation = std::clamp(iniDouble(L"Steering", L"WheelRotation", 900), 90.0, 2700.0);
     c.logRawAxes = iniBool(L"Debug", L"LogRawAxes", false);
     c.cabinVolume = pct(L"Cabin", L"Volume", 0);
+    c.engineVolume = pct(L"Cabin", L"EngineVolume", 0);
+    c.engineKind = std::clamp(std::round(iniDouble(L"Cabin", L"EngineKind", 0.0)), 0.0, double(wb::engine::kKinds - 1));
+    c.engineCrackle = pct(L"Cabin", L"EngineCrackle", 50);
+    c.radioOff = iniBool(L"Cabin", L"RadioOff", false);
     c.turboVolume = pct(L"Cabin", L"TurboVolume", 0);
     c.soundShift = iniBool(L"Cabin", L"ShiftBeep", false);
     c.soundGrind = iniBool(L"Cabin", L"GearGrind", true);
@@ -7565,6 +7574,10 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Fuel gauge", "The car's own tank on the speedometer. The pump turns red when it is nearly empty. Not shown in a vehicle without a tank."},
     {"Overheat light at", "A thermometer flashes on the speedometer from this engine temperature. Engines run at 70 to 105 C."},
     {"Shift light for each car", "The shift light, the shift beep and the shift point come from this car's own torque and gears: when the next gear would pull harder. It needs one or two full-throttle runs to the redline; until then, and when this is off, Shift light at is used."},
+    {"Engine sound", "An engine of our own, over the game's: it follows the real revs, throttle and load of your car, and is duller inside than outside. Its own volume, try 40%. 0 = off. The game's engine can't be turned down by itself."},
+    {"Engine", "Which engine is heard. By the car: chosen from how high your car revs and how hard it pulls, as the game doesn't say how many cylinders it has."},
+    {"Exhaust crackle", "How much the exhaust crackles when you lift at high revs. Part of Engine sound."},
+    {"Radio off", "Your car's radio is switched off as you get in and stays off, also when you press the radio button."},
     {"Turbo sounds", "A spool whistle and the blow-off when you lift, following the game's real boost. Only in cars that have a turbo. 0 = off."},
     {"Driving tips", "Pop-up tips while driving: clutch in to start, stalled, engine struggling, didn't start. Off by default."},
     {"Driver sits still", "None of the game's own driver animation, in every view: no arm on the window, no leaning, no looking about, no crash moves. Only the hands and feet you turn on below still move. In a new car it starts once both hands are on the wheel."},
@@ -8235,6 +8248,10 @@ void buildMenu() {
         num("Sound volume", L"Cabin", L"Volume", &c.cabinVolume, 1, 0, 100, 5, "%", 0),
         tog("Shift beep", L"Cabin", L"ShiftBeep", &c.soundShift),
         tog("Gear grind", L"Cabin", L"GearGrind", &c.soundGrind),
+        num("Engine sound", L"Cabin", L"EngineVolume", &c.engineVolume, 1, 0, 100, 5, "%", 0),
+        num("Engine", L"Cabin", L"EngineKind", &c.engineKind, 1, 0, wb::engine::kKinds - 1, 1, "", 0),
+        num("Exhaust crackle", L"Cabin", L"EngineCrackle", &c.engineCrackle, 1, 0, 100, 10, "%", 0),
+        tog("Radio off", L"Cabin", L"RadioOff", &c.radioOff),
         num("Turbo sounds", L"Cabin", L"TurboVolume", &c.turboVolume, 1, 0, 100, 5, "%", 0),
         tog("Indicator ticks", L"Cabin", L"Indicators", &c.soundTick),
         tog("Game notifications", L"Cabin", L"GameNotices", &c.gameNotices),
@@ -8680,6 +8697,7 @@ std::string itemValue(const Item& it, bool learning) {
     if (it.value == &g_cfg.replay.camera) { const int m = std::clamp(static_cast<int>(std::lround(g_cfg.replay.camera)), 0, wb::tv::kModes - 1); return m ? wb::tv::kModeNames[m] : "Your own view"; }
     if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
     if (it.value == &g_savedPick) return g_savedNames.empty() ? "None" : g_savedNames[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(g_savedPick)), 0, static_cast<int>(g_savedNames.size()) - 1))];
+    if (it.value == &g_cfg.engineKind) return wb::engine::kKindNames[std::clamp(static_cast<int>(std::lround(g_cfg.engineKind)), 0, wb::engine::kKinds - 1)];
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -15031,6 +15049,7 @@ void bindingClaimsTick() {
 
 void cabinTick() {
     g_turboVolume.store(static_cast<float>(g_cfg.turboVolume / 100.0));
+    g_engineHeard.volume.store(static_cast<float>(g_cfg.engineVolume / 100.0)); g_engineHeard.crackle.store(static_cast<float>(g_cfg.engineCrackle / 100.0));
     bindingClaimsTick();
     static HMODULE hook=GetModuleHandleW(L"ViceHook.dll");
     static auto claim=proc<int(*)(HMODULE,const char*,const int*,int,const char*)>(hook,"inputClaim");
@@ -15249,6 +15268,34 @@ const std::vector<NearVehicle>& nearVehicles(Natives& n, const float (&at)[3], i
         else if (d<=25) near_.push_back({s.e,{q[0],q[1],q[2]},d});
     }
     return near_;
+}
+
+// "Radio off": switched off as you get in and whenever it comes on again; silent besides, for a
+// car whose radio can't be switched off.
+constexpr uint64_t kRadioIsOn = 0x2D6C7D8A73506B74ull;     // VI_IS_ENTITY_RADIO_ON (vehicle, 0)
+constexpr uint64_t kRadioOffNow = 0xE762788D92177600ull;   // VI_TURN_OFF_ENTITY_RADIO (vehicle, at once)
+constexpr uint64_t kRadioLoud = 0x3ABE57D595F9AD3Full;     // VI_SET_ENTITY_RADIO_VOLUME (vehicle, 0..1, 0)
+void radioTick(Natives& n, const Entity& car, bool replaying) {
+    static Entity quiet{};                                 // the one we made silent
+    static uint64_t next = 0, since = 0;
+    static int said = 0;
+    g_heardInside = driverpose::firstPerson();
+    if (replaying) return;                                 // a replay sees to it itself
+    const uint64_t now = GetTickCount64();
+    if (!g_cfg.radioOff || !car.valid()) {
+        if (quiet.valid() && car == quiet && n.has(kRadioLoud)) n.run(kRadioLoud, {car.a, car.b, fcell(1), 0});
+        quiet = {}; next = 0;
+        return;
+    }
+    if (!(car == quiet)) { quiet = car; since = now; next = 0; }
+    if (now < next) return;
+    next = now + (now - since < 5000 ? 60 : 300);          // (it comes on a moment after you got in)
+    bool on = true;
+    if (n.has(kRadioIsOn)) { const uint64_t* r = n.run(kRadioIsOn, {car.a, car.b, 0}); on = r && (r[0] & 0xFF); }
+    if (!on) return;
+    if (n.has(kRadioOffNow)) n.run(kRadioOffNow, {car.a, car.b, 1});
+    if (n.has(kRadioLoud)) n.run(kRadioLoud, {car.a, car.b, fcell(0), 0});
+    if (said < 3) { ++said; log(L"Radio: switched off."); }
 }
 
 // How big a car is, asked once for each model.
@@ -16471,6 +16518,7 @@ void scriptMain() {
             driverpose::othersTick(natives, camVeh, driving);
             driverpose::headTick(natives, ped, driving); part(2);
             driverpose::tick(natives, camVeh, ped, driving); part(3);
+            radioTick(natives, camVeh, replaying);
             radarTick(natives, camVeh); part(4);
             simhubTick(natives, replaying ? Entity{} : camVeh, speed); part(5);
             nativeSwingTick(natives, camVeh, camStart);

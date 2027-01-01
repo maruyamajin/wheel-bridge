@@ -107,6 +107,7 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
         g_autoShift.store(0);
         g_engineLoadAt.store(0);
         g_turboAt.store(0);
+        g_engineHeard.at.store(0);
         return;
     }
     if (!(veh == d.car)) {
@@ -207,6 +208,16 @@ void engineDashTick(const Entity& veh, bool driving, double speed) {
     g_turboBoost.store(static_cast<float>(boost));
     g_turboRevs.store(static_cast<float>(revs));
     if (heard) g_turboAt.store(now);
+
+    // Our own engine sound. (An electric car has no idle, and nothing to hear.)
+    auto& h = g_engineHeard;
+    h.redline.store(static_cast<float>(g.redline)); h.revs.store(static_cast<float>(e.speed));
+    h.throttle.store(static_cast<float>(std::clamp(double(e.throttle), 0.0, 1.0)));
+    h.load.store(static_cast<float>(e.ratedTorque > 1 ? std::clamp(e.torque / e.ratedTorque, 0.0, 1.0) : 0.0));
+    const int want = static_cast<int>(std::lround(g_cfg.engineKind));
+    h.kind.store(want ? want : static_cast<int>(wb::engine::choose(g.redline * 9.5493, e.ratedTorque)));
+    h.inside.store(g_heardInside);
+    if (g.idle > 30 && !g_hudBlocked.load() && !g_phoneUp.load()) h.at.store(now);
 }
 
 // "Reset trip" in the menu.
@@ -306,7 +317,7 @@ HANDLE g_turboThread = nullptr;                  // wheel thread
 std::atomic<bool> g_turboStop{false};
 
 struct WaveOut {
-    static constexpr int kBuffers = 6, kSamples = 768;   // 104 ms at 44.1 kHz: rides out a busy moment in the game
+    static constexpr int kBuffers = 6, kSamples = 512;   // 70 ms at 44.1 kHz: rides out a busy moment in the game
     HMODULE dll{};
     decltype(&waveOutOpen) open_{}; decltype(&waveOutClose) close_{}; decltype(&waveOutReset) reset_{}; decltype(&waveOutWrite) write_{};
     decltype(&waveOutPrepareHeader) prepare_{}; decltype(&waveOutUnprepareHeader) unprepare_{};
@@ -352,13 +363,21 @@ DWORD WINAPI turboThread(LPVOID module) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     static WaveOut out;                          // one thread at a time
     wb::TurboSynth synth;
+    static wb::engine::Synth motor;
     uint64_t quietAt = 0, triedAt = 0;
     bool logged = false;
-    float mono[WaveOut::kSamples];
-    while (!g_turboStop.load() && g_turboVolume.load() > 0) {
+    float mono[WaveOut::kSamples], both[WaveOut::kSamples * 2];
+    while (!g_turboStop.load() && (g_turboVolume.load() > 0 || g_engineHeard.volume.load() > 0)) {
         const uint64_t now = GetTickCount64(), at = g_turboAt.load();
-        const bool on = at && ageMs(now, at) < 300;
-        synth.set(g_turboBoost.load(), g_turboRevs.load(), on ? g_turboVolume.load() : 0.0);
+        const auto& h = g_engineHeard;
+        const uint64_t ran = h.at.load();
+        const bool runs = ran && ageMs(now, ran) < 300 && h.volume.load() > 0 && !g_stalled.load();
+        const bool blows = at && ageMs(now, at) < 300 && g_turboVolume.load() > 0, on = blows || runs;
+        // The revs from the gearbox, which are read far more often than the script runs.
+        const double rad = ageMs(now, g_revsAt.load()) < 200 && g_engineRadS.load() > 1 ? g_engineRadS.load() : h.revs.load();
+        motor.set(static_cast<wb::engine::Kind>(h.kind.load()), rad * 9.5493, h.redline.load() > 1 ? rad / h.redline.load() : 0, h.throttle.load(), h.load.load(),
+                  runs ? h.volume.load() : 0.0, h.inside.load(), h.crackle.load());
+        synth.set(g_turboBoost.load(), g_turboRevs.load(), blows ? g_turboVolume.load() : 0.0);
         if (const float s = g_turboBlow.exchange(0.0f); s > 0) synth.blowOff(s);
         if (!out.dev) {
             quietAt = 0;
@@ -376,12 +395,13 @@ DWORD WINAPI turboThread(LPVOID module) {
         for (int i = 0; i < WaveOut::kBuffers && !failed; ++i) {
             if (!(out.head[i].dwFlags & WHDR_DONE)) continue;
             synth.render(mono, WaveOut::kSamples);
-            for (int k = 0; k < WaveOut::kSamples; ++k)
-                out.data[i][2 * k] = out.data[i][2 * k + 1] = static_cast<int16_t>(std::lround(mono[k] * 32000.0f));
+            for (int k = 0; k < WaveOut::kSamples; ++k) both[2 * k] = both[2 * k + 1] = mono[k];
+            if (!motor.silent()) motor.render(both, WaveOut::kSamples);
+            for (int k = 0; k < WaveOut::kSamples * 2; ++k) out.data[i][k] = static_cast<int16_t>(std::lround(std::clamp(both[k], -1.0f, 1.0f) * 32000.0f));
             out.head[i].dwFlags &= ~WHDR_DONE;
             failed = out.write_(out.dev, &out.head[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR;
         }
-        if (!synth.silent()) quietAt = 0;
+        if (!synth.silent() || !motor.silent()) quietAt = 0;
         else if (!quietAt) quietAt = now;
         if (failed || (quietAt && now - quietAt > 5000 && !on)) { out.stop(); continue; }
         WaitForSingleObject(out.ready, 100);
@@ -397,7 +417,7 @@ void ensureTurboThread() {
         CloseHandle(g_turboThread);
         g_turboThread = nullptr;
     }
-    if (!(g_turboVolume.load() > 0) || !g_turboAt.load()) return;    // on, and a turbo car driven
+    if (!(g_turboVolume.load() > 0 && g_turboAt.load()) && !(g_engineHeard.volume.load() > 0 && g_engineHeard.at.load())) return;    // on, and a car for it driven
     HMODULE self{};
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&turboThread), &self)) return;
     g_turboStop.store(false);
