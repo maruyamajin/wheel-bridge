@@ -278,8 +278,8 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
             if (on || !driving) { toast("Ghost: get in the car first"); break; }
             if (const int id = std::exchange(r.pickEarlier, 0)) { for (const auto& e : r.earlier) if (e.id == id) k = e; }
             else if (!readReelFile(picked(), k)) { toast("That replay can't be read"); break; }
-            if (others::modelOf(n, veh) != k.model) { toast("Ghost: sit in the same kind of car first"); break; }
-            if (!ghost::set(n, k.tape, k.in, k.out, k.model, ghost::partsOf(veh))) { toast("Too short for a ghost"); break; }
+            // (any car can race it: the ghost comes in its own)
+            if (!ghost::set(n, k.tape, k.in, k.out, k.model, !k.parts.empty() ? k.parts : others::modelOf(n, veh) == k.model ? ghost::partsOf(veh) : std::vector<uint32_t>{})) { toast("Too short for a ghost"); break; }
             ghost::challenge();
             if (ghost::mine()) toast("Ghost ready: drive to its start and cross it");
             break;
@@ -288,7 +288,6 @@ void wanted(Natives& n, int what, const Entity& veh, const Entity& ped, bool dri
         case kActGhostAgain:
             if (!g_ghostOn.load()) toast("There is no ghost. Choose a drive to race first");
             else if (on || !driving) toast("Ghost: get in the car first");
-            else if (others::modelOf(n, veh) != ghost::g.model) toast("Ghost: sit in the same kind of car first");
             else ghost::again();
             break;
         case kActGhostBegin: case kActGhostFinish: case kActGhostWhole: {

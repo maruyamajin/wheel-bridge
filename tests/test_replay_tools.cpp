@@ -17,6 +17,7 @@ int main() {
     { std::error_code e; std::filesystem::remove_all("replay-tools-files", e); }
     setUp(L"replay-tools-files\\");
     option(L"OtherCars", false);
+    option(L"Autosave", false);
     driveFor(60);
     const V home = w.car.pos;
     {   // the row of tools, with the arrows and Enter as on a controller or a wheel
@@ -84,6 +85,34 @@ int main() {
         // A broken file, and one from another car.
         { std::fstream f(std::filesystem::path(rp::savedPath(name)), std::ios::in | std::ios::out | std::ios::binary); f.seekp(5000); f.put('?'); f.put('!'); } menu(kActReplayLoad); assert(!rp::active());
         menu(kActReplayDelete); assert(g_savedNames.size() == 1); menu(kActReplayDelete); assert(g_savedNames.empty()); menu(kActReplayLoad); menu(kActReplayDelete); assert(!rp::active());
+    }
+    {   // the last drive is in a file by itself, and the one before it; also when Wheel Bridge goes at once
+        namespace as = rp::autosave; const auto there = [](const char* n) { return GetFileAttributesW(rp::savedPath(n).c_str()) != INVALID_FILE_ATTRIBUTES; };
+        const auto settle = [] { rp::autosave::drain(); runFor(0.3); };
+        option(L"Autosave", true);
+        for (const std::string& n : g_savedNames) DeleteFileW(rp::savedPath(n).c_str());
+        rp::g_run = {}; as::g_savedEnd = -1; as::g_savedDrive = 0; w.car.pos = {0, 0, replaycar::hills(0, 0) + 0.6}; w.car.vel = w.car.w = {}; w.car.q = {}; g_driver = {}; runFor(1);
+        driveFor(45); settle(); assert(there(as::kLast) && g_savedNames.size() == 1 && g_savedNames[0] == as::kLast); wb::replay::Reel k; assert(rp::readReelFile(as::kLast, k)); SAY("saved by itself: %.0f s, %d parts\n", k.to - k.from, int(k.parts.size()));
+        assert(k.to - k.from > 40 && k.model == g_myModel && k.parts.size() == g_myParts.size()); const double first = k.to - k.from; const FILETIME none{}; (void)none;
+        runFor(20); settle(); wb::replay::Reel same; assert(rp::readReelFile(as::kLast, same) && std::fabs(same.to - same.from - first) < 2 && !there(as::kBefore));      // (standing: no new one)
+        w.car.pos = {300, 200, replaycar::hills(300, 200) + 0.6}; w.car.vel = {}; runFor(1); driveFor(25); settle(); assert(there(as::kBefore) && there(as::kLast)); wb::replay::Reel a, b; assert(rp::readReelFile(as::kBefore, a) && rp::readReelFile(as::kLast, b));
+        SAY("two: %.0f and %.0f s\n", a.to - a.from, b.to - b.from); assert(a.to - a.from > 40 && b.to - b.from < 34 && length(a.tape.at(a.to).pos - b.tape.at(b.to).pos) > 20);
+        const size_t lines = g_savedNames.size(); assert(lines == 2); w.driver = [](double dt) { return g_driver.drive(w.car, dt); }; runFor(12); unload(); assert(rp::readReelFile(as::kLast, k) && k.to - k.from > b.to - b.from + 8);
+        option(L"Autosave", false); DeleteFileW(rp::savedPath(as::kLast).c_str()); w.driver = nullptr; w.human = {}; runFor(3); w.car.vel = {}; driveFor(25); settle(); assert(!there(as::kLast)); option(L"Autosave", true); driveFor(20); settle(); assert(there(as::kLast));
+    }
+    {   // another car than the one of the drive: that one comes, as it was, and your own waits for you
+        const uint64_t driven = g_myModel; const auto wasParts = g_myParts; wb::replay::Reel k; assert(rp::readReelFile(rp::autosave::kLast, k) && k.model == driven); rp::listSaved(rp::autosave::kLast);
+        w.car.vel = w.car.w = {}; w.driver = nullptr; w.human = {}; runFor(2); const Entity myCar = kCar; g_myModel = 0x4242; g_myParts = {9009}; w.seats = 0; runFor(2); const V here = w.car.pos;
+        option(L"Autosave", false); w.spawnTicks = 30; written.clear(); menu(kActReplayLoad); assert(rp::loan::on() && !rp::active() && kCar == myCar);
+        { const double end = g_simT + 20; loop([&] { return !rp::active() && g_simT < end; }); } assert(rp::active() && !(kCar == myCar) && g_myModel == driven && g_myParts == wasParts && w.seats == 1);
+        runFor(4); Other* mine = otherOf(myCar.a, myCar.b); assert(mine && !mine->visible && !mine->solid && mine->car.frozen && mine->model == 0x4242 && length(mine->car.pos - here) < 0.3 && w.carVisible);
+        double worst = 0; int rolled = 0; { const double end = g_simT + 8; loop([&] { if (R.rolling && R.show.phase == Show::kRunning && !R.show.runningIn()) ++rolled, worst = std::max(worst, length(R.was - R.reel.tape.at(R.now.t).pos)); return g_simT < end; }); } SAY("in its own car: off its line by %.4f m, %d looks\n", worst, rolled); assert(worst < 0.3 && rolled > 100);
+        press(VK_BACK); runFor(5); assert(!rp::active() && !rp::loan::on() && kCar == myCar && g_myModel == 0x4242 && w.carVisible && w.carSolid && !w.car.frozen && length(w.car.pos - here) < 0.4 && w.seats == 2 && ours() == 0 && w.cams.empty());
+        // Unloaded in the middle: your own car at once. Driving off while it is made: nothing comes. A game that makes none: said so.
+        menu(kActReplayLoad); { const double end = g_simT + 20; loop([&] { return !(rp::active() && R.rolling) && g_simT < end; }); } runFor(1); unload(); assert(kCar == myCar && w.carVisible && w.carSolid && ours() == 0 && !rp::active()); w.driver = [](double) -> replaycar::Input { return {0, 0, 1.0, false, false}; }; runFor(2);
+        w.spawnTicks = 60; written.clear(); menu(kActReplayLoad); assert(rp::loan::on()); w.car.vel = replaycar::rotate(w.car.q, V{0, 9, 0}); runFor(0.5); assert(!rp::loan::on() && kCar == myCar); runFor(4); assert(ours() == 0); w.car.vel = {}; runFor(1); w.spawnTicks = 3;
+        w.spawnFails = true; written.clear(); menu(kActReplayLoad); runFor(4); assert(!rp::loan::on() && !rp::active() && kCar == myCar && w.carVisible); w.spawnFails = false; rp::others::g_broken = false;
+        g_myModel = driven; g_myParts = wasParts; runFor(2); option(L"Autosave", true);
     }
     {   // a race from its start: taken there, 3, 2, 1, go; standing, and at the ghost's speed
         using Race = wb::replay::GhostRace; using wb::battle::Stage; auto& G = rp::ghost::g; auto& B = rp::ghost::b;

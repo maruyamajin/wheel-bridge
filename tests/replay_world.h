@@ -76,6 +76,7 @@ static struct World {
     V lastPos;
     std::set<uint64_t> missing, unknown;
     double clock = 18 * 3600; uint32_t weather = 0xAA01, forced = 0, nextWeather = 0xAA01, mixFrom = 0, mixTo = 0; float mix = 0, mixed = 0; bool mixes = true; bool map = true; int cleared = 0, crowded = 0;
+    bool carVisible = true, carSolid = true, carOurs = false; int seats = 0;      // the car you sit in
     std::map<uint64_t, Other> others; std::map<uint64_t, SomePed> peds; uint64_t nextEntity = 1000;
     struct Body { double health = 1000, dirt = 0.1, fuel = 40; int dents = 0; } body;      // the shape of your car
     std::map<uint32_t, Body> records; uint32_t nextRecord = 0; int shapesPut = 0; bool noRecords = false, shapesFail = false;
@@ -84,7 +85,9 @@ static struct World {
     bool spawnFails = false, pedFails = false, emptyBrakes = false;     // emptyBrakes: a car with nobody in it stands on its brakes
     std::mt19937 rng{4};
 } w;
-static const Entity kPed{1, 2}, kCar{7, 8};
+static const Entity kPed{1, 2};
+static Entity kCar{7, 8};                                      // the one you sit in
+static uint64_t g_myModel = 0x77; static std::set<uint32_t> g_myParts{1001, 2002, 3003};
 constexpr uint64_t kBikeModel = 0xB1CEB1CEB1CEull;
 static Other& addCar(const V& at, double yaw, uint64_t model, bool driven) {
     const uint64_t a = w.nextEntity++;
@@ -195,21 +198,21 @@ static uint64_t* fCall();
 static std::map<uint64_t, std::function<void()>> natives() {
     using replaycar::rotate;
     std::map<uint64_t, std::function<void()>> m;
-    auto car = [](size_t i) { assert(args.at(i) == kCar.a && args.at(i + 1) == kCar.b); };
+    auto car = [](size_t i) { assert((args.at(i) == kCar.a && args.at(i + 1) == kCar.b) || (w.seats && otherOf(args.at(i), args.at(i + 1)))); };      // (the one you just got out of: for the rest of that tick)
     auto isCar = [](size_t i) { return args.at(i) == kCar.a && args.at(i + 1) == kCar.b; };
     m[kPlayerPedId] = [] { ret[0] = kPed.a; ret[1] = kPed.b; };
     m[kIsPedSittingInAnyVehicle] = [] { ret[0] = w.inCar; };
     m[kIsPedOnFoot] = [] { ret[0] = !w.inCar; };
     m[kGetVehiclePedIsUsing] = [] { if (w.inCar) { ret[0] = kCar.a; ret[1] = kCar.b; } };
     m[kGetPedInVehicleSeat] = [=] { assert(args.size() == 3 && uint32_t(args[2]) == 0xFFFFFFFFu); if (isCar(0)) { if (w.inCar) { ret[0] = kPed.a; ret[1] = kPed.b; } } else if (Other* o = otherOf(args[0], args[1])) { ret[0] = o->driver.a; ret[1] = o->driver.b; } };
-    m[kGetEntityModel] = [=] { if (Other* o = otherOf(args[0], args[1])) ret[0] = o->model; else if (SomePed* p = pedOf(args[0], args[1])) ret[0] = p->model; else ret[0] = 0x77; };
+    m[kGetEntityModel] = [=] { if (Other* o = otherOf(args[0], args[1])) ret[0] = o->model; else if (SomePed* p = pedOf(args[0], args[1])) ret[0] = p->model; else ret[0] = args[0] == kCar.a ? g_myModel : 0; };
     m[kGetEntitySpeed] = [] { retF(wb::cam::length(w.car.vel)); };
     // (the other cars know only what a replay asks of them; one that is gone answers with zeros)
-    m[kGetEntityCoords] = [=] { if (Other* o = otherOf(args[0], args[1])) retVec(o->car.pos); else if (args[0] < 1000) retVec(isCar(0) ? w.car.pos : w.car.pos + V{-0.4, 0, 0.3}); };
+    m[kGetEntityCoords] = [=] { if (isCar(0)) retVec(w.car.pos); else if (Other* o = otherOf(args[0], args[1])) retVec(o->car.pos); else if (args[0] < 1000) retVec(w.car.pos + V{-0.4, 0, 0.3}); };
     m[kGetEntitySpeedVector] = [=] { assert(args.size() == 3); if (const auto* c = bodyOf(args[0], args[1])) retVec(args[2] ? rotate(wb::cabin::conj(c->q), c->vel) : c->vel); };
     m[kGetEntityHeading] = [] { retF(angles().yaw * kD); };
     m[kGetOffsetInWorld] = [=] { if (const auto* c = bodyOf(args.at(0), args.at(1))) retVec(c->pos + rotate(c->q, vecArg(2))); };
-    m[kGetOffsetGivenWorld] = [=] { car(0); retVec(rotate(wb::cabin::conj(w.car.q), vecArg(2) - w.car.pos)); };
+    m[kGetOffsetGivenWorld] = [=] { car(0); const auto* c = bodyOf(args[0], args[1]); retVec(rotate(wb::cabin::conj(c->q), vecArg(2) - c->pos)); };
     m[kGetEntityRot] = [=] { assert(args.size() == 3 && args[2] == 2); if (const auto* c = bodyOf(args[0], args[1])) { const auto e = anglesOf(c->q); retVec({e.pitch * kD, e.roll * kD, e.yaw * kD}); } };
     m[rp::kSetRotation] = [=] { auto* c = bodyOf(args.at(0), args.at(1)); assert(c && args.size() == 6 && args[4] == 2); const V e = vecArg(2); c->q = wb::replay::fromBasis(wb::cam::fromEuler({e.x / kD, e.y / kD, e.z / kD})); c->w = {}; };
     m[rp::kSetHeading] = [=] { car(0); auto e = angles(); w.car.q = wb::replay::fromBasis(wb::cam::fromEuler({e.pitch, e.roll, fArg(2) / kD})); };
@@ -266,12 +269,12 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kCarsNearPed] = [] { assert(args.at(0) == kPed.a && *reinterpret_cast<uint64_t*>(args.at(2)) == 0); alignas(16) static uint8_t array[0x28 + 16 * 64];
         uint32_t n = 0, size = 16; for (auto& [id, o] : w.others) if (n < 64 && wb::cam::length(o.car.pos - w.car.pos) < 55) std::memcpy(array + 0x28 + 16 * n++, &o.e, 16);
         std::memcpy(array + 8, &n, 4); std::memcpy(array + 16, &size, 4); *reinterpret_cast<uint64_t*>(args[2]) = reinterpret_cast<uint64_t>(array); };
-    m[ot::kMission] = [] { assert(args.size() == 4); if (Other* o = otherOf(args[0], args[1])) o->mission = true; else if (SomePed* p = pedOf(args[0], args[1])) p->mission = true; else assert(false); };
+    m[ot::kMission] = [] { assert(args.size() == 4); if (args[0] == kCar.a) {} else if (Other* o = otherOf(args[0], args[1])) o->mission = true; else if (SomePed* p = pedOf(args[0], args[1])) p->mission = true; else assert(false); };
     m[ot::kIsMission] = [] { Other* o = otherOf(args.at(0), args.at(1)); ret[0] = o && o->mission; };
     m[ot::kDelete] = [] { assert(args.at(0) % 16 == 0); const auto* c = reinterpret_cast<uint64_t*>(args[0]); if (Other* o = otherOf(c[0], c[1])) { assert(o->mission); w.others.erase(c[0]); } else { SomePed* p = pedOf(c[0], c[1]); assert(p && p->mission); if (Other* v = p->in ? otherOf(p->in, p->in * 31 + 5) : nullptr) v->driver = {}; w.peds.erase(c[0]); } };
     m[ot::kInvincible] = [] { if (Other* o = otherOf(args.at(0), args.at(1))) o->safe = args.at(2) != 0; else { SomePed* p = pedOf(args[0], args[1]); assert(p); p->safe = args.at(2) != 0; } };
     m[ot::kCollision] = [=] { assert(args.size() == 5); Other* o = otherOf(args[0], args[1]); assert(o); o->solid = args[2] != 0; };
-    m[ot::kCollisionAtAll] = [=] { assert(args.size() == 4); ours()->solid = args[2] != 0; };
+    m[ot::kCollisionAtAll] = [=] { assert(args.size() == 4); if (args[0] == kCar.a) { w.carSolid = args[2] != 0; return; } if (Other* o = otherOf(args[0], args[1]); o && !o->ours) { assert(o->mission); o->solid = args[2] != 0; return; } ours()->solid = args[2] != 0; };
     m[ot::kGravity] = [=] { ours()->pulled = args.at(2) != 0; };
     m[ot::kPassThrough] = [] { Other* o = otherOf(args.at(0), args.at(1)); assert(o && args.size() == 5 && args[2] == kCar.a && args[3] == kCar.b); o->passes = true; };
     m[ot::kHandbrake] = [=] { ours()->handbrake = args.at(2) != 0; };
@@ -279,8 +282,15 @@ static std::map<uint64_t, std::function<void()>> natives() {
     m[ot::kBrakeLights] = [=] { ours()->brakeLights = args.at(2) != 0; };
     m[kSetVehicleLights] = [=] { ours()->lights = int(args.at(2)); };
     m[ot::kDeaf] = [] { SomePed* p = pedOf(args.at(0), args.at(1)); assert(p); p->deaf = args.at(2) != 0; };
-    m[ot::kPutInSeat] = [] { assert(args.size() == 5 && uint32_t(args[4]) == 0xFFFFFFFFu); SomePed* p = pedOf(args[0], args[1]); Other* o = otherOf(args[2], args[3]); assert(p && o && !o->driver.valid()); p->in = o->e.a; o->driver = p->e; };
-    m[kSetEntityVisible] = [] { const bool on = args.at(2) != 0; if (Other* o = otherOf(args[0], args[1])) o->visible = on; else if (SomePed* p = pedOf(args[0], args[1])) p->visible = on; else assert(args[0] == kPed.a); };
+    m[ot::kPutInSeat] = [] { assert(args.size() == 5 && uint32_t(args[4]) == 0xFFFFFFFFu);
+        if (args[0] == kPed.a) {                      // you: that car is yours now, and the one you left is one of the others
+            Other* to = otherOf(args[2], args[3]); assert(to && !to->driver.valid() && w.inCar); Other left = *to; const uint64_t gone = to->e.a;
+            left.e = kCar; left.car = w.car; left.model = g_myModel; left.parts = g_myParts; left.visible = w.carVisible; left.solid = w.carSolid; left.ours = w.carOurs; left.mission = true;
+            kCar = to->e; w.car = to->car; g_myModel = to->model; g_myParts = to->parts; w.carVisible = to->visible; w.carSolid = to->solid; w.carOurs = to->ours; w.lastPos = w.car.pos; ++w.seats;
+            w.others.erase(gone); w.others[left.e.a] = left; return;
+        }
+        SomePed* p = pedOf(args[0], args[1]); Other* o = otherOf(args[2], args[3]); assert(p && o && !o->driver.valid()); p->in = o->e.a; o->driver = p->e; };
+    m[kSetEntityVisible] = [] { const bool on = args.at(2) != 0; if (args[0] == kCar.a) w.carVisible = on; else if (Other* o = otherOf(args[0], args[1])) o->visible = on; else if (SomePed* p = pedOf(args[0], args[1])) p->visible = on; else assert(args[0] == kPed.a); };
     m[kIsEntityVisible] = [] { ret[0] = 1; };
     for (uint64_t id : rp::kDensity) m[id] = [] { assert(args.size() == 1 && fArg(0) == 0); ++w.crowded; };
     m[kIsEntityInAir] = [] { ret[0] = w.car.onGround == 0; };
@@ -329,7 +339,7 @@ static unsigned dVersion() { return 31u << 8; }
 // ViceHook's calls for other cars.
 using rp::others::Ref; using rp::others::Point;
 static int hAll(int kind, Entity* out, int cap) { assert(kind == 1); int n = 0; if (n < cap) out[n] = kCar; ++n; for (auto& [id, o] : w.others) if (o.listed) { if (n < cap) out[n] = o.e; ++n; } return n; }
-static int hParts(Ref v, uint32_t* out, int cap) { Other* o = otherOf(v.a, v.b); if (!o) return -1; int n = 0; for (uint32_t p : o->parts) { if (n < cap) out[n] = p; ++n; } return n; }
+static int hParts(Ref v, uint32_t* out, int cap) { Other* o = otherOf(v.a, v.b); if (!o && v.a != kCar.a) return -1; int n = 0; for (uint32_t p : o ? o->parts : g_myParts) { if (n < cap) out[n] = p; ++n; } return n; }
 static BOOL hAddPart(Ref v, uint32_t part) { Other* o = otherOf(v.a, v.b); assert(o && o->ours); for (auto i = o->parts.begin(); i != o->parts.end();) i = *i / 1000 == part / 1000 ? o->parts.erase(i) : std::next(i); o->parts.insert(part); ++w.partsPut; return TRUE; }      // (one part a slot)
 static BOOL hRemovePart(Ref v, uint32_t part) { Other* o = otherOf(v.a, v.b); assert(o && o->ours); ++w.partsTaken; return o->parts.erase(part) ? TRUE : FALSE; }
 static bool someTicks(int n) { assert(g_running != ~size_t(0)); for (int i = 0; i < n; ++i) g_wait(0); return true; }               // (only a script of its own may wait)

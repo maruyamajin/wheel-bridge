@@ -154,6 +154,8 @@ bool stage(Natives& n, const Entity& veh, double real, double clock) {
     }
     if (!b.stage.on()) return false;
     const wb::replay::State first = g.track.where(g.race.startT());
+    // Another kind of car may sit higher on its wheels: let down from a hand's breadth.
+    const Vec start = first.pos + Vec{0, 0, others::modelOf(n, veh) == g.model ? 0.0 : 0.25};
     const auto& c = others::g_ghostCar;
     const bool placing = b.stage.phase == Stage::kPlacing;
     const bool ready = placing && roadThere(n, veh, r.show.longWay) && (!c || !others::able() || c->made || c->failed);
@@ -168,7 +170,7 @@ bool stage(Natives& n, const Entity& veh, double real, double clock) {
         r.put = static_cast<const Sample&>(first);
         r.loadedAt = 0;
         b.blackAt = hudSeconds();
-        put(n, veh, first.pos, first.euler);
+        put(n, veh, start, first.euler);
         setSpeed(n, veh, {});
         clear(n, first.pos, 40);
         others::sweep(n, veh, n.driverOf(veh), {first.pos}, true, true);
@@ -180,7 +182,7 @@ bool stage(Natives& n, const Entity& veh, double real, double clock) {
         toast("Ghost: the road there didn't load");
         return false;
     }
-    if (b.now.hold && !b.now.put && !b.carHeld) { put(n, veh, first.pos, first.euler); setSpeed(n, veh, {}); freeze(n, veh, true); b.carHeld = true; }
+    if (b.now.hold && !b.now.put && !b.carHeld) { put(n, veh, start, first.euler); setSpeed(n, veh, {}); freeze(n, veh, true); b.carHeld = true; }
     if (b.now.beep) beep(b.now.go);
     if (b.now.go) {
         if (std::exchange(b.carHeld, false)) freeze(n, veh, false);
@@ -199,12 +201,18 @@ void touch(Natives& n, StandIn& s, const wb::replay::State& w, const Entity& veh
     if (g_cfg.replay.ghostSolid && racing && s.shown) {
         static uint64_t of = 0;
         static wb::tv::Body body;
-        if (of != g.model && n.has(kModelDimensions) && g_carModel) {
-            of = g.model;
+        if (const uint64_t both = g.model * 31 + g_carModel; of != both && n.has(kModelDimensions) && g_carModel) {
+            of = both;
             alignas(16) float lo[8] = {}, hi[8] = {};
-            n.run(kModelDimensions, {g_carModel, reinterpret_cast<uint64_t>(lo), reinterpret_cast<uint64_t>(hi)});
-            const wb::tv::Body m{std::max(-lo[0], hi[0]), hi[1], lo[1], hi[2], lo[2]};
-            body = m.ok() ? m : wb::tv::Body{};
+            body = {};
+            bool any = false;
+            for (uint64_t model : {g_carModel, g.model}) {      // the larger of the two
+                n.run(kModelDimensions, {model, reinterpret_cast<uint64_t>(lo), reinterpret_cast<uint64_t>(hi)});
+                const wb::tv::Body m{std::max(-lo[0], hi[0]), hi[1], lo[1], hi[2], lo[2]};
+                if (!m.ok()) continue;
+                if (!std::exchange(any, true)) body = m;
+                else { body.side = std::max(body.side, m.side); body.front = std::max(body.front, m.front); body.rear = std::min(body.rear, m.rear); }
+            }
         }
         Pose p;
         if (readPose(n, veh, p)) {

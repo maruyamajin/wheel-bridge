@@ -240,6 +240,7 @@ struct StandIn {
 // are, touching nothing, and brought back when it ends. None of them is deleted.
 struct Hidden { Entity car, who; Vec at; double since = 0; int alpha = -1; };      // since, alpha: fading out just now (-1: gone)
 extern std::shared_ptr<StandIn> g_ghostCar;            // ReplayGhost.inl
+std::shared_ptr<StandIn> g_loanCar;                    // ReplayLoan.inl
 struct Crew {
     std::vector<Hidden> hidden;
     std::vector<std::shared_ptr<StandIn>> all;         // everybody with a part, in no order
@@ -415,8 +416,8 @@ void make(Natives& n, StandIn& s) {
     if (n.has(kMission)) n.run(kMission, {s.veh.a, s.veh.b, 1, 1});
     switchOn(n, kInvincible, s.veh, true);
     switchOn(n, kHandbrake, s.veh, false);
-    if (g_run.car.valid() && &s != g_ghostCar.get() && n.has(kPassThrough)) n.run(kPassThrough, {s.veh.a, s.veh.b, g_run.car.a, g_run.car.b, 0});
-    if (g_crew.glide) glide(n, s);
+    if (g_run.car.valid() && &s != g_ghostCar.get() && &s != g_loanCar.get() && n.has(kPassThrough)) n.run(kPassThrough, {s.veh.a, s.veh.b, g_run.car.a, g_run.car.b, 0});
+    if (g_crew.glide && &s != g_loanCar.get()) glide(n, s);
     dress(n, s, parts);
     if (!still(n, s)) return;
     if (driver && hook().makePed && g_cfg.replay.drivers && g_crew.pedFails < 4 && n.has(kPutInSeat)) {
@@ -458,7 +459,9 @@ std::shared_ptr<StandIn> nextJob() {
 }
 void maker() {
     for (;;) {
-        std::shared_ptr<StandIn> job = nextJob();
+        std::shared_ptr<StandIn> job;
+        if (g_loanCar && g_loanCar->need && !g_loanCar->busy && !g_loanCar->made && !g_loanCar->failed && !g_loanCar->veh.valid()) job = g_loanCar;
+        if (!job) job = nextJob();
         if (!job && !g_broken && g_ghostCar && g_ghostCar->need && !g_ghostCar->busy && !g_ghostCar->made && !g_ghostCar->failed && !g_ghostCar->veh.valid()) job = g_ghostCar;
         if (!job || !g_natives) { waitMs(g_crew.on ? 0 : 200); continue; }
         job->busy = true;

@@ -70,7 +70,7 @@ void arrange(const std::string& keep) {
         bool in = true;
         if (filter == kLiked) in = c.facts.liked;
         else if (filter == kDrifts) in = c.facts.drifts > 0;
-        else if (filter == kRecent && !c.name.empty()) { int y = 0, m = 0, d = 0; in = std::sscanf(c.name.c_str(), "%4d-%2d-%2d", &y, &m, &d) == 3 && today - day(y, m, d) < 7; }
+        else if (filter == kRecent && !c.name.empty()) { int y = 0, m = 0, d = 0; in = autosave::named(c.name) || (std::sscanf(c.name.c_str(), "%4d-%2d-%2d", &y, &m, &d) == 3 && today - day(y, m, d) < 7); }
         if (in) view.push_back(static_cast<int>(i));
     }
     if (order) std::stable_sort(view.begin(), view.end(), [](int a, int b) {
@@ -104,7 +104,8 @@ void fill() {
         cards.push_back(std::move(c));
     }
     for (const std::string& n : names) {
-        const auto i = std::find_if(old.begin(), old.end(), [&](const Card& c) { return c.name == n && c.asked; });
+        if (n == autosave::kLast && autosave::g_savedDrive == autosave::g_drive && !cards.empty() && cards.front().name.empty() && !cards.front().earlier) continue;      // that one is the first card already
+        const auto i = std::find_if(old.begin(), old.end(), [&](const Card& c) { return c.name == n && c.asked && !autosave::named(n); });
         if (i != old.end()) { cards.push_back(std::move(*i)); if (cards.back().photo < 0) cards.back().photo = photo::texture(savedPart(n, L".png")); continue; }
         Card c;
         c.name = n;
@@ -126,6 +127,8 @@ void look(Card& c) {
     c.facts = reelFacts(k);
     writeWhole(savedPart(c.name, L".wbcard"), wb::replay::writeFacts(c.facts));
 }
+// Its own car can be made for it (a saved drive, or an earlier one).
+bool comes(const Card& c) { return (!c.name.empty() || c.earlier) && others::able(); }
 // The way of a card as a picture; at most one is made a frame. -1: not yet, or not here.
 bool painted = false;
 using MakeTex = int (*)(const uint32_t*, int, int);
@@ -590,7 +593,7 @@ void draw() {
     for (int i = top * columns; i < std::min(count, (top + shown) * columns); ++i) {
         const Card& c = cards[static_cast<size_t>(view[static_cast<size_t>(i)])];
         const float x = x0 + px * static_cast<float>(i % columns), y = y0 + py * static_cast<float>(i / columns - top);
-        const bool on = i == sel, fits = !c.asked || c.facts.model == here || where == kPick;
+        const bool on = i == sel, fits = !c.asked || c.facts.model == here || where == kPick || comes(c);
         picture(c, x, y, tw, th, k * (on ? 1.0f : fits ? 0.72f : 0.4f));
         if (on) frame(x, y, tw, th, onCards ? 0.0042f : 0.0022f, faded(onCards ? themeAccent() : themeDimFill()));
         if (c.asked && !c.broken) {                    // its length, on the picture
@@ -624,19 +627,19 @@ void draw() {
         const auto& f = c.facts;
         char b[64];
         auto fact = [&](const char* name, const std::string& v) { themeText(name, x, y, 0.0178f, 0, 1, k * 0.8f); themeText(v, x1, y, 0.0178f, 2, 0, k); y += 0.0255f; };
-        if (!f.title.empty() && c.name.size() > 16) fact("Driven", c.name.substr(0, 10) + "  " + c.name.substr(11, 2) + ":" + c.name.substr(14, 2));
+        if (!f.title.empty() && c.name.size() > 16 && c.name[0] >= '0' && c.name[0] <= '9') fact("Driven", c.name.substr(0, 10) + "  " + c.name.substr(11, 2) + ":" + c.name.substr(14, 2));
         fact("Length", lengthText(f.length) + "   " + wayText(f.way));
         std::snprintf(b, sizeof b, "%.0f %s", f.top * (g_cfg.hud.mph ? 2.236936 : 3.6), g_cfg.hud.mph ? "mph" : "km/h"); fact("Top speed", b);
         if (f.drifts) std::snprintf(b, sizeof b, "%d, up to %.0f degrees", f.drifts, f.widest); else std::snprintf(b, sizeof b, "None");
         fact("Drifts", b);
         fact("Hits / jumps", std::to_string(f.hits) + " / " + std::to_string(f.jumps));
         fact("Other cars", f.cars ? std::to_string(f.cars) : "None");
-        fact("Car", !here ? "Get in a car first" : f.model == here ? "The one you are in" : "Another kind");
+        fact("Car", here && f.model == here ? "The one you are in" : comes(c) ? "Comes with the replay" : !here ? "Get in a car first" : "Another kind");
         fact("Car setup", f.tuned ? "Changed" : "Stock");
         fact("Damage", c.name.empty() && !c.earlier ? "Comes when it came" : "Not kept");
         if (c.bytes > 0) fact("File", sizeText(c.bytes));
     }
-    const bool can = here && c.asked && !c.broken && c.facts.model == here;
+    const bool can = c.asked && !c.broken && ((here && c.facts.model == here) || comes(c)), race = here && c.asked && !c.broken;
     if (where == kMoments) {
         y += 0.014f;
         themeText("Best moments", x, y, 0.021f, 0, 2, k);
@@ -663,7 +666,7 @@ void draw() {
     y = std::max(y + 0.010f, 0.905f - 0.0415f * static_cast<float>(acts.size()) - 0.022f);
     if (where != kPick) for (size_t i = 0; i < acts.size(); ++i) {
         const int what = acts[i].what;
-        const bool on = where == kPane && static_cast<int>(i) == act, weak = !can && (what == kActReplayLoad || what == kActEdit || what == kActGhostLoad);
+        const bool on = where == kPane && static_cast<int>(i) == act, weak = what == kActGhostLoad ? !race : !can && (what == kActReplayLoad || what == kActEdit);
         g_ui.rect(x, y, w, 0.0365f, faded(on ? themeAccent() : 0xFFFFFF12));
         if (on) g_ui.rect(x + 0.0025f, y + 0.0035f, w - 0.005f, 0.0295f, faded(0x0B0F16D8));
         themeText(acts[i].name, x + 0.012f, y + 0.0092f, 0.0185f, 0, on ? 0 : 1, k * (weak ? 0.45f : on ? 1.0f : 0.85f));

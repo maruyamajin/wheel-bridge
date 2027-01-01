@@ -587,6 +587,7 @@ struct Config {
         bool sky = true;               // the time of day and the weather of then
         bool hideMap = true;           // no minimap while it runs
         bool damage = true;            // the car's damage comes when it came
+        bool autosave = true;                // the last drive is written to a file by itself
         bool phoneUpright = false;           // a phone held upright: the sides of the picture are black
         bool ghostStays = false;             // a faster run doesn't take the ghost's place
         double ghostStart = 0;               // GhostBattle.h: Start
@@ -1689,6 +1690,7 @@ void loadConfig(Config& c = g_cfg) {
     c.replay.minutes = std::clamp(iniDouble(L"Replay", L"Minutes", 3.0), 1.0, 10.0);
     c.replay.sky = iniBool(L"Replay", L"TimeAndWeather", true);
     c.replay.hideMap = iniBool(L"Replay", L"HideMinimap", true);
+    c.replay.autosave = iniBool(L"Replay", L"Autosave", true);
     c.replay.phoneUpright = iniBool(L"Replay", L"PhoneUpright", false);
     c.replay.ghostStays = iniBool(L"Replay", L"GhostStays", false);
     c.replay.ghostStart = std::round(std::clamp(iniDouble(L"Replay", L"GhostStart", 0.0), 0.0, wb::battle::kStarts - 1.0));
@@ -7509,6 +7511,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Engine data", "Your car's engine as the game has it: power, torque, temperature, fuel left, the boost gauge of a turbo car, and the nitro left, bright while it fires. Works with a controller too."},
     {"Recording view", "A fixed camera inside the car for filming, on top of any view you drive in: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat or dashboard. Map Next recording view to a button to switch while you drive. Always off when the game starts."},
     {"Phone: shaky hands", "For the cameras Phone by the road and Phone in the car: how much the hands of whoever is filming shake. 0 = a steady phone."},
+    {"Save the last drive by itself", "Your last drive is always in a file, written while you drive, so it is still there after the game closed or crashed. In the gallery: Last drive (autosave), and the drive before it. Save this drive keeps one for good."},
     {"Phone held upright", "In a replay the phone cameras film upright (9:16), with black sides, as for Shorts, Reels and TikTok: cut the middle out of your recording."},
     {"TV cameras", "Your car filmed from outside like a race on TV. Director: mixes everything and cuts by itself. Trackside: cameras by the road. Drone: follows behind or beside. On the car: wheels, nose, roof and tail. You keep driving in it."},
     {"Next TV camera mode", "Director, Trackside, Drone, On the car, then your own view again."},
@@ -7518,7 +7521,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Open the gallery", "Your last drive and all saved replays on one screen, while the game stands still. Also: {gallery}."},
     {"Watch the replay", "Stop the car first. Your car goes back to the start and drives the same line again. {ok}: pause. {lr}: 5 seconds back or on. {up}: the tools (cameras, clip, slow motion, save). {back}: out, and your car is back where it stood."},
     {"Saved replay", "{lr}: choose one of the replays you saved, the newest first. They are files in mods\\WheelBridge\\replays."},
-    {"Watch this one", "Sit in the same kind of car and stop it first. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
+    {"Watch this one", "Stop first. If you sit in another car, the car of that drive comes for the replay and your own waits for you. The car goes to where that drive began, wherever that is, and comes back here afterwards. Dents are not in a saved replay."},
     {"Save the last drive", "Keeps the drive you could watch now, with the other cars, the light and the weather, and the cameras and the clip you set."},
     {"Delete this one", "Press {ok} twice to delete the replay chosen above."},
     {"Race your last drive", "A ghost of your car drives your last drive (or the clip you set in the replay) while you race it. You are taken to its start, and 3, 2, 1, go. Faster than the ghost? Then that run is the new ghost."},
@@ -8118,6 +8121,7 @@ void buildMenu() {
         Item{ItemKind::Run, "Watch the replay", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplay},
         num("How far back", L"Replay", L"Minutes", &c.replay.minutes, 1, 1, 10, 1, " min", 0),
         tog("Keep the last minutes", L"Replay", L"Keep", &c.replay.keep),
+        tog("Save the last drive by itself", L"Replay", L"Autosave", &c.replay.autosave),
         sub("Saved replays"),
         num("Saved replay", L"", L"", &g_savedPick, 1, 0, std::max(0.0, double(g_savedNames.size()) - 1), 1, "", 0),
         Item{ItemKind::Run, "Watch this one", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActReplayLoad},

@@ -11,6 +11,9 @@
   - A red dot on the minimap, and a mark above the ghost with the metres between you. Out of the picture, an arrow says left or right. The finish has them too.
   - Times at a third and two thirds of the way, a score (You 2 : 1 Ghost), **Race again**, and if you like the next race by itself after 5 seconds.
   - Each of these can be switched off. **Empty road in a race** keeps new traffic away.
+- **Your last drive is saved by itself.** It is written to a file while you drive, in the background, so it is still there after the game closed or crashed. The gallery shows it as **Last drive (autosave)**, with the drive before it. **Save the last drive by itself** in View > Replay switches it off.
+- **A replay brings its own car.** You no longer have to sit in the car of the drive: it is made as it was (model, paint, wheels and tuning are saved with the drive), you watch in it, and your own car waits for you. It works from on foot too. Replays saved before this have the model only.
+- **Race any ghost in any car.** The ghost comes in its own car.
 - **Phone cameras** for replays and for driving (TV cameras, or **C** in a replay): your drive as somebody would film it with a phone.
   - **Phone by the road:** hands that shake, follow the car a little late and zoom in steps. **Phone in the car:** the passenger films the road, your hands, the dashboard and you.
   - **Phone: shaky hands** sets how much. **Phone held upright** films a replay in 9:16 with black sides, for Shorts, Reels and TikTok.

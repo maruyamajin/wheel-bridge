@@ -96,6 +96,8 @@ struct Run {
     wb::replay::Cost traffic, screen;                  // of a tick in a replay: the other cars; what is drawn
     wb::replay::Error steerErr, gasErr, brakeErr, revsErr;
     uint64_t model = 0;            // the kind of car on the tape
+    std::vector<uint32_t> parts;                       // of the car on the tape
+    uint64_t partsAt = 0;
     std::vector<wb::replay::Reel> earlier;             // drives that ended when the car was moved or changed, the newest first
     int earlierId = 0, pickEarlier = 0;
     double real = 0, tick = 0.03, fineWas = 0, rate = 1, barShown = 0, barAt = 0;
@@ -445,21 +447,24 @@ void ask(Natives& n) {
 }
 // A drive that ended because the car was moved or changed: kept until the game closes,
 // with what was around it. False: too short to be worth it.
+namespace autosave { void ended(const wb::replay::Reel* k); void tick(bool driving, float speed); void flush(); }
+namespace loan { bool on(); void ask(Natives& n, const Entity& veh, const Entity& ped, bool driving); void giveBack(Natives& n); bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float speed); void drop(Natives& n); }
 bool keepEarlier(std::deque<Sample> all) {
     Run& r = g_run;
-    if (all.size() < 50 || !g_cfg.replay.keep) return false;
+    if (all.size() < 50 || !g_cfg.replay.keep) { autosave::ended(nullptr); return false; }
     wb::replay::Reel k;
     k.tape.fill(all);
     const auto part = k.tape.part(g_cfg.replay.minutes * 60);
     double way = 0;
     for (size_t i = 1; i < k.tape.size(); ++i) way += wb::cam::length(k.tape[i].pos - k.tape[i - 1].pos);
-    if (!part.ok || part.length() < 8 || way < 80) return false;
+    if (!part.ok || part.length() < 8 || way < 80) { autosave::ended(nullptr); return false; }
     k.from = k.in = part.from; k.to = k.out = part.to;
     if (r.partOut > r.partIn && r.partIn >= part.from - 0.01 && r.partOut <= part.to + 0.01) { k.in = r.partIn; k.out = r.partOut; }
-    k.skies = r.skies; k.cuts = r.cuts; k.cars = others::g_watch.all(); k.model = r.model;
+    k.skies = r.skies; k.cuts = r.cuts; k.cars = others::g_watch.all(); k.model = r.model; k.parts = r.parts;
     k.id = ++r.earlierId;
     r.earlier.insert(r.earlier.begin(), std::move(k));
     if (r.earlier.size() > 4) r.earlier.pop_back();
+    autosave::ended(&r.earlier.front());
     return true;
 }
 void record(Natives& n, const Entity& veh, bool driving) {
@@ -473,7 +478,9 @@ void record(Natives& n, const Entity& veh, bool driving) {
         if (keepEarlier(r.tape.take())) log(L"Replay: another car; the drive in the one before is kept as an earlier drive.");
         others::forget(); forgetShapes(n); r.cuts.clear(); r.skies.clear(); r.photo.clear(); r.partIn = r.partOut = 0; r.car = veh; r.gearWas = 1;
         r.model = others::modelOf(n, veh);
+        r.partsAt = 0; r.parts.clear();
     }
+    if (const uint64_t t = GetTickCount64(); !r.partsAt || t - r.partsAt > 10000) { r.partsAt = t; if (auto p2 = ghost::partsOf(veh); !p2.empty()) r.parts = std::move(p2); else if (r.parts.empty()) r.partsAt = t - 9000; }
     r.tape.keep = g_cfg.replay.minutes * 60 + 20;
     s.t = r.clock.now;
     s.pos = p.pos; s.q = p.q;
@@ -554,18 +561,18 @@ void begin(Natives& n, const Entity& veh, const Entity& ped, bool driving, float
     Run& r = g_run;
     if (!saved && !g_cfg.replay.keep) { toast("Replay: switch on \"Keep the last minutes\" first"); return; }
     if (!r.can) { toast("Replay: not in this game build"); return; }
-    if (!driving) { toast("Replay: get in the car you drove"); return; }
-    if (std::fabs(speed) > 3) { toast("Replay: stop the car first"); return; }
+    if (!driving && !saved) { toast("Replay: get in the car you drove"); return; }
+    if (driving && std::fabs(speed) > 3) { toast("Replay: stop the car first"); return; }
     if (g_hudBlocked.load() || flag(n, kCutscene, {}, false)) { toast("Replay: not now"); return; }
+    if (saved && (!driving || others::modelOf(n, veh) != r.reel.model)) { loan::ask(n, veh, ped, driving); return; }      // its own car comes
     if (flag(n, kIsDead, {veh.a, veh.b}, false)) { toast("Replay: this car is wrecked"); return; }
     auto part = r.tape.part(g_cfg.replay.minutes * 60);
     if (saved) {
-        if (others::modelOf(n, veh) != r.reel.model) { toast("Replay: sit in the same kind of car first"); return; }
         part.from = r.reel.from; part.to = r.reel.to; part.ok = true;
     }
     Pose p;
     if (!(veh == r.car || saved) || !part.ok || !readPose(n, veh, p)) { toast("Replay: drive a little first"); return; }
-    if (!(veh == r.car)) { keepEarlier(r.tape.take()); others::forget(); forgetShapes(n); r.cuts.clear(); r.skies.clear(); r.photo.clear(); r.car = veh; r.gearWas = 1; r.model = others::modelOf(n, veh); }
+    if (!(veh == r.car)) { keepEarlier(r.tape.take()); others::forget(); forgetShapes(n); r.cuts.clear(); r.skies.clear(); r.photo.clear(); r.car = veh; r.gearWas = 1; r.model = others::modelOf(n, veh); r.partsAt = 0; r.parts.clear(); }
     r.file = saved;
     Home h;
     if (r.tape.size()) h.at = r.tape[r.tape.size() - 1];
@@ -707,6 +714,7 @@ void stop(Natives& n, const Entity& veh, const wchar_t* why, bool goHome) {
     const Entity car = r.car.valid() && flag(n, kExists, {r.car.a, r.car.b}, veh == r.car) ? r.car : Entity{};
     if (goHome && r.taken && car.valid()) { put(n, car, r.home.at.pos, r.home.at.euler); setSpeed(n, car, {}); }
     restore(n, car);
+    loan::giveBack(n);
     r.show = {};
     r.now = {};
     r.fromGallery = false;
@@ -756,6 +764,7 @@ void pressPlain(DWORD k) {
         default: break;
     }
 }
+#include "ReplayLoan.inl"
 #include "ReplayTools.inl"
 
 // The road under the car: there? From far away it takes the game a moment, and until
@@ -836,6 +845,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
 
     if (!r.show.on()) {
         r.now = r.show.step(realDt, game, true);      // (the last of the black going away)
+        if (loan::tick(n, veh, ped, driving, speed) && !r.show.on()) { g_replayWish.store(0); g_galleryAsked.store(false); if (gallery::held) gallery::hold(n); return false; }
         if (g_galleryAsked.exchange(false)) { if (g_galleryOpen.load()) g_galleryOpen.store(false); else gallery::open(n, speed, false); }
         if ((g_galleryOpen.load() || gallery::held) && gallery::hold(n)) {      // the game stands still behind it
             record(n, veh, driving);                  // (a game may creep on a little even then: the drive stays whole)
@@ -846,6 +856,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
             if (leaves || wish == kActReplayPage) { gallery::close(n); r.fromGallery = leaves; }
             wanted(n, leaves && !wish ? static_cast<int>(kActReplay) : wish, veh, ped, driving, leaves ? 0 : speed);      // (it stands: that is as good as stopped)
             if (!r.show.on()) {
+                if (loan::on()) return false;         // its car is on the way
                 if (leaves) { r.fromGallery = false; g_galleryOpen.store(true); gallery::held = true; setRate(n, 0); }       // it said why not
                 return false;
             }
@@ -857,6 +868,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
             const double began = hudSeconds();
             record(n, veh, driving);
             if (driving) r.keeping.add((hudSeconds() - began) * 1000);
+            autosave::tick(driving, speed);
             ghost::tick(n, veh, driving, r.clock.now, game);
             return false;
         }
@@ -937,6 +949,7 @@ bool tick(Natives& n, const Entity& veh, const Entity& ped, bool driving, float 
         put(n, veh, r.home.at.pos, r.home.at.euler);
         setSpeed(n, veh, {});
         restore(n, veh);
+        loan::giveBack(n);
         if (std::exchange(r.fromGallery, false)) gallery::open(n, 0, true);
         return false;
     }
@@ -1003,9 +1016,11 @@ void drop(Natives& n) {
     if (g_galleryOpen.exchange(false) || gallery::held) gallery::close(n);
     ghost::letGo(n);
     ghost::hide(n);
-    if (!r.show.on()) return;
+    autosave::flush();
+    if (!r.show.on()) { loan::drop(n); return; }
     const bool near_ = r.taken && wb::cam::length(r.put.pos - r.home.at.pos) < 150 && wb::cam::length(r.was - r.home.at.pos) < 150;
     stop(n, r.car, L"Wheel Bridge is being unloaded", near_);
+    loan::drop(n);
 }
 
 // ---------------------------------------------------------------------------

@@ -290,6 +290,7 @@ struct Reel {
     std::vector<Cut> cuts;
     double from = 0, to = 0, in = 0, out = 0;          // what there is, and the part that is chosen
     uint64_t model = 0;
+    std::vector<uint32_t> parts;                       // what the car was made of: paint, wheels, tuning (ViceHook's numbers)
     int id = 0;                                        // of an earlier drive that isn't in a file (0: it is)
     std::string car;                                   // its name
 };
@@ -329,12 +330,14 @@ inline uint32_t checkOf(const char* p, size_t n) {     // CRC-32
     return ~c;
 }
 constexpr char kFileMark[8] = {'W', 'B', 'R', 'E', 'P', 'L', 'A', 'Y'};
-constexpr uint32_t kFileVersion = 2;                    // 2: the weather in between two kinds, and the rain
+constexpr uint32_t kFileVersion = 3;                    // 3: the car's parts; 2: the weather in between two kinds, and the rain
 constexpr size_t kFileMost = 96u << 20;
 
 inline std::string writeReel(const Reel& r) {
     Writer w;
     w.put(r.model); w.text(r.car);
+    w.put(static_cast<uint32_t>(std::min<size_t>(r.parts.size(), 1024)));
+    for (size_t i = 0; i < r.parts.size() && i < 1024; ++i) w.put(r.parts[i]);
     w.put(r.from); w.put(r.to); w.put(r.in); w.put(r.out);
     size_t a = r.tape.before(r.from - 2), b = r.tape.before(r.to + 2);      // a little more at both ends
     if (!r.tape.size()) a = 1, b = 0;
@@ -379,6 +382,7 @@ inline bool readReel(const std::string& file, Reel& r) {
     if (version < 1 || version > kFileVersion || g.get<uint32_t>() != file.size() - kHead) return false;
     if (g.get<uint32_t>() != checkOf(file.data() + kHead, file.size() - kHead)) return false;
     r.model = g.get<uint64_t>(); r.car = g.text();
+    if (version >= 3) { r.parts.resize(g.count(1024, 4)); for (uint32_t& p : r.parts) p = g.get<uint32_t>(); }
     r.from = g.get<double>(); r.to = g.get<double>(); r.in = g.get<double>(); r.out = g.get<double>();
     std::vector<Sample> all(g.count(200000, 80));
     double was = -1e18;
