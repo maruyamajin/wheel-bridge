@@ -5,7 +5,9 @@ using wb::cam::length;
 
 static bool onRadar(uint64_t id, wb::radar::Seen* out = nullptr) {
     std::lock_guard<std::mutex> lock(g_radarLock);
-    for (const wb::radar::Seen& c : g_radar.last) if (c.id == id) { if (out) *out = c; return true; }
+    static std::map<uint64_t, uint64_t> other;      // the second half of its handle (also of one that is gone)
+    if (const auto o = w.others.find(id); o != w.others.end()) other[id] = o->second.e.b;
+    for (const wb::radar::Seen& c : g_radar.last) if (c.id == wb::radar::idOf(id, other[id])) { if (out) *out = c; return true; }
     return false;
 }
 // Where it is from your seat: to the right and ahead.
