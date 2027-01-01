@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Car setup** (Driving > Car setup, new, test): change how your own car really drives. Brake strength and balance, handbrake strength, tyre grip, wheelspin at low speed, and the length of all gears or of each one.
+  - Each car model keeps its own setup, and the other cars on the road stay as they are. **This car back to stock** sets it all to zero.
+  - Off by default. Switch it off, or get into another car, and the car is stock again. Gears change when the car stands still.
+  - Always off in multiplayer (VI:MP). Needs ViceHook 0.30 or newer. What a car doesn't let us change is named in `WheelBridge.log`.
+- **Cars without fixed gears (CVT) drive as automatics by themselves.** Choose Manual under **This car gearbox** if you want to shift one anyway.
 - **Force feedback no longer goes missing until a restart** (#12). Holding the wheel at full lock for 3 seconds, as when you turn out of a tight spot, switched the centering off for good and left only vibration and damping. Now it eases while you hold the lock and comes back as you turn out of it. Only a wheel that keeps falling back into the same lock still switches it off, and then just until you get into a car again.
 - **Direct input stays on** (#12). After a hard crash the front wheels don't follow your wheel exactly, and that was taken for a fault. Once it has worked in a session, it stays on. If it has to stop in one car, the next car gets a new try.
 - **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.

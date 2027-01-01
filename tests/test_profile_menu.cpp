@@ -173,6 +173,36 @@ int main(int argc, char** argv) {
         tap(VK_OEM_5); assert(!g_modOff && !g_menuOpen && !iniBool(L"Menu", L"Off", true));
         keys[VK_CONTROL] = 0; SetKeyboardState(keys); tap(VK_OEM_5); assert(g_menuOpen && !g_modOff); tap(VK_OEM_5);
     }
+    {   // Car setup: kept for each car, nothing kept without one, in the game only while it is on
+        using namespace wb::setup;
+        static std::map<uint32_t, float> car1{{0x16AA4AD2u, .45f}, {0xDE308644u, .58f}, {0x69876089u, .5f}, {0x6FAD1258u, 1.f}, {0x320358FFu, .7f}, {0xF74439D3u, 7.f}};
+        const float r[] = {-3.06f, 2.36f, 1.44f, 1.1f, .86f, .69f, .58f}; for (int g = 0; g < 7; ++g) car1[0x1A356EF1u + g] = r[g];
+        static std::map<uint64_t, std::map<uint32_t, float>> cars{{1, car1}, {2, car1}}; const auto stock = car1;
+        
+        carsetup::g_get = [](Entity e, uint32_t k, float* v) -> BOOL { auto& c = cars[e.a]; if (!c.count(k)) return FALSE; *v = c[k]; return TRUE; };
+        carsetup::g_set = [](Entity e, uint32_t k, float v) -> BOOL { if (!cars[e.a].count(k)) return FALSE; cars[e.a][k] = v; return TRUE; };
+        const Entity A{1, 1}, B{2, 1};
+        const auto enter = [](uint64_t model) { g_carModel = model; ownLoad(model); };
+        enter(0xAAA); g_cfg.setup.on = true; g_cfg.setup.v[kBrakes] = 20; g_cfg.setup.v[kGear2] = 20;
+        g_menuDirty = true; saveMenu(); rememberSaved();
+        assert(iniDouble(L"Cars", L"Brakes.0000000000000AAA", 0) == 20 && iniDouble(L"CarSetup", L"Brakes", -1) == -1 && iniDouble(L"CarSetup", L"On", 0) == 1);
+        carsetup::tick(A, true, 0); assert(std::fabs(cars[1][0x16AA4AD2u] - .54f) < 1e-5f && std::fabs(cars[1][0x1A356EF3u] - 1.2f) < 1e-4f && cars[2] == stock);
+        g_cfg.setup.v[kGear2] = 0; g_cfg.setup.v[kBrakes] = -10;                    // at speed: the brakes now, the gear when it stands
+        carsetup::tick(A, true, 20); assert(std::fabs(cars[1][0x16AA4AD2u] - .405f) < 1e-5f && std::fabs(cars[1][0x1A356EF3u] - 1.2f) < 1e-4f);
+        carsetup::tick(A, true, 0); assert(cars[1][0x1A356EF3u] == stock.at(0x1A356EF3u));
+        carsetup::tick(Entity{}, false, 0); assert(cars[1][0x16AA4AD2u] != stock.at(0x16AA4AD2u));        // got out: it keeps it
+        enter(0xBBB); assert(g_cfg.setup.v[kBrakes] == 0);                          // another model has its own
+        g_cfg.setup.v[kGrip] = -20; carsetup::tick(B, true, 0); assert(cars[1] == stock && std::fabs(cars[2][0x6FAD1258u] - .8f) < 1e-5f);
+        setModOff(true); carsetup::tick(Entity{}, false, 0); assert(cars[2] == stock); setModOff(false);
+        carsetup::tick(B, true, 0); assert(cars[2] != stock); g_cfg.setup.on = false; carsetup::tick(B, true, 9); assert(cars[2] != stock);
+        carsetup::tick(B, true, 0); assert(cars[2] == stock);                       // switched off: back once it stands
+        enter(0xAAA); assert(g_cfg.setup.v[kBrakes] == 20);                         // as it was saved
+        g_cfg.setup.on = true; carsetup::tick(A, true, 0); carsetup::restore(); assert(cars[1] == stock);  // before an unload
+        g_category = itemIndex("Car setup"); g_group = groupIndexOf(g_category); g_menuOpen = true; g_menuSel = itemIndex("Brake strength"); draw("car-setup");
+        if (g_out.empty()) assert(sees("Brake strength") && sees("+20%") && sees("Stock"));      // (the picture theme draws letters)
+        runAction(kActSetupStock); assert(isStock(g_cfg.setup.v)); g_menuOpen = false;
+        g_cvtCar.store(true); g_transmission = 0; assert(!manualForModel(true)); g_transmission = 1; assert(g_profileModel ? manualForModel(false) : true); g_cvtCar.store(false); g_transmission = 0;
+    }
     std::puts("profile menu and guide ok");
     std::error_code ec; fs::remove_all(d, ec);
 }

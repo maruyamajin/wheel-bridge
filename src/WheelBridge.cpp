@@ -107,6 +107,7 @@
 #include "InputNames.h"
 #include "OtherMods.h"
 #include "Camera.h"
+#include "CarSetup.h"
 #include "CameraKeys.h"
 #include "LookAround.h"
 #include "SlipControl.h"
@@ -370,6 +371,9 @@ const wchar_t* const kPresetNames[] = {L"Off", L"Elegy", L"Futo", L"City", L"Mus
 constexpr int kPresetCount = 8;   // driving feel presets (0 = off)
 uint64_t g_carModel = 0;
 
+// Changes to your own car, from stock (CarSetup.h). Kept for each car.
+struct CarSetup { bool on = false; double v[wb::setup::kRows]{}; };
+
 struct GearConfig {
     bool manual = false;         // manual gearbox on (saved as the start mode)
     int upButton = -1, downButton = -1, toggleButton = -1;  // wheel button numbers
@@ -417,6 +421,7 @@ const wchar_t* const kBindKey[wb::bind::kCount] = {
 
 struct Config {
     GearConfig gear;
+    CarSetup setup;
     AxisId clutchAxis = kSlider0;
     wb::PedalConfig clutch;
     DeviceMatch wheel;
@@ -1488,6 +1493,8 @@ void loadConfig(Config& c = g_cfg) {
     c.ffb.suspTexture = pct(L"Simulation", L"SuspensionTexture", 40);
     c.cabinWheel = iniBool(L"Cabin", L"SteeringWheel1to1", true);
     c.cabinStick = iniBool(L"Cabin", L"GearStick", true);
+    c.setup = {};
+    c.setup.on = iniBool(L"CarSetup", L"On", false);
     c.driverStill = iniBool(L"Cabin", L"DriverStill", false);
     c.driverHands = iniBool(L"Cabin", L"DriverHands", false);
     c.rimSize = std::clamp(iniDouble(L"Cabin", L"HandsRimAdjust", 0), -5.0, 5.0);
@@ -6744,6 +6751,7 @@ double g_slipSteer = 0;   // the game's steering input (gameCarTick), script thr
 // Saved as three numbers: below 60 km/h, 60-110, above 110.
 void saveTyreGrip(TyreFeelState& t) {
     if (!t.muModel || !t.model.started) return;
+    if (g_cfg.setup.on && g_cfg.setup.v[wb::setup::kGrip] != 0) return;      // not the car's own tyres
     bool changed = false;
     for (int b = 0; b < wb::tyre::kBands; ++b) changed = changed || std::fabs(t.model.muBand[b] - t.savedMu[b]) >= 0.01;
     if (!changed) return;
@@ -7081,12 +7089,13 @@ DashInputs dashInputs(uint64_t now) {
 // A preference is not factory transmission data. Unassigned cars use the
 // driver's global setting. Only load a profile after recognizing the model.
 double g_transmission=0, g_previousTransmission=0;
+extern std::atomic<bool> g_cvtCar;      // no fixed gears (CarSetup.inl)
 uint64_t g_profileModel=0;
 bool g_excludedVehicle=false;
 std::wstring transmissionKey(uint64_t model){return fmt(L"Model.%016llX",static_cast<unsigned long long>(model));}
 bool manualForModel(bool global) {
     if(g_excludedVehicle)return false;
-    return !g_profileModel || g_transmission==0 ? global : g_transmission==1;
+    return !g_profileModel || g_transmission==0 ? global && !g_cvtCar.load() : g_transmission==1;
 }
 void setTransmissionModel(uint64_t model) {
     if(g_profileModel==model)return;
@@ -7237,7 +7246,7 @@ struct Ui {
 Ui g_ui;
 
 enum class ItemKind { Number, Toggle, Header, Button, Action, Info, ClutchDetect, Sub, Run };  // Sub: a small heading inside a page; Run: an action inside a page
-enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff, kActGhostLoad, kActGallery, kActReplayPage };
+enum MenuAction { kActSave = 1, kActUndo, kActSaveClose, kActDiscardClose, kActMenuKey, kActGuide, kActPedals, kActReport, kActRoad, kActSession, kActSuspension, kActAdvanced, kActCopySetup, kActReadSetup, kActApplySetup, kActGearStudy, kActTune, kActWheelType, kActShifterWizard, kActDetectHandbrake, kActCarResearch, kActTripReset, kActForceCheck, kActModOff, kActReplay, kActReplayLoad, kActReplaySave, kActReplayDelete, kActGhostSet, kActGhostOff, kActGhostLoad, kActGallery, kActReplayPage, kActSetupStock };
 UINT g_menuKey = 0;          // 0 = backslash (either \\ key); else a virtual-key code ([Menu] Key)
 bool g_keyLearning = false;  // waiting for the new menu key
 
@@ -7320,8 +7329,8 @@ struct MenuGroup { const char* name; const char* icon; const char* help; std::ve
 const MenuGroup kGroups[] = {
     {"Wheel & force feedback", "steering", "How the wheel steers and what it makes you feel: steering, force feedback, the per-car feel preset and simulation detail.",
      {"Steering", "Force feedback", "*preset", "Simulation", "DualSense"}},
-    {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists and the handbrake.",
-     {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake"}},
+    {"Driving", "gearbox", "How the car drives: manual gearbox and clutch, stalls and hill starts, driving assists, the handbrake, and each car's own setup.",
+     {"Gearbox & clutch", "Stalls & hill starts", "Assists", "Handbrake", "Car setup"}},
     {"View", "camera", "Watch your last drive again, first-person and TV cameras, head swing and tracking, and the cabin (1:1 wheel and sounds).", {"Replay", "Camera", "Cabin"}},
     {"HUD", "speedo", "Speedometer, RPM LEDs, telemetry and SimHub output. EDIT HUD (or H) moves them with the mouse.", {"Speedometer", "RPM LEDs", "Telemetry"}},
     {"Button mapping", "buttons", "Every wheel and shifter button: gears, car functions, cameras, controller buttons, and the button test.",
@@ -7340,6 +7349,21 @@ uint64_t g_learnShBaseline[kExtraMax]{};  // shifter / handbrake buttons already
 
 const struct { const char* label; const char* help; } kHelp[] = {
     {"Wheel Bridge on / off", "Off: the game plays as if Wheel Bridge weren't installed, and your controller goes straight to the game. Your settings stay, and replays still work. Turn it on again here, or with {switch}. It stays off after a restart too."},
+    {"Car setup", "Changes how this car really drives: brakes, handbrake, grip and gears. Each car keeps its own setup, other cars on the road stay as they are, and switching it off makes the car stock again."},
+    {"Use car setup", "On: your car gets the changes below. Off: every car is as the game made it. Off by default, and always off while you play with others."},
+    {"Brake strength", "How hard the brakes bite, from stock. Too much locks the wheels sooner."},
+    {"Brake balance", "Where the braking happens. Plus: more at the front, calm and straight. Minus: more at the rear, which helps the tail come round."},
+    {"Handbrake strength", "How hard the handbrake holds the rear wheels. More starts a drift sooner and with less speed lost."},
+    {"Tyre grip", "Grip of all four tyres, from stock. Less slides sooner and stops later."},
+    {"Wheelspin at low speed", "How easily the wheels spin when you pull away. More helps burnouts and slow drifts, less gives a cleaner start."},
+    {"All gears", "Makes every forward gear longer (plus: more speed in each, less pull) or shorter (minus: more pull, sooner at the redline). Changes when the car stands still."},
+    {"1st gear", "This gear alone: plus is longer, minus is shorter. Changes when the car stands still."},
+    {"2nd gear", "This gear alone: plus is longer, minus is shorter. A longer second holds a drift without hitting the redline. Changes when the car stands still."},
+    {"3rd gear", "This gear alone: plus is longer, minus is shorter. Changes when the car stands still."},
+    {"4th gear", "This gear alone: plus is longer, minus is shorter. Changes when the car stands still."},
+    {"5th gear", "This gear alone: plus is longer, minus is shorter. Changes when the car stands still."},
+    {"6th gear", "This gear alone: plus is longer, minus is shorter. Changes when the car stands still."},
+    {"This car back to stock", "Sets every change of this car to zero."},
     {"Profiles", "Switch how everything drives and feels in one go: Easy drive, Drift ready, Racing ready, or your own. What you had is kept first."},
     {"Next profile", "Uses the next profile in the list while the car stands still: Easy drive, Drift ready, Racing ready, then your own."},
     {"DualSense", "What you feel and see on a DualSense while it drives, with or without a wheel connected: triggers with the car in them and a shift light."},
@@ -7884,6 +7908,24 @@ void buildMenu() {
         num("Handbrake axis", L"Shifter", L"HandbrakeAxis", &c.shifterHbAxis, 1, 0, 8, 1, "", 0),
         num("Handbrake at", L"Shifter", L"HandbrakeAt", &c.shifterHbAt, 1, 5, 90, 5, "%", 0),
         tog("Analog handbrake", L"Shifter", L"AnalogHandbrake", &c.shifterHbAnalog),
+        head("Car setup"),
+        tog("Use car setup", L"CarSetup", L"On", &c.setup.on),
+        sub("Brakes and grip"),
+        num("Brake strength", L"CarSetup", L"Brakes", &c.setup.v[wb::setup::kBrakes], 1, -50, 50, 5, "%", 0),
+        num("Brake balance", L"CarSetup", L"BrakeBalance", &c.setup.v[wb::setup::kBalance], 1, -20, 20, 1, "%", 0),
+        num("Handbrake strength", L"CarSetup", L"Handbrake", &c.setup.v[wb::setup::kHandbrake], 1, -50, 100, 5, "%", 0),
+        num("Tyre grip", L"CarSetup", L"Grip", &c.setup.v[wb::setup::kGrip], 1, -30, 15, 5, "%", 0),
+        num("Wheelspin at low speed", L"CarSetup", L"Wheelspin", &c.setup.v[wb::setup::kSpin], 1, -50, 100, 5, "%", 0),
+        sub("Gears"),
+        num("All gears", L"CarSetup", L"AllGears", &c.setup.v[wb::setup::kAllGears], 1, -30, 30, 1, "%", 0),
+        num("1st gear", L"CarSetup", L"Gear1", &c.setup.v[wb::setup::kGear1], 1, -30, 30, 1, "%", 0),
+        num("2nd gear", L"CarSetup", L"Gear2", &c.setup.v[wb::setup::kGear2], 1, -30, 30, 1, "%", 0),
+        num("3rd gear", L"CarSetup", L"Gear3", &c.setup.v[wb::setup::kGear3], 1, -30, 30, 1, "%", 0),
+        num("4th gear", L"CarSetup", L"Gear4", &c.setup.v[wb::setup::kGear4], 1, -30, 30, 1, "%", 0),
+        num("5th gear", L"CarSetup", L"Gear5", &c.setup.v[wb::setup::kGear5], 1, -30, 30, 1, "%", 0),
+        num("6th gear", L"CarSetup", L"Gear6", &c.setup.v[wb::setup::kGear6], 1, -30, 30, 1, "%", 0),
+        sub("Stock"),
+        Item{ItemKind::Run, "This car back to stock", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0, kActSetupStock},
         head("Assists"),
         sub("Steering"),
         num("Steering assist", L"Drift2", L"Mode", &c.gear.driftMode, 1, 0, 3, 1, "", 0),
@@ -8371,6 +8413,8 @@ void startShifterWizard() {
     wizardLearn();
 }
 
+extern uint64_t g_ownModel;
+int ownIndex(const double* value);      // kept for each car (below)
 std::string itemValue(const Item& it, bool learning) {
     char buf[96];
     if ((it.value == &g_cfg.ffb.centerWeight || it.value == &g_cfg.ffb.fullForceAngle) && static_cast<int>(g_cfg.ffb.style) == 3 && !learning) {
@@ -8428,7 +8472,13 @@ std::string itemValue(const Item& it, bool learning) {
         std::snprintf(buf, sizeof(buf), "%d: %ls", i, kAxisNames[i - 1]);
         return buf;
     }
-    if(it.value==&g_transmission) return !g_profileModel?"Unavailable":g_transmission==1?"Manual":g_transmission==2?"Automatic":"Default";
+    if(it.value==&g_transmission) return !g_profileModel?"Unavailable":g_transmission==1?"Manual":g_transmission==2?"Automatic":g_cvtCar.load()?"Default (automatic)":"Default";
+    if (it.kind == ItemKind::Number && ownIndex(it.value) >= 5) {
+        if (!g_ownModel) return "Get in a car";
+        if (*it.value == 0) return "Stock";
+        std::snprintf(buf, sizeof(buf), "%+.0f%%", *it.value);
+        return buf;
+    }
     if (it.value == &g_cfg.feelPreset) {
         const int i = std::clamp(static_cast<int>(g_cfg.feelPreset), 0, kPresetCount - 1);
         static const char* const names[] = {"Off (your settings)", "Elegy (grip, AWD)", "Futo (drift, RWD)", "City (light, easy, manual)",
@@ -8776,25 +8826,30 @@ void savePresetValues() {
 // one in a car, it has your general value ([Camera], [Cabin]).
 extern Config g_savedCfg;
 uint64_t g_ownModel = 0;
+constexpr int kOwnCount = 5 + wb::setup::kRows;
 double* ownValue(Config& c, int i) {
     double* const v[] = {&c.cam.seatForward, &c.cam.seatHeight, &c.cam.seatSide, &c.rimSize, &c.rimDepth};
-    return i >= 0 && i < 5 ? v[i] : nullptr;
+    return i >= 0 && i < 5 ? v[i] : i >= 5 && i < kOwnCount ? &c.setup.v[i - 5] : nullptr;
 }
 int ownIndex(const double* value) {
-    for (int i = 0; i < 5; ++i) if (value && value == ownValue(g_cfg, i)) return i;
+    for (int i = 0; i < kOwnCount; ++i) if (value && value == ownValue(g_cfg, i)) return i;
     return -1;
 }
 std::wstring ownKey(const wchar_t* key) { return fmt(L"%ls.%016llX", key, static_cast<unsigned long long>(g_ownModel)); }
 void ownLoad(uint64_t model) {
     if (!model || model == g_ownModel) return;
-    static const struct { const wchar_t *section, *key; double lo, hi; } kOwn[5] = {
+    static const struct { const wchar_t *section, *key; double lo, hi; } kOwn[kOwnCount] = {
         {L"Camera", L"SeatForward", -60, 60}, {L"Camera", L"SeatHeight", -40, 40}, {L"Camera", L"SeatSide", -40, 40},
-        {L"Cabin", L"HandsRimAdjust", -5, 5}, {L"Cabin", L"HandsDepthAdjust", -8, 8}};
+        {L"Cabin", L"HandsRimAdjust", -5, 5}, {L"Cabin", L"HandsDepthAdjust", -8, 8},
+        {L"CarSetup", L"Brakes", -50, 50}, {L"CarSetup", L"BrakeBalance", -20, 20}, {L"CarSetup", L"Handbrake", -50, 100},
+        {L"CarSetup", L"Grip", -30, 15}, {L"CarSetup", L"Wheelspin", -50, 100}, {L"CarSetup", L"AllGears", -30, 30},
+        {L"CarSetup", L"Gear1", -30, 30}, {L"CarSetup", L"Gear2", -30, 30}, {L"CarSetup", L"Gear3", -30, 30},
+        {L"CarSetup", L"Gear4", -30, 30}, {L"CarSetup", L"Gear5", -30, 30}, {L"CarSetup", L"Gear6", -30, 30}};
     g_ownModel = model;
-    double v[5];
-    for (int i = 0; i < 5; ++i) v[i] = std::clamp(iniDouble(L"Cars", ownKey(kOwn[i].key).c_str(), iniDouble(kOwn[i].section, kOwn[i].key, 0)), kOwn[i].lo, kOwn[i].hi);
+    double v[kOwnCount];
+    for (int i = 0; i < kOwnCount; ++i) v[i] = std::clamp(iniDouble(L"Cars", ownKey(kOwn[i].key).c_str(), iniDouble(kOwn[i].section, kOwn[i].key, 0)), kOwn[i].lo, kOwn[i].hi);
     std::lock_guard<std::mutex> lock(g_cfgLock);
-    for (int i = 0; i < 5; ++i) *ownValue(g_cfg, i) = *ownValue(g_savedCfg, i) = v[i];
+    for (int i = 0; i < kOwnCount; ++i) *ownValue(g_cfg, i) = *ownValue(g_savedCfg, i) = v[i];
 }
 
 void saveMenu() {
@@ -8807,7 +8862,8 @@ void saveMenu() {
         wchar_t buf[64];
         if (it.kind == ItemKind::Toggle) swprintf_s(buf, L"%d", *it.flag ? 1 : 0);
         else swprintf_s(buf, L"%.*f", it.decimals, *it.value * it.scale);
-        if (const int own = it.kind == ItemKind::Number ? ownIndex(it.value) : -1; own >= 0 && g_ownModel) {
+        if (const int own = it.kind == ItemKind::Number ? ownIndex(it.value) : -1; own >= 5 && !g_ownModel) continue;   // a car's setup, without a car
+        else if (own >= 0 && g_ownModel) {
             if (std::fabs(*it.value - *ownValue(g_savedCfg, own)) > 1e-6) iniWrite(L"Cars", ownKey(it.key).c_str(), buf, ini.c_str());
             continue;
         }
@@ -9633,6 +9689,12 @@ void runAction(int action) {
         case kActCopySetup: case kActReadSetup: case kActApplySetup: setupAction(action); break;
         case kActReport: startReport(); break;
         case kActModOff: setModOff(!g_modOff.load()); break;
+        case kActSetupStock: {
+            std::lock_guard<std::mutex> lock(g_cfgLock);
+            for (double& v : g_cfg.setup.v) v = 0;
+            g_menuDirty = true;
+            break;
+        }
         case kActGallery:
             if (g_menuDirty) { saveMenu(); rememberSaved(); g_menuDirty = false; }
             g_menuOpen = false;
@@ -10000,7 +10062,7 @@ void learnButton() {
 // labels, and every setting of the pages below). The rest is one switch away.
 bool basicItem(int page, const Item& it) {
     static const char* const kPages[] = {"Profiles", "Replay", "DualSense", "Handbrake", "Stalls & hill starts", "Assists", "Simulation", "Gear buttons", "Car buttons",
-                                         "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin"};
+                                         "Camera buttons", "Controller buttons", "Button test", "Menu", "Cabin", "Car setup"};
     const char* p = page >= 0 ? g_items[page].label : "";
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
     static const char* const kBasic[] = {
@@ -10571,6 +10633,7 @@ int demoGear(double t) { return 1+static_cast<int>(t/4.054)%5; }
 double carLightValue(const std::string& v);  // dashboard lights, from the car functions (below)
 double hudSeconds();
 #include "EngineDash.inl"
+#include "CarSetup.inl"
 double hudValue(const std::string& v);
 #include "SkinDraw.inl"
 double hudValue(const std::string& v) {
@@ -11200,6 +11263,7 @@ std::string categorySummary(int header) {
     }
     if (header == itemIndex(g_carHeader)) return "";
 
+    if (name == "Car setup") return !c.setup.on ? "Off" : wb::setup::isStock(c.setup.v) ? "On, this car stock" : "On, this car changed";
     if (name == "Gearbox & clutch") return manualForModel(c.gear.manual) ? "Manual" : "Automatic";
     if (name == "Stalls & hill starts") {
         if (!manualForModel(c.gear.manual)) return "Manual only";
@@ -11344,6 +11408,7 @@ const char* pageIcon(const char* label) {
     if (l == "Camera") return "camera";
     if (l == "Menu") return "menu";
     if (l == "Simulation") return "sim";
+    if (l == "Car setup") return "carfn";
     return nullptr;
 }
 
@@ -14712,6 +14777,7 @@ void cabinTick() {
 // know it switched it off. Runs on the script thread; must not wait.
 void onPluginUnload() {
     g_stopWorker.store(true);   // the wheel thread lets the wheel and pad go and ends
+    carsetup::restore();
     saveEngineDash();
     cabinWheelStop();
     finishRoadCapture();
@@ -15489,6 +15555,8 @@ void scriptMain() {
                     }
                     g_slipSteer = g_gameCar.carOk ? g_gameCar.car.steer : 0.0;
                     engineDashTick(veh, driving, speed);
+                    cvtTick(veh, driving);
+                    if (!replaying) carsetup::tick(veh, driving, speed);
                     // Positive evidence from the four-wheel tyre reader. No
                     // guessing from shift timing or number of forward gears.
                     // A late tyre reading must never change mode in motion.
@@ -16032,6 +16100,8 @@ void scriptMain() {
                 tyreTick(false, 0.0);
                 gameCarTick(Entity{}, false, 0.0);
                 engineDashTick(Entity{}, false, 0.0);
+                cvtTick(Entity{}, false);
+                carsetup::tick(Entity{}, false, 0.0);
                 g_launchState.store(0);
                 g_roadCar=false;g_excludedVehicle=false;setTransmissionModel(0);
                 g_hillGrade=0;g_lugWarning=0;

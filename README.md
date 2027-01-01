@@ -240,6 +240,10 @@ Stalling and clutch-required shifts start off. Turn them on when you’re ready 
 - Auto-blip on downshifts, ignition cut on upshifts and launch control.
 - Cruise control and a speed limiter.
 
+### 🔧 Car setup
+
+- **Your car, your setup** (off by default). Brake strength and balance, handbrake, tyre grip, wheelspin and gear length, under **Driving → Car setup**. Each model keeps its own, traffic stays as it is, and one switch makes the car stock again. Always off in multiplayer.
+
 ### 🧰 Setup and sharing
 - **Profiles**: switch how everything drives and feels in one go. **Easy drive** for the city, **Drift ready**, **Racing ready**, and as many of your own as you like. Each of yours is one small file you can share.
 - **Setup guide** on first start: rotation, how you want to drive, force, pedals and gears, step by step. It also maps your buttons. Skip any of it.
@@ -260,7 +264,7 @@ The first page has **Profiles**, the replay gallery and six folders, plus Save, 
 |---|---|
 | **Profiles** | Easy drive · Drift ready · Racing ready · your own |
 | **Wheel & force feedback** | Steering · Force feedback · Driving feel preset · Simulation · DualSense |
-| **Driving** | Gearbox & clutch · Stalls & hill starts · Assists · Handbrake |
+| **Driving** | Gearbox & clutch · Stalls & hill starts · Assists · Handbrake · Car setup |
 | **View** | Replay · Camera · Cabin |
 | **HUD** | Speedometer · RPM LEDs · Telemetry |
 | **Button mapping** | Gear buttons · Car buttons · Camera buttons · Controller buttons · Button test |
