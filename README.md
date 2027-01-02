@@ -15,14 +15,15 @@ Then watch it again from the side of the road.
 
 <a href="https://youtu.be/kjk8xyQRXvA"><img width="100%" src="docs/wheel-bridge-drift-loop.gif" alt="Night drift with the game and MOZA R5 wheel cam side by side. Click to watch with game audio."></a>
 
-**[Watch the full drift with sound](https://youtu.be/kjk8xyQRXvA)** · [Uncut H-shifter drive](https://youtu.be/OppZ_-Zfwko) · [Wheel cam](docs/wheel-bridge-drift-phone.mp4)
+**[Watch the full drift with sound](https://youtu.be/kjk8xyQRXvA)** · [Uncut H-shifter drive](https://youtu.be/OppZ_-Zfwko) · [Wheel cam](docs/wheel-bridge-drift-phone.mp4) · [All videos](#videos)
 
 [![Public version](https://img.shields.io/github/v/release/maruyamajin/wheel-bridge?include_prereleases&label=release&color=00a99d)](https://github.com/maruyamajin/wheel-bridge/releases)
 [![Total release downloads](https://img.shields.io/github/downloads/maruyamajin/wheel-bridge/total?color=ec377d)](https://github.com/maruyamajin/wheel-bridge/releases)
 [![GitHub stars](https://img.shields.io/github/stars/maruyamajin/wheel-bridge?style=flat&color=ffb428)](https://github.com/maruyamajin/wheel-bridge/stargazers)
+[![YouTube: @mrmJin](https://img.shields.io/badge/YouTube-%40mrmJin-e02f2f)](https://www.youtube.com/@mrmJin)
 <a href="LICENSE"><img height="20" alt="GPL 3 or later" src="docs/buttons/license.svg"></a>
 
-[Install](#install) · [First drive](#first-drive) · [What it does](#what-it-does) · [Runtimes](#other-runtimes) · [Get help](#troubleshooting)
+[Install](#install) · [First drive](#first-drive) · [What it does](#what-it-does) · [Videos](#videos) · [Runtimes](#other-runtimes) · [Get help](#troubleshooting)
 
 </div>
 
@@ -104,6 +105,16 @@ Then watch it again from the side of the road.
 - Optional ABS, traction control, steering help, launch control, cruise control and speed limiter
 
 **[See everything in detail](docs/FEATURES.md)** · [Controls](docs/FEATURES.md#controls) · [Menu map](docs/FEATURES.md#the-menu) · [My MOZA R5 settings](docs/FEATURES.md#my-r5-settings)
+
+## Videos
+
+Real drives with a real wheel, from my channel **[@mrmJin on YouTube](https://www.youtube.com/@mrmJin)**.
+
+| | |
+|:---:|:---:|
+| <a href="https://youtu.be/ysHIom-j3qY"><img width="100%" alt="Watch: Two-lap race at Gellhorn Raceway" src="https://i.ytimg.com/vi/ysHIom-j3qY/maxresdefault.jpg"></a><br>**[Two-lap race at Gellhorn Raceway](https://youtu.be/ysHIom-j3qY)**<br>4:34 · P3 until 11 seconds before the finish, with [Formula GTA](https://github.com/pancakeofwallst/formulagta) by pancakeofwallst | <a href="https://youtu.be/bZTdpMgnUEU"><img width="100%" alt="Watch: Night touge, 5 tries" src="https://i.ytimg.com/vi/bZTdpMgnUEU/maxresdefault.jpg"></a><br>**[Night touge, 5 tries](https://youtu.be/bZTdpMgnUEU)**<br>3:15 · Uncut. From try 5 my real hands are in the corner |
+| <a href="https://youtu.be/kjk8xyQRXvA"><img width="100%" alt="Watch: Night drift" src="https://i.ytimg.com/vi/kjk8xyQRXvA/maxresdefault.jpg"></a><br>**[Night drift](https://youtu.be/kjk8xyQRXvA)**<br>1:42 · Direct drive wheel, with the wheel cam beside the game | <a href="https://youtu.be/OppZ_-Zfwko"><img width="100%" alt="Watch: Full drive in the Elegy" src="https://i.ytimg.com/vi/OppZ_-Zfwko/maxresdefault.jpg"></a><br>**[Full drive in the Elegy](https://youtu.be/OppZ_-Zfwko)**<br>6:37 · Uncut, from getting in the car to the end of the run |
+| <a href="https://youtu.be/8sobdpLVmoo"><img width="100%" alt="Watch: Wheel and H-shifter demo" src="https://i.ytimg.com/vi/8sobdpLVmoo/maxresdefault.jpg"></a><br>**[Wheel and H-shifter demo](https://youtu.be/8sobdpLVmoo)**<br>1:01 · 1st to 5th gear on a MOZA R5 | **Shorts**<br>[11 seconds from a podium](https://www.youtube.com/shorts/1aslcvEHdG0)<br>[It took me 5 tries](https://www.youtube.com/shorts/36i4l2CXK_M)<br>[Drifting with a real wheel](https://www.youtube.com/shorts/VTO7Pjyjq8o)<br>[Downshifts in the tunnel](https://www.youtube.com/shorts/hk2CvDYXZok)<br>[Traffic with an H-shifter](https://www.youtube.com/shorts/DWaCv9pQv14)<br><br>**[More on YouTube: @mrmJin](https://www.youtube.com/@mrmJin)** |
 
 ## Install
 
