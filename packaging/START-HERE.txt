@@ -23,7 +23,7 @@ and merge the supplied WheelBridge folder. Keep your own INI (new settings use t
 them in the menu). Restore the backup to roll back.
 Leave pedals and handbrake released on first connection.
 
-NEW IN 0.9.8 (0.9.7 had no release of its own: its list is new for you too)
+NEW IN 0.9.8
 - Ghost race (View > Replay > Ghost race, test): race your last drive from a
   real start: 3, 2, 1, go, standing or rolling. Your own start and finish
   line, a solid ghost that never leaves its line, its place on the minimap and
@@ -31,7 +31,7 @@ NEW IN 0.9.8 (0.9.7 had no release of its own: its list is new for you too)
 - cnf works: take cnf-WheelBridge-0.9.8-beta.zip for it, not this one.
 - Mirror checks in first person (View > Camera, test, off by default).
 - Replays show the weather of then, and cars that weren't there fade out.
-  Replays you save now can't be opened by 0.9.6.
+  Replays you save now can't be opened by 0.9.7.
 - The shift light is right from the first moment in every car.
 
 NEW IN 0.9.7

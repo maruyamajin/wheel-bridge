@@ -2,8 +2,6 @@
 
 ## 0.9.8-beta (2027-01-02)
 
-0.9.7 had no release of its own: everything under it below is new in this download too.
-
 - **Ghost race** (View > Replay > Ghost race, or **Race it as a ghost** in the gallery): choose a drive and race it like a real start.
   - You are taken to the start line, and **3, 2, 1, go**, with a tone for each. **Standing:** you start from a stand. **Rolling:** you start at the speed the ghost had there, and the screen names the gear to take. Or drive there yourself, as before.
   - **Finish line here** and **Start line here** set the race while you drive along the ghost's road.
@@ -22,7 +20,7 @@
   - **Phone: shaky hands** sets how much. **Phone held upright** films a replay in 9:16 with black sides, for Shorts, Reels and TikTok.
 - **Inside the car in a replay:** press **N** (or the steering wheel in the row of tools) for the eight recording views: passenger seat, over the shoulder, wheel and hands, the driver's face, gear stick, pedals, rear seat and dashboard. **K** keeps one from that moment on, as with the other cameras. The steering wheel, hands and pedals move as they did in the drive, if it was driven with a wheel.
 - **cnf works** (confirmed with `ee424ca0e9`). The game there listens to another controller, as in Larp More Better, so the car's own pedals are pressed. It loads no mods by itself, so there is a small loader of our own for it in `extras/cnf`, and a zip for cnf with everything in its place.
-- **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.6 and older can't open replays saved from now on.
+- **Replays have the weather of then.** After a storm the game goes on naming the rain for minutes while the sky has long been clear, and a replay of a dry drive was shown in the rain. Now both weathers and how far the change had got are kept, and the replay follows them. Replays saved before this keep the old guess. Version 0.9.7 and older and older can't open replays saved from now on.
 - **Cars that weren't there then fade out** of a replay in half a second. Before, they were gone from one picture to the next, which looked like a flicker.
 - **Car radar redone:** the other cars glide without stutter, turn smoothly as they really are, and trucks and buses have their real length. Cars and the orange glow come and go softly instead of blinking, and the car beside you is drawn in orange. A car the game can't be asked about for a moment stays on it, and the overlay has much less to paint again.
 - **The wheel in the car fights like yours** (View > Cabin > Wheel shakes with the forces). It already turned 1:1, but your hands hold the real rim, so the forces were hardly seen. Now it kicks over kerbs and trembles on rough road, in a lock-up and with the front tyres at their limit, and the driver's hands go with it. Only the picture: your steering and force feedback stay the same. 100% by default, 0 = calm.
