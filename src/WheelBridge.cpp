@@ -10295,7 +10295,7 @@ bool basicItem(int page, const Item& it) {
     for (const char* k : kPages) if (std::strcmp(p, k) == 0) return true;
     static const char* const kBasic[] = {
         "Wheel rotation (Pit House)", "Steering speed (gain)", "Invert steering", "Softer around center", "Center dead zone", "Small-turn boost",
-        "Controller pauses the wheel", "Only controller buttons",
+        "Controller pauses the wheel", "Controller on foot", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
         "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
