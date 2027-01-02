@@ -146,6 +146,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | Wheel or accessory | Test status |
 |---|---|
 | **MOZA R5** | My driving setup. Physical RPM lights are supported on MOZA. |
+| **MOZA R9 and Simjack Pro pedals** | Confirmed. The pedals are on their own USB and are found by themselves since 0.9.8: [calibrate them once](#setup-guide). |
 | **Turtle Beach VelocityOne Multi-Shift** | Tested as a separate USB shifter. |
 | **Thrustmaster T300 RS GT, T3PA GT and TH8A** | [Trevor tested steering, feedback, pedals, clutch and shifts](https://github.com/maruyamajin/wheel-bridge/issues/2), and [confirmed everything works](https://github.com/maruyamajin/wheel-bridge/issues/4) after the gearbox-lookup fix. |
 | **Logitech G923 (PlayStation / PC) and shifter** | Working inputs and feedback. The [periodic G HUB cutouts are fixed](https://github.com/maruyamajin/wheel-bridge/issues/6), confirmed by ThamaKlara. FairySkies [confirmed that installing SDL3 restored throttle and brake input](https://github.com/maruyamajin/wheel-bridge/issues/7#issuecomment-7879846114). |
@@ -155,7 +156,7 @@ The videos use a **MOZA R5** and a **VelocityOne Multi-Shift**. The Multi-Shift 
 | **G29, G27, G25 and Driving Force GT** | Detection included. Driving reports welcome. |
 | **Other MOZA, Thrustmaster and Fanatec bases** | Vendor detection included. Individual models still need testing. |
 
-A wheel that isn't listed is used by itself if Windows reports force feedback for it and its name or maker says it's a racing wheel. It starts at 20% strength, and needs **Calibrate pedals**. Otherwise you can select a DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. For separate USB pedals, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
+A wheel that isn't listed is used by itself if Windows reports force feedback for it and its name or maker says it's a racing wheel. It starts at 20% strength, and needs **Calibrate pedals**. Otherwise you can select a DirectInput wheel by setting `NameContains` under `[Wheel]` in `WheelBridge.ini`. Separate USB pedals we know are used by themselves (0.9.8). For others, set `SeparateDevice=1` and a matching `NameContains` under `[Pedals]`, then reload before calibration.
 
 [Back to top](#top) · [Troubleshooting](#troubleshooting) · [Report a wheel test](#reporting-issues)
 
@@ -565,6 +566,8 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Kerbs and surfaces feel too busy or too quiet | Adjust Kerb kicks, Front thump, Suspension texture and Surface feel under **Simulation**. They need **Tyre force feedback** on. |
 | The in-car steering wheel doesn't follow yours | Hold your wheel straight a moment, then turn past a quarter lock once. The log line `Cabin wheel:` shows how many poses it set. |
 | The roadside flickers in first person | Turn **Head swing (experimental)** off. The still cockpit camera doesn't flicker. |
+| A PlayStation controller works in the game, but can't open the menu or pause the wheel | Windows gives Wheel Bridge no readings of it. Seen with a DualShock 4 on Bluetooth with Steam. The log says `nothing on it has moved yet`. Use the menu key, or try a USB cable. |
+| A button does nothing on foot, such as Triangle to get in a car | Update to 0.9.8. If it stays, try **Steering → Controller on foot**. |
 | A pad keeps taking the car | Check **Steering → Only controller buttons** is on, then look in the log for the takeover cause. |
 | Manual mode or RPM features unavailable | The gearbox hook checks game build 1.0.2.1. Another build can disable manual shifting, the rev needle, engine vibration and RPM LEDs. |
 | Inputs feel filtered | The game applies stick smoothing and speed-sensitive steering. Tune gain and speed boost in small steps. |
