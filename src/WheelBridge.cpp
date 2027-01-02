@@ -1844,6 +1844,7 @@ void writeNeutral() {
 std::atomic<bool> g_gameLook{false};   // gameLookTick has the right stick (nativeSwingTick waits)
 DIJOYSTATE2 g_mirrorPad{};
 uint64_t g_mirrorAt = 0;
+wb::PadAlive g_padAlive;   // does DirectInput really read it?
 std::atomic<uint64_t> g_triangleAt{0};    // Triangle was pressed (for the log: does the game get you in a car?)
 namespace gyrosteer {
 std::atomic<float> stick{0};                   // what the game gets, -1..1, with the left stick
@@ -1882,6 +1883,7 @@ bool mirrorControllerToPad(uint64_t now) {
     const uint16_t vid = g_padVid.load();
     if (vid != 0x054C) return false;   // only the Sony layout is known here
     if (g_cfg.onFoot >= 1 && !g_driving.load()) return false;
+    if (!g_padAlive.alive) return false;   // a reading that never changes would hold the game to it (#13)
     const DIJOYSTATE2& p = g_mirrorPad;
     auto axis = [](long v) { return static_cast<int16_t>(std::clamp(v - 32768L, -32768L, 32767L)); };
     long left = p.lX;
@@ -2709,6 +2711,9 @@ struct PedalSetup {
 };
 PedalSetup g_setup;
 
+unsigned g_pedalId = 0;   // vid << 16 | pid of the separate pedals in use
+// A known USB set found by itself beside a wheel that often has its own pedals.
+bool foundPedals() { return g_pedals && !g_cfg.separatePedals && !wb::simWheelProfile(g_setup.profile); }
 void loadPedalSetup(const std::wstring& profile, bool reconnect = true) {
     PedalSetup p;
     p.profile = profile;
@@ -2748,7 +2753,13 @@ void loadPedalSetup(const std::wstring& profile, bool reconnect = true) {
         p.brake = cal(L"BrakeRest", L"BrakeFull", g_cfg.brake.deadzone);
         p.clutch = cal(L"ClutchRest", L"ClutchFull", 0.02);
     }
+    if (!wb::simWheelProfile(profile)) p.usbPedals = iniBool(L"Pedals", L"FindKnown", true);
     g_setup = p;
+    if (foundPedals() && static_cast<unsigned>(iniLong(L"Pedals", L"CalibratedId", 0)) != g_pedalId) {
+        // The saved ends are those of the base's pedals: this set finds its own.
+        for (wb::PedalConfig* c : {&g_setup.throttle, &g_setup.brake, &g_setup.clutch}) c->rest = c->full = -1;
+        log(L"Pedals: this set isn't calibrated yet. Use Calibrate pedals in the menu.");
+    }
     g_throttle = {}; g_brake = {}; g_clutchPedal = {};
     invalidateSample();
     if (reconnect) {
@@ -2954,7 +2965,8 @@ void openGamepad(const std::vector<Candidate>& all, HWND window);
 // Separate pedals: the controller [Pedals] names, or else known pedals.
 const Candidate* findPedals(const std::vector<Candidate>& all, const GUID& wheel) {
     const DeviceMatch& m = g_cfg.pedals;
-    if (!m.nameContains.empty() || m.vendorId || m.productId || g_cfg.separatePedals)
+    const bool named = g_cfg.separatePedals || wb::simWheelProfile(g_setup.profile);   // beside other wheels only known sets
+    if (named && (!m.nameContains.empty() || m.vendorId || m.productId || g_cfg.separatePedals))
         for (const auto& c : all) if (!IsEqualGUID(c.instance, wheel) && matches(c, m)) return &c;
     for (const auto& c : all)
         if (!IsEqualGUID(c.instance, wheel) && wb::simDevice(c.vid, c.pid) == wb::SimDevice::Pedals) return &c;
@@ -2965,6 +2977,7 @@ bool openPedals(const std::vector<Candidate>& all, const GUID& wheel, HWND windo
     const Candidate* pedals = findPedals(all, wheel);
     if (!pedals || !(g_pedals = openDevice(*pedals, window, false))) return false;
     g_pedalGuid = pedals->instance;
+    g_pedalId = (static_cast<unsigned>(pedals->vid) << 16 | pedals->pid) & 0x7FFFFFFFu;   // (an ini number holds 31 bits)
     wcsncpy_s(g_pedalsName, pedals->name.c_str(), _TRUNCATE);
     log(fmt(L"Pedals: '%ls' VID=0x%04X PID=0x%04X.", pedals->name.c_str(), pedals->vid, pedals->pid));
     return true;
@@ -3084,7 +3097,7 @@ bool openDevices(bool verbose) {
         releaseDevices();
         return false;
     }
-    if (g_pedals && g_setup.profile == L"Simagic") loadPedalSetup(L"Simagic", false);   // a USB set: not the base's axes
+    if (foundPedals() || (g_pedals && g_setup.profile == L"Simagic")) loadPedalSetup(g_setup.profile, false);   // a USB set: not the base's axes
     g_wheelGuid = wheel->instance;
     g_wheel->Acquire();
     if (g_pedals) g_pedals->Acquire();
@@ -3139,7 +3152,7 @@ bool scanOptionalDevices(bool needPad) {
     if (!g_wheel) { if (needPad) openGamepad(all, window); return true; }   // no wheel: the controller alone
     if (pedalsWanted() && openPedals(all, g_wheelGuid, window)) {   // plugged in later, or silent until now
         g_pedals->Acquire();
-        if (g_setup.profile == L"Simagic") loadPedalSetup(L"Simagic", false);
+        if (foundPedals() || g_setup.profile == L"Simagic") loadPedalSetup(g_setup.profile, false);
         g_throttle = {}; g_brake = {}; g_clutchPedal = {};
         invalidateSample();
     }
@@ -4192,6 +4205,16 @@ void runWheel() {
             g_studyPadAt.store(padRead ? now : 0);
             if (padRead) {
                 g_mirrorPad = gs; g_mirrorAt = now;
+                {
+                    const long ax[6] = {gs.lX, gs.lY, gs.lZ, gs.lRx, gs.lRy, gs.lRz};
+                    if (g_padAlive.step(g_gamepadDev, ax, wb::bind::padMask(gs.rgbButtons, gs.rgdwPOV[0])))
+                        log(L"Controller: its buttons and sticks are read.");
+                    static const void* saidFor = nullptr;
+                    if (!g_padAlive.alive && g_padVid.load() == 0x054C && saidFor != g_gamepadDev && g_padAlive.reads > 3000) {
+                        saidFor = g_gamepadDev;
+                        log(L"Controller: nothing on it has moved yet, so it isn't copied into the virtual one. If you are using it, Windows gives us no readings of it: the game hears it directly, but it can't open this menu or pause the wheel.");
+                    }
+                }
                 {
                     static bool was = false;
                     const bool is = g_padVid.load() == 0x054C && (gs.rgbButtons[3] & 0x80) != 0;
@@ -7795,7 +7818,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Racing hands", "As in a race car with short steering: both hands stay on the wheel, and every shift is a pull at a paddle. As far as 100 degrees the wheel in the car turns as yours, beyond that less and less, as no arm reaches round a wheel of 900 degrees. Racing ready switches it on. Only the picture."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Wheel shakes with the forces", "The wheel in the car, and the hands on it, kick and tremble with what your wheel gets: kerbs, rough road, lock-ups, tyres at the limit. Only the picture. 0 = calm."},
-    {"Controller on foot", "Your PlayStation controller while you walk. Copied: also sent through Wheel Bridge's virtual controller, for runtimes that listen to that one. Not copied: only your own is heard. Virtual one away: it is unplugged until you drive. Try the other two if a button, such as Triangle to get in a car, does nothing on foot."},
+    {"Controller on foot", "Your PlayStation controller while you walk. Automatic: also sent through Wheel Bridge's virtual controller, for runtimes that listen to that one. Not copied: only your own is heard. Virtual one away: it is unplugged until you drive. Try the other two if a button, such as Triangle to get in a car, does nothing on foot."},
     {"Only controller buttons", "On: a controller's buttons, D-pad and a stick pushed more than half way pause the wheel, so a drifting stick can't. Off: any stick movement counts."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
@@ -8486,6 +8509,7 @@ bool savePedals(const SetupSample& sample, const wb::PedalLearn& learn, bool clu
         add(sec, prefix + L"Rest", std::to_wstring(binding.rest));
         add(sec, prefix + L"Full", std::to_wstring(binding.full));
     }
+    if (!clutchOnly && g_pedals && !g_cfg.separatePedals) add(L"Pedals", L"CalibratedId", std::to_wstring(g_pedalId));
     // Touch only the relevant keys. Roll back earlier writes on error.
     if (setupSample().session != learn.session) return false;
     size_t done = 0;
@@ -8719,7 +8743,7 @@ std::string itemValue(const Item& it, bool learning) {
     if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
     if (it.value == &g_savedPick) return g_savedNames.empty() ? "None" : g_savedNames[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(g_savedPick)), 0, static_cast<int>(g_savedNames.size()) - 1))];
     if (it.value == &g_cfg.engineKind) return wb::engine::kKindNames[std::clamp(static_cast<int>(std::lround(g_cfg.engineKind)), 0, wb::engine::kKinds - 1)];
-    if (it.value == &g_cfg.onFoot) { static const char* const k[] = {"Copied", "Not copied", "Virtual one away"}; return k[std::clamp(static_cast<int>(std::lround(g_cfg.onFoot)), 0, 2)]; }
+    if (it.value == &g_cfg.onFoot) { static const char* const k[] = {"Automatic", "Not copied", "Virtual one away"}; return k[std::clamp(static_cast<int>(std::lround(g_cfg.onFoot)), 0, 2)]; }
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -14198,11 +14222,12 @@ void footPress(Natives& n, const Entity& ped, bool inCar) {
     static bool got = false;
     static int said = 0;
     if (inCar && !at) { seen = g_triangleAt.load(); return; }   // pressed in the car: getting out
-    if (said >= 12 || !n.has(kGetVehiclePedIsEntering)) return;
+    if (said >= 12) return;
+    const bool can = n.has(kGetVehiclePedIsEntering);
     if (const uint64_t t = g_triangleAt.load(); t != seen) { seen = at = t; got = false; }
     if (!at) return;
-    got = got || inCar || n.vehicleEntering(ped).valid();
-    if (!got && ageMs(GetTickCount64(), at) < 1500) return;
+    got = got || inCar || (can && n.vehicleEntering(ped).valid());
+    if (!got && ageMs(GetTickCount64(), at) < (can ? 1500u : 8000u)) return;
     at = 0; ++said;
     static const wchar_t* const kHow[] = {L"copied into the virtual controller", L"not copied", L"not copied, virtual controller away"};
     log(fmt(L"On foot: Triangle pressed (%ls): %ls.", kHow[std::clamp(static_cast<int>(std::lround(g_cfg.onFoot)), 0, 2)], got ? L"the game gets you in a car" : L"the game didn't start getting in a car"));

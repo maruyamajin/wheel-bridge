@@ -128,6 +128,30 @@ inline bool extraHardware(std::wstring_view lowerName, unsigned vid, unsigned pi
            (vid == 0x102A && pid == 0x1888) ||
            lowerName.find(L"oddor-gear") != std::wstring_view::npos;
 }
+// Windows can list a controller and never give a new reading of it (a PlayStation
+// pad whose mode another program changed). Alive once a button was pressed or a
+// stick or trigger moved well away from the first steady reading.
+struct PadAlive {
+    const void* device = nullptr;
+    int reads = 0;
+    long first[6]{};
+    unsigned long long buttons = 0;
+    bool alive = false;
+    bool step(const void* dev, const long (&axes)[6], unsigned long long held) {   // true when it has just come alive
+        if (dev != device) { *this = PadAlive{}; device = dev; }
+        if (++reads <= 6) {
+            for (int i = 0; i < 6; ++i) first[i] = axes[i];
+            buttons = held;
+            return false;
+        }
+        if (alive) return false;
+        alive = (held & ~buttons) != 0;
+        for (int i = 0; i < 6; ++i) alive = alive || (axes[i] > first[i] ? axes[i] - first[i] : first[i] - axes[i]) > 6500;
+        buttons = held;
+        return alive;
+    }
+};
+
 inline bool padBaseline(int reads, bool live, bool menu) {
     return reads <= 6 || !live || menu;
 }

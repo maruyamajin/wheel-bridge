@@ -99,5 +99,13 @@ int main() {
       double lo = 1; for (int i = 0; i < 1000; ++i) lo = std::min(lo, wetFactor(1, 40, i * 0.05, 1));
       assert(lo < 0.5 && lo >= 0.3);
       assert(wetFactor(1, 40, 1, 0) == 1.0); }
+    { wb::PadAlive a; int d = 0, e = 0; long rest[6] = {32768, 32768, 32768, 0, 0, 32768}, zero[6] = {};
+      a.step(&d, zero, 0);                                  // an empty first read
+      for (int i = 0; i < 5000; ++i) assert(!a.step(&d, rest, 0) && !a.alive);
+      long drift[6] = {33500, 32768, 32768, 0, 0, 32768}; assert(!a.step(&d, drift, 0));
+      assert(a.step(&d, rest, 8) && a.alive && !a.step(&d, rest, 0) && a.alive);
+      for (int i = 0; i < 10; ++i) a.step(&e, rest, 8);     // another one, a button stuck from the start
+      assert(!a.alive);
+      long push[6] = {65535, 32768, 32768, 0, 0, 32768}; assert(a.step(&e, push, 8)); }
     std::puts("sim: all tests passed");
 }
