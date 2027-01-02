@@ -192,6 +192,37 @@ inline CarPedals carPedals(bool manual, bool reverseGear, double throttle, doubl
     if (forwardMs < -0.3 || (lt > 0.01 && forwardMs < 1.0)) return {};
     return {true, unit(rt), unit(lt)};
 }
+// The game's triggers from the pedals when the gear says which way to go, not the
+// pedals: the gas drives that way, the brake only brakes. The game brakes with the
+// trigger against the motion; standing still the handbrake holds the car instead,
+// because there either trigger would drive it off.
+struct Triggers { double right = 0, left = 0; bool hold = false; };
+inline Triggers gearTriggers(bool reverse, double throttle, double brake, bool stopped, bool backward) {
+    Triggers t{reverse ? 0.0 : throttle, reverse ? throttle : 0.0, false};
+    if (brake > 0.02) {
+        if (stopped) t.hold = true;
+        else if (backward) t.right = std::max(t.right, brake);
+        else t.left = std::max(t.left, brake);
+    }
+    return t;
+}
+// An automatic car's R and D on the shift paddles: only (nearly) standing still,
+// D in every car you get into.
+class PaddleReverse {
+public:
+    bool reverse() const { return reverse_; }
+    void reset() { reverse_ = false; }
+    bool step(bool up, bool down, bool toggle, double speedMs) {   // true when it changed
+        if (std::fabs(speedMs) > 1.5) return false;
+        const bool was = reverse_;
+        if (toggle) reverse_ = !reverse_;
+        if (down) reverse_ = true;
+        if (up) reverse_ = false;
+        return reverse_ != was;
+    }
+private:
+    bool reverse_ = false;
+};
 // The car's "driving backward" flag: a byte of its driver inputs (part 0x0C).
 // On, the gas goes to the gearbox below zero and its clutch closes in reverse;
 // off, the clutch stays open there and only the engine revs (23 December).

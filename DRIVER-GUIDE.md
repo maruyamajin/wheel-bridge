@@ -506,6 +506,7 @@ These are base values. Presets and saved profiles can change how the wheel feels
 | Road texture | 45% | Bump and surface vibration |
 | Rumble | 70% | Game rumble strength |
 | Manual gearbox | Off | Enable paddles or a mapped stick |
+| Paddles pick R and D | Off | Automatic cars: standing still, Shift down = reverse, Shift up = drive; the brake only brakes |
 | Brake reverses (stock) | Off | Original brake-to-reverse behaviour in manual |
 | Engine can stall | Off | Engine can stall in manual (Stalls & hill starts) |
 | Hill load | 100% | How hard the engine labours uphill, more in taller gears |

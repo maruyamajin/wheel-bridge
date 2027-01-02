@@ -391,6 +391,7 @@ struct GearConfig {
     double clutchShock = 70;     // % jolt for letting the clutch up roughly (0 = off)
     double overRev = 115;        // % of top revs a downshift may reach
     bool quickShift = true;      // skip the game's own shift time (QuickShift.h)
+    bool paddleReverse = false;  // automatic cars: the paddles choose R and D, the brake only brakes
     bool brakeReverses = false;  // stock: holding the brake when stopped reverses (else only via R)
     double hillLoad=100;
     bool stall = false;          // the engine can stall
@@ -1030,6 +1031,7 @@ std::atomic<float> g_padBrake{0.0f};      // brake we send, 0..1
 std::atomic<bool> g_neutral{false};       // manual gearbox in neutral
 std::atomic<float> g_rollGrade{0};        // the slope under the car (+ = nose up), for hill starts (script thread)
 std::atomic<bool> g_brakeReverses{false};
+std::atomic<int> g_autoWay{0};            // R and D on the paddles of an automatic car: 0 not in use, 1 D, -1 R
 std::atomic<bool> g_quickShift{true};
 std::atomic<bool> g_stalled{false};        // engine stalled (drive cut until restarted)
 std::atomic<int> g_heldGearNo{-2};         // held gear: 0 R, -1 N, 1.. forward, -2 unknown
@@ -1758,6 +1760,7 @@ void loadConfig(Config& c = g_cfg) {
     c.gear.clutchShock = std::clamp(iniDouble(L"Gearbox", L"ClutchShock", 70), 0.0, 100.0);
     c.gear.overRev = std::clamp(iniDouble(L"Gearbox", L"DownshiftRevLimit", 115), 100.0, 160.0);
     c.gear.quickShift = iniBool(L"Gearbox", L"QuickShift", true);
+    c.gear.paddleReverse = iniBool(L"Gearbox", L"PaddleReverse", false);
     c.gear.brakeReverses = iniBool(L"Gearbox", L"BrakeReverses", false);
     c.gear.hillLoad=std::clamp(iniDouble(L"Gearbox",L"HillLoad",100),0.,150.);
     if(!std::isfinite(c.gear.hillLoad)) c.gear.hillLoad=100;
@@ -3618,7 +3621,7 @@ std::atomic<int> g_namedGear{-1};
 struct DashRevs { bool fresh = false; double engine = 0, top = 0; int gear = -2; };
 DashRevs dashRevs(uint64_t now) {
     DashRevs d;
-    d.gear = g_gearShown.load();
+    d.gear = g_autoWay.load() < 0 ? 0 : g_gearShown.load();
     if (ageMs(now, g_revsAt.load()) < 500) {
         d.fresh = true; d.engine = g_engineRadS.load(); d.top = g_topRadS.load();
     } else if (const uint64_t at = g_namedAt.load(); at && ageMs(now, at) < 500) {
@@ -4896,23 +4899,18 @@ void runWheel() {
                 }
                 double rt = throttle, lt = brake;
                 bool handbrake = false;
+                auto byGear = [&](bool reverseGear) {
+                    const bool stopped = std::fabs(g_speedMs.load(std::memory_order_relaxed)) < 0.4f;
+                    const bool fresh = ageMs(now, g_forwardAt.load()) < 250;
+                    const auto t = wb::gamecar::gearTriggers(reverseGear, throttle, brake, stopped,
+                                                             fresh ? g_forwardMs.load(std::memory_order_relaxed) < -0.3f : reverseGear);
+                    rt = t.right; lt = t.left; handbrake = t.hold;
+                };
                 if (g_manualActive.load(std::memory_order_relaxed) && !g_brakeReverses.load(std::memory_order_relaxed) &&
                     g_playerGbPub.load(std::memory_order_relaxed) && gearNo != -2) {
-                    const bool stopped = g_speedMs.load(std::memory_order_relaxed) < 0.4f;
-                    const bool reverseGear = gearNo == 0;
-                    rt = reverseGear ? 0.0 : throttle;
-                    lt = reverseGear ? throttle : 0.0;
-                    if (brake > 0.02) {
-                        // GTA brakes with the trigger against the motion: LT
-                        // while rolling forward, RT while rolling backward
-                        // (LT backward is reverse throttle and revs the engine).
-                        const bool fresh = ageMs(now, g_forwardAt.load()) < 250;
-                        const float fwd = g_forwardMs.load(std::memory_order_relaxed);
-                        const bool backward = fresh ? fwd < -0.3f : reverseGear;
-                        if (stopped) handbrake = true;           // hold the car, no reverse intent
-                        else if (backward) rt = std::max(rt, brake);
-                        else lt = std::max(lt, brake);
-                    }
+                    byGear(gearNo == 0);
+                } else if (const int way = g_autoWay.load(); way && !g_manualActive.load() && g_playerGbPub.load()) {
+                    byGear(way < 0);
                 }
                 // At rest LT can also start the car in reverse. Preserve
                 // braking while rolling, and use the existing stationary hold.
@@ -4951,7 +4949,7 @@ void runWheel() {
                     static uint64_t watchSession = 0;
                     const auto session = g_driverSession.load();
                     if (watchSession != session) { watch.reset(); watchSession = session; }
-                    const bool skip = timedGear <= 0 || block || ageMs(now, g_absAt.load()) < 500 || ageMs(now, g_tcAt.load()) < 500 || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
+                    const bool skip = timedGear <= 0 || g_autoWay.load() < 0 || block || ageMs(now, g_absAt.load()) < 500 || ageMs(now, g_tcAt.load()) < 500 || g_wheelPaused.load() || g_creeping.load() || g_cruiseOn.load() ||
                                       g_limiterOn.load() || g_launchState.load() != 0 || handbrake || g_airborne.load() ||
                                       g_menuOpenNow.load() || (rt > 0.02 && lt > 0.02) || ageMs(now, g_loadingAt.load()) < 3000;
                     const bool got = ageMs(now, g_gotAt.load()) < 250;
@@ -5145,6 +5143,21 @@ void runWheel() {
                 if (g_wheelPaused.exchange(false)) g_pauseNotice.store(2);
                 g_engineWake.store(wasPausedForPad);
                 g_enginePress.store(session);
+            }
+            // R and D of an automatic car: the paddles, the Reverse button, or the stick of an H-shifter.
+            {
+                static wb::gamecar::PaddleReverse way;
+                static uint64_t waySession = 0;
+                static int hWas = -2;
+                const bool use = g_live.gear.paddleReverse && driving && !g_manualActive.load();
+                if (!use || waySession != g_driverSession.load()) { way.reset(); waySession = g_driverSession.load(); }
+                const int h = g_hGear.load(std::memory_order_relaxed);
+                if (use && !g_menuOpenNow.load() && !g_cruiseOn.load() && g_playerGbPub.load())
+                    way.step(hitFn(g_live.gear.upButton, wb::bind::kShiftUp) || (h != hWas && h >= 1),
+                             hitFn(g_live.gear.downButton, wb::bind::kShiftDown) || (h != hWas && h == 0),
+                             hitFn(g_live.gear.reverseButton, wb::bind::kReverse), g_speedMs.load());
+                hWas = h;
+                g_autoWay.store(!use ? 0 : way.reverse() ? -1 : 1);
             }
             if (driving && !g_menuOpenNow.load()) {
                 if (hitFn(g_live.gear.upButton, wb::bind::kShiftUp)) g_shiftReq.fetch_add(1);
@@ -7297,6 +7310,12 @@ void updateGearMode(bool driving) {
     if (g_wheelConnected.load()) wheelMissingSince = 0;
     else if (!wheelMissingSince) wheelMissingSince = tNow;
     const bool noWheel = wheelMissingSince && tNow - wheelMissingSince > 3000;
+    {
+        static int was = 0;
+        const int way = g_autoWay.load();
+        if (way != was && was && way) { toast(way < 0 ? "R - Reverse" : "D - Drive"); log(way < 0 ? L"Automatic: R (the gas reverses)." : L"Automatic: D."); }
+        was = way;
+    }
     if (g_toggleReq.exchange(0) & 1) {
         std::lock_guard<std::mutex> lock(g_cfgLock);
         if(g_excludedVehicle) toast("Gearbox controls unavailable for this vehicle");
@@ -7912,6 +7931,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Clutch bite point", "Clutch travel where the engine disconnects."},
     {"Clutch travel", "Pedal travel from first bite to full drive. Larger values soften takeoff. 0 restores the switch."},
     {"Downshift rev limit", "A downshift that would rev the engine past this is refused."},
+    {"Paddles pick R and D", "For automatic cars. Standing still, Shift down picks reverse and Shift up picks drive. The gas then drives that way and the brake only brakes. The Reverse button and an H-shifter work too. Every car starts in D."},
     {"Brake reverses (stock)", "On: holding the brake when stopped reverses. Off: the brake only brakes; shift to R to reverse."},
     {"Rough clutch shock", "Letting the clutch up too fast after a gear change, or from N into 1st, jolts the car, judders the engine and kicks the wheel; more with throttle and in low gears. A smooth release (about a third of a second) gives nothing. 0 = off. Needs Engine can stall on."},
     {"Analog handbrake", "A handbrake lever brakes as much as you pull it: the game's handbrake is pulsed, held longer the further you pull, fully held near the top. Off: on/off at Handbrake at. A handbrake button stays on/off."},
@@ -8099,6 +8119,7 @@ void buildMenu() {
         num("Clutch travel", L"Gearbox", L"ClutchTravel", &c.gear.engagement, 1, 0, 95, 5, "%", 0),
         num("Downshift rev limit", L"Gearbox", L"DownshiftRevLimit", &c.gear.overRev, 1, 100, 160, 5, "%", 0),
         tog("Quick shifts", L"Gearbox", L"QuickShift", &c.gear.quickShift),
+        tog("Paddles pick R and D", L"Gearbox", L"PaddleReverse", &c.gear.paddleReverse),
         tog("Brake reverses (stock)", L"Gearbox", L"BrakeReverses", &c.gear.brakeReverses),
         num("This car gearbox",L"",L"",&g_transmission,1,0,2,1,"",0),
         Item{ItemKind::ClutchDetect, "Detect clutch pedal", nullptr, nullptr, nullptr, nullptr, nullptr, 1, 0, 0, 0, "", 0},
@@ -10322,7 +10343,7 @@ bool basicItem(int page, const Item& it) {
         "Controller pauses the wheel", "Controller on foot", "Only controller buttons",
         "Force feedback on", "Overall strength", "Centering", "Damper (anti-bounce)", "Road texture", "Tyre force feedback",
         "Tyre load detail", "Invert force direction", "Preset",
-        "Manual gearbox", "This car gearbox", "Full throttle at", "Clutch bite point", "Gear display",
+        "Manual gearbox", "This car gearbox", "Paddles pick R and D", "Full throttle at", "Clutch bite point", "Gear display",
         "Steering assist", "Weight transfer",
         "First person on / off", "Use the game's own camera", "Go to cockpit", "Go to tracked cockpit", "Next recording view", "Next TV camera mode", "Replay on / off", "Replay gallery on / off", "TV cameras", "Longest TV shot", "TV zoom", "Recording view", "Cut to the next view every", "Hide the HUD while recording", "Hide the driver", "Field of view", "Seat forward / back",
         "Mirror buttons", "Rear cameras",
@@ -10734,7 +10755,7 @@ void drawWheelStatus() {
 
 bool hudVisible();
 [[maybe_unused]] void drawGear() {
-    const int gear = g_gearShown.load();
+    const int gear = g_autoWay.load() < 0 ? 0 : g_gearShown.load();   // R as picked, before the game has it
     if (!g_ui.ok || gear == -2 || !g_driving.load() || !g_cfg.gear.display) return;
     if (hudVisible()) return;  // the speedometer shows the gear
     if (g_hudBlocked.load() || (g_phoneUp.load() && g_cfg.hud.phoneMode > 1.5)) return;
