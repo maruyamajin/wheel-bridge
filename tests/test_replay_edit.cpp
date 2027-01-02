@@ -139,6 +139,7 @@ int main() {
         const Facts f = factsOf(t, 0, 60);
         assert(std::fabs(f.length - 60) < 1e-9 && std::fabs(f.way - (600 + 30 * std::hypot(20.0, 5.0))) < 2 && std::fabs(f.top - std::hypot(20.0, 5.0)) < 0.01 && f.drifts == 1 && f.widest > 30 && f.line.size() == kDots);
         Facts g; assert(readFacts(writeFacts(f), g) && std::fabs(g.way - f.way) < 0.1 && g.drifts == 1 && g.line.size() == f.line.size() && g.line[30].kind == f.line[30].kind);
+        assert(!f.tuned && !g.tuned); v[700].flags = kTuned | kHand; Tape tt; tt.fill(v); Facts h = factsOf(tt, 0, 60); h.liked = true; h.title = "setup"; assert(h.tuned && !tunedIn(tt, 0, 30) && readFacts(writeFacts(h), g) && g.tuned && g.liked && g.title == "setup"); h.tuned = false; assert(readFacts(writeFacts(h), g) && !g.tuned);   // a car setup is told
         std::string cut = writeFacts(f); cut.resize(cut.size() / 2); assert(!readFacts(cut, g) && !readFacts("", g) && !readFacts("wbcard 1 nan 1 1 1 0 0 0 0 1 0", g) && !readFacts("wbcard 1 1 1 1 1 0 0 0 0 1 99999999", g));
         const auto px = mapPicture(f, 384, 216, 0x00FF00); int line = 0, drift = 0; for (uint32_t c : px) { assert((c >> 24) == 255); line += (c & 0xFFFFFF) == 0x00FF00; drift += (c & 0xFFFFFF) == 0xFFC23A; } assert(px.size() == 384u * 216 && line > 100 && drift > 20);
         assert(mapPicture({}, 64, 36, 0).size() == 64u * 36);

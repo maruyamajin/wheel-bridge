@@ -469,6 +469,17 @@ inline bool driverView(Vec p, Vec reference, bool interior) {
     return cabinEye(p) && length(p - reference) < (interior ? 0.65 : 0.50);
 }
 
+// The driver sits behind the steering wheel: a camera well to the side of it, or far from
+// where a head would be, is another view (between the seats in the Futo, once).
+inline bool eyesBehindWheel(Vec eye, Vec wheel) {
+    return std::fabs(eye.x - wheel.x) < 0.18 && eye.y < wheel.y - 0.15 && eye.y > wheel.y - 0.80 && eye.z > wheel.z && eye.z < wheel.z + 0.60;
+}
+// Until they are measured: as the game has them in the Elegy.
+inline Vec eyeFromWheel(Vec wheel) { return {wheel.x + 0.02, wheel.y - 0.44, wheel.z + 0.28}; }
+// From the head bone to the eyes, as measured: the eyes are a little ahead of it. Anything
+// else was read while the head was still moving.
+inline bool headToEyeFits(Vec d) { return std::fabs(d.x) < 0.06 && d.y > -0.03 && d.y < 0.15 && std::fabs(d.z) < 0.10; }
+
 // Learns a car's eye point and field of view from the game's own first
 // person: samples that agree (within 8 cm of their average: the game's own
 // head bob stays inside that) for half a second. A sample that jumps starts

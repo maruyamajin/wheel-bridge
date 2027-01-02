@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace wb {
 
@@ -67,6 +68,49 @@ struct LockGlide {
         value += (target - value) * (1.0 - std::exp(-dt / t));
         return value;
     }
+};
+
+// The rim held at its full lock against the centering force. Nearly always
+// that is the driver turning out of a tight spot, so the force only eases to
+// kRest and is back a second after the rim leaves the lock (issue #12: it used
+// to stay off until the game was restarted). A force that pushes the wrong way
+// looks different: the rim falls back into the same lock again and again.
+struct LockGuard {
+    static constexpr double kAt = 0.965, kLeft = 0.93, kMiddle = 0.5, kRest = 0.35;
+    static constexpr int kStrikes = 3;
+    bool resting = false, off = false;
+    int strikes = 0;
+    void reset() { *this = LockGuard{}; }
+    // pos: the rim, -1..1. pulling: the centering force is noticeable and no
+    // slide wants this lock. holdMs: how long at the lock before it eases.
+    // True once the rim fell back kStrikes times: the force is wrong.
+    bool step(uint64_t now, double pos, bool pulling, uint64_t holdMs) {
+        if (off) return false;
+        const double mag = std::fabs(pos);
+        const int at = pos < 0 ? -1 : 1;
+        if (mag < kMiddle || (!resting && leftAt && now - leftAt > 1500 && mag < kLeft)) strikes = 0;
+        if (resting) {
+            if (mag < kLeft) { resting = false; leftAt = now; side = lastSide; since = 0; }
+            return false;
+        }
+        if (mag < kAt || !pulling) { since = 0; return false; }
+        if (!since) { since = now; back = leftAt && side == at && now - leftAt < 1500; }
+        if (now - since < holdMs) return false;
+        resting = true; restAt = now; lastSide = at; since = 0;
+        strikes = back ? strikes + 1 : 0;
+        return strikes >= kStrikes;
+    }
+    // What is left of the centering force.
+    double scale(uint64_t now) const {
+        if (off) return 0.0;
+        if (resting) return 1.0 - (1.0 - kRest) * std::min(1.0, static_cast<double>(now - restAt) / 300.0);
+        if (!leftAt) return 1.0;
+        return kRest + (1.0 - kRest) * std::min(1.0, static_cast<double>(now - leftAt) / 1000.0);
+    }
+private:
+    uint64_t since = 0, restAt = 0, leftAt = 0;
+    int side = 0, lastSide = 0;
+    bool back = false;
 };
 
 }  // namespace wb

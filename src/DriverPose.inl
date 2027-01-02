@@ -507,12 +507,13 @@ bool placeKnown() {
                 &v[9], &v[10], &v[11], &v[12], &v[13], &v[14]) != 15) return false;
     s.hub = {v[0], v[1], v[2]}; s.right = {v[3], v[4], v[5]}; s.fwd = {v[6], v[7], v[8]}; s.stick = {v[9], v[10], v[11]}; s.axis = {v[12], v[13], v[14]};
     s.up = cross(s.right, s.fwd);
+    // The stick from where it is now: one saved earlier may have been another bone (the car's root in the Futo).
+    if (const auto& k = cabin_state::stickFromWheel; cabin_state::stickFromWheelOk) s.stick = s.hub + s.right * k.x + s.fwd * k.y + s.up * k.z;
     auto isUnit = [](V a) { return std::fabs(len(a) - 1) < 0.05; };
-    return isUnit(s.right) && isUnit(s.fwd) && isUnit(s.axis) && std::fabs(dot(s.right, s.fwd)) < 0.05 && (cabin_state::stickBone < 0 || len(s.stick) > 0.05);
+    return isUnit(s.right) && isUnit(s.fwd) && isUnit(s.axis) && std::fabs(dot(s.right, s.fwd)) < 0.05 && columnStraight(s.axis, s.right) && (cabin_state::stickBone < 0 || len(s.stick) > 0.05);
 }
 void place(Natives& n, const Entity& veh, const Entity& ped) {
     if (s.placed || !wb::probe::g_wheelReady.load() || cabin_state::wheelBone < 0) return;
-    if (!s.looked) { s.looked = true; if (placeKnown()) { s.placed = true; rimFrom(L"known from before"); return; } }
     // On the move too, as long as what is read holds together (within 6 mm).
     const bool moving = std::fabs(g_speedMs.load()) > 0.5f;
     auto again = [&] { wb::probe::g_wheelNudge.store(0); s.place = 0; };
@@ -529,6 +530,16 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
     };
     V hub, stick{}, p[4];
     if (!carBone(cabin_state::wheelBone, hub)) return;
+    if (!s.looked) {
+        s.looked = true;
+        // Saved from before, as long as the wheel is still there (standing: on the move it reads late).
+        const bool known = placeKnown();
+        if (known && (moving || len(hub - s.hub) < 0.02)) { s.placed = true; rimFrom(L"known from before"); return; }
+        if (known || len(s.hub) > 0.01)
+            log(fmt(L"Driver animation: the place saved for this car's steering wheel is off (%.1f cm; column %.1f deg sideways); measuring it again.",
+                    len(hub - s.hub) * 100, std::asin(std::clamp(dot(s.axis, s.right), -1.0, 1.0)) * 57.29578));
+        s.hub = s.right = s.fwd = s.up = s.stick = s.axis = {};
+    }
     ++s.place;
     if (s.place <= kStill) {
         if (!carPoint({0, 0, 0}, p[0]) || !carPoint({1, 0, 0}, p[1]) || !carPoint({0, 1, 0}, p[2]) || !carPoint({0, 0, 1}, p[3]) ||
@@ -568,7 +579,7 @@ void place(Natives& n, const Entity& veh, const Entity& ped) {
         log(fmt(L"Driver animation: the column's tilt couldn't be measured (moved %.1f cm of 3); 22 degrees taken.", len(moved) * 100));
     }
     rimFrom(seen ? L"measured" : L"measured, tilt guessed");
-    if (s.rimOk && seen && g_carModel)
+    if (s.rimOk && seen && g_carModel && columnStraight(s.axis, s.right))
         iniWrite(L"Learned", placeKey().c_str(), fmt(L"%.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f", s.hub.x, s.hub.y, s.hub.z, s.right.x, s.right.y, s.right.z,
                  s.fwd.x, s.fwd.y, s.fwd.z, s.stick.x, s.stick.y, s.stick.z, s.axis.x, s.axis.y, s.axis.z).c_str(), iniFile().c_str());
 }

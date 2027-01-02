@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.7-beta (2027-01-01)
+
+- **Car setup** (Driving > Car setup, new, test): change how your own car really drives. Brake strength and balance, handbrake strength, tyre grip, wheelspin at low speed, and the length of all gears or of each one.
+  - Each car model keeps its own setup, and the other cars on the road stay as they are. **This car back to stock** sets it all to zero.
+  - Off by default. Switch it off, or get into another car, and the car is stock again. Gears change when the car stands still.
+  - **Replays remember it:** the gallery says whether a drive was with a changed car, and **Compare with another** tells you when only one of the two was. Version 0.9.6 can still open these replays.
+  - Always off in multiplayer (VI:MP). Needs ViceHook 0.30 or newer. What a car doesn't let us change is named in `WheelBridge.log`.
+- **Cars without fixed gears (CVT) drive as automatics by themselves.** Choose Manual under **This car gearbox** if you want to shift one anyway.
+- **Force feedback no longer goes missing until a restart** (#12). Holding the wheel at full lock for 3 seconds, as when you turn out of a tight spot, switched the centering off for good and left only vibration and damping. Now it eases while you hold the lock and comes back as you turn out of it. Only a wheel that keeps falling back into the same lock still switches it off, and then just until you get into a car again.
+- **Direct input stays on** (#12). After a hard crash the front wheels don't follow your wheel exactly, and that was taken for a fault. Once it has worked in a session, it stays on. If it has to stop in one car, the next car gets a new try.
+- **Logitech G923 (PlayStation/PC) rev lights** (#12, test): the command went to the wheel's second USB interface, which refuses it. It goes to the right one now. We have no G923 here, so please tell us if they light up.
+- **Futo: the car no longer comes apart** when you drive with a wheel. Where the gear stick has no name in the game, Wheel Bridge took the car's own root for it, so each gear change tilted the whole car's parts. The root is never taken now, and the stick is looked for beside the steering wheel.
+- **A damaged car no longer turns your wheel while it stands.** With a burst front tyre or a bent corner the pull to that side went on when parked, and with nothing to hold the rim it turned itself to full lock. The pull comes with the rolling now. (In every version since 0.9.2.)
+- **Hands on the wheel in the Futo:** the steering wheel's place had been saved while the car was being tilted, so both hands held air 5 cm beside it. A saved place that doesn't fit is measured again.
+- **First person from the driver's seat in every car:** in some cars (the Futo) the eyes were learned from another camera and the view sat between the seats. Eyes that aren't behind the steering wheel are forgotten now and worked out again.
+- **No false "throttle doesn't respond" warning** in the moments when the game's own pedals can't be read.
+- **A second wheel mod** (new): Wheel Bridge notices when another mod with force feedback is loaded and says so in two short messages when you start driving. Two of them on one wheel work against each other. It goes by what a mod can do, not by a list of names. Switch it off with **Warn about a second wheel mod**.
+- **The on/off switch** sits at the top of the menu now and looks like one on a phone. Switched off, everything else in the menu is greyed.
+- **Replays work while Wheel Bridge is off:** your last minutes are still kept, and the replay gallery opens from the menu, the keyboard and the controller. The wheel stays let go meanwhile.
+- **Button names follow you:** the menu, its descriptions, the setup guide and the replay screens name the buttons of whatever you pressed last: keyboard, PlayStation or Xbox controller.
+- **Tequila** and **Suspect** are known by name, with their own help text for SDL3.
+
 ## 0.9.6-beta (2026-12-30)
 
 - **Replay gallery** (new): your last drive and every saved replay on one full screen, while the game stands still behind it, as in a pause menu. Open it with **R1 + D-pad down** on a DualSense (Xbox: View + D-pad down), **Shift + the menu key**, a button of your choice (Button mapping > Camera buttons), or from the first page of the menu. You don't have to stop first.

@@ -28,6 +28,11 @@ int main() {
         assert(f.bend[FR] <= 1.0 && f.pull(30) <= 0.45);
         f.reset(); assert(!f.any());
     }
+    {   // Parked with a burst tyre and a bent corner: nothing turns the rim. It comes in as the car rolls.
+        Feel f; f.burst[FR] = true; f.impact(-20, -5); assert(f.pull(0) == 0 && f.pull(0.4) == 0 && f.pull(-0.3) == 0 && f.wobble(0) == 0 && f.pull(NAN) == 0);
+        double was = 0; for (double v = 0; v <= 25; v += 0.1) { const double p = f.pull(v); assert(p >= was - 1e-9 && p - was < 0.02); was = p; }
+        assert(was > 0.3);
+    }
     assert(std::fabs(Feel::wobbleHz(20.7) - 10.0) < 0.1);
     std::puts("damage feel: knocks, corners, pull, wobble, bursts and repair passed");
 }

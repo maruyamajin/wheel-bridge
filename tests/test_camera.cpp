@@ -69,6 +69,14 @@ int main() {
         assert(a.step(1.05, 0, 1.5) == 0);
         assert(a.step(1.6, 40, 1.6) == 0);
         assert(a.step(1.7, 39, 1.7) < 0);
+        {   // the driver's eyes are behind the steering wheel (x right, y ahead, z up)
+            const Vec elegy{-0.37, 0.29, 0.47}, futo{-0.36, 0.39, 0.31};
+            assert(eyesBehindWheel({-0.345, -0.153, 0.756}, elegy) && eyesBehindWheel({-0.374, -0.186, 0.754}, elegy));
+            assert(!eyesBehindWheel({0.080, -0.326, 0.549}, futo));                    // between the seats
+            assert(eyesBehindWheel(eyeFromWheel(futo), futo) && length(eyeFromWheel(elegy) - Vec{-0.345, -0.153, 0.756}) < 0.02);
+            assert(headToEyeFits({0.020, 0.034, 0.003}) && headToEyeFits({-0.010, 0.050, 0.002}));
+            assert(!headToEyeFits({-0.086, -0.092, 0.013}) && !headToEyeFits({0.036, -0.153, 0.022}));
+        }
         EyeLearner eyes;
         eyes.add({}, 50, 0.02);
         assert(!eyes.add({NAN, 0, 0}, 50, 0.02) && eyes.n == 0);

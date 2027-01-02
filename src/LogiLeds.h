@@ -4,7 +4,7 @@
 // take one 7-byte HID output command for their five rev-light steps:
 // F8 12 <mask> 00 00 00 01. Bit 0 is the outer green pair, bit 4 the red
 // centre; the lights are mirrored left and right. On Windows the report
-// goes out with report ID 0 in front (8 bytes). Protocol facts from the
+// goes out with report ID 0 in front (8 bytes; 17 on a G923). Protocol facts from the
 // Linux kernel's hid-lg4ff driver (the F8 12 command and the 5-bit mask) and
 // from published G29 LED notes for Windows (the trailing 01).
 // The G920 and the G923 for Xbox/PC speak Logitech's HID++ instead; they
@@ -35,6 +35,14 @@ inline int logiLedKind(uint16_t pid) {
         default:
             return 0;
     }
+}
+
+// The interface that takes the command is the joystick's own (generic desktop
+// page, usage joystick). A G923 for PlayStation/PC has a second one with
+// 64-byte reports (vendor page FFFD) that refuses it (issue #12, error 87);
+// librecorsa's notes on the same wheel say the same.
+inline bool logiLedInterface(uint16_t usagePage, uint16_t usage, size_t outLen) {
+    return usagePage == 0x01 && (usage == 0x04 || usage == 0x05) && outLen >= 8 && outLen <= 64;
 }
 
 // Ten-step rev bar (bits 0-9 lit from the first) -> five Logitech steps.

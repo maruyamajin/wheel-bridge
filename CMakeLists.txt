@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(WheelBridge VERSION 0.9.6 LANGUAGES CXX)
+project(WheelBridge VERSION 0.9.7 LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Wheel Bridge must be built for Windows x64.")
 endif()
 
 add_library(WheelBridge SHARED src/WheelBridge.cpp src/WheelMapping.h src/WheelHook.h src/WheelLink.h
-  src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/RevMatch.h src/DriverStill.h src/QuickShift.h src/Handbrake.h src/Latency.h src/Assists.h src/TyreFeel.h src/PadMenu.h src/FfbLimits.h src/LogiLeds.h src/Camera.h src/CameraKeys.h src/InputWatch.h src/Cabin.h src/LocalReport.h src/Drift2.h src/RoadFeel.h src/Session.h src/SimHubOut.h src/GameCar.h src/VehicleParts.h src/TorqueCurve.h src/TripComputer.h src/TurboSound.h src/TrueSteer.h src/RecordViews.h)
+  src/PedalLearn.h src/Ignition.h src/DriverInput.h src/ForceTiming.h src/Downshift.h src/RevMatch.h src/DriverStill.h src/QuickShift.h src/Handbrake.h src/Latency.h src/Assists.h src/TyreFeel.h src/PadMenu.h src/FfbLimits.h src/LogiLeds.h src/OtherMods.h src/InputNames.h src/Camera.h src/CameraKeys.h src/InputWatch.h src/Cabin.h src/LocalReport.h src/Drift2.h src/RoadFeel.h src/Session.h src/SimHubOut.h src/GameCar.h src/VehicleParts.h src/TorqueCurve.h src/TripComputer.h src/TurboSound.h src/TrueSteer.h src/RecordViews.h)
 target_compile_features(WheelBridge PRIVATE cxx_std_17)
 target_compile_definitions(WheelBridge PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 # Research recorders (Record ... actions, WheelResearch, NitroScan): developer builds only.

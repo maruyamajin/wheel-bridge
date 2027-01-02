@@ -131,7 +131,8 @@ Vec speed() { return film().at(g_run.show.t()).vel; }
 void leave() { g_run.show.leave(); }
 void key(DWORD k, bool repeat) {
     if (repeat && k != VK_LEFT && k != VK_RIGHT) return;
-    g_run.hints = !g_keyFromPad ? 0 : g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2;
+    if (g_keyFromPad) g_inputHint.store(g_padVid.load() == 0x054C && ageMs(GetTickCount64(), g_padReadAt.load()) < 500 && !replaylink::byWheel.load() ? 1 : 2);
+    g_run.hints = g_inputHint.load();
     std::lock_guard<std::mutex> lock(g_keyLock);
     if (g_keys.size() < 16) g_keys.push_back(g_keyFromPad ? k | kFromPad : k);
 }
@@ -441,6 +442,7 @@ void record(Natives& n, const Entity& veh, bool driving) {
     if (number(n, kControlNow, {0, c[kHandbrake]}, car && got.handbrake ? 1 : 0) > 0.5) s.flags |= wb::replay::kHand;
     if (number(n, kControlNow, {0, c[kNitroHorn]}, 0) > 0.5) s.flags |= wb::replay::kHorn;
     if (g_airborne.load()) s.flags |= wb::replay::kAir;
+    if (carsetup::changed(veh)) s.flags |= wb::replay::kTuned;
     // The gear, and whether the engine was free of the wheels.
     const bool revs = g_playerGbPub.load() && ageMs(now, g_revsAt.load()) < 300;
     const int gear = revs ? g_gearShown.load() : g_gameCar.fresh(now) && g_gameCar.gearNamed ? g_gameCar.gear : -1;
