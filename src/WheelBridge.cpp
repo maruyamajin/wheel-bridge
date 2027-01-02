@@ -436,6 +436,7 @@ struct Config {
     std::vector<std::wstring> extraNames;   // more devices whose buttons count, by name (a rim with its own USB cable)
     bool pauseForController = true;  // a gamepad (DualSense, Xbox...) in use pauses the wheel
     bool wheelWaits = false;         // once a controller paused it, only a wheel button takes over again
+    double onFoot = 0;               // the controller on foot: 0 copied into the virtual one, 1 not copied, 2 the virtual one is away
     bool padButtonsOnly = true;      // only its buttons and D-pad do: a drifting stick never takes over (0.9)
     bool otherModMessage = true;     // says so when another mod with force feedback is loaded
     bool switchMessages = false;     // on-screen message when the wheel pauses / takes over
@@ -1446,6 +1447,7 @@ void loadConfig(Config& c = g_cfg) {
     c.wheel = readMatch(L"Wheel", L"", L"hgp,sgp,hbp,shifter,handbrake,pedal");
     c.separatePedals = iniBool(L"Pedals", L"SeparateDevice", false);
     c.pauseForController = iniBool(L"Wheel", L"PauseForController", true);
+    c.onFoot = std::clamp(std::round(iniDouble(L"Wheel", L"ControllerOnFoot", 0.0)), 0.0, 2.0);
     c.padButtonsOnly = iniBool(L"Wheel", L"ControllerButtonsOnly", true);
     c.wheelWaits = iniBool(L"Wheel", L"WheelWaitsForButton", false);
     c.otherModMessage = iniBool(L"Wheel", L"OtherModMessage", true);
@@ -1842,6 +1844,7 @@ void writeNeutral() {
 std::atomic<bool> g_gameLook{false};   // gameLookTick has the right stick (nativeSwingTick waits)
 DIJOYSTATE2 g_mirrorPad{};
 uint64_t g_mirrorAt = 0;
+std::atomic<uint64_t> g_triangleAt{0};    // Triangle was pressed (for the log: does the game get you in a car?)
 namespace gyrosteer {
 std::atomic<float> stick{0};                   // what the game gets, -1..1, with the left stick
 std::atomic<uint64_t> stickAt{0};
@@ -1878,6 +1881,7 @@ bool mirrorControllerToPad(uint64_t now) {
     if (!g_pad || !g_mirrorAt || now - g_mirrorAt > 200 || g_menuUiNow.load()) return false;
     const uint16_t vid = g_padVid.load();
     if (vid != 0x054C) return false;   // only the Sony layout is known here
+    if (g_cfg.onFoot >= 1 && !g_driving.load()) return false;
     const DIJOYSTATE2& p = g_mirrorPad;
     auto axis = [](long v) { return static_cast<int16_t>(std::clamp(v - 32768L, -32768L, 32767L)); };
     long left = p.lX;
@@ -4083,11 +4087,20 @@ void runWheel() {
         // game even when VODKA doesn't pick the controller itself up.
         const bool copied = g_gamepadDev && g_padVid.load() == 0x054C;
         const bool wheelGone = noWheelSince && now - noWheelSince > 3000 && !copied;
+        // "Controller on foot: virtual one away": unplugged while you walk.
+        static uint64_t walksSince = 0;
+        if (driving || replaylink::on.load()) walksSince = 0; else if (!walksSince) walksSince = now;
+        const bool away = g_cfg.onFoot >= 2 && walksSince && now - walksSince > 1000;
+        if (g_pad && away && !wheelGone) {
+            destroyVirtualPad();
+            static int said = 0;
+            if (said++ < 5) log(L"On foot: Wheel Bridge's virtual controller is away until you drive.");
+        }
         if (g_pad && wheelGone) {
             destroyVirtualPad();
             log(L"No wheel connected: Wheel Bridge's virtual gamepad removed, so the game reads your controller. It comes back with the wheel.");
         }
-        if (!g_pad && !wheelGone && !sdlUnusable && now - lastSdlTry >= 1000) {
+        if (!g_pad && !wheelGone && !away && !sdlUnusable && now - lastSdlTry >= 1000) {
             lastSdlTry = now;
             const bool verbose = (sdlAttempts++ % 30) == 0;
             const int r = g_sdl.module ? 1 : loadSdl();
@@ -4179,6 +4192,12 @@ void runWheel() {
             g_studyPadAt.store(padRead ? now : 0);
             if (padRead) {
                 g_mirrorPad = gs; g_mirrorAt = now;
+                {
+                    static bool was = false;
+                    const bool is = g_padVid.load() == 0x054C && (gs.rgbButtons[3] & 0x80) != 0;
+                    if (is && !was) g_triangleAt.store(now);
+                    was = is;
+                }
                 {
                     uint64_t sticks = 0;
                     for (long v : {gs.lRz, gs.lZ, gs.lY, gs.lX}) sticks = sticks << 16 | static_cast<uint64_t>(std::clamp(v, 0L, 65535L));
@@ -7776,6 +7795,7 @@ const struct { const char* label; const char* help; } kHelp[] = {
     {"Racing hands", "As in a race car with short steering: both hands stay on the wheel, and every shift is a pull at a paddle. As far as 100 degrees the wheel in the car turns as yours, beyond that less and less, as no arm reaches round a wheel of 900 degrees. Racing ready switches it on. Only the picture."},
     {"1:1 steering wheel", "The steering wheel in the car turns exactly as far as yours (your wheel rotation from Pit House). Hold it straight a moment, then turn it once, to teach it."},
     {"Wheel shakes with the forces", "The wheel in the car, and the hands on it, kick and tremble with what your wheel gets: kerbs, rough road, lock-ups, tyres at the limit. Only the picture. 0 = calm."},
+    {"Controller on foot", "Your PlayStation controller while you walk. Copied: also sent through Wheel Bridge's virtual controller, for runtimes that listen to that one. Not copied: only your own is heard. Virtual one away: it is unplugged until you drive. Try the other two if a button, such as Triangle to get in a car, does nothing on foot."},
     {"Only controller buttons", "On: a controller's buttons, D-pad and a stick pushed more than half way pause the wheel, so a drifting stick can't. Off: any stick movement counts."},
     {"Steering rack friction", "Simulation: the rack resists every turn of the rim, like a real steering column. Try 30%. 0 = off."},
     {"Steering rack weight", "Simulation: the rack and front wheels have mass, so quick turns feel heavier to start and stop. Try 20%. 0 = off."},
@@ -7945,6 +7965,7 @@ void buildMenu() {
         tog("Invert steering", L"Steering", L"Invert", &c.steering.invert),
         tog("Controller pauses the wheel", L"Wheel", L"PauseForController", &c.pauseForController),
         tog("Wheel waits for a button", L"Wheel", L"WheelWaitsForButton", &c.wheelWaits),
+        num("Controller on foot", L"Wheel", L"ControllerOnFoot", &c.onFoot, 1, 0, 2, 1, "", 0),
         tog("Only controller buttons", L"Wheel", L"ControllerButtonsOnly", &c.padButtonsOnly),
         tog("Warn about a second wheel mod", L"Wheel", L"OtherModMessage", &c.otherModMessage),
         tog("Show wheel / controller switch", L"Wheel", L"SwitchMessages", &c.switchMessages),
@@ -8698,6 +8719,7 @@ std::string itemValue(const Item& it, bool learning) {
     if (it.value == &g_cfg.replay.cars && g_cfg.replay.cars < 1) return "None";
     if (it.value == &g_savedPick) return g_savedNames.empty() ? "None" : g_savedNames[static_cast<size_t>(std::clamp(static_cast<int>(std::lround(g_savedPick)), 0, static_cast<int>(g_savedNames.size()) - 1))];
     if (it.value == &g_cfg.engineKind) return wb::engine::kKindNames[std::clamp(static_cast<int>(std::lround(g_cfg.engineKind)), 0, wb::engine::kKinds - 1)];
+    if (it.value == &g_cfg.onFoot) { static const char* const k[] = {"Copied", "Not copied", "Virtual one away"}; return k[std::clamp(static_cast<int>(std::lround(g_cfg.onFoot)), 0, 2)]; }
     if (it.value == &g_tvMode) return wb::tv::kModeNames[std::clamp(static_cast<int>(std::lround(g_tvMode)), 0, wb::tv::kModes - 1)];
     if (it.value == &g_recordView) { const int v = static_cast<int>(g_recordView); return v ? wb::cam::kRecordViews[std::clamp(v, 1, wb::cam::kRecordCount) - 1].name : "Off"; }
     if (it.value == &g_cfg.gear.abs || it.value == &g_cfg.gear.tc) { static const char* const m[] = {"Off", "Sport", "Street"}; return m[std::clamp(int(*it.value), 0, 2)]; }
@@ -14170,6 +14192,21 @@ bool watchedEngine(Natives& n, const Entity& veh, float& engine) {
     return seen;
 }
 
+// The log's answer to "I can't get in": what the game did with a press of Triangle on foot.
+void footPress(Natives& n, const Entity& ped, bool inCar) {
+    static uint64_t at = 0, seen = 0;
+    static bool got = false;
+    static int said = 0;
+    if (inCar && !at) { seen = g_triangleAt.load(); return; }   // pressed in the car: getting out
+    if (said >= 12 || !n.has(kGetVehiclePedIsEntering)) return;
+    if (const uint64_t t = g_triangleAt.load(); t != seen) { seen = at = t; got = false; }
+    if (!at) return;
+    got = got || inCar || n.vehicleEntering(ped).valid();
+    if (!got && ageMs(GetTickCount64(), at) < 1500) return;
+    at = 0; ++said;
+    static const wchar_t* const kHow[] = {L"copied into the virtual controller", L"not copied", L"not copied, virtual controller away"};
+    log(fmt(L"On foot: Triangle pressed (%ls): %ls.", kHow[std::clamp(static_cast<int>(std::lround(g_cfg.onFoot)), 0, 2)], got ? L"the game gets you in a car" : L"the game didn't start getting in a car"));
+}
 void engineWhileEntering(Natives& n, const Entity& ped) {
     // While you get in, the car's gearbox (found through the car link)
     // already reports its engine: about 100 rad/s idling, 0 when off (measured
@@ -15873,6 +15910,7 @@ void scriptMain() {
             // the gallery: those work all the same (the wheel stays let go).
             const bool rests = g_modOff.load() && !g_galleryOpen.load() && !replay::active();
             const bool sat = inCar && !rests;
+            if (ped.valid()) footPress(natives, ped, inCar);
             if (ped.valid() && !sat) engineWhileEntering(natives, ped);   // a parked car's engine, read before you sit
             if (ped.valid() && g_cfg.gearboxLog) {
                 loadCarLink(); // include first entry in the read-only diagnostic trace
