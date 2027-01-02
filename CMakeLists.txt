@@ -23,7 +23,7 @@ else()
 endif()
 
 enable_testing()
-foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound true_steer record_views profiles dualsense pad_gears skin_kit gyro direct_force rev_match quick_shift driver_still tv_cameras replay traffic replay_edit moments bone_tree car_setup driver_pose hidden_steer input_names look mirror_check other_mods slip_control force_age shift_points ghost_battle)
+foreach(suite IN ITEMS mapping link ignition driver_input downshift handbrake latency assists tyres padmenu limits leds inputwatch camera cabin report drift2 road contact session camera_keys sim cabin_wheel suspension susp_feel dash mouse_layout city stability ffb_tune hill clutch_shock bindings shift_overlap damage_feel simhub_out game_car vehicle_parts torque_curve trip turbo_sound true_steer record_views profiles dualsense pad_gears skin_kit gyro direct_force rev_match quick_shift driver_still tv_cameras replay traffic replay_edit moments bone_tree car_setup driver_pose hidden_steer input_names look mirror_check other_mods slip_control force_age shift_points ghost_battle paddle_reverse)
   add_executable(test_${suite} tests/test_${suite}.cpp)
   target_include_directories(test_${suite} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(test_${suite} PRIVATE cxx_std_17)
